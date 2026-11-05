@@ -119,6 +119,40 @@ uvx --with psycopg2 --from git+https://github.com/piappl/ea-idl/ eaidl run --con
 ```
 
 
+## Export authored diagrams
+
+The native diagram exporter reads stored EA layouts independently of IDL
+transforms and can write YAML, JSON, SVG or Excalidraw:
+
+```sh
+eaidl export-diagrams --config config/sqlite.yaml --format svg --output diagrams
+```
+
+Detailed SVG rendering preserves sequence return flags, message stereotypes,
+lifeline headers, formatted notes and package contents. YAML/JSON snapshots
+include `is_return` on sequence messages and `package_contents` on package
+nodes. Attribute type links prefer explicit classifiers, association roles
+and unique candidates in the nearest package scope; ambiguous names remain
+unlinked. Connector painting uses stable GUID order so changing database IDs
+does not change crossings after reconstruction.
+
+EA-detail operational diagrams honour independent element and connector
+stereotype visibility while retaining NAF abstraction relation labels. Saved
+colours override the operational-profile defaults. Operational roles show their
+classifier and multiplicity; container compartments and state-description
+symbols retain their stored bounds. JSON/YAML snapshots include raw role
+`multiplicity` and ordered InformationFlow `conveyed_items` alongside the
+unchanged cached connector labels. Unresolved conveyed references retain the
+cached label as a fallback.
+
+For complete model reconstruction without EA, `eacore.verify.roundtrip`
+imports the complete record set into a cleared copy of an EA template and
+changes numeric IDs deliberately. Match diagrams by GUID when comparing
+renders. This differs from eaedit's SVG editing interface, which requires
+model elements to exist and imports only its documented `data-ea-*` metadata.
+An automatic rendering comparison should be followed by an EA export from
+the rebuilt model before claiming EA compatibility.
+
 ## Generate Interactive HTML Documentation
 
 The `docs` command generates a complete static website with interactive documentation from your EA model:

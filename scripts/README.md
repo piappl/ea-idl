@@ -158,14 +158,19 @@ output_dir/
 ├── Model1/
 │   ├── Package1/
 │   │   ├── SubPackage1/
-│   │   │   └── diagram1.png
-│   │   └── diagram2.png
+│   │   │   └── diagram1__42.png
+│   │   └── diagram2__43.png
 │   └── Package2/
-│       └── diagram3.png
+│       └── diagram3__7.png
 └── Model2/
     └── ...
 ```
 
-- Each package becomes a directory
-- Names are sanitized to be filesystem-safe
-- Windows reserved names (CON, PRN, AUX, COM1, etc.) are prefixed with `_`
+- Each package becomes a directory named after the sanitized package name; each file's stem is the sanitized
+  diagram name followed by `__<diagram_id>` (the diagram id in the EA model), so exported paths are unique by
+  construction even when two diagrams in one package share a name.
+- Names are sanitized to be filesystem-safe; Windows reserved names (CON, PRN, AUX, COM1, etc.) are prefixed
+  with `_`.
+- `diagrams.yaml` records every export's `file` (the path relative to the output directory, with forward
+  slashes) and, for PNGs, `width` and `height` in pixels; consumers must read the `file` field rather than
+  re-deriving the path from names.

@@ -34,6 +34,7 @@ import copy
 import os
 import platform
 import re
+import struct
 import sys
 import time
 
@@ -363,8 +364,45 @@ def sanitize_filename(name, max_length=200):
     return safe_name
 
 
+def diagram_relpath(diagram_info, ext="png"):
+    """Relative path (from the output dir, forward slashes) of one diagram's export.
+
+    File names are "<sanitized diagram name>__<diagram_id>.<ext>": the
+    "__<diagram_id>" suffix makes every written path unique by construction,
+    even when two diagrams share a package and a name. Consumers must read
+    the "file" field of diagrams.yaml rather than re-deriving this path.
+    """
+    package_path = diagram_info.get("package_path") or [diagram_info.get("package_name", "")]
+    components = [sanitize_filename(pkg) for pkg in package_path]
+    stem = sanitize_filename(diagram_info["diagram_name"]) + f"__{diagram_info['diagram_id']}"
+    return "/".join(components + [f"{stem}.{ext}"])
+
+
+def png_size(path):
+    """Return (width, height) read from a PNG's IHDR header, or None.
+
+    Stdlib only (struct): this exporter runs under 32-bit Wine Python where
+    Pillow is not available. Width and height are big-endian uint32 at byte
+    offsets 16 and 20 of the file.
+    """
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(24)
+    except OSError:
+        return None
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack_from(">II", header, 16)
+
+
 def export_diagram(repo, diagram_info, output_dir, formats=["png"]):
     """Export a single diagram to specified formats.
+
+    The file is written as "<sanitized name>__<diagram_id>.<ext>" under the
+    sanitized package directory, so the path is unique by construction even
+    for duplicate diagram names. On success the function records "file" (the
+    path relative to output_dir, forward slashes) in diagram_info, plus
+    "width"/"height" (pixels from png_size) for PNG exports.
 
     Args:
         repo: EA Repository object
@@ -425,7 +463,7 @@ def export_diagram(repo, diagram_info, output_dir, formats=["png"]):
             continue
 
         # Build output path
-        output_path = package_dir / f"{diagram_name}.{ext}"
+        output_path = package_dir / f"{diagram_name}__{diagram_id}.{ext}"
 
         # Convert to Windows path (Wine Z: drive on Linux, native on Windows)
         abs_path = str(output_path.absolute())
@@ -467,6 +505,14 @@ def export_diagram(repo, diagram_info, output_dir, formats=["png"]):
             if Path(output_path).exists():
                 file_size = Path(output_path).stat().st_size
                 print(f"  Exported: {output_path} ({file_size} bytes)")
+                if ext == "png":
+                    diagram_info["file"] = diagram_relpath(diagram_info, "png")
+                    dims = png_size(output_path)
+                    if dims is not None:
+                        diagram_info["width"], diagram_info["height"] = dims
+                else:
+                    if "file" not in diagram_info:
+                        diagram_info["file"] = diagram_relpath(diagram_info, ext)
                 results.append(str(output_path))
             else:
                 print(f"  FAILED: {output_path} (waited {waited:.1f}s)")
@@ -578,13 +624,6 @@ Examples:
 
         # Create output directory
         Path(args.output).mkdir(parents=True, exist_ok=True)
-        meta = []
-        for item in all_diagrams:
-            diagram = copy.copy(item)
-            del diagram["diagram"]  # win32 com object....
-            meta.append(diagram)
-        with open(Path(args.output) / "diagrams.yaml", "w") as file:
-            yaml.dump(meta, file, sort_keys=False)
 
         exported_count = 0
         for i, diagram_info in enumerate(filtered_diagrams, 1):
@@ -595,6 +634,26 @@ Examples:
             results = export_diagram(repo, diagram_info, args.output, args.formats)
             if results:
                 exported_count += 1
+
+        # Fill in "file" for every diagram the export loop did not record one
+        # for (filtered-out or failed entries get the deterministic path, no
+        # size fields).
+        primary_ext = (
+            "png" if "png" in args.formats else {"jpeg": "jpg"}.get(args.formats[0].lower(), args.formats[0].lower())
+        )
+        for item in all_diagrams:
+            if "file" not in item:
+                item["file"] = diagram_relpath(item, primary_ext)
+
+        # Write the manifest after the export so each entry carries its "file"
+        # (and "width"/"height" for PNGs).
+        meta = []
+        for item in all_diagrams:
+            diagram = copy.copy(item)
+            del diagram["diagram"]  # win32 com object....
+            meta.append(diagram)
+        with open(Path(args.output) / "diagrams.yaml", "w") as file:
+            yaml.dump(meta, file, sort_keys=False)
 
         print(f"\n{'='*60}")
         print(f"Export complete: {exported_count}/{len(filtered_diagrams)} diagrams exported successfully")

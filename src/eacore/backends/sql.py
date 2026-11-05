@@ -10,8 +10,8 @@ import sqlalchemy as sa
 
 from eacore.changes import ChangeSet, Update
 from eacore.naming import column_key
-from eacore.records import Key, LoadIssue, Record, RecordSet, key_str
-from eacore.tablemap import EA_TABLEMAP, ContentKey, GuidKey, Row, TableMap
+from eacore.records import Key, LoadIssue, Record, RecordSet, Ref, TextRefs, key_str
+from eacore.tablemap import EA_TABLEMAP, ContentKey, GuidKey, RefRule, Row, TableMap
 from eacore.translate import IdMaps, RidMaps, UnresolvedReferenceError, candidate_key, decode_row, encode_value
 
 #: Placeholder for an old value that refers to a record unknown at load; equal to no database value.
@@ -71,6 +71,30 @@ def file_hash(path: str | Path) -> str:
         digest.update(b"\0-wal\0")
         digest.update(wal_bytes)
     return digest.hexdigest()
+
+
+def _token_part(value: object) -> str:
+    """Stable text form of one column value for a content token.
+
+    None/empty collapse to one form and numbers stringify, so a roundtrip through SQLite
+    type affinity (e.g. writing decoded ``12`` back into a TEXT column as ``"12"``) cannot
+    change a row's token.
+    """
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bytes):
+        return "B:" + value.hex()
+    if isinstance(value, Ref):
+        return f"R:{value.table}:{key_str(value.key)}"
+    if isinstance(value, TextRefs):
+        return "T:" + value.template + "|" + ",".join(f"{r.table}:{key_str(r.key)}" for r in value.refs)
+    return "S:" + str(value)
+
+
+def _content_token(values: Row, skip: frozenset[str] = frozenset()) -> str:
+    """sha256 over a canonical encoding of ``values``: equal content, equal token, in any scan order."""
+    parts = tuple(sorted((column, _token_part(value)) for column, value in values.items() if column not in skip))
+    return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
 
 
 class SqlBackend:
@@ -147,8 +171,14 @@ class SqlBackend:
         for name, rows in raw.items():
             spec = self.tablemap.spec(name)
             if isinstance(spec.key, GuidKey):
-                candidates = [(rid, row.get(spec.key.column) or None) for rid, row in rows]
-                guid_keys[name] = self._unique_keys(rs, name, candidates)
+                info = self._schema[name]
+                # The surrogate id and reference columns change when the model is rewritten, so the
+                # content token of a raw row ignores them; every other raw value survives a roundtrip.
+                skip = ({info.surrogate} if info.surrogate else set()) | {
+                    rule.column for rule in spec.rules if isinstance(rule, RefRule)
+                }
+                candidates = [(rid, row.get(spec.key.column) or None, row) for rid, row in rows]
+                guid_keys[name] = self._unique_keys(rs, name, candidates, frozenset(skip))
                 if self._schema[name].surrogate:
                     idmaps[name] = {rid: key for (rid, _), key in zip(rows, guid_keys[name])}
         # Pass 2: translate references, then key the remaining tables from translated values.
@@ -165,7 +195,9 @@ class SqlBackend:
             if name in guid_keys:
                 keys = guid_keys[name]
             else:
-                keys = self._unique_keys(rs, name, [(rid, candidate_key(spec, values)) for rid, values, _ in decoded])
+                keys = self._unique_keys(
+                    rs, name, [(rid, candidate_key(spec, values), values) for rid, values, _ in decoded]
+                )
             for (rid, values, problems), key in zip(decoded, keys):
                 rs.add(Record(name, key, values, rid))
                 self._rids.setdefault(name, {})[key] = rid
@@ -300,25 +332,50 @@ class SqlBackend:
                     f"{self.path}: {what}.{name} is {current!r}, expected {value!r}; changed since it was loaded"
                 )
 
-    def _unique_keys(self, rs: RecordSet, table: str, candidates: list[tuple[int, Key | None]]) -> list[Key]:
-        """Make keys unique: missing GUIDs and duplicates get a suffix and are reported."""
+    def _unique_keys(
+        self,
+        rs: RecordSet,
+        table: str,
+        candidates: list[tuple[int, Key | None, Row]],
+        skip: frozenset[str] = frozenset(),
+    ) -> list[Key]:
+        """Make keys unique: missing GUIDs and duplicates get a content-derived suffix and are reported.
+
+        Disambiguation never depends on scan order: every candidate gets a token of its content
+        (over ``values`` minus ``skip`` columns), a missing GUID uses that token as its key, and
+        members of a duplicate group are numbered in token order. Two loads of the same rows
+        therefore pair the same key with the same content. The rowid only ever breaks a tie
+        between rows whose content is identical, which no rewriting can make differ.
+        """
         spec = self.tablemap.spec(table)
-        seen: dict[Key, int] = {}
-        keys: list[Key] = []
-        for rid, key in candidates:
+        bases: list[Key] = []
+        groups: dict[Key, list[tuple[str, int]]] = {}
+        for rid, key, values in candidates:
+            token = _content_token(values, skip)
             if key is None:
-                rs.issues.append(LoadIssue("missing_guid", table, None, None, None, f"row {rid} has no GUID"))
-                key = ("#no-guid", rid)
-            count = seen.get(key, 0)
-            seen[key] = count + 1
+                rs.issues.append(
+                    LoadIssue("missing_guid", table, None, None, None, f"row has no GUID (content {token})")
+                )
+                key = ("#no-guid", token)
+            bases.append(key)
+            groups.setdefault(key, []).append((token, rid))
+        ranks: dict[tuple[Key, int], int] = {}
+        for key, members in groups.items():
+            for rank, (_token, rid) in enumerate(sorted(members)):  # by content; rowid only breaks exact ties
+                ranks[(key, rid)] = rank
+        keys: list[Key] = []
+        for (rid, _key, _values), base in zip(candidates, bases):
+            count = ranks[(base, rid)]
             if count:
-                legitimate = isinstance(spec.key, ContentKey) or (isinstance(key, tuple) and key[-1] == "#no-duid")
+                legitimate = isinstance(spec.key, ContentKey) or (isinstance(base, tuple) and base[-1] == "#no-duid")
                 if not legitimate:
                     rs.issues.append(
-                        LoadIssue("duplicate_key", table, key, None, None, f"{count + 1} rows share key {key_str(key)}")
+                        LoadIssue(
+                            "duplicate_key", table, base, None, None, f"{count + 1} rows share key {key_str(base)}"
+                        )
                     )
-                key = (key, "#dup", count)
-            keys.append(key)
+                base = (base, "#dup", count)
+            keys.append(base)
         return keys
 
 

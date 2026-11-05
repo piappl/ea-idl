@@ -67,6 +67,9 @@ class NativeObjectStyle(BaseModel):
     show_custom_attrs: bool = False
     """AttCustom — show custom / tagged properties."""
 
+    shape: Optional[str] = None
+    """Shape — note shape variant (corner/square/line/forest); None = EA default."""
+
     extra: Dict[str, str] = Field(default_factory=dict)
     """Any keys not explicitly decoded above."""
 
@@ -217,6 +220,8 @@ class NativeDiagramNode(BaseModel):
     """Immediate generalization parent displayed in EA's class header."""
     classifier_name: Optional[str] = None
     """Classifier shown after a Part role name in EA resource views."""
+    multiplicity: Optional[str] = None
+    """Raw t_object.Multiplicity, independent of classifier and Cardinality."""
     display_context: Optional[str] = None
     """Optional export-only context label, such as the owning model layer."""
     foreign_package_path: Optional[str] = None
@@ -231,6 +236,9 @@ class NativeDiagramNode(BaseModel):
 
     note_text: Optional[str] = None
     """Note body for notes, or element documentation for classes."""
+
+    package_contents: List[Tuple[str, str]] = Field(default_factory=list)
+    """Names and UML types of direct members shown inside a package symbol."""
     legend_title: Optional[str] = None
     legend_entries: List[Tuple[str, str]] = Field(default_factory=list)
     """EA Text legend content and its explicit CSS colours."""
@@ -254,8 +262,32 @@ class NativeDiagramNode(BaseModel):
     z_order: int = 0
     """Sequence / Z-order for overlapping objects."""
 
+    default_background_color: int = -1
+    """t_object.Backcolor — model-wide element fill colour, -1 = unset, 0 = black."""
+
+    default_line_color: int = -1
+    """t_object.Bordercolor — model-wide border/line colour, -1 = unset, 0 = black."""
+
+    default_font_color: int = -1
+    """t_object.Fontcolor — model-wide font colour, -1 = unset, 0 = black."""
+
     style: NativeObjectStyle
     attributes: List[NativeDiagramAttribute] = Field(default_factory=list)
+
+    tags: List[Tuple[str, str]] = Field(default_factory=list)
+    """``t_objectproperties`` key/value rows in stored PropertyID order, filtered to
+    non-empty values without internal ``_``/``EA_`` prefixes; EA renders them in a
+    tag compartment when the diagram object style carries ``Tag=1``."""
+
+
+class NativeConveyedItem(BaseModel):
+    """An ordered InformationFlow payload reference from EA's MOFProps xref."""
+
+    ea_guid: str
+    name: Optional[str] = None
+    """None preserves an unresolved or unnamed reference for cached-label fallback."""
+    stereotype: Optional[str] = None
+    stereotypes: List[str] = Field(default_factory=list)
 
 
 class NativeDiagramConnector(BaseModel):
@@ -269,6 +301,8 @@ class NativeDiagramConnector(BaseModel):
     top_mid_label: Optional[str] = None
     bottom_mid_label: Optional[str] = None
     """EA connector labels, including conveyed information on P2 flows."""
+    conveyed_items: List[NativeConveyedItem] = Field(default_factory=list)
+    """Ordered MOFProps references; raw cached labels remain available for fallback."""
     transition_event: Optional[str] = None
     """StateFlow event label stored in t_connector.PDATA1."""
 
@@ -300,6 +334,9 @@ class NativeDiagramConnector(BaseModel):
 
     hidden: bool = False
 
+    default_color: int = -1
+    """t_connector.LineColor — model-wide connector colour, -1 = unset, 0 = black."""
+
     geometry: NativeLinkGeometry
     style: NativeLinkStyle
 
@@ -318,6 +355,13 @@ class NativeSequenceMessage(BaseModel):
     name: Optional[str] = None
     stereotype: Optional[str] = None
 
+    connector_label: Optional[str] = None
+    """
+    EA connector label override from ``t_connector.Top_Start_Label``.  EA
+    displays this text when the message name is empty (e.g. state-transition
+    messages drawn without a stored Name); the message name wins when present.
+    """
+
     source_object_id: int
     target_object_id: int
 
@@ -326,6 +370,12 @@ class NativeSequenceMessage(BaseModel):
 
     call_type: Optional[str] = None
     """PDATA1 — e.g. ``Asynchronous``, ``Synchronous``, ``Reply``."""
+
+    message_kind: Optional[str] = None
+    """Action kind from t_connector.PDATA3 ('Call', 'Create', 'Destroy', …); None when unset."""
+
+    is_return: bool = False
+    """PDATA4 return-message flag, independent of the PDATA1 call type."""
 
     return_value: Optional[str] = None
     """Parsed from PDATA2 ``retval=…`` (empty-string / 'void' means no return)."""
@@ -339,6 +389,9 @@ class NativeSequenceMessage(BaseModel):
     Parsed from the ``SY`` value in ``PDATA5`` of the sequence connector.
     A value of 0 means no explicit activation box was stored.
     """
+
+    color: int = -1
+    """t_connector.LineColor — saved message colour, -1 = unset, 0 = black."""
 
     # Absolute canvas coordinates (EA space — Y is negative)
     start_x: int = 0
@@ -367,8 +420,21 @@ class NativeDiagram(BaseModel):
     """EA ShowFQN: place a foreign class's full package path below its box."""
     hide_attributes: bool = False
     """EA diagram PDATA HideAtts: suppress all class attribute compartments."""
+    hide_element_stereotypes: bool = False
+    """EA diagram PDATA HideEStereo: suppress sequence lifeline stereotype labels."""
+    hide_connector_stereotypes: bool = False
+    """EA diagram StyleEx HideConnStereotype: suppress sequence message stereotype labels."""
     view_id: Optional[str] = None
     """View id from StyleEx ``MDGDgm=<profile>::<view> - <title>`` (``P2``); EA prefixes the frame title with it."""
+
+    show_details: bool = False
+    """EA ShowDetails: render the diagram metadata block in the page frame."""
+    version: Optional[str] = None
+    """t_diagram.Version, shown by the metadata block when ShowDetails is on."""
+    package_name: Optional[str] = None
+    """Name of the owning ``t_package`` row (diagram Package_ID), ``None`` when missing."""
+    package_stereotype: Optional[str] = None
+    """Stereotype of the backing ``t_object`` (``Object_Type='Package'``, ``PDATA1=Package_ID``)."""
 
     nodes: List[NativeDiagramNode] = Field(default_factory=list)
     connectors: List[NativeDiagramConnector] = Field(default_factory=list)

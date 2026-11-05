@@ -33,6 +33,7 @@ from sqlalchemy.ext.automap import automap_base
 from sqlalchemy.orm import Session, sessionmaker
 
 from eaidl.native_diagram_model import (
+    NativeConveyedItem,
     NativeDiagram,
     NativeDiagramAttribute,
     NativeDiagramConnector,
@@ -61,6 +62,20 @@ def _column_reflect(inspector, table, column_info):
 # ---------------------------------------------------------------------------
 # String decoders
 # ---------------------------------------------------------------------------
+
+
+def _raw_color(value: object) -> int:
+    """
+    Read a raw EA colour column (``t_object.Backcolor`` / ``Bordercolor`` /
+    ``Fontcolor``, ``t_connector.LineColor``) without collapsing it against a
+    default: NULL is unset (``-1``) while ``0`` is a valid black.
+    """
+    if value is None:
+        return -1
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return -1
 
 
 def _parse_kv(s: Optional[str], sep: str = ";") -> Dict[str, str]:
@@ -108,6 +123,7 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         OpCustom   — show custom operations (0/1)
         AttInh     — show inherited attributes (0/1)
         RzO        — resize to content (0/1)
+        Shape      — note shape variant (corner/square/line/forest)
     """
     kv = _parse_kv(raw)
     known = {
@@ -129,6 +145,7 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         "OpCustom",
         "AttInh",
         "RzO",
+        "Shape",
     }
 
     def _b(key: str, default: bool = False) -> bool:
@@ -154,6 +171,7 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         underline=_b("ul"),
         show_inherited_attrs=_b("AttInh"),
         show_custom_attrs=_b("AttCustom"),
+        shape=kv.get("Shape"),
         extra=extra,
     )
 
@@ -318,6 +336,31 @@ def parse_link_style(raw: Optional[str]) -> NativeLinkStyle:
 # ---------------------------------------------------------------------------
 
 
+def _nearest_type_guid(
+    candidates: List[Tuple[int, str]], owner_package: int, package_parents: Dict[int, int]
+) -> Optional[str]:
+    """Resolve a unique type in the closest enclosing package subtree.
+
+    Names can repeat across namespaces. Ambiguity carries no type link; numeric
+    database IDs and row order never decide which type an attribute refers to.
+    """
+
+    def ancestors(package: int) -> List[int]:
+        result: List[int] = []
+        while package and package not in result:
+            result.append(package)
+            package = package_parents.get(package, 0)
+        return result
+
+    candidate_scopes = [(set(ancestors(package)), guid) for package, guid in candidates]
+    for scope in ancestors(owner_package):
+        matches = {guid for scopes, guid in candidate_scopes if scope in scopes}
+        if matches:
+            return next(iter(matches)) if len(matches) == 1 else None
+    matches = {guid for _, guid in candidates}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 class NativeDiagramExtractor:
     """
     Extracts fully-decoded :class:`~eaidl.native_diagram_model.NativeDiagram`
@@ -326,10 +369,15 @@ class NativeDiagramExtractor:
     This class is *independent* of the IDL model pipeline.  It does not care
     about ``config.root_packages`` and will include every object that appears
     on the diagram, even if those objects live outside your configured scope.
+
+    Per-diagram extraction failures encountered by :meth:`extract_all` are
+    recorded in :attr:`issues` as structured dicts (table, diagram name and
+    id, error) so callers can inspect them, in addition to being logged.
     """
 
     def __init__(self, session: Session) -> None:
         self.session = session
+        self.issues: list[dict] = []
 
     @classmethod
     def from_url(cls, database_url: str) -> "NativeDiagramExtractor":
@@ -360,19 +408,32 @@ class NativeDiagramExtractor:
     # ------------------------------------------------------------------
 
     def extract_all(self) -> List[NativeDiagram]:
-        """Return all diagrams in the database."""
+        """Return all diagrams in the database.
+
+        Diagrams whose extraction raises are skipped and recorded as
+        structured entries in :attr:`issues` (keys: ``table``, ``name``,
+        ``diagram_id``, ``error``).
+        """
         TDiagram = _base.classes.t_diagram
         rows = self.session.query(TDiagram).all()
         diagrams = []
         for row in rows:
             try:
                 diagrams.append(self._extract_diagram(row))
-            except Exception:
+            except Exception as exc:
                 log.warning(
                     "Failed to extract diagram %s (id=%s)",
                     getattr(row, "attr_name", "?"),
                     getattr(row, "attr_diagram_id", "?"),
                     exc_info=True,
+                )
+                self.issues.append(
+                    {
+                        "table": "t_diagram",
+                        "name": getattr(row, "attr_name", "?"),
+                        "diagram_id": getattr(row, "attr_diagram_id", "?"),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
                 )
         return diagrams
 
@@ -400,9 +461,10 @@ class NativeDiagramExtractor:
         pdata = getattr(t_diagram, "attr_pdata", None) or ""
         show_fqn = _parse_kv(style_ex).get("ShowFQN") == "1"
         hide_attributes = _parse_kv(pdata).get("HideAtts") == "1"
-        nodes = self._extract_nodes(
-            diagram_id, getattr(t_diagram, "attr_package_id", 0) or 0, show_foreign=show_foreign, show_fqn=show_fqn
-        )
+        show_details = bool(int(getattr(t_diagram, "attr_showdetails", 0) or 0))
+        diagram_package_id = getattr(t_diagram, "attr_package_id", 0) or 0
+        package_name, package_stereotype = self._extract_owning_package(diagram_package_id)
+        nodes = self._extract_nodes(diagram_id, diagram_package_id, show_foreign=show_foreign, show_fqn=show_fqn)
         connectors = self._extract_connectors(diagram_id)
         sequence_messages = self._extract_sequence_messages(diagram_id) if diagram_type == "Sequence" else []
         return NativeDiagram(
@@ -417,11 +479,42 @@ class NativeDiagramExtractor:
             show_foreign=show_foreign,
             show_fqn=show_fqn,
             hide_attributes=hide_attributes,
+            hide_element_stereotypes=_parse_kv(pdata).get("HideEStereo") == "1",
+            hide_connector_stereotypes=_parse_kv(style_ex).get("HideConnStereotype") == "1",
             view_id=_view_id(style_ex),
+            show_details=show_details,
+            version=getattr(t_diagram, "attr_version", None),
+            package_name=package_name,
+            package_stereotype=package_stereotype,
             nodes=nodes,
             connectors=connectors,
             sequence_messages=sequence_messages,
         )
+
+    def _extract_owning_package(self, package_id: int) -> Tuple[Optional[str], Optional[str]]:
+        """
+        Name and stereotype of the package owning the diagram, resolved from its
+        ``t_diagram.Package_ID`` (not from node ownership).  The stereotype lives
+        on the backing ``t_object`` row (``Object_Type='Package'`` with
+        ``PDATA1`` holding the package id), the same way package extraction
+        locates a represented package.  Missing rows yield ``None``.
+        """
+        if not package_id:
+            return None, None
+        TPackage = _base.classes.t_package
+        TObject = _base.classes.t_object
+        row = self.session.query(TPackage.attr_name).filter(TPackage.attr_package_id == package_id).first()
+        if row is None:
+            return None, None
+        package_name = row[0]
+        backing = (
+            self.session.query(TObject.attr_stereotype)
+            .filter(TObject.attr_object_type == "Package")
+            .filter(TObject.attr_pdata1 == str(package_id))
+            .first()
+        )
+        package_stereotype = backing[0] if backing else None
+        return package_name, package_stereotype
 
     def _extract_nodes(
         self, diagram_id: int, diagram_package_id: int = 0, show_foreign: bool = True, show_fqn: bool = False
@@ -442,6 +535,23 @@ class NativeDiagramExtractor:
         )
 
         object_ids = [t_obj.attr_object_id for _, t_obj in rows]
+        TObjectProperties = _base.classes.t_objectproperties
+        tag_rows: Dict[int, List[Tuple[str, str]]] = {}
+        if object_ids:
+            for object_id, prop, value in (
+                self.session.query(
+                    TObjectProperties.attr_object_id,
+                    TObjectProperties.attr_property,
+                    TObjectProperties.attr_value,
+                )
+                .filter(TObjectProperties.attr_object_id.in_(object_ids))
+                .order_by(TObjectProperties.attr_property, TObjectProperties.attr_value)
+                .all()
+            ):
+                # EA renders tagged values only for non-empty rows; internal
+                # _*/EA_* properties never reach the tag compartment.
+                if value and prop and not prop.startswith("_") and not prop.startswith("EA_"):
+                    tag_rows.setdefault(object_id, []).append((prop, value))
         package_ids = {t_obj.attr_package_id for _, t_obj in rows if t_obj.attr_package_id}
         package_names = (
             {
@@ -514,11 +624,28 @@ class NativeDiagramExtractor:
                     parent_names.setdefault(child_id, parent_name)
 
         nodes: List[NativeDiagramNode] = []
+        type_package_parents: Optional[Dict[int, int]] = None
         for t_do, t_obj in rows:
             object_id: int = t_obj.attr_object_id
             object_type: str = getattr(t_obj, "attr_object_type", "Class") or "Class"
 
             style = parse_object_style(getattr(t_do, "attr_objectstyle", None))
+
+            package_contents: List[Tuple[str, str]] = []
+            if object_type == "Package" and style.extra.get("PkgContents") != "0":
+                # EA's Package object points to the represented package through PDATA1;
+                # its own Package_ID points to the containing package instead.
+                represented = str(getattr(t_obj, "attr_pdata1", None) or "")
+                if represented.isdecimal():
+                    package_contents = [
+                        (name, member_type or "Class")
+                        for name, member_type in self.session.query(TObject.attr_name, TObject.attr_object_type)
+                        .filter(TObject.attr_package_id == int(represented))
+                        .filter(TObject.attr_name.isnot(None))
+                        .all()
+                        if name and member_type not in ("Note", "Boundary", "Text")
+                    ]
+                    package_contents.sort(key=lambda member: (member[0].casefold(), member[0], member[1]))
 
             # For Note objects, text can live in Name or Note. Classes carry
             # documentation in the same Note column.
@@ -683,21 +810,71 @@ class NativeDiagramExtractor:
                         self.session.query(
                             TObject.attr_name,
                             TObject.attr_ea_guid,
+                            TObject.attr_package_id,
+                            TObject.attr_object_id,
                         )
                         .filter(TObject.attr_name.in_(unresolved_type_names))
+                        .filter(
+                            TObject.attr_object_type.in_(
+                                ("Class", "DataType", "Enumeration", "Interface", "PrimitiveType")
+                            )
+                        )
                         .all()
                     )
-                    # Keep first match per name (names should be unique within a model)
+                    if type_package_parents is None:
+                        type_package_parents = {
+                            package: parent or 0
+                            for package, parent in self.session.query(TPackage.attr_package_id, TPackage.attr_parent_id)
+                        }
+                    candidates_by_name: Dict[str, List[Tuple[int, str]]] = {}
+                    candidates_by_id: Dict[int, Tuple[str, str]] = {}
                     for row in name_rows:
                         if row.attr_name and row.attr_ea_guid:
-                            name_guid_map.setdefault(row.attr_name, row.attr_ea_guid)
+                            candidates_by_name.setdefault(row.attr_name, []).append(
+                                (row.attr_package_id, row.attr_ea_guid)
+                            )
+                            candidates_by_id[row.attr_object_id] = (row.attr_name, row.attr_ea_guid)
+                    for name, candidates in candidates_by_name.items():
+                        resolved = _nearest_type_guid(candidates, t_obj.attr_package_id, type_package_parents)
+                        if resolved:
+                            name_guid_map[name] = resolved
+
+                    # Associations model the attribute's type even when EA leaves
+                    # Classifier unset. Match the role at the type endpoint, in
+                    # either direction, before using namespace proximity.
+                    role_guids: Dict[Tuple[str, str], set[str]] = {}
+                    associations = self.session.query(TConnector).filter(
+                        TConnector.attr_connector_type == "Association",
+                        sqlalchemy.or_(
+                            TConnector.attr_start_object_id == object_id, TConnector.attr_end_object_id == object_id
+                        ),
+                    )
+                    for connector in associations:
+                        if connector.attr_start_object_id == object_id:
+                            endpoint = connector.attr_end_object_id
+                            role = connector.attr_destrole
+                        else:
+                            endpoint = connector.attr_start_object_id
+                            role = connector.attr_sourcerole
+                        candidate = candidates_by_id.get(endpoint)
+                        if candidate and role:
+                            name, guid = candidate
+                            role_guids.setdefault((role, name), set()).add(guid)
 
                 for a in attr_rows:
                     classifier_id = int(getattr(a, "attr_classifier", 0) or 0)
                     type_name = (getattr(a, "attr_type", "") or "").strip()
                     type_guid = classifier_guid_map.get(classifier_id)
                     if type_guid is None and not classifier_id and type_name:
-                        type_guid = name_guid_map.get(type_name)
+                        role_matches = (
+                            role_guids.get((getattr(a, "attr_name", "") or "", type_name), set())
+                            if unresolved_type_names
+                            else set()
+                        )
+                        if role_matches:
+                            type_guid = next(iter(role_matches)) if len(role_matches) == 1 else None
+                        else:
+                            type_guid = name_guid_map.get(type_name)
                     attributes.append(
                         NativeDiagramAttribute(
                             name=getattr(a, "attr_name", "") or "",
@@ -800,10 +977,12 @@ class NativeDiagramExtractor:
                     is_abstract=(getattr(t_obj, "attr_abstract", "0") or "0") == "1",
                     parent_name=parent_names.get(object_id),
                     classifier_name=classifier_name,
+                    multiplicity=getattr(t_obj, "attr_multiplicity", None) or None,
                     display_context=display_context,
                     foreign_package_path=foreign_package_path,
                     ea_guid=getattr(t_obj, "attr_ea_guid", None) or None,
                     note_text=note_text,
+                    package_contents=package_contents,
                     legend_title=legend_title,
                     legend_entries=legend_entries,
                     legend_is_line=legend_is_line,
@@ -816,12 +995,68 @@ class NativeDiagramExtractor:
                     rect_right=getattr(t_do, "attr_rectright", 0) or 0,
                     rect_bottom=getattr(t_do, "attr_rectbottom", 0) or 0,
                     z_order=getattr(t_do, "attr_sequence", 0) or 0,
+                    default_background_color=_raw_color(getattr(t_obj, "attr_backcolor", None)),
+                    default_line_color=_raw_color(getattr(t_obj, "attr_bordercolor", None)),
+                    default_font_color=_raw_color(getattr(t_obj, "attr_fontcolor", None)),
                     style=style,
                     attributes=attributes,
+                    tags=tag_rows.get(object_id, []),
                 )
             )
 
         return nodes
+
+    def _extract_conveyed_items(self, connector_guids: List[str]) -> Dict[str, List[NativeConveyedItem]]:
+        """Resolve ordered MOFProps GUIDs in batches, retaining unresolved references."""
+        if not connector_guids:
+            return {}
+        TXref = _base.classes.t_xref
+        TObject = _base.classes.t_object
+        xrefs = (
+            self.session.query(TXref)
+            .filter(TXref.attr_client.in_(connector_guids))
+            .filter(TXref.attr_name == "MOFProps", TXref.attr_type == "connector property")
+            .order_by(TXref.attr_xrefid)
+            .all()
+        )
+        refs: Dict[str, List[str]] = {}
+        for xref in xrefs:
+            description = xref.attr_description or ""
+            # Do not recover a partial list from a malformed record: the stored
+            # connector label is the safer fallback in that case.
+            if re.fullmatch(r"\s*\{[^{}]+\}(?:\s*,\s*\{[^{}]+\})*\s*", description):
+                refs.setdefault(xref.attr_client, re.findall(r"\{[^{}]+\}", description))
+        guids = {guid for ordered in refs.values() for guid in ordered}
+        if not guids:
+            return {}
+        objects = {
+            obj.attr_ea_guid: obj for obj in self.session.query(TObject).filter(TObject.attr_ea_guid.in_(guids)).all()
+        }
+        stereotypes: Dict[str, List[str]] = {}
+        for xref in (
+            self.session.query(TXref)
+            .filter(TXref.attr_client.in_(guids), TXref.attr_name == "Stereotypes")
+            .order_by(TXref.attr_xrefid)
+            .all()
+        ):
+            if xref.attr_client in stereotypes:
+                continue
+            try:
+                stereotypes[xref.attr_client] = [s.name for s in parse_stereotypes(xref.attr_description)]
+            except ValueError:
+                stereotypes[xref.attr_client] = []
+        return {
+            connector_guid: [
+                NativeConveyedItem(
+                    ea_guid=guid,
+                    name=getattr(objects.get(guid), "attr_name", None) or None,
+                    stereotype=getattr(objects.get(guid), "attr_stereotype", None) or None,
+                    stereotypes=stereotypes.get(guid, []),
+                )
+                for guid in ordered
+            ]
+            for connector_guid, ordered in refs.items()
+        }
 
     def _extract_connectors(self, diagram_id: int) -> List[NativeDiagramConnector]:
         TDiagramLinks = _base.classes.t_diagramlinks
@@ -855,6 +1090,14 @@ class NativeDiagramExtractor:
             else []
         )
         rows = list(rows) + [(None, t_cn) for t_cn in unlinked if t_cn.attr_connector_id not in linked_ids]
+        conveyed_items = self._extract_conveyed_items(
+            [
+                t_cn.attr_ea_guid
+                for _, t_cn in rows
+                if getattr(t_cn, "attr_connector_type", None) == "InformationFlow"
+                and getattr(t_cn, "attr_ea_guid", None)
+            ]
+        )
 
         connectors: List[NativeDiagramConnector] = []
         for t_dl, t_cn in rows:
@@ -880,6 +1123,7 @@ class NativeDiagramExtractor:
                     stereotype=getattr(t_cn, "attr_stereotype", None) or None,
                     top_mid_label=getattr(t_cn, "attr_top_mid_label", None) or None,
                     bottom_mid_label=getattr(t_cn, "attr_btm_mid_label", None) or None,
+                    conveyed_items=conveyed_items.get(getattr(t_cn, "attr_ea_guid", None), []),
                     transition_event=pdata1 if getattr(t_cn, "attr_connector_type", None) == "StateFlow" else None,
                     source_object_id=t_cn.attr_start_object_id,
                     target_object_id=t_cn.attr_end_object_id,
@@ -900,6 +1144,7 @@ class NativeDiagramExtractor:
                     source_cardinality=getattr(t_cn, "attr_sourcecard", None) or None,
                     target_cardinality=getattr(t_cn, "attr_destcard", None) or None,
                     hidden=bool(getattr(t_dl, "attr_hidden", 0)),
+                    default_color=_raw_color(getattr(t_cn, "attr_linecolor", None)),
                     geometry=geometry,
                     style=style,
                 )
@@ -967,13 +1212,17 @@ class NativeDiagramExtractor:
                     connector_id=t_cn.attr_connector_id,
                     name=getattr(t_cn, "attr_name", None) or None,
                     stereotype=getattr(t_cn, "attr_stereotype", None) or None,
+                    connector_label=(str(getattr(t_cn, "attr_top_start_label", None) or "").strip() or None),
                     source_object_id=t_cn.attr_start_object_id,
                     target_object_id=t_cn.attr_end_object_id,
                     seq_no=getattr(t_cn, "attr_seqno", 0) or 0,
                     call_type=getattr(t_cn, "attr_pdata1", None) or None,
+                    message_kind=(str(getattr(t_cn, "attr_pdata3", None) or "").strip() or None),
+                    is_return=str(getattr(t_cn, "attr_pdata4", None) or "").strip() == "1",
                     return_value=self._parse_pdata2_retval(getattr(t_cn, "attr_pdata2", None)),
                     param_values=self._parse_styleex_params(getattr(t_cn, "attr_styleex", None)),
                     activation_bar_height=self._parse_pdata5_sy(getattr(t_cn, "attr_pdata5", None)),
+                    color=_raw_color(getattr(t_cn, "attr_linecolor", None)),
                     start_x=getattr(t_cn, "attr_ptstartx", 0) or 0,
                     start_y=getattr(t_cn, "attr_ptstarty", 0) or 0,
                     end_x=getattr(t_cn, "attr_ptendx", 0) or 0,

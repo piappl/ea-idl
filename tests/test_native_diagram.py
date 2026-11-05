@@ -192,9 +192,9 @@ class TestNativeDiagramExtractor:
         duid_map = {n.style.duid: n for n in diag.nodes if n.style.duid}
         for conn in diag.connectors:
             if conn.style.start_duid:
-                assert conn.style.start_duid in duid_map, (
-                    f"Connector {conn.connector_id} SOID={conn.style.start_duid} " f"not found in node DUIDs"
-                )
+                assert (
+                    conn.style.start_duid in duid_map
+                ), f"Connector {conn.connector_id} SOID={conn.style.start_duid} not found in node DUIDs"
 
     def test_notes_have_object_type(self, extractor):
         diag = extractor.extract_by_id(3)
@@ -1408,8 +1408,15 @@ class TestSvgStyleConfig:
         ns = "{http://www.w3.org/2000/svg}"
         groups = [child.get("id") for child in root if child.tag == ns + "g"]
         assert groups.index("containers") < groups.index("connectors") < groups.index("nodes")
-        background = root.find(f"{ns}g[@id='containers']/{ns}g/{ns}rect")
-        assert background.get("fill") == "#ef7d00"
+        background = next(
+            rect
+            for rect in root.findall(f"{ns}g[@id='containers']/{ns}g/{ns}rect")
+            if rect.get("class") != "ea-node-shadow"
+        )
+        assert background.get("fill") == "url(#ea-fill-ef7d00)"
+        gradient = root.find(f".//{ns}linearGradient[@id='ea-fill-ef7d00']")
+        assert gradient is not None
+        assert gradient.findall(f"{ns}stop")[0].get("stop-color") == "#ef7d00"
         labels = [element.text for element in root.findall(f".//{ns}g[@class='connector']/{ns}text")]
         assert labels == ["TaskAdmin", "«ResourceExchange»"]
 
@@ -2201,6 +2208,8 @@ class TestSvgStyleConfig:
         )
         ns = "{http://www.w3.org/2000/svg}"
         path = root.find(f".//{ns}g[@class='connector']/{ns}path")
+        # The stale EX/EY fail the border guard, so the chord/straight rule
+        # keeps the top-edge corner attach.
         assert path.get("d") == "M 468.0,674.0 L 366.46,742.0"
 
     def test_later_stateflow_gets_line_jump_at_crossing(self, extractor):
@@ -2872,12 +2881,15 @@ class TestSequenceDiagram:
 
         diagram = extractor.extract_by_id(12)
         lifeline = next(n for n in diagram.nodes if n.object_type in ("Part", "Class"))
-        lifeline = lifeline.model_copy(update={"name": "UPCS", "classifier_name": "Control System"})
+        lifeline = lifeline.model_copy(
+            update={"name": "UPCS", "classifier_name": "Control System", "stereotype": None, "display_context": None}
+        )
         message = diagram.sequence_messages[0].model_copy(
             update={
                 "name": "NodeStatus",
                 "stereotype": "ResourceMessage",
                 "call_type": "Asynchronous",
+                "is_return": False,
                 "start_x": 300,
                 "end_x": 140,
                 "param_values": None,
@@ -2900,13 +2912,13 @@ class TestSequenceDiagram:
         ns = "{http://www.w3.org/2000/svg}"
         head = root.find(f".//{ns}g[@class='lifeline']")
         assert " ".join(text.text or "" for text in head.findall(ns + "text")) == "UPCS: Control System"
-        assert head.find(ns + "rect").get("stroke") == "#9a8484"
+        assert head.find(f"{ns}rect[@stroke='#9a8484']") is not None
         group = root.find(f".//{ns}g[@class='seq-message']")
         path = group.find(ns + "path")
         assert path.get("stroke-dasharray") is None
-        assert path.get("marker-end") == "url(#arrow-sequence)"
-        assert [text.text for text in group.findall(ns + "text")] == ["NodeStatus()"]
-        # EA exports every P6 message head as a closed, filled 12x8 triangle.
+        assert path.get("marker-end") == "url(#arrow-open)"
+        assert [text.text for text in group.findall(ns + "text")] == ["NodeStatus()", "«ResourceMessage»"]
+        # The filled marker remains available for synchronous calls.
         marker = root.find(f".//{ns}marker[@id='arrow-sequence']")
         head_shape = marker.find(ns + "polygon")
         assert head_shape is not None
@@ -3276,14 +3288,14 @@ class TestExcalidrawRenderer:
         for arrow in arrows:
             sb = arrow.get("startBinding")
             if sb is not None:
-                assert sb["elementId"] in element_ids, (
-                    f"Arrow {arrow['id']} startBinding.elementId {sb['elementId']!r} " "not found in elements"
-                )
+                assert (
+                    sb["elementId"] in element_ids
+                ), f"Arrow {arrow['id']} startBinding.elementId {sb['elementId']!r} not found in elements"
             eb = arrow.get("endBinding")
             if eb is not None:
-                assert eb["elementId"] in element_ids, (
-                    f"Arrow {arrow['id']} endBinding.elementId {eb['elementId']!r} " "not found in elements"
-                )
+                assert (
+                    eb["elementId"] in element_ids
+                ), f"Arrow {arrow['id']} endBinding.elementId {eb['elementId']!r} not found in elements"
 
     def test_arrows_are_bound_on_both_ends(self, extractor):
         """Most class-diagram arrows should be bound on both source and target."""
@@ -3313,9 +3325,9 @@ class TestExcalidrawRenderer:
                     rect = element_by_id.get(binding["elementId"])
                     assert rect is not None
                     be_ids = {be["id"] for be in rect.get("boundElements", [])}
-                    assert arrow["id"] in be_ids, (
-                        f"Rect {rect['id']} does not list arrow {arrow['id']} " "in its boundElements"
-                    )
+                    assert (
+                        arrow["id"] in be_ids
+                    ), f"Rect {rect['id']} does not list arrow {arrow['id']} in its boundElements"
 
     def test_binding_references_header_rects(self, extractor):
         """Arrow bindings should point to 'hdr' elements (the header rects),
@@ -3330,9 +3342,9 @@ class TestExcalidrawRenderer:
                 binding = arrow.get(key)
                 if binding is not None:
                     eid = binding["elementId"]
-                    assert eid.startswith("hdr-"), (
-                        f"Arrow {arrow['id']} {key}.elementId={eid!r} " "should start with 'hdr-'"
-                    )
+                    assert eid.startswith(
+                        "hdr-"
+                    ), f"Arrow {arrow['id']} {key}.elementId={eid!r} should start with 'hdr-'"
 
 
 # ---------------------------------------------------------------------------

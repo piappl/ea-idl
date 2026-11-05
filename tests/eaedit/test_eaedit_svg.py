@@ -195,10 +195,13 @@ def test_import_refuses_shape_without(nafv4_path, qea_copy, missing):
 def test_import_refuses_connector_without_ends(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
     root = _parse(export_svg(session, L7))
-    _, connector, start, _ = next(t for t in _link_ends(session, L7) if t[0] != "NoteLink")
+    links = _link_ends(session, L7)
+    _, _, start, _ = next(t for t in links if t[0] != "NoteLink")
+    affected = {connector for _, connector, source, target in links if start in (source, target)}
     _remove(root, next(g for g in _groups(root) if g.get("data-ea-guid") == start))
-    with pytest.raises(InvalidOperationError, match=connector.strip("{}")):
+    with pytest.raises(InvalidOperationError, match="both ends of the connector") as failure:
         import_svg(session, _text(root))
+    assert any(connector in str(failure.value) for connector in affected)
     assert session.changes().is_empty()
 
 
