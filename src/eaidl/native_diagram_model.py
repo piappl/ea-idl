@@ -61,8 +61,10 @@ class NativeObjectStyle(BaseModel):
     italic: bool = False
     underline: bool = False
 
-    show_inherited_attrs: bool = False
-    """AttInh — show inherited attributes in the compartment."""
+    show_inherited_attrs: Optional[bool] = None
+    """AttInh — tri-state inherited-attribute display: ``True``/``False`` only
+    from an explicit ``AttInh=1``/``AttInh=0`` token; ``None`` when the flag is
+    absent, which defers to the diagram-level ``SIA`` flag."""
 
     show_custom_attrs: bool = False
     """AttCustom — show custom / tagged properties."""
@@ -70,8 +72,24 @@ class NativeObjectStyle(BaseModel):
     shape: Optional[str] = None
     """Shape — note shape variant (corner/square/line/forest); None = EA default."""
 
+    image_id: Optional[int] = None
+    """ImageID — ``t_image`` row holding this shape's embedded picture bytes.
+    ``None`` when the token is absent or ``ImageID=0`` (EA's "no image" value).
+    The token stays in ``extra`` as well, so pre-existing consumers of the raw
+    token dump are unaffected."""
+
+    rotation: float = 0.0
+    """ROT / ImageRotation — picture rotation in degrees; 0.0 when no token.
+    Top-level ``ROT=``/``ImageRotation=`` tokens only: the ``ROT=`` inside the
+    colon-separated ``LBL=`` label slot is *not* the image rotation and stays
+    unparsed.  The token stays in ``extra`` as well."""
+
     extra: Dict[str, str] = Field(default_factory=dict)
     """Any keys not explicitly decoded above."""
+
+    def inherited_attributes_visible(self, diagram_default: bool = False) -> bool:
+        """Resolve AttInh against SIA for extraction and portable rendering."""
+        return diagram_default if self.show_inherited_attrs is None else self.show_inherited_attrs
 
 
 class NativeLabelPosition(BaseModel):
@@ -194,6 +212,13 @@ class NativeDiagramAttribute(BaseModel):
     ``None`` when the type is primitive / unresolved.
     """
 
+    slot_op: Optional[str] = None
+    """
+    Marks an object-slot value row parsed from ``t_object.RunState`` (the EA
+    ``Op``, usually ``==``).  Slot rows render ``name = value`` without a
+    visibility glyph; class attributes from ``t_attribute`` leave this ``None``.
+    """
+
 
 class NativeDiagramNode(BaseModel):
     """
@@ -219,7 +244,7 @@ class NativeDiagramNode(BaseModel):
     parent_name: Optional[str] = None
     """Immediate generalization parent displayed in EA's class header."""
     classifier_name: Optional[str] = None
-    """Classifier shown after a Part role name in EA resource views."""
+    """Classifier shown after a Part role name; on Object instances it forms the ``instance: Classifier`` header."""
     multiplicity: Optional[str] = None
     """Raw t_object.Multiplicity, independent of classifier and Cardinality."""
     display_context: Optional[str] = None
@@ -278,6 +303,26 @@ class NativeDiagramNode(BaseModel):
     """``t_objectproperties`` key/value rows in stored PropertyID order, filtered to
     non-empty values without internal ``_``/``EA_`` prefixes; EA renders them in a
     tag compartment when the diagram object style carries ``Tag=1``."""
+
+    genlink_parent: Optional[str] = None
+    """Typedef/base annotation from the ``Parent=`` entry of ``t_object.GenLinks``;
+    EA draws compound values (``sequence<...>``, ``@ext::...``) as an italic line
+    above the stereotype chip and plain values as a right-aligned corner tag."""
+
+    nested_diagram: Optional["NativeDiagram"] = None
+    """For ``Object_Type='UMLDiagram'`` shapes (and ``Text``/``NType=82``
+    nested-diagram preview thumbnails): the child diagram referenced by
+    ``t_object.PDATA1``, extracted one level deep (child nodes carry ``None``).
+    ``None`` for every other object type."""
+
+    picture_data: Optional[bytes] = None
+    """Embedded picture bytes for shapes whose style carries a non-zero
+    ``ImageID``: the ``t_image.Image`` blob, hydrated only when the stored
+    bytes are PNG or JPEG (EA metafile blobs are skipped silently)."""
+
+    picture_rotation: float = 0.0
+    """Picture rotation in degrees, copied from ``style.rotation``
+    (``ROT=``/``ImageRotation=`` ObjectStyle token); 0.0 when absent."""
 
 
 class NativeConveyedItem(BaseModel):
@@ -424,6 +469,11 @@ class NativeDiagram(BaseModel):
     """EA diagram PDATA HideEStereo: suppress sequence lifeline stereotype labels."""
     hide_connector_stereotypes: bool = False
     """EA diagram StyleEx HideConnStereotype: suppress sequence message stereotype labels."""
+    show_inherited_attrs: bool = False
+    """EA diagram StyleEx SIA=1: display attributes inherited from generalizers.
+
+    EA persists the flag only when inherited attributes are shown, so the
+    extractor sets ``False`` when StyleEx carries no ``SIA`` token."""
     view_id: Optional[str] = None
     """View id from StyleEx ``MDGDgm=<profile>::<view> - <title>`` (``P2``); EA prefixes the frame title with it."""
 
@@ -440,3 +490,8 @@ class NativeDiagram(BaseModel):
     connectors: List[NativeDiagramConnector] = Field(default_factory=list)
     sequence_messages: List[NativeSequenceMessage] = Field(default_factory=list)
     """Populated only for ``diagram_type == 'Sequence'``."""
+
+
+# ``NativeDiagramNode.nested_diagram`` forward-references ``NativeDiagram``;
+# resolve it now that both classes exist.
+NativeDiagramNode.model_rebuild()

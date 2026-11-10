@@ -49,6 +49,9 @@ class TestParseObjectStyle:
         s = parse_object_style("DUID=9E247B5B;AttInh=1;AttCustom=0;OpCustom=0;RzO=1;HideIcon=0;")
         assert s.show_inherited_attrs is True
         assert s.show_custom_attrs is False
+        assert parse_object_style("DUID=9E247B5B;AttInh=0;").show_inherited_attrs is False
+        # Absent AttInh is tri-state None: the diagram SIA flag decides.
+        assert parse_object_style("DUID=9E247B5B;AttCustom=0;").show_inherited_attrs is None
 
     def test_extra_keys_preserved(self):
         s = parse_object_style("DUID=ABC;MyCustomKey=hello;")
@@ -618,6 +621,9 @@ class TestSvgStyleConfig:
         node = base.model_copy(
             update={
                 "parent_name": "BaseOtherEntity",
+                # Tall EA box: the fit-gate only keeps the grouped inherited
+                # block when it fits the stored height (300 px here).
+                "rect_bottom": base.rect_top - 300,
                 "attributes": [
                     NativeDiagramAttribute(name="products", type="Products"),
                     NativeDiagramAttribute(
@@ -636,6 +642,9 @@ class TestSvgStyleConfig:
                 ],
             }
         )
+        # Prefer-original: the block fits the 300 px box at the original
+        # spacing (pitch 13, heading 17, owner 16), so the compact layout is
+        # not used and the baselines match a plain own+inherited card.
         assert [(attr.name, baseline) for attr, baseline in _ea_attribute_rows(node)] == [
             ("products", 67),
             ("timestamp", 96),

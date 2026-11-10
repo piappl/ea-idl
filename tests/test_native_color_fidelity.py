@@ -650,10 +650,10 @@ class TestSequenceMessageColours:
         polyline = marker_by_id(root, "arrow-sequence-return-ff0000").find(f"{NS}polyline")
         assert polyline.get("stroke") == "#ff0000" and polyline.get("fill") == "none"
 
-    def test_labels_keep_the_existing_palette(self):
+    def test_labels_use_the_black_default_ink(self):
         root = render(self._diagram(self._message(color=cref(0xEA, 0x7D, 0x00))))
         labels = root.findall(f".//{NS}g[@class='seq-message']/{NS}text")
-        assert labels and all(t.get("fill") == "#595959" for t in labels)
+        assert labels and all(t.get("fill") == "#000000" for t in labels)
 
     def test_uncoloured_message_keeps_the_default_marker(self):
         root = render(self._diagram(self._message()))

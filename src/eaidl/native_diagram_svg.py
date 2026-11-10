@@ -37,8 +37,10 @@ to override any colour or font.  The defaults match a clean blue-and-white theme
 
 from __future__ import annotations
 
+import base64
 import colorsys
 import copy
+import heapq
 import math
 import re
 import textwrap
@@ -70,6 +72,9 @@ NOTE_INNER_PAD = 6  # padding inside note content area
 LIFELINE_HEAD_H = 50  # EA's standard lifeline head height
 LIFELINE_TAIL = 50  # EA runs lifelines past the lowest sequence content
 ACTIVATION_BAR_W = 12  # width of execution specification (activation) box
+LIFELINE_MSG_FIRST_GAP = 39  # EA drops the first unplaced message 39 below the head
+LIFELINE_MSG_STEP = 38  # EA steps successive unplaced messages down by 38
+LIFELINE_HEAD_W = 120  # head box width given to a lifeline without a stored rect
 
 # ---------------------------------------------------------------------------
 # HTML → XHTML conversion for Note content
@@ -313,11 +318,29 @@ def _formatted_note_rows(raw: str, width: float, font_size: float) -> List[List[
         pending_space = False
         for text, formatting in paragraph:
             bold = formatting.get("font-weight") == "bold"
+            # KD-30: force-split any token wider than the wrap width into
+            # measured-width chunks glued without spaces (EA-ish force-wrap),
+            # so an unbreakable path token cannot overflow the note box.  The
+            # force-break is deliberately scoped to note bodies: EA clips (not
+            # wraps) overflowing header/attribute text, so forcing splits
+            # there would regress diagrams where EA renders clipped single
+            # lines.
+            tokens: List[Tuple[str, bool]] = []
+            gap = pending_space
             for token in re.findall(r"\s+|\S+", text):
                 if token.isspace():
-                    pending_space = True
+                    gap = True
                     continue
-                prefix = " " if pending_space and current else ""
+                if _measured_text_width(token, font_size, bold) > width:
+                    chunks = _force_break_width(token, width, font_size, bold)
+                    tokens.append((chunks[0], gap))
+                    tokens.extend((chunk, False) for chunk in chunks[1:])
+                else:
+                    tokens.append((token, gap))
+                gap = False
+            pending_space = gap
+            for token, space_before in tokens:
+                prefix = " " if space_before and current else ""
                 token_width = _measured_text_width(prefix + token, font_size, bold)
                 if current and line_width + token_width > width:
                     rows.append(current)
@@ -330,7 +353,6 @@ def _formatted_note_rows(raw: str, width: float, font_size: float) -> List[List[
                 else:
                     current.append((piece, formatting))
                 line_width += _measured_text_width(piece, font_size, bold)
-                pending_space = False
         rows.append(current)
     while rows and not rows[-1]:
         rows.pop()
@@ -382,6 +404,27 @@ def ea_text_width(text: str, font_size: float) -> float:
 
 #: The name the renderer's own callers use.
 _ea_text_width = ea_text_width
+
+
+def _force_break_width(text: str, max_width: float, font_size: float, bold: bool = False) -> List[str]:
+    """Split a token wider than ``max_width`` into consecutive measured-width chunks.
+
+    EA's force-wrap breaks unbreakable words (long paths, URLs) mid-token: the
+    text is scanned greedily and cut at the last character that still fits,
+    always keeping at least one character per chunk so the split terminates
+    even when a single glyph exceeds the width.
+    """
+    chunks: List[str] = []
+    chunk = ""
+    for char in text:
+        if chunk and _measured_text_width(chunk + char, font_size, bold) > max_width:
+            chunks.append(chunk)
+            chunk = char
+        else:
+            chunk += char
+    if chunk:
+        chunks.append(chunk)
+    return chunks
 
 
 def _wrap_measured_text(paragraph: str, max_width: float, font_size: float, bold: bool = False) -> List[str]:
@@ -681,6 +724,7 @@ def _node_background(node: NativeDiagramNode, style) -> str:
         {
             "InformationElement": "#66b2e4",
             "DataElement": "#ef7d00",
+            "idlEnum": "#ef7d00",
             "idlStruct": "#ef7d00",
             "idlUnion": "#ef7d00",
             "idlTypedef": "#ef7d00",
@@ -1072,6 +1116,10 @@ def _ea_detail_name_lines(node: NativeDiagramNode, font_size: float = 10) -> Lis
         display_name = node.name + (f": {node.classifier_name}" if node.classifier_name else "")
         if node.multiplicity:
             display_name += f"[{node.multiplicity}]"
+    elif node.object_type == "Object" and node.classifier_name:
+        # EA instance cards ink "instance: Classifier"; a NULL Name leaves the
+        # instance half empty (":Classifier") but the classifier still shows.
+        display_name = f"{node.name}: {node.classifier_name}" if node.name else f":{node.classifier_name}"
     elif _is_owned_property_part(node):
         # EA shows only the bare feature name; the owner moves below the box.
         display_name = node.name
@@ -1104,8 +1152,25 @@ def _ea_detail_name_lines(node: NativeDiagramNode, font_size: float = 10) -> Lis
     return lines or [display_name]
 
 
+def _ea_genlink_annotation(node: NativeDiagramNode) -> Optional[str]:
+    """Typedef/base annotation from ``t_object.GenLinks`` on a class-card node."""
+    value = node.genlink_parent
+    if value and node.object_type in ("Class", "Enumeration", "Part"):
+        return value
+    return None
+
+
+def _ea_genlink_compound(annotation: Optional[str]) -> bool:
+    """EA renders GenLinks values containing ``<`` or ``@`` as a header text line."""
+    return bool(annotation) and ("<" in annotation or "@" in annotation)
+
+
 def _ea_detail_header_height(node: NativeDiagramNode, font_size: float = 10) -> int:
-    return (53 if node.parent_name else 37) + 13 * (len(_ea_detail_name_lines(node, font_size)) - 1)
+    height = 53 if node.parent_name else 37
+    annotation = _ea_genlink_annotation(node)
+    if _ea_genlink_compound(annotation) or (annotation and node.parent_name):
+        height += 13
+    return height + 13 * (len(_ea_detail_name_lines(node, font_size)) - 1)
 
 
 def _ea_visible_attributes(node: NativeDiagramNode) -> List[NativeDiagramAttribute]:
@@ -1116,36 +1181,137 @@ def _ea_visible_attributes(node: NativeDiagramNode) -> List[NativeDiagramAttribu
         for attr in node.attributes
         if node.style.extra.get(visibility_key.get(attr.visibility or "Public", "AttPub")) != "0"
     ]
-    return sorted(
-        attributes,
-        key=lambda attr: (
-            bool(attr.stereotype),
-            attr.stereotype or "",
-            attr.inheritance_depth,
-            attr.name.casefold(),
-            attr.name,
-        ),
-    )
+    # Object slots come from t_object.RunState and keep their stored order;
+    # EA never sorts them with the class-attribute key.
+    slots = sorted((attr for attr in attributes if attr.slot_op is not None), key=lambda attr: attr.position)
+    if node.object_type == "Enumeration":
+        # EA lists enumeration literals in t_attribute.Pos order, not with
+        # the class-field sort key.
+        fields = sorted(
+            (attr for attr in attributes if attr.slot_op is None),
+            key=lambda attr: (attr.inheritance_depth, attr.inherited_from or "", attr.position),
+        )
+    else:
+        fields = sorted(
+            (attr for attr in attributes if attr.slot_op is None),
+            key=lambda attr: (
+                bool(attr.stereotype),
+                attr.stereotype or "",
+                attr.inheritance_depth,
+                attr.name.casefold(),
+                attr.name,
+            ),
+        )
+    return slots + fields
+
+
+def _ea_union_members(node: NativeDiagramNode) -> List[str]:
+    """Member names from ``t_object.Note`` for EA's ``union`` class cards.
+
+    The build recipe stores ``Union members: A | B | C`` in the Note of a
+    class stereotyped ``union``; EA draws each member as a plain body line
+    (no visibility glyph).  ``idlUnion`` cards use a different notation and
+    are deliberately not affected.
+    """
+    if (node.stereotype or "").strip().lower() != "union":
+        return []
+    note = node.note_text or ""
+    if not note.startswith("Union members:"):
+        return []
+    return [member.strip() for member in note[len("Union members:") :].split(" | ") if member.strip()]
+
+
+def _ea_attribute_layout(
+    node: NativeDiagramNode,
+    attributes: List[NativeDiagramAttribute],
+    font_size: float,
+    slot_rows: bool,
+    pitch: float,
+    heading_gap: float,
+    owner_gap: float,
+) -> List[Tuple[NativeDiagramAttribute, float]]:
+    """Lay out *attributes* as class-card rows with the given spacing."""
+    # EA lays object-slot rows out more compactly than class fields:
+    # first baseline 12 px under the header divider, 11 px pitch.
+    baseline = _ea_detail_header_height(node, font_size) + (12 if slot_rows else 14)
+    pitch = 11 if slot_rows else pitch
+    previous_stereotype = None
+    previous_owner = None
+    rows = []
+    for attribute in attributes:
+        if attribute.stereotype and attribute.stereotype != previous_stereotype:
+            # The stereotype heading sits between the preceding row and the
+            # row it introduces.
+            baseline += heading_gap
+        if attribute.inherited_from and attribute.inherited_from != previous_owner:
+            baseline += owner_gap
+        rows.append((attribute, baseline))
+        baseline += pitch
+        previous_stereotype = attribute.stereotype
+        previous_owner = attribute.inherited_from
+    # Union member lines ride the same row machinery as class fields so the
+    # height pre-pass and the break-on-height clip treat them identically;
+    # the renderer draws them without a visibility glyph.
+    for member in _ea_union_members(node):
+        rows.append((NativeDiagramAttribute(name=member, type=""), baseline))
+        baseline += pitch
+    return rows
+
+
+# Original class-field spacing (the layout EA-sized AttInh=1 boxes use) and
+# the compact grouped spacing that tight SIA boxes (e.g. stanag4817 661) were
+# stored to fit; (pitch, heading gap, owner gap) with the matching
+# (owner-stripe, heading-stripe) text offsets.
+_EA_ORIGINAL_SPACING = ((13, 17, 16), (13.0, 16.0))
+_EA_COMPACT_SPACING = ((12, 11, 11), (11.0, 11.0))
+# EA re-sizes an undersized class box to its content when exporting, so a
+# stored rect slightly short of the full block still displayed it (621/9618:
+# 154 -> 168, 715/10417: 312 -> 325); 14 px covers the observed resize plus
+# the 8 px the height pre-pass keeps below the last baseline.  A box sized to
+# own rows alone misses this bar by a wide margin (own-only fixture: 50 px).
+_EA_EXPORT_RESIZE = 14
+
+
+def _ea_attribute_block(
+    node: NativeDiagramNode, font_size: float = 10
+) -> Tuple[List[Tuple[NativeDiagramAttribute, float]], Tuple[float, float]]:
+    """Return class-card rows and their (owner-stripe, heading-stripe) offsets.
+
+    Prefer the original spacing (pitch 13 / gaps 17 / 16): a card that
+    displayed its inherited block was sized for that layout, and EA resized an
+    undersized box at export, so the block is kept when it fits the stored
+    height plus the export-resize slack (the height pre-pass then grows the
+    box exactly as step5b rendered it).  A stored box that only fits the
+    compact grouped layout (pitch 12, gaps 11, no slack) — the tight SIA cards
+    of stanag4817 661 — gets the compact spacing; a box sized to own rows
+    alone fits neither spacing and never displayed the block, so it is dropped.
+    """
+    attributes = _ea_visible_attributes(node)
+    # EA lays object-slot rows out more compactly than class fields:
+    # first baseline 12 px under the header divider, 11 px pitch.
+    slot_rows = bool(attributes) and all(attr.slot_op is not None for attr in attributes)
+    if slot_rows or not any(attr.inherited_from for attr in attributes):
+        (pitch, heading, owner), stripes = _EA_ORIGINAL_SPACING
+        return _ea_attribute_layout(node, attributes, font_size, slot_rows, pitch, heading, owner), stripes
+    stored_height = float(node.rect_top - node.rect_bottom)
+    (pitch, heading, owner), stripes = _EA_ORIGINAL_SPACING
+    rows = _ea_attribute_layout(node, attributes, font_size, False, pitch, heading, owner)
+    if rows[-1][1] + 8 <= stored_height + _EA_EXPORT_RESIZE:
+        return rows, stripes
+    (pitch, heading, owner), stripes = _EA_COMPACT_SPACING
+    rows = _ea_attribute_layout(node, attributes, font_size, False, pitch, heading, owner)
+    if rows[-1][1] <= stored_height - 5:
+        return rows, stripes
+    # The inherited block fits at no spacing: EA hid it, leaving the plain
+    # own-row layout (pitch 13, heading 17) it sized the box to.
+    own_attributes = [attr for attr in attributes if not attr.inherited_from]
+    (pitch, heading, owner), stripes = _EA_ORIGINAL_SPACING
+    return _ea_attribute_layout(node, own_attributes, font_size, False, pitch, heading, owner), stripes
 
 
 def _ea_attribute_rows(node: NativeDiagramNode, font_size: float = 10) -> List[Tuple[NativeDiagramAttribute, float]]:
     """Return each attribute and its baseline relative to the node top."""
-    baseline = _ea_detail_header_height(node, font_size) + 14
-    previous_stereotype = None
-    previous_owner = None
-    rows = []
-    for attribute in _ea_visible_attributes(node):
-        if attribute.stereotype and attribute.stereotype != previous_stereotype:
-            # The stereotype heading is 17 px after the preceding row;
-            # its first attribute follows 13 px later.
-            baseline += 17
-        if attribute.inherited_from and attribute.inherited_from != previous_owner:
-            baseline += 16
-        rows.append((attribute, baseline))
-        baseline += 13
-        previous_stereotype = attribute.stereotype
-        previous_owner = attribute.inherited_from
-    return rows
+    return _ea_attribute_block(node, font_size)[0]
 
 
 def _ea_tag_lines(node: NativeDiagramNode, max_width: float, font_size: float) -> List[str]:
@@ -1189,6 +1355,52 @@ def _polyline_midpoint(points: List[Tuple[float, float]]) -> Tuple[float, float]
     return points[0]
 
 
+def _coincident_connector_offsets(diagram: NativeDiagram) -> Dict[int, float]:
+    """Lateral separation for coincident named Association connectors.
+
+    Connectors with no saved waypoints that share an unordered endpoint pair
+    and edge style all draw the identical polyline, so they fuse into one
+    stroke on canvas.  Only ``Association`` connectors participate, and a
+    group separates only when every member carries a non-empty stripped
+    ``name`` and the names are pairwise distinct: EA deliberately renders
+    unnamed coincident links as one fused stroke, and a named model shows
+    each parallel link with its own label, so only fully-named distinct
+    groups are meant to be pulled apart.  A separating group of ``n``
+    members gets each member (in document order) a perpendicular offset of
+    ``8 * (i - (n - 1) / 2)`` px from the shared chord, keyed by connector
+    id.  Lone connectors and waypoint-routed links (whose stored bends
+    already separate them) get no entry, so single-link diagrams render
+    unchanged.
+    """
+    groups: Dict[Tuple[int, int, int], List[NativeDiagramConnector]] = {}
+    for conn in diagram.connectors:
+        if conn.hidden or conn.geometry.waypoints:
+            continue
+        if conn.connector_type != "Association":
+            continue
+        key = (
+            min(conn.source_object_id, conn.target_object_id),
+            max(conn.source_object_id, conn.target_object_id),
+            conn.geometry.edge_style,
+        )
+        groups.setdefault(key, []).append(conn)
+    offsets: Dict[int, float] = {}
+    for members in groups.values():
+        count = len(members)
+        if count < 2:
+            continue
+        names = [(member.name or "").strip() for member in members]
+        if not all(names) or len(set(names)) != count:
+            continue
+        for ordinal, member in enumerate(members):
+            # Orient offsets along the first member's chord. Comparing
+            # endpoint identities within the group also survives numeric-ID
+            # remapping during import; ordering those IDs would not.
+            direction = 1 if member.source_object_id == members[0].source_object_id else -1
+            offsets[member.connector_id] = direction * 8.0 * (ordinal - (count - 1) / 2)
+    return offsets
+
+
 # ---------------------------------------------------------------------------
 # Sequence diagram helpers
 # ---------------------------------------------------------------------------
@@ -1207,6 +1419,10 @@ def _sequence_lifeline_bottom(diagram: NativeDiagram) -> Optional[float]:
         return None
     lifelines = [n for n in diagram.nodes if n.object_type in ("Part", "Class")]
     if not lifelines:
+        # eaedit-built models draw their lifelines as Lifeline elements
+        # (t_object.Object_Type 'Sequence'); EA-saved diagrams use Parts.
+        lifelines = [n for n in diagram.nodes if n.object_type == "Sequence"]
+    if not lifelines:
         return None
     lifeline_bottom = max(-n.rect_bottom for n in lifelines)
     content_bottom = max(
@@ -1216,6 +1432,105 @@ def _sequence_lifeline_bottom(diagram: NativeDiagram) -> Optional[float]:
     for msg in diagram.sequence_messages:
         content_bottom = max(content_bottom, -msg.start_y, -msg.end_y)
     return min(max(content_bottom, lifeline_bottom) + LIFELINE_TAIL, lifeline_bottom + 27)
+
+
+def _sequence_lifelines(diagram: NativeDiagram) -> List[NativeDiagramNode]:
+    """Select named EA-saved or eaedit-built lifelines."""
+    lifelines = [
+        n
+        for n in diagram.nodes
+        if n.object_type in ("Part", "Class") and n.name  # exclude unnamed stubs
+    ]
+    if not lifelines:
+        # eaedit-built models draw their lifelines as Lifeline elements
+        # (t_object.Object_Type 'Sequence'); EA-saved diagrams use Parts.
+        lifelines = [n for n in diagram.nodes if n.object_type == "Sequence" and n.name]
+    return lifelines
+
+
+def _lay_out_sequence_diagram(
+    diagram: NativeDiagram, lifelines: List[NativeDiagramNode]
+) -> Tuple[List[NativeDiagramNode], List[NativeSequenceMessage]]:
+    """Deterministic EA-style layout for a sequence diagram stored without geometry.
+
+    eaedit-built "eaidl" models place Lifeline elements (``Object_Type``
+    ``Sequence``) and record messages only as sequence order plus a PDATA5/SY
+    offset: ``PtStartX/Y``/``PtEndX/Y`` stay zero, so the stored-geometry path
+    emits degenerate arrows.  Lifelines keep their stored rects; a lifeline
+    without one is spaced evenly across the placed span.  Messages without any
+    stored endpoints run from lifeline centre to lifeline centre below the
+    head boxes, ordered by SeqNo, honouring the stored SY offsets when they
+    step down in order and falling back to a fixed 38 px ladder otherwise.
+    Diagrams that already carry usable geometry are returned unchanged.
+    """
+    unplaced = [n for n in lifelines if not (n.rect_right > n.rect_left and n.rect_top > n.rect_bottom)]
+    placed = [n for n in lifelines if n not in unplaced]
+    laid_lifelines = list(lifelines)
+    if unplaced and placed:
+        left = min(n.rect_left for n in placed)
+        right = max(n.rect_right for n in placed)
+        top = max(n.rect_top for n in placed)
+        bottom = min(n.rect_bottom for n in placed)
+        for index, node in enumerate(unplaced, 1):
+            cx = left + (right - left) * index / (len(unplaced) + 1)
+            laid_lifelines[laid_lifelines.index(node)] = node.model_copy(
+                update={
+                    "rect_left": int(round(cx - LIFELINE_HEAD_W / 2)),
+                    "rect_right": int(round(cx + LIFELINE_HEAD_W / 2)),
+                    "rect_top": top,
+                    "rect_bottom": bottom,
+                }
+            )
+    elif unplaced:
+        # With no saved span, give every lifeline a head and a tail long
+        # enough for the message ladder. Keep the source model unchanged.
+        height = max(
+            300,
+            LIFELINE_HEAD_H
+            + LIFELINE_MSG_FIRST_GAP
+            + LIFELINE_MSG_STEP * max(0, len(diagram.sequence_messages) - 1)
+            + LIFELINE_TAIL,
+        )
+        laid_lifelines = [
+            node.model_copy(
+                update={
+                    "rect_left": 40 + index * (LIFELINE_HEAD_W + 120),
+                    "rect_right": 40 + index * (LIFELINE_HEAD_W + 120) + LIFELINE_HEAD_W,
+                    "rect_top": -40,
+                    "rect_bottom": -40 - height,
+                }
+            )
+            for index, node in enumerate(lifelines)
+        ]
+
+    unplaced_messages = [m for m in diagram.sequence_messages if not (m.start_x or m.start_y or m.end_x or m.end_y)]
+    if not unplaced and not unplaced_messages:
+        return lifelines, diagram.sequence_messages
+    if not laid_lifelines or not unplaced_messages:
+        return laid_lifelines, diagram.sequence_messages
+
+    centers = {n.object_id: n.rect_left + (n.rect_right - n.rect_left) / 2 for n in laid_lifelines}
+    head_bottom = max(n.rect_top for n in laid_lifelines) - LIFELINE_HEAD_H
+    heights = [m.activation_bar_height for m in unplaced_messages]
+    follow_stored = all(h > 0 for h in heights) and all(b > a for a, b in zip(heights, heights[1:]))
+    relaid: Dict[int, NativeSequenceMessage] = {}
+    for index, msg in enumerate(unplaced_messages):
+        x1 = centers.get(msg.source_object_id)
+        x2 = centers.get(msg.target_object_id)
+        if x1 is None or x2 is None:
+            continue
+        step = heights[index] - heights[0] if follow_stored else LIFELINE_MSG_STEP * index
+        y = head_bottom - LIFELINE_MSG_FIRST_GAP - step
+        relaid[msg.connector_id] = msg.model_copy(
+            update={
+                "start_x": int(round(x1)),
+                "start_y": int(y),
+                "end_x": int(round(x2)),
+                "end_y": int(y),
+            }
+        )
+    messages = [relaid.get(m.connector_id, m) for m in diagram.sequence_messages]
+    return laid_lifelines, messages
 
 
 def _render_lifeline(
@@ -1277,10 +1592,10 @@ def _render_lifeline(
         **{"stroke-width": "1"},
     )
 
-    # EA sequence heads display the role and classifier as one grey label.
+    # EA sequence heads display the role and classifier as one label; EA inks it black.
     name_y = y + head_h - PADDING_Y
     if style.ea_detail_nodes:
-        text_color = _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_header_text_color)
+        text_color = _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_header_text_color)
         label_y = y + 13
         if node.stereotype and show_stereotype:
             ET.SubElement(
@@ -1366,8 +1681,15 @@ def _render_lifeline(
             },
         ).text = node.name
 
-    # Dashed lifeline extending downward, stroked like the head box border.
-    line_stroke, line_dash = border, "6,3" if style.ea_detail_nodes else "6,4"
+    # Dashed lifeline extending downward.  EA export rasters (810/812/599) show
+    # a 12 px raster dash period (8 px dash / 4 px gap) at the harness raster
+    # scale of ~1.373x, so the SVG-unit pattern is 6,3; the colour is the
+    # measured dash-core grey rgb(154,132,132) (= #9a8484), decoupled from the
+    # head-box border; generic rendering keeps border stroke and 6,4.
+    if style.ea_detail_nodes:
+        line_stroke, line_dash = "rgb(154,132,132)", "6,3"
+    else:
+        line_stroke, line_dash = border, "6,4"
     line_top = y + head_h
     if line_bottom is not None:
         line_bot = max(line_bot, line_bottom)
@@ -1444,7 +1766,7 @@ def _render_interaction_fragment(parent: ET.Element, node: NativeDiagramNode, st
             "font-family": style.font_family,
             "font-size": "10",
             "font-weight": "bold",
-            "fill": _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_header_text_color),
+            "fill": _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_header_text_color),
         },
     ).text = label
     partition_top = 0
@@ -1470,7 +1792,7 @@ def _render_interaction_fragment(parent: ET.Element, node: NativeDiagramNode, st
                     "font-family": style.font_family,
                     "font-size": "10",
                     "fill": _node_font(
-                        node, style, "#595959" if style.respect_ea_colors else style.node_header_text_color
+                        node, style, "#000000" if style.respect_ea_colors else style.node_header_text_color
                     ),
                 },
             ).text = f"[{guard}]"
@@ -1632,7 +1954,7 @@ def _render_sequence_message(
                 "text-anchor": "start" if anchor_start else "middle",
                 "font-family": style.font_family,
                 "font-size": str(style.font_size),
-                "fill": "#595959" if style.ea_detail_nodes and style.respect_ea_colors else style.node_border_color,
+                "fill": "#000000" if style.ea_detail_nodes and style.respect_ea_colors else style.node_border_color,
             },
         ).text = label
 
@@ -1660,7 +1982,7 @@ def _render_sequence_message(
                 "text-anchor": "start" if is_self else "middle",
                 "font-family": style.font_family,
                 "font-size": "9",
-                "fill": "#595959" if style.respect_ea_colors else style.connector_color,
+                "fill": "#000000" if style.respect_ea_colors else style.connector_color,
             },
         ).text = f"\u00ab{msg.stereotype}\u00bb"
 
@@ -2047,7 +2369,7 @@ def _render_ea_package_node(parent: ET.Element, node: NativeDiagramNode, style, 
     contents = _ea_package_contents(node)
     border = _node_border(node, style, "#9a8484" if style.respect_ea_colors else style.node_border_color)
     fill = _node_background(node, style)
-    color = _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_border_color)
+    color = _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_border_color)
     group = ET.SubElement(parent, "g", **{"class": "node-package", "data-object-id": str(node.object_id)})
     ET.SubElement(group, "title").text = node.note_text or node.name
     visible_stereotype = bool(node.stereotype) and show_stereotype
@@ -2155,13 +2477,21 @@ def _render_ea_detail_node(
         # EA paints owned-property Part bodies a flat light blue.
         fill = "#daeafc"
     border = _node_border(node, style, "#9a8484" if style.respect_ea_colors else style.node_border_color)
-    header_text = _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_border_color)
+    header_text = _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_border_color)
     attribute_text = _node_font(node, style, "#66413f" if style.respect_ea_colors else style.node_border_color)
     description_text = _node_font(node, style, "#808080" if style.respect_ea_colors else style.node_border_color)
     g = ET.SubElement(parent, "g", **{"class": "node-class", "data-object-id": str(node.object_id)})
     ET.SubElement(g, "title").text = node.note_text or node.name
     eligible_card = node.object_type in ("Class", "Enumeration", "Part")
-    if style.ea_detail_nodes and style.respect_ea_colors and eligible_card:
+    # KD-15: a saved non-white fill earns the card treatment (gradient + shadow)
+    # regardless of object type; white-filled non-whitelist nodes stay flat.
+    saved_fill_card = (
+        bool(re.fullmatch(r"#[0-9a-fA-F]{6}", fill))
+        and fill.lower() != "#ffffff"
+        and node.object_type != "StateMachine"
+    )
+    card_paint = eligible_card or saved_fill_card or node.object_type == "StateMachine"
+    if style.ea_detail_nodes and style.respect_ea_colors and (eligible_card or saved_fill_card):
         # EA drops a plain offset card shadow behind every simple detail card.
         ET.SubElement(
             g,
@@ -2181,7 +2511,7 @@ def _render_ea_detail_node(
         y=str(y),
         width=str(width),
         height=str(height),
-        fill=_theme_fill_paint(fill, style) if eligible_card or node.object_type == "StateMachine" else fill,
+        fill=_theme_fill_paint(fill, style) if card_paint else fill,
         stroke=border,
     )
     if node.object_type == "StateMachine":
@@ -2257,14 +2587,37 @@ def _render_ea_detail_node(
             g, "line", x1=str(x), x2=str(x + width), y1=str(y + header_height), y2=str(y + header_height), stroke=border
         )
     header_shift = 16 if node.parent_name else 0
+    genlink_annotation = _ea_genlink_annotation(node)
+    genlink_compound = _ea_genlink_compound(genlink_annotation)
+    genlink_shift = 13 if genlink_compound or (genlink_annotation and node.parent_name) else 0
+    if genlink_compound:
+        # EA draws a compound GenLinks value (typedef type expression) as an
+        # italic line right-aligned at the top-right of the card, above the
+        # chip; a generalization parent label is corner-aligned the same way.
+        annotation_label = ET.SubElement(
+            g,
+            "text",
+            x=str(x + width - 8),
+            y=str(y + 13 + header_shift),
+            **{
+                "text-anchor": "end",
+                "font-family": style.font_family,
+                "font-size": "9",
+                "font-style": "italic",
+                "fill": header_text,
+            },
+        )
+        annotation_label.text = genlink_annotation
     if node.parent_name:
+        # EA draws the generalization parent as an italic corner label at the
+        # top-right of the card, not centred above the name.
         parent_label = ET.SubElement(
             g,
             "text",
-            x=str(x + width / 2),
-            y=str(y + 13),
+            x=str(x + width - 8),
+            y=str(y + 13 + (genlink_shift if genlink_compound else 0)),
             **{
-                "text-anchor": "middle",
+                "text-anchor": "end",
                 "font-family": style.font_family,
                 "font-size": "10",
                 "font-style": "italic",
@@ -2279,7 +2632,7 @@ def _render_ea_detail_node(
             g,
             "text",
             x=str(x + width / 2),
-            y=str(y + 16 + header_shift),
+            y=str(y + 16 + header_shift + genlink_shift),
             **{"text-anchor": "middle", "font-family": style.font_family, "font-size": "10", "fill": header_text},
         )
         _set_fitted_label(
@@ -2292,7 +2645,13 @@ def _render_ea_detail_node(
             g,
             "text",
             x=str(x + width / 2),
-            y=str(y + min(29 + header_shift + 13 * index - hidden_stereotype_height, header_height - 5)),
+            y=str(
+                y
+                + min(
+                    29 + header_shift + genlink_shift + 13 * index - hidden_stereotype_height,
+                    header_height - 5,
+                )
+            ),
             **{
                 "text-anchor": "middle",
                 "font-family": style.font_family,
@@ -2303,6 +2662,24 @@ def _render_ea_detail_node(
         )
         name_label.text = line
 
+    if genlink_annotation and not genlink_compound:
+        # A plain GenLinks value is an italic grey corner tag: right aligned
+        # near the top-right of the card, without growing the header.
+        corner_label = ET.SubElement(
+            g,
+            "text",
+            x=str(x + width - 8),
+            y=str(y + 13 + header_shift),
+            **{
+                "text-anchor": "end",
+                "font-family": style.font_family,
+                "font-size": "9",
+                "font-style": "italic",
+                "fill": "#808080",
+            },
+        )
+        corner_label.text = genlink_annotation
+
     owner_footer = node.foreign_package_path or (node.display_context if owned_property else None)
     if owner_footer:
         parts = owner_footer.split("::")
@@ -2310,9 +2687,15 @@ def _render_ea_detail_node(
         line = "(from "
         for index, part in enumerate(parts):
             segment = part + ("::" if index < len(parts) - 1 else ")")
-            if line != "(from " and _ea_text_width(line + segment, 10) > width - 8:
-                footer_lines.append(line)
-                line = segment
+            if _ea_text_width(line + segment, 10) > width - 8:
+                if line == "(from ":
+                    # EA lets the "(from" prefix fall onto its own line when
+                    # even the first owner segment will not fit beside it.
+                    footer_lines.append("(from")
+                    line = segment
+                else:
+                    footer_lines.append(line)
+                    line = segment
             else:
                 line += segment
         footer_lines.append(line)
@@ -2320,17 +2703,26 @@ def _render_ea_detail_node(
             ET.SubElement(
                 g,
                 "text",
-                x=str(x + 8),
+                x=str(x + width / 2),
                 y=str(y + height + 15 + 13 * index),
-                **{"font-family": style.font_family, "font-size": "10", "font-style": "italic", "fill": header_text},
+                **{
+                    "text-anchor": "middle",
+                    "font-family": style.font_family,
+                    "font-size": "10",
+                    "font-style": "italic",
+                    "fill": header_text,
+                },
             ).text = line
 
     shown_rows = []
     previous_stereotype = None
     previous_owner = None
     is_enum_node = _ea_is_enum_node(node)
-    for attr, baseline in _ea_attribute_rows(node, name_size):
-        if baseline > height - 5:
+    union_members = set(_ea_union_members(node))
+    attr_rows, (owner_stripe, heading_stripe) = _ea_attribute_block(node, name_size)
+    for attr, baseline in attr_rows:
+        # Slot rows sit 2 px above the card border; class fields 5 px.
+        if baseline > height - (2 if attr.slot_op is not None else 5):
             break
         new_owner = bool(attr.inherited_from and attr.inherited_from != previous_owner)
         if attr.stereotype and attr.stereotype != previous_stereotype:
@@ -2338,7 +2730,7 @@ def _render_ea_detail_node(
                 g,
                 "text",
                 x=str(x + 12),
-                y=str(y + baseline - 13 - (16 if new_owner else 0)),
+                y=str(y + baseline - owner_stripe - (heading_stripe if new_owner else 0)),
                 **{"font-family": style.font_family, "font-size": "10", "fill": header_text},
             ).text = f"«{attr.stereotype}»"
         if new_owner:
@@ -2346,9 +2738,34 @@ def _render_ea_detail_node(
                 g,
                 "text",
                 x=str(x + 5),
-                y=str(y + baseline - 13),
+                y=str(y + baseline - owner_stripe),
                 **{"font-family": style.font_family, "font-size": "10", "font-style": "italic", "fill": header_text},
             ).text = f"::{attr.inherited_from}"
+        if union_members and not attr.type and attr.name in union_members:
+            # EA's union notation lists members as plain body text without a
+            # visibility glyph.
+            ET.SubElement(
+                g,
+                "text",
+                x=str(x + 5),
+                y=str(y + baseline),
+                **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
+            ).text = attr.name
+            shown_rows.append(baseline)
+            continue
+        if attr.slot_op is not None:
+            # Object slot rows carry no visibility glyph and no bounds; the
+            # stored RunState Op '==' renders as a single '='.
+            operator = "=" if attr.slot_op == "==" else attr.slot_op
+            ET.SubElement(
+                g,
+                "text",
+                x=str(x + 5),
+                y=str(y + baseline),
+                **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
+            ).text = f"{attr.name} {operator} {attr.type}"
+            shown_rows.append(baseline)
+            continue
         bounds = (
             f" [{attr.lower_bound or ''}..{attr.upper_bound or ''}]"
             if (attr.lower_bound or attr.upper_bound) and (attr.lower_bound, attr.upper_bound) != ("1", "1")
@@ -2435,6 +2852,312 @@ def _render_ea_detail_node(
                 y=str(tag_top + 28 + index * 13),
                 **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
             ).text = line
+
+    if (
+        style.ea_detail_nodes
+        and style.respect_ea_colors
+        and node.object_type == "Class"
+        and node.stereotype == "View"
+        and not node.style.hide_icon
+        and width >= 60
+        and height >= 40
+    ):
+        # KD-08: NAFv4 «View» cards carry a custom stereotype icon top-right
+        # and an interface pill glyph bottom-right.
+        badge = ET.SubElement(g, "g", **{"class": "ea-view-badge"})
+        icon_x, icon_y, icon_w, icon_h = x + width - 6 - 13, y + 4.5, 13, 15
+        ET.SubElement(
+            badge,
+            "rect",
+            x=str(icon_x),
+            y=str(icon_y),
+            width=str(icon_w),
+            height=str(icon_h),
+            fill="#e7f7df",
+            stroke="#4d4d4d",
+        )
+        ET.SubElement(
+            badge,
+            "rect",
+            x=str(icon_x + (icon_w - 10.4) / 2),
+            y=str(icon_y + 2),
+            width="10.4",
+            height="1.5",
+            fill="#0e0ede",
+            stroke="none",
+        )
+        ET.SubElement(
+            badge,
+            "rect",
+            x=str(icon_x + 1),
+            y=str(icon_y + 5.8),
+            width=str(icon_w - 2),
+            height="1.2",
+            fill="#1a1a1a",
+            stroke="none",
+        )
+        lens_rx = min(2.7, (icon_w - 4) / 4) + 0.45
+        lens_ry = lens_rx
+        glasses_y = icon_y + 7
+        centre = icon_x + icon_w / 2
+        for lens_cx in (centre - (lens_rx + 0.6), centre + (lens_rx + 0.6)):
+            ET.SubElement(
+                badge,
+                "path",
+                d=(f"M {lens_cx - lens_rx} {glasses_y} A {lens_rx} {lens_ry} 0 0 0 {lens_cx + lens_rx} {glasses_y} Z"),
+                fill="#e7f7df",
+                stroke="#1a1a1a",
+                **{"stroke-width": "0.8"},
+            )
+        pill = ET.SubElement(g, "g", **{"class": "ea-view-pill"})
+        pill_cy = y + height - 14
+        pill_rx, pill_ry = 4.8, 3.4
+        right_cx = x + width - 5 - pill_rx
+        left_cx = right_cx - (24 - 2 * pill_rx)
+        for cx in (left_cx, right_cx):
+            ET.SubElement(
+                pill,
+                "ellipse",
+                cx=str(cx),
+                cy=str(pill_cy),
+                rx=str(pill_rx),
+                ry=str(pill_ry),
+                fill="none",
+                stroke=border,
+                **{"stroke-width": "1.2"},
+            )
+        ET.SubElement(
+            pill,
+            "line",
+            x1=str(left_cx + pill_rx),
+            x2=str(right_cx - pill_rx),
+            y1=str(pill_cy),
+            y2=str(pill_cy),
+            stroke=border,
+            **{"stroke-width": "1.2"},
+        )
+
+    if style.ea_detail_nodes and node.nested_diagram is not None:
+        _render_nested_diagram_into(g, node, style, x, y, width, height, header_height)
+
+
+def _render_nested_diagram_into(
+    g: ET.Element,
+    node: NativeDiagramNode,
+    style,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    header_height: float,
+    draw_header_divider: bool = True,
+) -> None:
+    """Scale a UMLDiagram shape's child diagram into its interior below the header.
+
+    EA's nested-diagram shapes (``Object_Type='UMLDiagram'``, child id stored in
+    ``t_object.PDATA1``) export the child content scaled to fit the container.
+    The child is rendered into a clip-path-guarded group carrying a single
+    uniform ``translate/translate scale`` transform; content cannot bleed past
+    the container border.
+    """
+    child = node.nested_diagram
+    if child is None or not child.nodes:
+        return
+    avail_x, avail_y = x + 2, y + header_height + 2
+    avail_w, avail_h = width - 4, height - header_height - 4
+    if avail_w <= 4 or avail_h <= 4:
+        return
+    lefts, tops, rights, bottoms = [], [], [], []
+    for child_node in child.nodes:
+        cx, cy, cw, ch = _ea_to_svg(child_node)
+        if cw <= 0 or ch <= 0:
+            continue
+        lefts.append(cx)
+        tops.append(cy)
+        rights.append(cx + cw)
+        bottoms.append(cy + ch)
+    for conn in child.connectors:
+        if conn.hidden:
+            continue
+        for wx, wy in _waypoints_svg(conn):
+            lefts.append(wx)
+            tops.append(wy)
+            rights.append(wx)
+            bottoms.append(wy)
+    if not lefts:
+        return
+    left, top = min(lefts), min(tops)
+    right, bottom = max(rights), max(bottoms)
+    child_w, child_h = right - left, bottom - top
+    if child_w <= 0 or child_h <= 0:
+        return
+    scale = min(avail_w / child_w, avail_h / child_h)
+    tx = avail_x + (avail_w - child_w * scale) / 2 - left * scale
+    ty = avail_y - top * scale
+    if draw_header_divider:
+        ET.SubElement(
+            g,
+            "line",
+            x1=str(x),
+            x2=str(x + width),
+            y1=str(y + header_height),
+            y2=str(y + header_height),
+            stroke=_node_border(node, style, "#9a8484" if style.respect_ea_colors else style.node_border_color),
+        )
+    clip_id = f"ea-nested-clip-{node.object_id}"
+    clip = ET.SubElement(g, "clipPath", id=clip_id)
+    # The clip-path is referenced from the transformed viewport, so the clip
+    # rect (the container interior) is mapped back into the child coordinate
+    # space the viewport's own user space uses.
+    clip_x, clip_y = x + 1, y + header_height
+    clip_w, clip_h = max(0.0, width - 2), max(0.0, height - header_height - 1)
+    ET.SubElement(
+        clip,
+        "rect",
+        x=str((clip_x - tx) / scale),
+        y=str((clip_y - ty) / scale),
+        width=str(clip_w / scale),
+        height=str(clip_h / scale),
+    )
+    content = ET.SubElement(
+        g,
+        "g",
+        **{
+            "transform": f"translate({tx},{ty}) scale({scale},{scale})",
+            "clip-path": f"url(#{clip_id})",
+            "class": "ea-nested-diagram",
+        },
+    )
+    child_map: Dict[int, NativeDiagramNode] = {n.object_id: n for n in child.nodes}
+    conn_group = ET.SubElement(content, "g", id=f"nested-connectors-{node.object_id}", **{"class": "nested-connectors"})
+    for conn in child.connectors:
+        if conn.hidden:
+            continue
+        _render_connector(
+            conn_group,
+            conn,
+            child_map,
+            style,
+            show_stereotype=not child.hide_connector_stereotypes,
+            show_element_stereotypes=not child.hide_element_stereotypes,
+        )
+    node_group = ET.SubElement(content, "g", id=f"nested-nodes-{node.object_id}", **{"class": "nested-nodes"})
+    for child_node in child.nodes:
+        if child_node.object_type == "Note":
+            _render_note_node(node_group, child_node, style, {})
+        elif child.diagram_type == "Statechart" and child_node.object_type in (
+            "StateMachine",
+            "State",
+            "StateNode",
+            "Text",
+        ):
+            _render_statechart_node(node_group, child_node, child.name, style)
+        else:
+            _render_class_node(node_group, child_node, style, show_stereotype=not child.hide_element_stereotypes)
+
+    # Preview objects belong to the child diagram. Keep their identity for
+    # inspection without making top-level object/connector selectors match
+    # multiple instances of the same model object.
+    for element in content.iter():
+        for kind in ("object", "connector"):
+            identity = element.attrib.pop(f"data-{kind}-id", None)
+            if identity is not None:
+                element.set(f"data-nested-{kind}-id", identity)
+                element.set("data-nested-container-id", str(node.object_id))
+
+
+def _render_picture_node(parent: ET.Element, node: NativeDiagramNode, style) -> None:
+    """Render an embedded picture (KD-09): EA draws the Boundary frame as a
+    white canvas with a thin border and stretches the ``t_image`` blob to
+    fill its interior, aspect preserved.  ``picture_rotation`` (from the
+    ``ROT``/``ImageRotation`` style token) rotates frame and image together
+    about the frame centre; 0 emits no transform element at all."""
+    x, y, width, height = _ea_to_svg(node)
+    if width <= 0 or height <= 0 or not node.picture_data:
+        return
+    g = ET.SubElement(parent, "g", **{"class": "ea-picture", "data-object-id": str(node.object_id)})
+    ET.SubElement(g, "title").text = node.name or "Picture"
+    frame: ET.Element = g
+    rotation = float(node.picture_rotation or 0.0)
+    if rotation:
+        frame = ET.SubElement(g, "g", transform=f"rotate({rotation},{x + width / 2},{y + height / 2})")
+    ET.SubElement(
+        frame,
+        "rect",
+        x=str(x),
+        y=str(y),
+        width=str(width),
+        height=str(height),
+        fill="#ffffff",
+        stroke="#808080",
+        **{"stroke-width": "1"},
+    )
+    inset = 2.0
+    data = node.picture_data
+    mime = "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    uri = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+    image = ET.SubElement(
+        frame,
+        "image",
+        x=str(x + inset),
+        y=str(y + inset),
+        width=str(max(1.0, width - 2 * inset)),
+        height=str(max(1.0, height - 2 * inset)),
+        **{"preserveAspectRatio": "xMidYMid meet"},
+    )
+    image.set("href", uri)
+    image.set("{http://www.w3.org/1999/xlink}href", uri)
+
+
+def _render_diagram_preview_tile(parent: ET.Element, node: NativeDiagramNode, style) -> None:
+    """Render a nested-diagram preview thumbnail (KD-09): a Text/NType=82 box
+    previews its child diagram inside a bordered light-gray tile with the
+    node name centred as a caption along the top edge (matching the EA
+    reference rasters).  The child content itself is delegated to the shared
+    :func:`_render_nested_diagram_into` renderer."""
+    x, y, width, height = _ea_to_svg(node)
+    if width <= 0 or height <= 0:
+        return
+    border = _node_border(node, style, "#9a8484" if style.respect_ea_colors else style.node_border_color)
+    g = ET.SubElement(parent, "g", **{"class": "ea-diagram-thumbnail", "data-object-id": str(node.object_id)})
+    ET.SubElement(g, "title").text = node.name
+    if style.respect_ea_colors:
+        ET.SubElement(
+            g,
+            "rect",
+            x=str(x + 3),
+            y=str(y + 3),
+            width=str(width),
+            height=str(height),
+            fill="#d1d1d1",
+            stroke="none",
+            **{"class": "ea-node-shadow"},
+        )
+    ET.SubElement(
+        g,
+        "rect",
+        x=str(x),
+        y=str(y),
+        width=str(width),
+        height=str(height),
+        rx="6",
+        fill="#ececec",
+        stroke=border,
+    )
+    if node.name:
+        ET.SubElement(
+            g,
+            "text",
+            x=str(x + width / 2),
+            y=str(y + 14),
+            **{
+                "text-anchor": "middle",
+                "font-family": style.font_family,
+                "font-size": "11",
+                "fill": "#404040",
+            },
+        ).text = node.name
+    _render_nested_diagram_into(g, node, style, x, y, width, height, 20, draw_header_divider=False)
 
 
 def _render_class_node(
@@ -2644,8 +3367,15 @@ def _render_note_node(
     node: NativeDiagramNode,
     style,
     fo_map: Dict[int, str],
+    force_regular: bool = False,
 ) -> None:
-    """Render Note text as portable SVG text inside a dog-eared box."""
+    """Render Note text as portable SVG text inside a dog-eared box.
+
+    ``force_regular`` makes the body render at regular weight even when the
+    EA note carries bold styling (EA's own sequence-note raster inks the body
+    regular whatever the stored markup says); it suppresses font-weight only,
+    never italic, underline or colour.
+    """
     x, y, w, h = _ea_to_svg(node)
     f = NOTE_FOLD
     note_bg = _node_backfill(node, style, style.note_bg_color)
@@ -2656,6 +3386,14 @@ def _render_note_node(
     g = ET.SubElement(parent, "g", **{"class": "node-note", "data-object-id": str(node.object_id)})
 
     raw, note_font, is_code, font_size, line_height, first_baseline, rows, lines = _ea_note_layout(node, style)
+    if force_regular:
+        rows = [
+            [
+                (text, {key: value for key, value in formatting.items() if key != "font-weight"})
+                for text, formatting in row
+            ]
+            for row in rows
+        ]
     max_lines = max(1, int((h - first_baseline) / line_height) + 1)
     if len(lines) > max_lines:
         if style.ea_detail_nodes:
@@ -2717,7 +3455,7 @@ def _render_note_node(
                 "xml:space": "preserve" if is_code else "default",
             },
         )
-        if node.style.bold:
+        if node.style.bold and not force_regular:
             label.set("font-weight", "bold")
         if node.style.italic:
             label.set("font-style", "italic")
@@ -2735,7 +3473,7 @@ def _render_statechart_node(parent: ET.Element, node: NativeDiagramNode, diagram
     border = _node_border(node, style, "#9a8484" if style.respect_ea_colors else style.node_border_color)
     # The statechart renderer keeps its own shape/frame fill logic.
     fill = _node_backfill(node, style, "#f5edd8" if style.respect_ea_colors else style.node_bg_color)
-    label_color = _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_border_color)
+    label_color = _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_border_color)
     group = ET.SubElement(parent, "g", **{"class": "node-state", "data-object-id": str(node.object_id)})
     if node.object_type == "StateMachine":
         ET.SubElement(
@@ -2929,7 +3667,7 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
     x, y, width, height = _ea_to_svg(node)
     activity_border = "#808080" if node.object_type in ("Activity", "StateNode") else "#9a8484"
     border = _node_border(node, style, activity_border if style.respect_ea_colors else style.node_border_color)
-    text_color = _node_font(node, style, "#595959" if style.respect_ea_colors else style.node_border_color)
+    text_color = _node_font(node, style, "#000000" if style.respect_ea_colors else style.node_border_color)
     fill = _node_background(node, style)
     group = ET.SubElement(parent, "g", **{"class": "node-activity", "data-object-id": str(node.object_id)})
     kind = node.object_type
@@ -2987,6 +3725,52 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
                 f"L {right - 15},{bottom - 13} L {right - 15},{bottom - 5}"
             )
             ET.SubElement(group, "path", d=icon, fill="none", stroke=border)
+    elif kind == "Artifact":
+        # KD-24: EA draws artifacts as a rectangle with a folded top-right
+        # corner (dog-ear) and a «artifact» stereotype above the box.
+        fold = min(14.0, width / 3, height / 3)
+        if style.ea_detail_nodes and style.respect_ea_colors:
+            ET.SubElement(
+                group,
+                "rect",
+                x=str(x + 3),
+                y=str(y + 3),
+                width=str(width),
+                height=str(height),
+                fill="#bababa",
+                stroke="none",
+                **{"class": "ea-node-shadow"},
+            )
+        ET.SubElement(
+            group,
+            "path",
+            d=(
+                f"M {x},{y} L {x + width - fold},{y} L {x + width},{y + fold} "
+                f"L {x + width},{y + height} L {x},{y + height} Z"
+            ),
+            fill=_theme_fill_paint(fill, style),
+            stroke=border,
+        )
+        ET.SubElement(
+            group,
+            "polygon",
+            points=f"{x + width - fold},{y} {x + width - fold},{y + fold} {x + width},{y + fold}",
+            fill=fill,
+            stroke=border,
+        )
+        ET.SubElement(
+            group,
+            "text",
+            x=str(x + width / 2),
+            y=str(y - 4),
+            **{
+                "text-anchor": "middle",
+                "font-family": style.font_family,
+                "font-size": "9",
+                "font-style": "italic",
+                "fill": text_color,
+            },
+        ).text = f"«{(node.stereotype or 'artifact').lower()}»"
     elif kind in ("Decision", "MergeNode"):
         cx, cy = x + width / 2, y + height / 2
         ET.SubElement(
@@ -3048,12 +3832,15 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
                 **{"text-anchor": "end", "font-family": style.font_family, "font-size": "10", "fill": text_color},
             ).text = line
         return
-    if kind not in ("Activity", "Action"):
+    if kind not in ("Activity", "Action", "Artifact"):
         return
     raw_lines = re.split(r"\r?\n", node.name)
     lines = [part for line in raw_lines for part in _wrap_ea_text(line, width - 20, 10)]
     line_height = 13
-    start = y + 16
+    if kind == "Artifact":
+        start = y + height / 2 - (len(lines) - 1) * line_height / 2 + 4
+    else:
+        start = y + 16
     for index, line in enumerate(lines):
         ET.SubElement(
             group,
@@ -3077,6 +3864,7 @@ def _render_connector(
     style,
     show_stereotype: bool = True,
     show_element_stereotypes: bool = True,
+    lateral_offset: Optional[float] = None,
 ) -> None:
     """Render a single connector with appropriate routing and arrowhead."""
     src = node_map.get(conn.source_object_id)
@@ -3188,6 +3976,7 @@ def _render_connector(
             p1 = (diamond_x, sy + sh)
             p2 = (diamond_x, ty)
 
+    corner_clipped_diagonal = False
     if ctype == "StateFlow" and not wpts and src.object_type == "State":
         scx, scy = _node_center(src)
         tcx, tcy = _node_center(tgt)
@@ -3224,6 +4013,7 @@ def _render_connector(
                 # the upper-right and lower-left rounded corners.
                 p1 = (sx + sw, sy + 13)
                 p2 = (tx + tw * 0.17, ty + th)
+                corner_clipped_diagonal = True
 
     # A feature link must retain its attribute endpoint even when EA's edge
     # mode would otherwise allow a centre-to-centre straight route.
@@ -3315,6 +4105,57 @@ def _render_connector(
         # EA's orthogonal edge mode adds elbows even when Path is empty.
         middle_x = (p1[0] + p2[0]) / 2
         all_pts = [p1, (middle_x, p1[1]), (middle_x, p2[1]), p2]
+    elif (
+        ctype == "StateFlow"
+        and geo.edge_style == 2
+        and not wpts
+        and conn.style.mode != 10
+        and not conn.source_feature_guid
+        and not conn.target_feature_guid
+        and not corner_clipped_diagonal
+        and abs(p1[1] - p2[1]) > 40
+        and (
+            (abs(p1[0] - p2[0]) > 150 and abs(p1[1] - p2[1]) > 80)
+            or (abs(p1[0] - p2[0]) > 60 and abs(p1[1] - p2[1]) > 0.6 * abs(p1[0] - p2[0]))
+        )
+    ):
+        # Stored EDGE=2 with an empty Path still renders as an orthogonal
+        # elbow route in EA, for StateFlow transitions included.  EA keeps a
+        # straight route when facing anchors take a shallow chord or the leg
+        # leaves a rounded top/bottom edge; pseudo-state targets are entered
+        # along their centre column and steep facing pairs cross in between.
+        orthogonal_facing = (p1[0] <= p2[0] and abs(p1[0] - (sx + sw)) < 4 and abs(p2[0] - tx) < 4) or (
+            p1[0] >= p2[0] and abs(p1[0] - sx) < 4 and abs(p2[0] - (tx + tw)) < 4
+        )
+        # A stale center clip can park p1 on a top/bottom edge even though
+        # the saved SX/SY anchor (which the endpoint override will restore)
+        # clearly sits on a left/right border; that link still takes an elbow.
+        saved_source_anchor = _stateflow_anchor_endpoint(src, geo.source_x, geo.source_y)
+        side_anchor = saved_source_anchor is not None and (
+            abs(saved_source_anchor[0] - sx) < 4 or abs(saved_source_anchor[0] - (sx + sw)) < 4
+        )
+        if (
+            (abs(p1[1] - sy) < 4 or abs(p1[1] - (sy + sh)) < 4)
+            and not side_anchor
+            or (orthogonal_facing and abs(p1[1] - p2[1]) <= 0.6 * abs(p1[0] - p2[0]))
+        ):
+            all_pts = [p1] + wpts + [p2]
+        elif tgt.object_type == "StateNode":
+            # EA reaches a pseudo-state along its centre column.
+            all_pts = [p1, (p2[0], p1[1]), p2]
+        elif orthogonal_facing:
+            # Facing anchors on a steep chord cross over in the column
+            # between the boxes, unless the target anchor sits on a
+            # top/bottom edge and the route can turn in the source column.
+            if abs(p2[1] - ty) < 4 or abs(p2[1] - (ty + th)) < 4:
+                all_pts = [p1, (p1[0], p2[1]), p2]
+            else:
+                middle_x = (p1[0] + p2[0]) / 2
+                all_pts = [p1, (middle_x, p1[1]), (middle_x, p2[1]), p2]
+        elif abs(p1[0] - sx) < 4 or abs(p1[0] - (sx + sw)) < 4 or abs(p1[0] - p2[0]) >= abs(p1[1] - p2[1]):
+            all_pts = [p1, (p2[0], p1[1]), p2]
+        else:
+            all_pts = [p1, (p1[0], p2[1]), p2]
     else:
         all_pts = [p1] + wpts + [p2]
     if ctype == "StateFlow" and not wpts:
@@ -3324,10 +4165,35 @@ def _render_connector(
             # Saved anchors beat the centre-chord heuristics (including the
             # >140px and diagonal-leaf fallbacks above) wherever the staleness
             # guard confirms the anchor still sits on the element border.
+            original_points = list(all_pts)
             if src_anchor is not None:
                 all_pts[0] = src_anchor
             if tgt_anchor is not None:
                 all_pts[-1] = tgt_anchor
+            if len(all_pts) in (3, 4):
+                # An elbow route must stay axis-aligned after the endpoints
+                # jump to the saved anchors: re-snap the bend to the column
+                # or row it shares with the replaced endpoint.
+                horizontal_first = original_points[0][1] == original_points[1][1]
+                if len(all_pts) == 3:
+                    all_pts[1] = (
+                        (all_pts[-1][0], all_pts[0][1]) if horizontal_first else (all_pts[0][0], all_pts[-1][1])
+                    )
+                elif horizontal_first:
+                    all_pts[1] = (all_pts[1][0], all_pts[0][1])
+                    all_pts[-2] = (all_pts[-2][0], all_pts[-1][1])
+                else:
+                    all_pts[1] = (all_pts[0][0], all_pts[1][1])
+                    all_pts[-2] = (all_pts[-1][0], all_pts[-2][1])
+    if lateral_offset:
+        # Rigidly shift the whole polyline across the chord so coincident
+        # zero-waypoint links (and the labels riding on them) separate.
+        chord_dx = all_pts[-1][0] - all_pts[0][0]
+        chord_dy = all_pts[-1][1] - all_pts[0][1]
+        chord_length = math.hypot(chord_dx, chord_dy) or 1
+        shift_x = -chord_dy / chord_length * lateral_offset
+        shift_y = chord_dx / chord_length * lateral_offset
+        all_pts = [(px + shift_x, py + shift_y) for px, py in all_pts]
     p1, p2 = all_pts[0], all_pts[-1]
     curved_state_control_y: Optional[float] = None
     if ctype == "StateFlow" and conn.style.mode == 10 and src.object_type == "State" and tgt.object_type == "State":
@@ -3599,7 +4465,8 @@ def _render_connector(
                 },
             ).text = conn.name
 
-    if ctype == "StateFlow" and conn.transition_event:
+    if ctype == "StateFlow" and (conn.transition_event or conn.name):
+        trigger_label = conn.transition_event or conn.name
         label_x, label_y = _polyline_midpoint(all_pts)
         label_position = conn.geometry.labels.get("LMT") if style.ea_detail_nodes else None
         if label_position and not label_position.hidden:
@@ -3625,7 +4492,7 @@ def _render_connector(
                 "fill": slot_fill("LMT", "#595959" if style.ea_detail_nodes else style.node_border_color),
             },
         )
-        caption.text = conn.transition_event
+        caption.text = trigger_label
         rotation = _slot_rotation_transform(label_position, label_x, label_y)
         if rotation:
             caption.set("transform", rotation)
@@ -3701,24 +4568,29 @@ def _render_connector(
 
     if style.ea_detail_nodes and ctype == "Association":
         midpoint = _polyline_midpoint(all_pts)
-        for label, slot_name, offset in (
-            (conn.name, "LMT", -4),
-            (f"«{conn.stereotype}»" if conn.stereotype and show_stereotype else None, "LMB", 13),
+        for label, slot_name, offset, slot_required in (
+            (conn.name, "LMT", -4, False),
+            (f"«{conn.stereotype}»" if conn.stereotype and show_stereotype else None, "LMB", 13, True),
         ):
             slot = conn.geometry.labels.get(slot_name)
-            if label and label.strip() and slot and not slot.hidden:
-                ET.SubElement(
-                    g,
-                    "text",
-                    x=str(midpoint[0] + slot.ox),
-                    y=str(midpoint[1] + offset + slot.oy),
-                    **{
-                        "text-anchor": "middle",
-                        "font-family": style.font_family,
-                        "font-size": "10",
-                        "fill": slot_fill(slot_name, detail_label_color),
-                    },
-                ).text = label
+            if not label or not label.strip():
+                continue
+            if slot is not None and slot.hidden:
+                continue
+            if slot is None and slot_required:
+                continue
+            ET.SubElement(
+                g,
+                "text",
+                x=str(midpoint[0] + (slot.ox if slot else 0)),
+                y=str(midpoint[1] + offset + (slot.oy if slot else 0)),
+                **{
+                    "text-anchor": "middle",
+                    "font-family": style.font_family,
+                    "font-size": "10",
+                    "fill": slot_fill(slot_name, detail_label_color),
+                },
+            ).text = label
 
     association_class = node_map.get(conn.association_class_object_id)
     if association_class is not None:
@@ -4053,6 +4925,27 @@ def render_svg(diagram: NativeDiagram, style=None) -> str:
         update={"connectors": sorted(diagram.connectors, key=lambda conn: (conn.ea_guid or "", conn.connector_id))}
     )
 
+    if any(attr.inherited_from for n in diagram.nodes for attr in n.attributes):
+        # Per-node display decision: an explicit AttInh token decides on its
+        # own; without one the diagram's SIA flag decides (EA persists it only
+        # on diagrams that display inherited attributes).  Stripped cards lay
+        # out from own attributes only; kept cards stay fit-gated in
+        # _ea_attribute_block against the EA-sized stored box height.
+        stripped = [
+            node.model_copy(update={"attributes": [a for a in node.attributes if not a.inherited_from]})
+            if not node.style.inherited_attributes_visible(diagram.show_inherited_attrs)
+            and any(attr.inherited_from for attr in node.attributes)
+            else node
+            for node in diagram.nodes
+        ]
+        if any(a is not b for a, b in zip(stripped, diagram.nodes)):
+            diagram = diagram.model_copy(update={"nodes": stripped})
+
+    # KD-23: paint-order classification needs the geometry as stored, because
+    # the auto-expand prepass below can grow a child box past the frame of the
+    # package that contains it and hide that containment.
+    stored_nodes: Dict[int, NativeDiagramNode] = {node.object_id: node for node in diagram.nodes}
+
     if style.ea_detail_nodes and diagram.diagram_type != "Sequence":
         # EA enlarges an undersized class box to show its full attribute
         # compartment when exporting, and grows a note box whose text wraps
@@ -4091,6 +4984,20 @@ def render_svg(diagram: NativeDiagram, style=None) -> str:
                 node = node.model_copy(update={"rect_bottom": node.rect_top - required_height})
             expanded_nodes.append(node)
         diagram = diagram.model_copy(update={"nodes": expanded_nodes})
+
+    if diagram.diagram_type == "Sequence":
+        lifelines = _sequence_lifelines(diagram)
+        laid_lifelines, messages = _lay_out_sequence_diagram(diagram, lifelines)
+        if any(a is not b for a, b in zip(laid_lifelines, lifelines)) or messages is not diagram.sequence_messages:
+            laid_by_id = {node.object_id: node for node in laid_lifelines}
+            # Layout must precede page bounds, or generated lifelines are
+            # placed outside the zero-size canvas computed from stored rects.
+            diagram = diagram.model_copy(
+                update={
+                    "nodes": [laid_by_id.get(node.object_id, node) for node in diagram.nodes],
+                    "sequence_messages": messages,
+                }
+            )
 
     node_map: Dict[int, NativeDiagramNode] = {n.object_id: n for n in diagram.nodes}
 
@@ -4180,6 +5087,12 @@ def render_svg(diagram: NativeDiagram, style=None) -> str:
             title = f"{diagram.view_id} {title}"
         elif prefix:
             title = f"{prefix.group(1)} {title}"
+        else:
+            # KD-10: EA titles the page-frame tab "<type-keyword> <name>"
+            # when it carries neither a view-id nor a P/L-prefix name.
+            keyword = {"Logical": "class", "Custom": "custom"}.get(diagram.diagram_type)
+            if keyword:
+                title = f"{keyword} {title}"
         legacy_tab_right = frame_x + _ea_text_width(title, 10) + 20
         measured_title_width = _measured_text_width(title, 9.6, bold=True)
         if legacy_tab_right - (frame_x + 5 + measured_title_width) < 8:
@@ -4227,7 +5140,7 @@ def render_svg(diagram: NativeDiagram, style=None) -> str:
     if diagram.diagram_type == "Sequence":
         _render_sequence_content(root, diagram, node_map, style, fo_map)
     else:
-        _render_class_content(root, diagram, node_map, style, fo_map)
+        _render_class_content(root, diagram, node_map, style, fo_map, stored_nodes)
 
     # Statecharts display their title in the EA state-machine frame.
     if diagram.diagram_type != "Statechart" and not ea_page_frame:
@@ -4275,12 +5188,22 @@ def _render_class_content(
     node_map: Dict[int, NativeDiagramNode],
     style,
     fo_map: Dict[int, str],
+    stored_nodes: Optional[Dict[int, NativeDiagramNode]] = None,
 ) -> None:
     """Render connectors + nodes for a standard class/composite diagram."""
 
     def render_node(parent: ET.Element, node: NativeDiagramNode, is_container: bool = False) -> None:
         if node.object_type == "Note":
             _render_note_node(parent, node, style, fo_map)
+        elif node.picture_data:
+            # KD-09: Boundary frame hydrating a t_image blob.
+            _render_picture_node(parent, node, style)
+        elif node.nested_diagram is not None and node.object_type == "Text" and node.ntype == 82:
+            # KD-09: nested-diagram preview thumbnail tile.  Routed ahead of
+            # the statechart/activity branches because EA stores thumbnails as
+            # Text boxes, which those branches would otherwise claim on Custom
+            # and Activity diagrams.
+            _render_diagram_preview_tile(parent, node, style)
         elif diagram.diagram_type == "Statechart" and node.object_type in (
             "StateMachine",
             "State",
@@ -4289,7 +5212,11 @@ def _render_class_content(
         ):
             _render_statechart_node(parent, node, diagram.name, style)
         elif (
-            diagram.diagram_type == "Custom"
+            diagram.diagram_type
+            in (
+                "Custom",
+                "Activity",
+            )
             and node.object_type
             in (
                 "Activity",
@@ -4302,7 +5229,12 @@ def _render_class_content(
                 "ForkNode",
                 "JoinNode",
                 "Text",
+                "Artifact",
             )
+            # KD-24: the dog-eared artifact glyph is activity notation, so it
+            # is only ever routed on Activity diagrams; on Custom diagrams an
+            # Artifact keeps rendering as a class card.
+            and (diagram.diagram_type == "Activity" or node.object_type != "Artifact")
             and style.ea_detail_nodes
         ):
             _render_activity_node(parent, node, style)
@@ -4311,22 +5243,139 @@ def _render_class_content(
                 parent, node, style, show_stereotype=not diagram.hide_element_stereotypes, is_container=is_container
             )
 
-    def contains(outer: NativeDiagramNode, inner: NativeDiagramNode) -> bool:
-        if outer.object_id == inner.object_id:
-            return False
-        ox, oy, ow, oh = _ea_to_svg(outer)
-        ix, iy, iw, ih = _ea_to_svg(inner)
+    def stored_of(node: NativeDiagramNode) -> NativeDiagramNode:
+        return (stored_nodes or {}).get(node.object_id, node)
+
+    # Cache both bounds once. The horizontal sweep below only compares
+    # nodes whose stored/effective envelopes overlap in both dimensions.
+    effective_rects = {node.object_id: _ea_to_svg(node) for node in diagram.nodes}
+    stored_rects = {
+        node.object_id: effective_rects[node.object_id] if stored_of(node) is node else _ea_to_svg(stored_of(node))
+        for node in diagram.nodes
+    }
+
+    def _contains_rect(outer_rect, inner_rect) -> bool:
+        ox, oy, ow, oh = outer_rect
+        ix, iy, iw, ih = inner_rect
         return ox <= ix and oy <= iy and ox + ow >= ix + iw and oy + oh >= iy + ih and (ow > iw or oh > ih)
 
-    containers = [node for node in diagram.nodes if any(contains(node, other) for other in diagram.nodes)]
-    container_ids = {node.object_id for node in containers}
+    def contains(outer: NativeDiagramNode, inner: NativeDiagramNode) -> bool:
+        # Stored containment survives any auto-expansion of the child.
+        return _contains_rect(effective_rects[outer.object_id], effective_rects[inner.object_id]) or _contains_rect(
+            stored_rects[outer.object_id], stored_rects[inner.object_id]
+        )
+
+    def _draws_title_band(node: NativeDiagramNode) -> bool:
+        # True when the node is rendered with a drawn title band (package tab
+        # or class-card header); notes, labels and glyph-style activity/state
+        # nodes carry no band that a covering body could hide.
+        if node.object_type in ("Note", "Text"):
+            return False
+        if diagram.diagram_type == "Statechart" and node.object_type in ("StateMachine", "State", "StateNode"):
+            return False
+        if diagram.diagram_type in ("Custom", "Activity") and node.object_type in (
+            "Activity",
+            "Action",
+            "ActionPin",
+            "Decision",
+            "MergeNode",
+            "Synchronization",
+            "ForkNode",
+            "JoinNode",
+            "Artifact",
+        ):
+            return False
+        return True
+
+    def paints_over(outer: NativeDiagramNode, inner: NativeDiagramNode) -> bool:
+        # KD-23: an auto-expanded opaque body may not hide another node's
+        # title bar; the covered node must paint after the covering rect.
+        # The rule is scoped to composite frames — packages drawn with EA's
+        # tabbed header + contents listing — because only their expanded body
+        # is a flat opaque fill; an ordinary auto-expanded class/attribute
+        # card keeps its stored document order (gate A/B: MIM ids 270/236).
+        if outer.object_id == inner.object_id or stored_of(outer).rect_bottom == outer.rect_bottom:
+            return False
+        if outer.object_type != "Package" or stored_of(outer).style.extra.get("Tag") == "1":
+            return False
+        if not _draws_title_band(inner):
+            return False
+        ix, iy, iw, ih = stored_rects[inner.object_id]
+        ox, oy, ow, oh = effective_rects[outer.object_id]
+        # The covering body must swallow the inner's whole stored height; an
+        # expansion that only bites into the top edge of the box below leaves
+        # the reference z-order intact (gate A/B: MIM id 1 regressed when a
+        # 222 px expansion reordered the 144 px package under it).
+        return ox < ix + iw and ix < ox + ow and oy <= iy and oy + oh >= iy + ih
+
+    must_precede: Dict[int, set] = {node.object_id: set() for node in diagram.nodes}
+    successors: Dict[int, set] = {node.object_id: set() for node in diagram.nodes}
+    container_ids: set = set()
+    envelopes = {}
+    for node in diagram.nodes:
+        ex, ey, ew, eh = effective_rects[node.object_id]
+        sx, sy, sw, sh = stored_rects[node.object_id]
+        envelopes[node.object_id] = (min(ex, sx), min(ey, sy), max(ex + ew, sx + sw), max(ey + eh, sy + sh))
+
+    active: Dict[int, NativeDiagramNode] = {}
+    expiry = []
+    for inner in sorted(diagram.nodes, key=lambda node: envelopes[node.object_id][0]):
+        ix, iy, _, ib = envelopes[inner.object_id]
+        while expiry and expiry[0][0] < ix:
+            _, expired_id = heapq.heappop(expiry)
+            active.pop(expired_id, None)
+        for other in active.values():
+            _, oy, _, ob = envelopes[other.object_id]
+            if ob < iy or ib < oy:
+                continue
+            for outer, child in ((other, inner), (inner, other)):
+                containment = contains(outer, child)
+                if containment:
+                    container_ids.add(outer.object_id)
+                if containment or paints_over(outer, child):
+                    must_precede[child.object_id].add(outer.object_id)
+                    successors[outer.object_id].add(child.object_id)
+        active[inner.object_id] = inner
+        heapq.heappush(expiry, (envelopes[inner.object_id][2], inner.object_id))
+
+    def paint_ordered(nodes: List[NativeDiagramNode]) -> List[NativeDiagramNode]:
+        # Stable Kahn ordering: a heap keeps the preferred order among ready
+        # nodes; each dependency is visited once instead of rescanning every
+        # remaining node after each pick. Cycles retain the original fallback.
+        ranks = {node.object_id: index for index, node in enumerate(nodes)}
+        indegrees = {oid: sum(parent in ranks for parent in must_precede[oid]) for oid in ranks}
+        ready = [ranks[oid] for oid, degree in indegrees.items() if degree == 0]
+        heapq.heapify(ready)
+        remaining = set(ranks)
+        ordered = []
+        fallback = 0
+        while remaining:
+            while ready and nodes[ready[0]].object_id not in remaining:
+                heapq.heappop(ready)
+            if ready:
+                pick = nodes[heapq.heappop(ready)]
+            else:
+                while nodes[fallback].object_id not in remaining:
+                    fallback += 1
+                pick = nodes[fallback]
+            remaining.remove(pick.object_id)
+            ordered.append(pick)
+            for child in successors[pick.object_id]:
+                if child in remaining:
+                    indegrees[child] -= 1
+                    if indegrees[child] == 0:
+                        heapq.heappush(ready, ranks[child])
+        return ordered
+
+    containers = [node for node in diagram.nodes if node.object_id in container_ids]
     container_group = ET.SubElement(root, "g", id="containers")
-    for node in sorted(
-        containers, key=lambda item: -(item.rect_right - item.rect_left) * (item.rect_top - item.rect_bottom)
+    for node in paint_ordered(
+        sorted(containers, key=lambda item: -(item.rect_right - item.rect_left) * (item.rect_top - item.rect_bottom))
     ):
         render_node(container_group, node, is_container=True)
 
     conn_group = ET.SubElement(root, "g", id="connectors")
+    coincidence_offsets = _coincident_connector_offsets(diagram)
     for conn in diagram.connectors:
         if not conn.hidden:
             _render_connector(
@@ -4336,14 +5385,14 @@ def _render_class_content(
                 style,
                 show_stereotype=not diagram.hide_connector_stereotypes,
                 show_element_stereotypes=not diagram.hide_element_stereotypes,
+                lateral_offset=coincidence_offsets.get(conn.connector_id),
             )
     if style.ea_detail_nodes:
         _ea_line_jumps(conn_group, diagram.connectors)
 
     node_group = ET.SubElement(root, "g", id="nodes")
-    for node in diagram.nodes:
-        if node.object_id not in container_ids:
-            render_node(node_group, node)
+    for node in paint_ordered([node for node in diagram.nodes if node.object_id not in container_ids]):
+        render_node(node_group, node)
     if style.ea_detail_nodes:
         feature_group = ET.SubElement(root, "g", id="feature-attachments")
         for conn in diagram.connectors:
@@ -4390,12 +5439,7 @@ def _render_sequence_content(
     fo_map: Dict[int, str],
 ) -> None:
     """Render a sequence diagram: lifelines, messages, fragments, notes."""
-    # Separate node types
-    lifelines = [
-        n
-        for n in diagram.nodes
-        if n.object_type in ("Part", "Class") and n.name  # exclude unnamed stubs
-    ]
+    lifelines = _sequence_lifelines(diagram)
     fragments = [n for n in diagram.nodes if n.object_type == "InteractionFragment"]
     notes = [n for n in diagram.nodes if n.object_type == "Note"]
     boundaries = [n for n in diagram.nodes if n.object_type == "Boundary"]
@@ -4466,7 +5510,7 @@ def _render_sequence_content(
                 "font-family": style.font_family,
                 "font-size": "13",
                 "font-weight": "bold",
-                "fill": "#595959" if style.respect_ea_colors else style.node_border_color,
+                "fill": "#000000" if style.respect_ea_colors else style.node_border_color,
             },
         ).text = node.name
 
@@ -4487,4 +5531,6 @@ def _render_sequence_content(
     # 5. Notes on top
     note_group = ET.SubElement(root, "g", id="notes")
     for note in notes:
-        _render_note_node(note_group, note, style, fo_map)
+        # EA exports sequence-note bodies at regular weight regardless of the
+        # bold styling (incl. inline <b>) stored in t_object.Note.
+        _render_note_node(note_group, note, style, fo_map, force_regular=True)

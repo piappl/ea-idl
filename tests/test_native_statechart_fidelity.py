@@ -277,3 +277,31 @@ class TestPseudoStateEaPalette:
         serialised = ET.tostring(group).decode()
         assert "#ff0000" in serialised
         assert "#9a8484" not in serialised
+
+
+class TestPseudoStateEaDefaultPalette:
+    """KD-17 regression: with colours stored −1 the EA pseudo-state palette
+    (#9a8484 ink / #cce2a0 accent) must render; a placement-stamped border
+    colour — including EA's generic dimgray default stamp (LCol=6908265)
+    that the reference raster honours, stanag4817 584 — wins over it."""
+
+    def test_stored_minus_one_pseudo_states_use_ea_palette(self):
+        root = render(make_diagram([state_nodes(3, "Initial")]))
+        disc = node_group(root, 1).find(NS + "ellipse")
+        assert disc.get("fill") == PSEUDO_INK
+        assert disc.get("stroke") == PSEUDO_INK
+        root = render(make_diagram([make_node(name="Final", object_type="StateNode", ntype=4)]))
+        ring, dot = node_group(root, 1).findall(NS + "ellipse")
+        assert ring.get("stroke") == PSEUDO_INK
+        assert dot.get("fill") == PSEUDO_FILL
+
+    def test_placement_dimgray_default_stamp_wins_over_palette(self):
+        dimgray = NativeObjectStyle(line_color=cref(105, 105, 105))
+        root = render(make_diagram([make_node(name="Initial", object_type="StateNode", ntype=3, style=dimgray)]))
+        disc = node_group(root, 1).find(NS + "ellipse")
+        assert disc.get("fill") == "#696969"
+        assert disc.get("stroke") == "#696969"
+        root = render(make_diagram([make_node(name="Final", object_type="StateNode", ntype=4, style=dimgray)]))
+        ring, dot = node_group(root, 1).findall(NS + "ellipse")
+        assert ring.get("stroke") == "#696969"
+        assert dot.get("fill") == "#696969"

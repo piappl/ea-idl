@@ -567,7 +567,6 @@ def test_lifeline_extends_below_lowest_frame(sequence_model):
 
 
 def test_lifeline_dash_follows_node_border(sequence_model):
-    namespace = "{http://www.w3.org/2000/svg}"
     extractor = NativeDiagramExtractor.from_url(f"sqlite:///{sequence_model}")
     try:
         diagram = extractor.extract_by_id(12)
@@ -575,11 +574,9 @@ def test_lifeline_dash_follows_node_border(sequence_model):
         extractor.close()
     detail = ET.fromstring(render_svg(diagram, style=NativeDiagramStyleConfig(ea_detail_nodes=True)))
     line = _lifeline_line(detail)
-    lifeline_group = detail.find(f".//{namespace}g[@class='lifeline']")
-    head_rect = next(
-        rect for rect in lifeline_group.findall(namespace + "rect") if rect.get("stroke") not in (None, "none")
-    )
-    assert line.get("stroke") == head_rect.get("stroke")
+    # KD-29: EA exports the dashed lifeline in its own measured grey dash,
+    # decoupled from the head-box border (the head box keeps the border stroke).
+    assert line.get("stroke") == "rgb(154,132,132)"
     assert line.get("stroke-dasharray") == "6,3"
     plain = ET.fromstring(render_svg(diagram, style=NativeDiagramStyleConfig(ea_detail_nodes=False)))
     assert _lifeline_line(plain).get("stroke-dasharray") == "6,4"
@@ -644,7 +641,9 @@ def test_sequence_note_bold_markup_preserved(sequence_model):
     joined = "".join("".join(el.itertext()) for el in note.iter(namespace + "text"))
     assert "line2" in joined
     assert "bold" in joined
-    assert any(
+    # KD-29: EA's sequence-note raster inks the body regular whatever inline
+    # <b> markup the stored Note carries, so no run may render bold.
+    assert not any(
         el.tag in (namespace + "text", namespace + "tspan") and el.get("font-weight") == "bold" for el in note.iter()
     )
 

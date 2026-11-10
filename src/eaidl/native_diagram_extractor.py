@@ -121,9 +121,15 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         bold, black, italic, ul  — font flags (0/1)
         AttCustom  — show custom attributes (0/1)
         OpCustom   — show custom operations (0/1)
-        AttInh     — show inherited attributes (0/1)
+        AttInh     — show inherited attributes (explicit 1/0 only; an absent
+                     flag defers to the diagram StyleEx SIA flag)
         RzO        — resize to content (0/1)
         Shape      — note shape variant (corner/square/line/forest)
+        ImageID    — t_image reference for an embedded picture (0 = none)
+        ROT / ImageRotation — picture rotation in degrees (top-level tokens)
+
+    ``ImageID`` and the rotation tokens are decoded into dedicated fields but
+    also stay in ``extra`` (see :attr:`NativeObjectStyle.image_id`).
     """
     kv = _parse_kv(raw)
     known = {
@@ -157,7 +163,26 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         except (ValueError, TypeError):
             return default
 
+    # ImageID and the rotation tokens are decoded into dedicated fields but
+    # deliberately NOT added to ``known``: stanag4817 carries 19 ``ImageID=0``
+    # tokens whose presence in ``extra`` is pre-existing observable behaviour,
+    # and parsing them here must not change that model's extraction output.
     extra = {k: v for k, v in kv.items() if k not in known}
+
+    try:
+        image_id = int(kv.get("ImageID", "0")) or None
+    except (ValueError, TypeError):
+        image_id = None
+
+    def _rotation_token(*keys: str) -> float:
+        # Only top-level tokens: a colon-separated LBL= label slot contains its
+        # own ROT= entry and lands under key "LBL", never under "ROT".
+        for key in keys:
+            try:
+                return float(kv[key])
+            except (KeyError, ValueError, TypeError):
+                continue
+        return 0.0
 
     return NativeObjectStyle(
         duid=kv.get("DUID"),
@@ -169,9 +194,13 @@ def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
         bold=_b("bold"),
         italic=_b("italic"),
         underline=_b("ul"),
-        show_inherited_attrs=_b("AttInh"),
+        # AttInh is tri-state: most object styles carry no token at all, and
+        # then the diagram-level SIA flag decides (resolved by the extractor).
+        show_inherited_attrs=None if "AttInh" not in kv else kv["AttInh"] != "0",
         show_custom_attrs=_b("AttCustom"),
         shape=kv.get("Shape"),
+        image_id=image_id,
+        rotation=_rotation_token("ROT", "ImageRotation"),
         extra=extra,
     )
 
@@ -378,6 +407,7 @@ class NativeDiagramExtractor:
     def __init__(self, session: Session) -> None:
         self.session = session
         self.issues: list[dict] = []
+        self._nested_ancestors: set = set()
 
     @classmethod
     def from_url(cls, database_url: str) -> "NativeDiagramExtractor":
@@ -464,7 +494,17 @@ class NativeDiagramExtractor:
         show_details = bool(int(getattr(t_diagram, "attr_showdetails", 0) or 0))
         diagram_package_id = getattr(t_diagram, "attr_package_id", 0) or 0
         package_name, package_stereotype = self._extract_owning_package(diagram_package_id)
-        nodes = self._extract_nodes(diagram_id, diagram_package_id, show_foreign=show_foreign, show_fqn=show_fqn)
+        nodes = self._extract_nodes(
+            diagram_id,
+            diagram_package_id,
+            show_foreign=show_foreign,
+            show_fqn=show_fqn,
+            # Diagram-level default for objects whose style carries no AttInh
+            # token: EA persists SIA=1 in StyleEx only on diagrams that display
+            # inherited attributes (verified against stanag4817: 659-663/560
+            # carry it, 626/554/541/535 do not).
+            show_inherited_attrs=_parse_kv(style_ex).get("SIA") == "1",
+        )
         connectors = self._extract_connectors(diagram_id)
         sequence_messages = self._extract_sequence_messages(diagram_id) if diagram_type == "Sequence" else []
         return NativeDiagram(
@@ -481,6 +521,10 @@ class NativeDiagramExtractor:
             hide_attributes=hide_attributes,
             hide_element_stereotypes=_parse_kv(pdata).get("HideEStereo") == "1",
             hide_connector_stereotypes=_parse_kv(style_ex).get("HideConnStereotype") == "1",
+            # EA persists SIA=1 in the diagram StyleEx exactly when inherited
+            # attributes are displayed; an absent token means hidden (verified
+            # against stanag4817: 659-663/560 carry it, 626/554/541/535 do not).
+            show_inherited_attrs=_parse_kv(style_ex).get("SIA") == "1",
             view_id=_view_id(style_ex),
             show_details=show_details,
             version=getattr(t_diagram, "attr_version", None),
@@ -517,8 +561,16 @@ class NativeDiagramExtractor:
         return package_name, package_stereotype
 
     def _extract_nodes(
-        self, diagram_id: int, diagram_package_id: int = 0, show_foreign: bool = True, show_fqn: bool = False
+        self,
+        diagram_id: int,
+        diagram_package_id: int = 0,
+        show_foreign: bool = True,
+        show_fqn: bool = False,
+        show_inherited_attrs: bool = False,
     ) -> List[NativeDiagramNode]:
+        """Load one diagram's nodes.  ``show_inherited_attrs`` is the diagram
+        StyleEx SIA value, the fallback for object styles without an AttInh
+        token; the resolved decision is stored on each node's style."""
         TDiagramObjects = _base.classes.t_diagramobjects
         TObject = _base.classes.t_object
         TPackage = _base.classes.t_package
@@ -630,6 +682,12 @@ class NativeDiagramExtractor:
             object_type: str = getattr(t_obj, "attr_object_type", "Class") or "Class"
 
             style = parse_object_style(getattr(t_do, "attr_objectstyle", None))
+            if style.show_inherited_attrs is None:
+                # No AttInh token on the object: the diagram's SIA flag decides
+                # (AttInh=1 shows without SIA, AttInh=0 hides even with SIA).
+                style = style.model_copy(
+                    update={"show_inherited_attrs": style.inherited_attributes_visible(show_inherited_attrs)}
+                )
 
             package_contents: List[Tuple[str, str]] = []
             if object_type == "Package" and style.extra.get("PkgContents") != "0":
@@ -732,6 +790,8 @@ class NativeDiagramExtractor:
             except ValueError:
                 stereotypes = []
 
+            # Slot rows (Object) are appended below; class fields load further down.
+            attributes: List[NativeDiagramAttribute] = []
             if object_type == "Part":
                 classifier_id = getattr(t_obj, "attr_classifier", 0) or 0
                 classifier_guid = getattr(t_obj, "attr_pdata1", None)
@@ -745,10 +805,47 @@ class NativeDiagramExtractor:
                         self.session.query(TObject.attr_name).filter(TObject.attr_ea_guid == classifier_guid).first()
                     )
                     classifier_name = classifier[0] if classifier else None
+            elif object_type == "Object":
+                # EA object instances carry the classifier on the Classifier FK
+                # (with Classifier_guid as the GUID fallback) instead of PDATA1.
+                classifier_id = getattr(t_obj, "attr_classifier", 0) or 0
+                classifier_guid = getattr(t_obj, "attr_classifier_guid", None)
+                if classifier_id:
+                    classifier = (
+                        self.session.query(TObject.attr_name).filter(TObject.attr_object_id == classifier_id).first()
+                    )
+                    classifier_name = classifier[0] if classifier else None
+                elif classifier_guid:
+                    classifier = (
+                        self.session.query(TObject.attr_name).filter(TObject.attr_ea_guid == classifier_guid).first()
+                    )
+                    classifier_name = classifier[0] if classifier else None
+                # Object slot values live in t_object.RunState, not t_attribute:
+                # "@VAR;Variable=name;Value=value;Op==;@ENDVAR;" per slot, in
+                # stored order.  Rows render "name = value" without a glyph.
+                for index, slot in enumerate(
+                    re.findall(r"@VAR;(.*?)@ENDVAR;", getattr(t_obj, "attr_runstate", None) or "", re.DOTALL)
+                ):
+                    name_match = re.search(r"Variable=([^;]*)", slot)
+                    if not name_match or not name_match.group(1):
+                        continue  # EA keeps empty slots for deleted variables.
+                    value_match = re.search(r"Value=([^;]*)", slot)
+                    # The stored token is "Op==": the KV '=' plus the '==' operator.
+                    op_match = re.search(r"Op(=[^;]*)", slot)
+                    attributes.append(
+                        NativeDiagramAttribute(
+                            name=name_match.group(1),
+                            type=value_match.group(1) if value_match else "",
+                            position=index,
+                            slot_op=op_match.group(1) if op_match else "==",
+                        )
+                    )
 
-            # Load attributes (for Class / Part objects)
-            attributes: List[NativeDiagramAttribute] = []
-            if object_type in {"Class", "Part"}:
+            # Load attributes (for Class / Part / Enumeration objects).
+            # Enumeration literals are t_attribute rows carrying only a Name
+            # (Type and Stereotype NULL), so the same load also feeds EA's
+            # enum literal compartment.
+            if object_type in {"Class", "Part", "Enumeration"}:
                 attr_rows = (
                     self.session.query(TAttribute)
                     .filter(TAttribute.attr_object_id == object_id)
@@ -889,9 +986,9 @@ class NativeDiagramExtractor:
                         )
                     )
                 if style.show_inherited_attrs:
-                    # AttInh is a diagram-object setting. Keep the inherited
-                    # fields and their owner so EA's grouped compartments can
-                    # be reproduced without changing the model's own fields.
+                    # Inherited rows carry their owner so EA's grouped
+                    # compartments can be reproduced without changing the
+                    # model's own fields; the walk is cycle-safe.
                     ancestor_id = object_id
                     seen_ancestors = {object_id}
                     depth = 0
@@ -943,8 +1040,10 @@ class NativeDiagramExtractor:
                                 )
                             )
                 # EA's class compartment is alphabetic even when t_attribute
-                # Pos values are duplicated or stale.
-                attributes.sort(key=lambda a: (a.inheritance_depth, a.name.casefold(), a.name))
+                # Pos values are duplicated or stale.  Enumeration literals
+                # are the exception: EA lists them in t_attribute.Pos order.
+                if object_type != "Enumeration":
+                    attributes.sort(key=lambda a: (a.inheritance_depth, a.name.casefold(), a.name))
 
             display_context = None
             if object_type == "Class":
@@ -964,6 +1063,27 @@ class NativeDiagramExtractor:
                 and object_type in ("Class", "Part")
                 else None
             )
+
+            genlink_parent = None
+            if object_type in ("Class", "Part", "Enumeration"):
+                # EA stores typedef/base annotations in t_object.GenLinks as
+                # "Parent=<type>;" entries rendered on the class card.
+                genlinks = getattr(t_obj, "attr_genlinks", None)
+                if genlinks and (m := re.search(r"Parent=([^;]+)", genlinks)):
+                    genlink_parent = m.group(1)
+
+            nested_diagram = None
+            if object_type == "UMLDiagram":
+                # EA's nested-diagram shape stores the child diagram's integer
+                # id in t_object.PDATA1 (verified on MIP 5.3: all 27 UMLDiagram
+                # objects point at an existing t_diagram row).
+                nested_diagram = self._extract_nested_diagram(getattr(t_obj, "attr_pdata1", None), diagram_id)
+            elif object_type == "Text" and (getattr(t_obj, "attr_ntype", 0) or 0) == 82:
+                # Nested-diagram preview thumbnail: a Text box with NType=82
+                # whose PDATA1 holds the target diagram's integer id (verified
+                # on MIP 5.3 diagram 222: nine such tiles, targets 1/2/3/8/
+                # 130/124/202/223/226).  Same depth/cycle guards as UMLDiagram.
+                nested_diagram = self._extract_nested_diagram(getattr(t_obj, "attr_pdata1", None), diagram_id)
 
             nodes.append(
                 NativeDiagramNode(
@@ -1001,10 +1121,79 @@ class NativeDiagramExtractor:
                     style=style,
                     attributes=attributes,
                     tags=tag_rows.get(object_id, []),
+                    genlink_parent=genlink_parent,
+                    nested_diagram=nested_diagram,
+                    picture_rotation=style.rotation,
                 )
             )
 
+        self._hydrate_pictures(nodes)
         return nodes
+
+    def _hydrate_pictures(self, nodes: List[NativeDiagramNode]) -> None:
+        """
+        Fill ``node.picture_data`` from ``t_image`` for nodes whose decoded
+        style carries a non-zero ``ImageID``.
+
+        Defensive by design: models without a ``t_image`` table (or where the
+        batched lookup fails) simply keep ``picture_data=None``, and only PNG
+        (magic ``\\x89PNG``) / JPEG (magic ``\\xff\\xd8``) blobs are accepted —
+        EA metafile (``ENHMetafile``) blobs are skipped silently.  Models with
+        no image references (e.g. stanag4817) never reach the database.
+        """
+        image_ids = {n.style.image_id for n in nodes if n.style.image_id}
+        if not image_ids:
+            return
+        TImage = getattr(_base.classes, "t_image", None)
+        if TImage is None:
+            return
+        try:
+            rows = (
+                self.session.query(TImage.attr_imageid, TImage.attr_type, TImage.attr_image)
+                .filter(TImage.attr_imageid.in_(sorted(image_ids)))
+                .all()
+            )
+        except sqlalchemy.Error:
+            self.session.rollback()
+            log.warning("t_image lookup failed; leaving picture data unset", exc_info=True)
+            return
+        blobs = {}
+        for image_id, _type, blob in rows:
+            data = bytes(blob) if isinstance(blob, (bytes, bytearray, memoryview)) else None
+            if data and (data.startswith(b"\x89PNG") or data.startswith(b"\xff\xd8")):
+                blobs[image_id] = data
+        if blobs:
+            for node in nodes:
+                if node.style.image_id in blobs:
+                    node.picture_data = blobs[node.style.image_id]
+
+    def _extract_nested_diagram(self, pdata1: Optional[str], diagram_id: int) -> Optional[NativeDiagram]:
+        """
+        Extract the child diagram of a ``UMLDiagram`` (nested-diagram) shape or
+        of a ``Text``/``NType=82`` nested-diagram preview thumbnail.
+
+        ``t_object.PDATA1`` carries the child ``t_diagram.Diagram_ID`` as an
+        integer string.  Extraction depth is capped at one level: child nodes
+        come back with ``nested_diagram`` cleared.  Self-references and ids
+        already being extracted on this path (a nested cycle) return ``None``.
+        """
+        try:
+            child_id = int(str(pdata1).strip())
+        except (TypeError, ValueError):
+            return None
+        if self._nested_ancestors or child_id <= 0 or child_id == diagram_id:
+            return None
+        TDiagram = _base.classes.t_diagram
+        row = self.session.query(TDiagram).filter(TDiagram.attr_diagram_id == child_id).first()
+        if row is None:
+            return None
+        self._nested_ancestors.update((diagram_id, child_id))
+        try:
+            child = self._extract_diagram(row)
+        finally:
+            self._nested_ancestors.discard(child_id)
+            self._nested_ancestors.discard(diagram_id)
+        return child
 
     def _extract_conveyed_items(self, connector_guids: List[str]) -> Dict[str, List[NativeConveyedItem]]:
         """Resolve ordered MOFProps GUIDs in batches, retaining unresolved references."""
