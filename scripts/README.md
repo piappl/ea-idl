@@ -169,3 +169,14 @@ output_dir/
 - Each package becomes a directory
 - Names are sanitized to be filesystem-safe
 - Windows reserved names (CON, PRN, AUX, COM1, etc.) are prefixed with `_`
+
+## XMI export/import (`ea_xmi.sh`)
+
+`ea_xmi_wine.py` exports and imports EA packages as XMI through EA's COM API. `ea_xmi.sh` runs it the same way as `export_diagrams.sh` (native Python on Windows, Wine 32-bit Python elsewhere). Close the model in EA first.
+
+```bash
+./ea_xmi.sh export --model model.qea --package "{GUID}" --output pkg.xmi   # XMI 2.1, checks the header
+./ea_xmi.sh import --model model.qea --package "{GUID}" --input pkg.xmi    # import at that package, prints the tree
+./ea_xmi.sh tree --model model.qea
+./ea_xmi.sh probe-types --model model.qea --package "{GUID}" --output ./probe   # XMI version per EnumXMIType value
+```
