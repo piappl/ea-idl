@@ -16,12 +16,16 @@ from dataclasses import dataclass
 from importlib.resources import as_file, files
 from pathlib import Path
 
+import click
+
 from eacore.backends.sql import load_file
 from eacore.backends.xmi import XmiBackend, XmiPatchError
 from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import RecordSet, key_str
-from eacore.xmi.materialise import materialise
+from eacore.translate import UnresolvedReferenceError
+from eacore.xmi.document import UnsupportedXmiError
+from eacore.xmi.materialise import DanglingReferenceError, materialise
 from eacore.xmi.reader import EDITABLE
 from eaidl.config import Configuration
 
@@ -48,17 +52,35 @@ class MaterialisedXmi:
     before: RecordSet
 
 
+#: eacore errors that mean the XMI cannot be used as a model source; shown as a message, not a traceback
+_UNREADABLE = (UnsupportedXmiError, DanglingReferenceError, UnresolvedReferenceError)
+
+
+def _unreadable(path: Path, error: Exception) -> click.ClickException:
+    """``error`` as a one-line CLI error naming ``path`` once."""
+    # a KeyError's str() is its repr; its message is args[0]
+    detail = str(error.args[0]) if isinstance(error, KeyError) and error.args else str(error)
+    if str(path) not in detail:
+        detail = f"{path}: {detail}"
+    return click.ClickException(f"cannot read the XMI model: {detail}")
+
+
 @contextmanager
 def materialised(config: Configuration) -> Iterator[tuple[Configuration, MaterialisedXmi | None]]:
     """Yield ``config`` pointed at a temporary ``.qea`` built from its XMI, or ``(config, None)``.
 
-    The temporary directory is removed on exit.
+    The temporary directory is removed on exit. An XMI eacore cannot read or materialise raises
+    ``click.ClickException`` naming the file.
     """
     if not is_xmi(config.database_url):
         yield config, None
         return
-    backend = XmiBackend.for_file(xmi_path(config.database_url))
-    records = backend.load()
+    path = xmi_path(config.database_url)
+    try:
+        backend = XmiBackend.for_file(path)
+        records = backend.load()
+    except _UNREADABLE as error:
+        raise _unreadable(path, error) from error
     if backend.info.status == "unknown":
         warnings.warn(
             f"{backend.path}: exporter {backend.info.exporter_id!r} is not verified; "
@@ -70,7 +92,10 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
     with tempfile.TemporaryDirectory(prefix="eaidl-xmi-", ignore_cleanup_errors=True) as tmp:
         qea = Path(tmp) / f"{backend.path.stem}.qea"
         with as_file(files("eacore") / "data" / "empty.qea") as template:
-            materialise(records, template, qea)
+            try:
+                materialise(records, template, qea)
+            except _UNREADABLE as error:
+                raise _unreadable(path, error) from error
         before = load_file(qea)
         url = f"sqlite+pysqlite:///{qea.resolve().as_posix()}"
         model_config = config.model_copy(update={"database_url": url, "source_url": config.model_source})

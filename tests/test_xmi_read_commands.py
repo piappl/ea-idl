@@ -362,3 +362,41 @@ def test_write_commands_refuse_xmi(tmp_path, args):
     assert WRITE_REFUSAL.format(command=args[0]) in result.output
     assert xmi.read_bytes() == (DATA / "nafv4-core.xmi").read_bytes()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["core.xmi", "xmi.config.yaml"]
+
+
+def _fail_materialise(error: Exception):
+    def fail(*args, **kwargs):
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize("command", ["packages", "export-notes"])
+@pytest.mark.parametrize(
+    "error",
+    ["unsupported", "dangling", "unresolved"],
+)
+def test_eacore_errors_reach_the_user_as_a_message(tmp_path, monkeypatch, command, error):
+    """An XMI eacore cannot read (or write into the temporary .qea) is a one-line error naming the
+    file, not a traceback, for read commands (setup_command) and the notes commands alike."""
+    import eaidl.xmi_source
+    from eacore.translate import UnresolvedReferenceError
+    from eacore.xmi.materialise import DanglingReferenceError
+
+    xmi = tmp_path / "odd.xmi"
+    if error == "unsupported":
+        xmi.write_bytes(b"<?xml version='1.0' encoding='windows-1252' ?>\n<notxmi/>")
+    else:
+        shutil.copyfile(DATA / "nafv4-core.xmi", xmi)
+        raised = {
+            "dangling": DanglingReferenceError("t_attribute {A}.attr_object_id refers to t_object {B}"),
+            "unresolved": UnresolvedReferenceError("no row for t_connector {C}"),
+        }[error]
+        monkeypatch.setattr(eaidl.xmi_source, "materialise", _fail_materialise(raised))
+    config = _config(tmp_path, f"xmi://{xmi.as_posix()}", "xmi")
+    extra = ["--output", str(tmp_path / "notes.yaml")] if command == "export-notes" else []
+    result = CliRunner().invoke(cli, [command, "--config", str(config), *extra])
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.output.startswith("Error: ") and str(xmi) in result.output
+    assert "Traceback" not in result.output
