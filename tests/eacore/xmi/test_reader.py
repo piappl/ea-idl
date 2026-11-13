@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from eacore.backends.sql import load_file
-from eacore.records import Ref
+from eacore.records import Ref, TextRefs
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import open_xmi
 from eacore.xmi.reader import EDITABLE, Location, read_records
@@ -94,7 +94,19 @@ def test_notes_match_qea(read, qea):
 
 
 COLUMNS = {
-    "t_package": ("attr_ea_guid", "attr_name", "attr_parent_id", "attr_notes"),
+    "t_package": (
+        "attr_ea_guid",
+        "attr_name",
+        "attr_parent_id",
+        "attr_notes",
+        "attr_version",
+        "attr_createddate",
+        "attr_modifieddate",
+        "attr_iscontrolled",
+        "attr_protected",
+        "attr_usedtd",
+        "attr_logxml",
+    ),
     "t_object": (
         "attr_ea_guid",
         "attr_name",
@@ -104,7 +116,24 @@ COLUMNS = {
         "attr_stereotype",
         "attr_note",
         "attr_genlinks",
-        "attr_abstract",
+        "attr_author",
+        "attr_version",
+        "attr_phase",
+        "attr_complexity",
+        "attr_status",
+        "attr_createddate",
+        "attr_modifieddate",
+        "attr_gentype",
+        "attr_scope",
+        "attr_isspec",
+        "attr_ntype",
+        "attr_tagged",
+        "attr_tpos",
+        "attr_backcolor",
+        "attr_bordercolor",
+        "attr_borderwidth",
+        "attr_borderstyle",
+        "attr_fontcolor",
     ),
     "t_attribute": (
         "attr_ea_guid",
@@ -143,21 +172,28 @@ COLUMNS = {
 }
 
 
-#: absent for some rows; test_reads_exactly_the_listed_columns says which
-_NOT_ALWAYS_EXPORTED = {"attr_abstract"}
+#: read only where the XMI has them; test_reads_exactly_the_listed_columns says which rows must
+_NOT_ALWAYS_EXPORTED = {
+    "t_object": {"attr_abstract", "attr_isroot", "attr_isleaf", "attr_isactive", "attr_pdata1"},
+    "t_package": {"attr_lastloaddate", "attr_packageflags"},
+}
+#: EA writes model/@tpos="0" where the .qea holds NULL (EA baseline loss; pinned in test_parity)
+_NOT_QEA_VALUE = {"attr_tpos"}
 
 
 @pytest.mark.parametrize("table", sorted(COLUMNS))
 def test_reads_exactly_the_listed_columns(read, table):
     rs, _ = read
+    optional = _NOT_ALWAYS_EXPORTED.get(table, set())
     for record in rs.records(table):
-        expected = set(COLUMNS[table])
-        if table == "t_object" and record.values["attr_object_type"] != "Class":
-            # EA exports isAbstract for classes only
-            expected -= {"attr_abstract"}
-        if table == "t_object" and record.values["attr_object_type"] == "Package":
-            expected |= {"attr_pdata1"}  # links the package's t_package row
-        assert set(record.values) == expected, (table, record.key)
+        columns = set(record.values)
+        assert set(COLUMNS[table]) <= columns <= set(COLUMNS[table]) | optional, (table, record.key)
+        if table == "t_object" and record.values["attr_object_type"] == "Class":
+            # EA exports isAbstract, isRoot, isLeaf and isActive for classes
+            assert {"attr_abstract", "attr_isroot", "attr_isleaf", "attr_isactive"} <= columns, record.key
+        if table == "t_object" and record.values["attr_object_type"] in ("Package", "Part"):
+            # links the package's t_package row; a typed Part's classifier GUID
+            assert "attr_pdata1" in columns, record.key
 
 
 @pytest.mark.parametrize("table", sorted(COLUMNS))
@@ -165,8 +201,8 @@ def test_columns_match_qea(read, qea, table):
     rs, _ = read
     for record in rs.records(table):
         other = qea.get(table, record.key)
-        for column in COLUMNS[table]:
-            if column not in record.values and column in _NOT_ALWAYS_EXPORTED:
+        for column in (set(COLUMNS[table]) | _NOT_ALWAYS_EXPORTED.get(table, set())) - _NOT_QEA_VALUE:
+            if column not in record.values and column in _NOT_ALWAYS_EXPORTED.get(table, set()):
                 continue
             assert _empty_as_none(record.values[column]) == _empty_as_none(other.values[column]), (
                 table,
@@ -247,3 +283,109 @@ def test_rid_is_source_row_id(read, qea, table):
         assert all(r.rid is None for r in rs.records(table) if r.values["attr_object_type"] == "Package")
     else:
         assert len(with_rid) == len(list(rs.records(table)))
+
+
+NATIONALITY = "{D8D46E4E-1FE4-46fe-83E9-5A02A6B395D8}"
+MESSAGE = "{3522A830-8853-4c52-9908-40871435BB3B}"
+MODEL = "{02BAEABD-6A12-4489-BCA3-8D33C05B81DB}"
+
+
+def test_object_columns_decoded(read, qea):
+    """Values as nafv4.qea holds them: EA's text, integer and boolean encodings, not the XMI's."""
+    rs, _ = read
+    nationality = {
+        "attr_author": "mmacias",
+        "attr_version": "1.0",
+        "attr_phase": "1.0",
+        "attr_complexity": "1",
+        "attr_status": "Proposed",
+        "attr_createddate": "2025-10-09 10:28:08",
+        "attr_modifieddate": "2025-10-09 10:30:13",
+        "attr_scope": "Public",
+        "attr_gentype": "Java",
+        "attr_backcolor": -1,
+        "attr_bordercolor": -1,
+        "attr_borderwidth": 1,
+        "attr_borderstyle": 0,
+        "attr_fontcolor": -1,
+        "attr_isspec": 0,
+        "attr_isroot": 0,
+        "attr_isleaf": 0,
+        "attr_isactive": 0,
+        "attr_ntype": 0,
+        "attr_tagged": 0,
+        "attr_abstract": "0",
+    }
+    message_object = {
+        "attr_createddate": "2024-12-24 14:05:56",
+        "attr_modifieddate": "2024-12-24 14:06:03",
+        "attr_borderwidth": -1,
+        "attr_scope": "Public",
+    }
+    message_package = {
+        "attr_createddate": "2024-12-24 14:05:55",
+        "attr_modifieddate": "2024-12-24 14:06:03",
+        "attr_version": "1.0",
+        "attr_iscontrolled": 0,
+        "attr_protected": 0,
+        "attr_usedtd": 0,
+        "attr_logxml": 0,
+    }
+    for table, key, expected in (
+        ("t_object", NATIONALITY, nationality),
+        ("t_object", MESSAGE, message_object),
+        ("t_package", MESSAGE, message_package),
+    ):
+        got = {c: rs.get(table, key).values.get(c) for c in expected}
+        assert got == expected
+        assert got == {c: qea.get(table, key).values[c] for c in expected}
+        assert all(type(got[c]) is type(v) for c, v in expected.items())
+
+
+def test_package_flags_and_last_load_date(read, qea):
+    rs, _ = read
+    core = rs.get("t_package", CORE).values
+    assert core["attr_packageflags"] == "isModel=1;VICON=3;"
+    assert core["attr_lastloaddate"] == "2024-12-14 10:54:55"
+    # message's times element has no lastloaddate and its flags no packageFlags: the .qea holds NULL
+    message = rs.get("t_package", MESSAGE).values
+    assert message.get("attr_lastloaddate") is None
+    assert message.get("attr_packageflags") is None
+
+
+@pytest.fixture(scope="module")
+def model_read():
+    return read_records(open_xmi(DATA / "nafv4-model.xmi"))
+
+
+def test_root_package_is_a_package_row_only(model_read, qea):
+    """The whole-model export's root (Model) is a t_package row with no t_object row, as in the .qea."""
+    rs, _ = model_read
+    assert rs.get("t_object", MODEL) is None
+    model = rs.get("t_package", MODEL).values
+    expected = {
+        "attr_name": "Model",  # from the UML packagedElement; EA's extension element has no name
+        "attr_parent_id": 0,  # a packagedElement of uml:Model is a root
+        "attr_createddate": "2012-04-17 00:00:00",
+        "attr_modifieddate": "2012-04-17 00:00:00",
+        "attr_tpos": 0,
+        "attr_batchsave": 0,
+        "attr_batchload": 0,
+        "attr_iscontrolled": 0,
+        "attr_notes": None,
+        "attr_version": None,
+    }
+    assert {c: model.get(c) for c in expected} == expected
+    assert expected == {c: qea.get("t_package", MODEL).values[c] for c in expected}
+
+
+def test_part_and_note_pdata(model_read, qea):
+    rs, _ = model_read
+    part = "{E0978C47-CD85-479b-87B5-55693D91EB09}"  # Part other_children: extendedProperties/@propertyType
+    note = "{FE0B8C60-0CE2-449d-A789-1ABA2873AAFE}"  # Note on a message: extendedProperties/@relatedlinks
+    assert rs.get("t_object", part).values["attr_pdata1"] == "{FE6E7731-F42B-46db-AFFC-CBDD49D38C53}"
+    assert rs.get("t_object", note).values["attr_pdata4"] == TextRefs(
+        "idref1={0};", (Ref("t_connector", "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"),)
+    )
+    for key, column in ((part, "attr_pdata1"), (note, "attr_pdata4")):
+        assert rs.get("t_object", key).values[column] == qea.get("t_object", key).values[column]

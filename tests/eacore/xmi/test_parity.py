@@ -62,44 +62,28 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     ("t_connector", "attr_stateflags", "column"): "stage 2 task 4",
     ("t_connector", "attr_styleex", "column"): "stage 2 task 4",
     ("t_xref", None, "missing_row"): "stage 2 task 4",
-    # t_object / t_package
-    ("t_object", "attr_abstract", "column"): "stage 2 task 2",
-    ("t_object", "attr_author", "column"): "stage 2 task 2",
-    ("t_object", "attr_backcolor", "column"): "stage 2 task 2",
-    ("t_object", "attr_bordercolor", "column"): "stage 2 task 2",
-    ("t_object", "attr_borderstyle", "column"): "stage 2 task 2",
-    ("t_object", "attr_borderwidth", "column"): "stage 2 task 2",
-    ("t_object", "attr_classifier", "column"): "stage 2 task 2",
-    ("t_object", "attr_complexity", "column"): "stage 2 task 2",
-    ("t_object", "attr_createddate", "column"): "stage 2 task 2",
-    ("t_object", "attr_diagram_id", "column"): "stage 2 task 2",
-    ("t_object", "attr_effort", "column"): "stage 2 task 2",
-    ("t_object", "attr_fontcolor", "column"): "stage 2 task 2",
-    ("t_object", "attr_gentype", "column"): "stage 2 task 2",
-    ("t_object", "attr_isactive", "column"): "stage 2 task 2",
-    ("t_object", "attr_isleaf", "column"): "stage 2 task 2",
-    ("t_object", "attr_isroot", "column"): "stage 2 task 2",
-    ("t_object", "attr_isspec", "column"): "stage 2 task 2",
-    ("t_object", "attr_modifieddate", "column"): "stage 2 task 2",
-    ("t_object", "attr_ntype", "column"): "stage 2 task 2",
-    ("t_object", "attr_pdata1", "column"): "stage 2 task 2",
-    ("t_object", "attr_pdata4", "column"): "stage 2 task 2",
-    ("t_object", "attr_phase", "column"): "stage 2 task 2",
-    ("t_object", "attr_scope", "column"): "stage 2 task 2",
-    ("t_object", "attr_status", "column"): "stage 2 task 2",
-    ("t_object", "attr_tagged", "column"): "stage 2 task 2",
-    ("t_object", "attr_version", "column"): "stage 2 task 2",
-    # the whole-model export's root package (Model) is read as a t_object row instead of a t_package row
-    ("t_object", None, "extra_row"): "stage 2 task 2",
-    ("t_package", "attr_createddate", "column"): "stage 2 task 2",
-    ("t_package", "attr_iscontrolled", "column"): "stage 2 task 2",
-    ("t_package", "attr_lastloaddate", "column"): "stage 2 task 2",
-    ("t_package", "attr_logxml", "column"): "stage 2 task 2",
-    ("t_package", "attr_modifieddate", "column"): "stage 2 task 2",
-    ("t_package", "attr_packageflags", "column"): "stage 2 task 2",
-    ("t_package", "attr_protected", "column"): "stage 2 task 2",
-    ("t_package", "attr_usedtd", "column"): "stage 2 task 2",
-    ("t_package", "attr_version", "column"): "stage 2 task 2",
+    # t_object / t_package: the XMI carries the rest (stage 2 task 2). Each key below covers only the
+    # rows test_object_and_package_column_gaps_as_measured pins.
+    # Packages, Notes and Parts: EA's properties element has no isAbstract/isRoot/isLeaf/isActive
+    # (InteractionFragment has no isActive); the .qea holds '0'/0.
+    ("t_object", "attr_abstract", "column"): "not in XMI",
+    ("t_object", "attr_isactive", "column"): "not in XMI",
+    ("t_object", "attr_isleaf", "column"): "not in XMI",
+    ("t_object", "attr_isroot", "column"): "not in XMI",
+    # 0 in every .qea row; EA writes no classifier, effort or diagram id for an element
+    ("t_object", "attr_classifier", "column"): "not in XMI",
+    ("t_object", "attr_diagram_id", "column"): "not in XMI",
+    ("t_object", "attr_effort", "column"): "not in XMI",
+    # a Class's PDATA4 '0'; EA writes it nowhere
+    ("t_object", "attr_pdata4", "column"): "not in XMI",
+    # .qea NULL; EA's exporter writes styleex="ConstructID=0;" for the InteractionFragment (model only)
+    ("t_object", "attr_styleex", "column"): "not in XMI",
+    # .qea NULL; model/@tpos is always written, and EA's import of it stores 0 (baseline-diff: tpos None -> 0)
+    ("t_object", "attr_tpos", "column"): "EA baseline loss",
+    # InteractionFragment PDATA1: the sequence diagram it sits on (extendedProperties/@diagram), model only
+    ("t_object", "attr_pdata1", "column"): "stage 5 (diagrams)",
+    # the root Model's .qea PackageFlags is NULL; EA's exporter writes packageFlags="isModel=1;" (model only)
+    ("t_package", "attr_packageflags", "column"): "not in XMI",
     # tagged values
     ("t_connectortag", None, "missing_row"): "stage 2 task 5",
     ("t_objectproperties", None, "missing_row"): "stage 2 task 5",
@@ -147,6 +131,47 @@ def test_core_gaps_as_measured(gaps):
         ("t_taggedvalue", "missing_row"): 1,
         ("t_xref", "missing_row"): 8,
     }
+
+
+#: Rows behind each t_object / t_package column gap, by fixture: KNOWN_GAPS is per column, so this
+#: catches a regression in the rows whose value the XMI does carry.
+OBJECT_COLUMN_GAPS = {
+    "nafv4-core.xmi": {
+        ("t_object", "attr_abstract"): 15,
+        ("t_object", "attr_classifier"): 39,
+        ("t_object", "attr_diagram_id"): 39,
+        ("t_object", "attr_effort"): 39,
+        ("t_object", "attr_isactive"): 15,
+        ("t_object", "attr_isleaf"): 15,
+        ("t_object", "attr_isroot"): 15,
+        ("t_object", "attr_pdata4"): 24,
+        ("t_object", "attr_tpos"): 39,
+    },
+    "nafv4-model.xmi": {
+        ("t_object", "attr_abstract"): 23,
+        ("t_object", "attr_classifier"): 50,
+        ("t_object", "attr_diagram_id"): 50,
+        ("t_object", "attr_effort"): 50,
+        ("t_object", "attr_isactive"): 24,
+        ("t_object", "attr_isleaf"): 23,
+        ("t_object", "attr_isroot"): 23,
+        ("t_object", "attr_pdata1"): 1,
+        ("t_object", "attr_pdata4"): 26,
+        ("t_object", "attr_styleex"): 1,
+        ("t_object", "attr_tpos"): 50,
+        ("t_package", "attr_packageflags"): 1,
+    },
+}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_object_and_package_column_gaps_as_measured(gaps, fixture):
+    found = {
+        (g.table, g.column): g.count
+        for g in gaps[fixture]
+        if g.kind == "column" and g.table in ("t_object", "t_package")
+    }
+    assert found == OBJECT_COLUMN_GAPS[fixture]
 
 
 def test_root_package_object_row_is_compared(gaps):

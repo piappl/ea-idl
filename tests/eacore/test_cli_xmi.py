@@ -1,5 +1,6 @@
 """``eacore`` commands on an EA XMI 2.1 export."""
 
+import re
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -33,7 +34,9 @@ def test_eacore_textconv_on_xmi():
 def test_eacore_diff_on_xmi_shows_no_note_changes():
     result = CliRunner().invoke(cli, ["diff", str(CORE), str(REIMPORTED)])
     assert result.exit_code == 0, result.output
-    assert "note" not in result.output.lower()
+    changed = set(re.findall(r"^\s+(attr_\w+):", result.output, re.M))
+    # EA's import stamps dates and fills NULL package columns (as in its own .qea baseline); notes round-trip
+    assert changed == {"attr_modifieddate", "attr_lastloaddate", "attr_batchload", "attr_batchsave", "attr_tpos"}
 
 
 def test_eacore_diff_xmi_against_itself_after_note_edit(tmp_path):

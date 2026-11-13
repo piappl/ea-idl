@@ -4,10 +4,22 @@ Records are in ``.qea`` form (keys and column keys as in ``EA_TABLEMAP``, refere
 note newlines as ``\\r\\n``), so they compare directly with ``SqlBackend.load``. Only the columns
 listed below are read; the rest of the file is never interpreted and so is preserved on write.
 
-- ``t_package``: ``attr_ea_guid``, ``attr_name``, ``attr_parent_id``, ``attr_notes``.
+- ``t_package``: ``attr_ea_guid``, ``attr_name``, ``attr_parent_id``, ``attr_notes``, and from
+  ``packageproperties`` (version, tpos), ``times`` (created, modified, last load dates) and ``flags``
+  (``iscontrolled``, ``protected``, ``usedtd``, ``logxml``, ``batchsave``, ``batchload``,
+  ``packageflags``). The export's root package (no ``model`` element) is a t_package row only, as
+  in the ``.qea``; its name is read from the UML ``packagedElement``.
 - ``t_object`` (packages' own rows, elements, Notes): ``attr_ea_guid``, ``attr_name``,
   ``attr_object_type``, ``attr_package_id``, ``attr_parentid``, ``attr_stereotype``, ``attr_note``,
-  ``attr_genlinks``, ``attr_abstract``, and ``attr_pdata1`` for packages.
+  ``attr_genlinks``, ``attr_abstract``, and ``attr_pdata1`` for packages; and from ``project``
+  (author, version, phase, complexity, status, created/modified dates), ``code`` (gentype),
+  ``style`` (``appearance`` colours, border width and style; ``styleex``), ``properties`` (scope,
+  isSpecification, isRoot, isLeaf, isActive, nType), ``extendedProperties`` (tagged; a Part's
+  ``propertyType`` as PDATA1; a Note's ``relatedlinks`` as PDATA4) and ``model/@tpos``.
+  Values are converted to ``.qea`` form (``true`` to 1, ``public`` to ``Public``).
+
+A column whose XMI attribute is absent is left out of the record and reads as None; no default is
+filled in where EA's exporter writes nothing.
 - ``t_attribute``: ``attr_ea_guid``, ``attr_name``, ``attr_object_id``, ``attr_stereotype``, ``attr_notes``,
   ``attr_type``, ``attr_pos``, ``attr_lowerbound``, ``attr_upperbound``, ``attr_iscollection``,
   ``attr_isordered``, ``attr_isstatic``, ``attr_default``.
@@ -39,7 +51,7 @@ from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from eacore.records import Key, Record, RecordSet, Ref
+from eacore.records import Key, Record, RecordSet, Ref, TextRefs
 from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, XmiDocument
@@ -53,6 +65,26 @@ EDITABLE: dict[str, frozenset[str]] = {
 _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
+_SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+#: ``style/@appearance`` keys to t_object columns
+_APPEARANCE = {
+    "BackColor": "attr_backcolor",
+    "BorderColor": "attr_bordercolor",
+    "BorderWidth": "attr_borderwidth",
+    "BorderStyle": "attr_borderstyle",
+    "FontColor": "attr_fontcolor",
+}
+#: ``flags`` attributes of a package to t_package columns
+_PACKAGE_FLAGS = {
+    "attr_iscontrolled": "iscontrolled",
+    "attr_protected": "isprotected",
+    "attr_usedtd": "usedtd",
+    "attr_logxml": "logxml",
+    "attr_batchsave": "batchsave",
+    "attr_batchload": "batchload",
+}
+_RELATED_LINK = re.compile(r"(EAID_[0-9A-Za-z_]+)")
 _XREF = re.compile(r"\$XREFPROP=(.*?)\$ENDXREF;", re.S)
 _XREF_FIELDS = {
     "XID": "attr_xrefid",
@@ -98,6 +130,8 @@ class _Reader:
         self.index = {id(element): i for i, element in enumerate(doc.elements)}
         self.rs = RecordSet(EA_TABLEMAP)
         self.source: SourceMap = {}
+        #: UML packagedElement by xmi:id, with its parent element (filled by ``read``)
+        self.packaged: dict[str | None, tuple[ET.Element, ET.Element]] = {}
 
     def get(self, element: ET.Element, name: str) -> str | None:
         """Unescaped value of attribute ``name`` (as written, e.g. ``xmi:idref``), or None if absent."""
@@ -125,11 +159,10 @@ class _Reader:
     def flag(self, owner: ET.Element | None, child: str, name: str) -> int | None:
         """``true``/``false`` or ``1``/``0`` as stored in a .qea integer column."""
         value = self.attr(owner, child, name)
-        if value is None or value.isdigit():
-            return _int(value)
-        if value not in ("true", "false"):
-            raise UnsupportedXmiError(f"{self.doc.path}: {child}/@{name}={value!r} is not a boolean")
-        return int(value == "true")
+        try:
+            return _bool01(value)
+        except ValueError:
+            raise UnsupportedXmiError(f"{self.doc.path}: {child}/@{name}={value!r} is not a boolean") from None
 
     def ref(self, table: str, xmi_id: str | None) -> Ref | None:
         return None if not xmi_id else Ref(table, ea_guid(xmi_id))
@@ -177,6 +210,13 @@ class _Reader:
             for c in root.iter()
             if _local(c) == "ownedComment" and (self.get(c, "xmi:id") or "").startswith("EAID_")
         }
+        # the root package's name and place are only in the UML tree
+        self.packaged = {
+            self.get(c, "xmi:id"): (c, parent)
+            for parent in root.iter()
+            for c in parent
+            if _local(c) == "packagedElement"
+        }
         for element in self.children(self.child(extension, "elements"), "element"):
             self.read_element(element, comments)
         for connector in self.children(self.child(extension, "connectors"), "connector"):
@@ -187,6 +227,10 @@ class _Reader:
         xmi_id = self.get(element, "xmi:idref")
         key = ea_guid(xmi_id)
         model = self.child(element, "model")
+        if model is None and xmi_id.startswith("EAPK_"):
+            # the export's root package: EA writes only its package columns, and the .qea has no t_object row
+            self.read_root_package(element, xmi_id)
+            return
         properties = self.child(element, "properties")
         object_type = self.get(properties, "sType") if properties is not None else None
         note, locations = self.note(properties, "documentation")
@@ -209,12 +253,16 @@ class _Reader:
         if abstract is not None:
             # a .qea stores '0'/'1' as text here; EA's package properties carry no isAbstract
             values["attr_abstract"] = str(abstract)
+        values.update(self.object_columns(element))
         if model is not None and self.get(model, "ea_eleType") == "package":
             values["attr_pdata1"] = Ref("t_package", key)
+            package = {"attr_ea_guid": key, "attr_name": values["attr_name"], "attr_parent_id": parent}
+            package["attr_notes"] = note
+            package.update(self.package_columns(element))
             self.add(
                 "t_package",
                 key,
-                {"attr_ea_guid": key, "attr_name": values["attr_name"], "attr_parent_id": parent, "attr_notes": note},
+                package,
                 # EA mirrors a package's note into t_package; the file holds it once, with the object's note
                 "attr_notes",
                 locations,
@@ -227,6 +275,85 @@ class _Reader:
         self.read_xrefs(element)
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
             self.read_attribute(attribute, key)
+
+    def read_root_package(self, element: ET.Element, xmi_id: str) -> None:
+        """The export's root package: a ``t_package`` row only. Its name is in the UML tree, where a
+        ``packagedElement`` directly under ``uml:Model`` is a root (.qea ``Parent_ID`` 0)."""
+        key = ea_guid(xmi_id)
+        uml, uml_parent = self.packaged.get(xmi_id, (None, None))
+        parent: Ref | int | None
+        if uml_parent is None:
+            parent = None  # not in the UML tree: the file does not say
+        elif _local(uml_parent) == "Model":
+            parent = 0
+        else:
+            parent = Ref("t_package", ea_guid(self.get(uml_parent, "xmi:id")))
+        values = {
+            "attr_ea_guid": key,
+            "attr_name": self.get(uml, "name") if uml is not None else None,
+            "attr_parent_id": parent,
+            "attr_notes": None,
+        }
+        values.update(self.package_columns(element))
+        self.add("t_package", key, values)
+
+    def object_columns(self, element: ET.Element) -> dict[str, Any]:
+        """``t_object`` columns of EA's project, code, style, properties, extendedProperties and model
+        elements, in .qea form. A column whose XMI attribute is absent is left out (reads as None)."""
+        project, style = self.child(element, "project"), self.child(element, "style")
+        extended = self.child(element, "extendedProperties")
+        columns: dict[str, Any] = {
+            "attr_author": self.attr(element, "project", "author"),
+            "attr_version": self.attr(element, "project", "version"),
+            "attr_phase": self.attr(element, "project", "phase"),
+            "attr_complexity": self.attr(element, "project", "complexity"),
+            "attr_status": self.attr(element, "project", "status"),
+            "attr_createddate": _date(self.get(project, "created") if project is not None else None),
+            "attr_modifieddate": _date(self.get(project, "modified") if project is not None else None),
+            "attr_gentype": self.attr(element, "code", "gentype"),
+            "attr_styleex": self.get(style, "styleex") if style is not None else None,
+            "attr_scope": _scope(self.attr(element, "properties", "scope")),
+            "attr_isspec": self.flag(element, "properties", "isSpecification"),
+            "attr_isroot": self.flag(element, "properties", "isRoot"),
+            "attr_isleaf": self.flag(element, "properties", "isLeaf"),
+            "attr_isactive": self.flag(element, "properties", "isActive"),
+            "attr_ntype": _int(self.attr(element, "properties", "nType")),
+            "attr_tagged": _int(self.get(extended, "tagged") if extended is not None else None),
+            "attr_tpos": _int(self.attr(element, "model", "tpos")),
+            # a typed Part/Port/Object: the classifier's GUID, as text
+            "attr_pdata1": self.get(extended, "propertyType") if extended is not None else None,
+            # a Note linked to connectors: idref1=<connector>;...
+            "attr_pdata4": self.related_links(self.get(extended, "relatedlinks") if extended is not None else None),
+        }
+        columns.update(_appearance(self.get(style, "appearance") if style is not None else None))
+        return {column: value for column, value in columns.items() if value is not None}
+
+    def package_columns(self, element: ET.Element) -> dict[str, Any]:
+        """``t_package`` columns of EA's packageproperties, times and flags elements, in .qea form.
+        A column whose XMI attribute is absent is left out (reads as None)."""
+        times = self.child(element, "times")
+        columns: dict[str, Any] = {
+            "attr_version": self.attr(element, "packageproperties", "version"),
+            "attr_tpos": _int(self.attr(element, "packageproperties", "tpos")),
+            "attr_createddate": _date(self.get(times, "created") if times is not None else None),
+            "attr_modifieddate": _date(self.get(times, "modified") if times is not None else None),
+            "attr_lastloaddate": _date(self.get(times, "lastloaddate") if times is not None else None),
+            "attr_packageflags": self.attr(element, "flags", "packageFlags"),
+        }
+        for column, name in _PACKAGE_FLAGS.items():
+            columns[column] = self.flag(element, "flags", name)
+        return {column: value for column, value in columns.items() if value is not None}
+
+    def related_links(self, value: str | None) -> TextRefs | None:
+        """``extendedProperties/@relatedlinks`` (``idref1=EAID_…;``) as a Note's PDATA4: connector IDs in text."""
+        if value is None:
+            return None
+        parts = _RELATED_LINK.split(value)
+        # split keeps the ids at the odd positions
+        template = "".join(
+            "{%d}" % (i // 2) if i % 2 else part.replace("{", "{{").replace("}", "}}") for i, part in enumerate(parts)
+        )
+        return TextRefs(template, tuple(Ref("t_connector", ea_guid(xmi_id)) for xmi_id in parts[1::2]))
 
     def read_attribute(self, attribute: ET.Element, object_key: str) -> None:
         key = ea_guid(self.get(attribute, "xmi:idref"))
@@ -277,6 +404,38 @@ class _Reader:
 
 def _int(value: str | None) -> int | None:
     return None if value is None else int(value)
+
+
+def _bool01(value: str | None) -> int | None:
+    """XMI ``true``/``false`` (or digits) to a .qea integer flag; ValueError for anything else."""
+    if value is None or value.isdigit():
+        return _int(value)
+    if value not in ("true", "false"):
+        raise ValueError(value)
+    return int(value == "true")
+
+
+def _date(value: str | None) -> str | None:
+    """EA writes dates as the .qea holds them, ``YYYY-MM-DD HH:MM:SS``; anything else is unsupported."""
+    if value is not None and not _DATE.fullmatch(value):
+        raise UnsupportedXmiError(f"unexpected date format {value!r}")
+    return value
+
+
+def _scope(value: str | None) -> str | None:
+    """``public`` to ``Public``: XMI writes UML visibility, the .qea EA's scope name."""
+    if value is None:
+        return None
+    if value not in _SCOPES:
+        raise UnsupportedXmiError(f"unknown scope {value!r}")
+    return _SCOPES[value]
+
+
+def _appearance(value: str | None) -> dict[str, int]:
+    """``style/@appearance`` (``BackColor=-1;BorderWidth=1;…``) to the .qea's integer style columns.
+    Other keys (``VSwimLanes``, ``HSwimLanes``) are not t_object columns and are ignored."""
+    pairs = dict(item.split("=", 1) for item in (value or "").split(";") if item)
+    return {column: int(pairs[name]) for name, column in _APPEARANCE.items() if name in pairs}
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:
