@@ -345,6 +345,14 @@ class TestPartialImport:
 class TestNoteGuidIdentity:
     """Notes files identify their target by GUID, not by row ids."""
 
+    ALL_TYPES = (
+        "package_main",
+        "package_unlinked",
+        "class_main",
+        "class_linked",
+        "attribute_main",
+        "attribute_linked",
+    )
     LINKED = ("class_linked", "attribute_linked", "package_unlinked")
 
     @staticmethod
@@ -365,7 +373,10 @@ class TestNoteGuidIdentity:
 
     @staticmethod
     def _pick(notes, note_type):
-        return next(n for n in notes if n["type"] == note_type and n["content"].strip())
+        of_type = [n for n in notes if n["type"] == note_type]
+        assert of_type, f"{note_type} absent from export"
+        # prefer a note with content; an empty one is still a valid edit target
+        return next((n for n in of_type if n["content"].strip()), of_type[0])
 
     def test_export_has_guid_for_every_note(self, config, packages):
         notes = NotesCollector(config, packages).collect_all_notes().notes
@@ -389,20 +400,20 @@ class TestNoteGuidIdentity:
             n["object_id"] = 999999
             if n["note_id"] is not None:
                 n["note_id"] = 999999
-        cls_note = self._pick(data["notes"], "class_main")
-        linked = self._pick(data["notes"], "class_linked")
-        cls_note["content"] = "GUID EDIT CLASS"
-        linked["content"] = "GUID EDIT LINKED"
+        picked = [self._pick(data["notes"], t) for t in self.ALL_TYPES]
+        assert len({n["path"] for n in picked}) == len(self.ALL_TYPES)
+        for n in picked:
+            n["content"] = f"GUID EDIT {n['type']}"
         path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
 
         temp_config, temp_parser = self._temp_parser(config, tmp_path)
         summary = NotesImporter(temp_config, temp_parser).validate_and_import(
             YamlFormatter.parse(str(path)), dry_run=False
         )
-        assert summary.imported == 2
+        assert summary.imported == len(self.ALL_TYPES)
         assert summary.not_found == 0
         applied = {r.path for r in summary.results if r.status == ImportStatus.SUCCESS}
-        assert applied == {cls_note["path"], linked["path"]}
+        assert applied == {n["path"] for n in picked}
 
     def test_import_without_guids_uses_ids(self, config, packages, tmp_path):
         import yaml
