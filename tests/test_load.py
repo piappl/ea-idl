@@ -406,3 +406,28 @@ def test_root_package_name_renames_type_references(test_config):
         if attr.namespace
     ]
     assert namespaces and all(ns[0] == "renamedRoot" for ns in namespaces)
+
+
+def test_tags_ordered_by_name_case_insensitive():
+    """A class's tagged values are ordered by tag name, ignoring case: EA's XMI order."""
+    from pathlib import Path
+
+    from eaidl.config import AnnotationType
+    from eaidl.tree_utils import find_class
+
+    path = Path(__file__).parent / "data" / "nafv4-probe.qea"
+    config = Configuration()
+    config.database_url = f"sqlite+pysqlite:///{path.as_posix()}"
+    config.root_packages = [CORE_PACKAGE_GUID]
+    for tag in ("withNotes", "emptyValue", "multiLine", "Bplain", "aplain"):
+        config.annotations[tag] = AnnotationType(idl_default=False)
+    packages = ModelParser(config).load()
+    alpha = find_class(packages, lambda c: c.name == "Alpha")
+    assert alpha is not None
+    assert list(alpha.properties) == [
+        "ext::aplain",
+        "ext::Bplain",
+        "ext::emptyValue",
+        "ext::multiLine",
+        "ext::withNotes",
+    ]

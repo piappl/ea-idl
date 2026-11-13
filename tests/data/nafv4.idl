@@ -37,8 +37,8 @@ module core {
             */
             @ext::pattern_ecma262("([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?)(Z|[\\+-][0-9]{2}:[0-9]{2})")
             typedef string Time;
-            @min(-40)
             @ext::exclusive_maximum(100)
+            @min(-40)
             typedef float TemperatureMeasurement;
             typedef string Name;
             @ext::pattern_ecma262("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")

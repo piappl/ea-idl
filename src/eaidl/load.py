@@ -1313,12 +1313,16 @@ class ModelParser:
             .filter(TObjectProperties.attr_object_id == model_class.object_id)
             .all()
         )
+        # Tags are ordered by name, ignoring case, as EA writes them into XMI and stores them after
+        # an XMI import; the t_objectproperties row order is not part of the model.
+        t_properties.sort(key=lambda t: ((t.attr_property or "").lower(), t.attr_property or ""))
         for t_property in t_properties:
             found = self.config.find_annotation(t_property.attr_property)
             if found:
                 config_key, prop_config = found
                 val = None
-                for item in [int, float, str]:
+                # a tag with no value (NULL) has no value to cast
+                for item in [] if t_property.attr_value is None else [int, float, str]:
                     val = try_cast(t_property.attr_value, item)
                     if val is not None:
                         break
