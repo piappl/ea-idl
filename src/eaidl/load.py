@@ -549,6 +549,7 @@ class ModelParser:
                             content=content_md,
                             content_html=content_html,
                             checksum=checksum,
+                            guid=note_obj.attr_ea_guid,
                         )
                     )
 
@@ -599,6 +600,7 @@ class ModelParser:
                             content=content_md,
                             content_html=content_html,
                             checksum=checksum,
+                            guid=note_obj.attr_ea_guid,
                         )
                     )
 

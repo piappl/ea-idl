@@ -4,11 +4,12 @@ import hashlib
 from typing import List, Optional
 
 import markdown
+from sqlalchemy import func
 
 from eaidl.config import Configuration
 from eaidl.html_utils import convert_to_ea_html, strip_html
 from eaidl.load import ModelParser, base
-from eaidl.model import ModelAttribute, ModelClass, ModelPackage
+from eaidl.model import _normalise_ea_guid, ModelAttribute, ModelClass, ModelPackage
 from eaidl.notes_model import (
     ImportStatus,
     ImportSummary,
@@ -55,6 +56,7 @@ class NotesCollector:
             object_name=package.name,
             content_html=package.notes,
             path=path,
+            object_guid=package.guid,
         )
 
         # Package unlinked notes (free-floating notes in package)
@@ -69,6 +71,8 @@ class NotesCollector:
                 content_md=unlinked_note.content,
                 checksum=unlinked_note.checksum,
                 path=f"{path}/unlinked_{idx + 1}",
+                object_guid=package.guid,
+                note_guid=unlinked_note.guid,
             )
 
         # Class notes
@@ -91,6 +95,7 @@ class NotesCollector:
             object_name=cls.name,
             content_html=cls.notes,
             path=path,
+            object_guid=cls.guid,
         )
 
         # Class linked notes
@@ -105,6 +110,8 @@ class NotesCollector:
                 content_md=linked_note.content,
                 checksum=linked_note.checksum,
                 path=f"{path}/linked_{idx + 1}",
+                object_guid=cls.guid,
+                note_guid=linked_note.guid,
             )
 
         # Attribute notes
@@ -139,6 +146,7 @@ class NotesCollector:
                 checksum=linked_note.checksum,
                 path=f"{path}/linked_{idx + 1}",
                 object_guid=attr.guid,
+                note_guid=linked_note.guid,
             )
 
     def _add_note(
@@ -153,6 +161,7 @@ class NotesCollector:
         content_md: Optional[str] = None,
         checksum: Optional[str] = None,
         object_guid: Optional[str] = None,
+        note_guid: Optional[str] = None,
     ):
         """Add a note to the collection with metadata."""
         # Handle None content by treating as empty string
@@ -175,6 +184,7 @@ class NotesCollector:
             checksum=checksum,
             path=path,
             object_guid=object_guid,
+            note_guid=note_guid,
         )
         self.notes.append(note)
 
@@ -234,6 +244,7 @@ class NotesImporter:
                 status=ImportStatus.NOT_FOUND,
                 message=f"Object not found in database: {note.path}",
                 object_guid=note.object_guid,
+                note_guid=note.note_guid,
             )
 
         # Calculate current checksum
@@ -250,6 +261,7 @@ class NotesImporter:
                 message="Checksum mismatch: EA model changed since export",
                 old_content=strip_html(current_html),
                 object_guid=note.object_guid,
+                note_guid=note.note_guid,
             )
 
         # Checksum matches - check if content changed in document
@@ -263,6 +275,7 @@ class NotesImporter:
                 status=ImportStatus.CONTENT_UNCHANGED,
                 message="Content unchanged",
                 object_guid=note.object_guid,
+                note_guid=note.note_guid,
             )
 
         # All validation passed - this note can be imported
@@ -276,7 +289,42 @@ class NotesImporter:
             old_content=current_md,
             new_content=note.content_md,
             object_guid=note.object_guid,
+            note_guid=note.note_guid,
         )
+
+    @staticmethod
+    def _guid_matches(column, guid: str):
+        """SQL filter comparing a stored ``{GUID}`` column with ``guid`` in EaGuid-normalised form."""
+        normalised = _normalise_ea_guid(guid)
+        return func.lower(func.replace(func.replace(column, "{", ""), "}", "")) == normalised
+
+    def _find_row(self, note_type: NoteType, object_id, note_id, object_guid, note_guid):
+        """Find the t_object / t_attribute row a note targets.
+
+        Uses the GUID when the notes file has one (``note_guid`` for Note-object types,
+        otherwise ``object_guid``); falls back to ids only when the GUID is absent.
+        """
+        TObject = base.classes.t_object
+        TAttribute = base.classes.t_attribute
+        session = self.parser.session
+
+        if note_type in (NoteType.PACKAGE_UNLINKED, NoteType.CLASS_LINKED, NoteType.ATTRIBUTE_LINKED):
+            if note_guid:
+                return session.query(TObject).filter(self._guid_matches(TObject.attr_ea_guid, note_guid)).first()
+            return session.query(TObject).filter(TObject.attr_object_id == note_id).first()
+
+        if note_type == NoteType.ATTRIBUTE_MAIN:
+            # attr_object_id is not unique (it is the parent class id), so a GUID is required
+            if not object_guid:
+                return None
+            return session.query(TAttribute).filter(self._guid_matches(TAttribute.attr_ea_guid, object_guid)).first()
+
+        if note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN):
+            if object_guid:
+                return session.query(TObject).filter(self._guid_matches(TObject.attr_ea_guid, object_guid)).first()
+            return session.query(TObject).filter(TObject.attr_object_id == object_id).first()
+
+        return None
 
     def _get_current_note_html(self, note: NoteMetadata) -> Optional[str]:
         """Query current note content from EA database.
@@ -285,41 +333,15 @@ class NotesImporter:
             str: The note content (may be empty string if no note)
             None: If the object was not found in database
         """
-        TObject = base.classes.t_object
-        TAttribute = base.classes.t_attribute
-
-        if note.note_type == NoteType.PACKAGE_MAIN:
-            # Query package note from t_object (package as object)
-            obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == note.object_id).scalar()
-            if obj is None:
-                return None
+        row = self._find_row(note.note_type, note.object_id, note.note_id, note.object_guid, note.note_guid)
+        if row is None:
+            return None
+        if note.note_type == NoteType.ATTRIBUTE_MAIN:
             # Apply strip_html to match how ModelParser stores notes
-            return strip_html(obj.attr_note or "", special=True)
-
-        elif note.note_type in (NoteType.PACKAGE_UNLINKED, NoteType.CLASS_LINKED, NoteType.ATTRIBUTE_LINKED):
-            # Query linked/unlinked note from t_object
-            note_obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == note.note_id).scalar()
-            if note_obj is None:
-                return None
-            return note_obj.attr_note or ""
-
-        elif note.note_type == NoteType.CLASS_MAIN:
-            # Query class note
-            obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == note.object_id).scalar()
-            if obj is None:
-                return None
-            # Apply strip_html to match how ModelParser stores notes
-            return strip_html(obj.attr_note or "", special=True)
-
-        elif note.note_type == NoteType.ATTRIBUTE_MAIN:
-            # Query attribute note using GUID (attr_object_id is not unique - it's the parent class ID)
-            attr = self.parser.session.query(TAttribute).filter(TAttribute.attr_ea_guid == note.object_guid).scalar()
-            if attr is None:
-                return None
-            # Apply strip_html to match how ModelParser stores notes
-            return strip_html(attr.attr_notes or "", special=True)
-
-        return None
+            return strip_html(row.attr_notes or "", special=True)
+        if note.note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN):
+            return strip_html(row.attr_note or "", special=True)
+        return row.attr_note or ""
 
     def _commit_imports(self):
         """Commit successful imports to database."""
@@ -341,29 +363,13 @@ class NotesImporter:
 
     def _update_note_in_database(self, result: NoteImportResult, html_content: str):
         """Update a single note in the EA database."""
-        TObject = base.classes.t_object
-        TAttribute = base.classes.t_attribute
-
-        if result.note_type == NoteType.PACKAGE_MAIN:
-            obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == result.object_id).first()
-            if obj:
-                obj.attr_note = html_content
-
-        elif result.note_type in (NoteType.PACKAGE_UNLINKED, NoteType.CLASS_LINKED, NoteType.ATTRIBUTE_LINKED):
-            note_obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == result.note_id).first()
-            if note_obj:
-                note_obj.attr_note = html_content
-
-        elif result.note_type == NoteType.CLASS_MAIN:
-            obj = self.parser.session.query(TObject).filter(TObject.attr_object_id == result.object_id).first()
-            if obj:
-                obj.attr_note = html_content
-
-        elif result.note_type == NoteType.ATTRIBUTE_MAIN:
-            # Use GUID for attribute lookup (attr_object_id is not unique - it's the parent class ID)
-            attr = self.parser.session.query(TAttribute).filter(TAttribute.attr_ea_guid == result.object_guid).first()
-            if attr:
-                attr.attr_notes = html_content
+        row = self._find_row(result.note_type, result.object_id, result.note_id, result.object_guid, result.note_guid)
+        if row is None:
+            return
+        if result.note_type == NoteType.ATTRIBUTE_MAIN:
+            row.attr_notes = html_content
+        else:
+            row.attr_note = html_content
 
     def _generate_summary(self) -> ImportSummary:
         """Generate import summary from results."""

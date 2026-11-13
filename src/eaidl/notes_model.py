@@ -34,7 +34,11 @@ class NoteMetadata(BaseModel):
         None, pattern=r"^\{[A-Fa-f0-9\-]+\}$", description="GUID for attributes (attr_object_id is not unique)"
     )
 
-    @field_validator("object_guid", mode="before")
+    note_guid: Optional[str] = Field(
+        None, pattern=r"^\{[A-Fa-f0-9\-]+\}$", description="GUID of the Note object (linked/unlinked notes)"
+    )
+
+    @field_validator("object_guid", "note_guid", mode="before")
     @classmethod
     def validate_guid_format(cls, v: Optional[str]) -> Optional[str]:
         """Validate GUID format if present. Accepts both {GUID} and plain UUID."""
@@ -106,6 +110,7 @@ class NoteImportResult(BaseModel):
     old_content: Optional[str] = Field(None, description="Original content (if changed)")
     new_content: Optional[str] = Field(None, description="New content (if changed)")
     object_guid: Optional[str] = Field(None, description="Object GUID if applicable")
+    note_guid: Optional[str] = Field(None, description="Note object GUID if applicable")
 
     model_config = {"frozen": False}
 

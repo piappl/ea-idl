@@ -79,6 +79,7 @@ class LinkedNote(BaseModel):
     content: str  # Markdown content (for display)
     content_html: str  # Original HTML from EA (for checksum)
     checksum: str  # MD5 checksum of content_html
+    guid: Optional[EaGuid] = None  # ea_guid of the Note object
 
 
 class ModelConnectionEnd(LocalBaseModel):

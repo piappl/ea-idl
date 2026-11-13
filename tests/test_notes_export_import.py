@@ -340,3 +340,100 @@ class TestPartialImport:
                 assert summary.imported >= 1  # Modified note
                 assert summary.skipped_checksum >= 1  # Invalid checksum
                 assert summary.skipped_unchanged >= 1  # Unchanged note
+
+
+class TestNoteGuidIdentity:
+    """Notes files identify their target by GUID, not by row ids."""
+
+    LINKED = ("class_linked", "attribute_linked", "package_unlinked")
+
+    @staticmethod
+    def _temp_parser(config, tmp_path):
+        import shutil
+
+        db = tmp_path / "copy.qea"
+        shutil.copy("tests/data/nafv4.qea", db)
+        temp_config = config.model_copy(update={"database_url": f"sqlite+pysqlite:///{db}"})
+        return temp_config, ModelParser(temp_config)
+
+    @staticmethod
+    def _export_yaml(config, packages, path):
+        from eaidl.notes_core import NotesCollector as Collector
+        from eaidl.notes_formats import YamlFormatter
+
+        YamlFormatter.export(Collector(config, packages).collect_all_notes(), str(path))
+
+    @staticmethod
+    def _pick(notes, note_type):
+        return next(n for n in notes if n["type"] == note_type and n["content"].strip())
+
+    def test_export_has_guid_for_every_note(self, config, packages):
+        notes = NotesCollector(config, packages).collect_all_notes().notes
+        assert notes
+        for note in notes:
+            assert note.object_guid, note.path
+            if note.note_type.value in self.LINKED:
+                assert note.note_guid, note.path
+            else:
+                assert note.note_guid is None, note.path
+
+    def test_import_matches_by_guid_when_ids_differ(self, config, packages, tmp_path):
+        import yaml
+        from eaidl.notes_core import NotesImporter
+        from eaidl.notes_formats import YamlFormatter
+
+        path = tmp_path / "notes.yaml"
+        self._export_yaml(config, packages, path)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for n in data["notes"]:
+            n["object_id"] = 999999
+            if n["note_id"] is not None:
+                n["note_id"] = 999999
+        cls_note = self._pick(data["notes"], "class_main")
+        linked = self._pick(data["notes"], "class_linked")
+        cls_note["content"] = "GUID EDIT CLASS"
+        linked["content"] = "GUID EDIT LINKED"
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+        temp_config, temp_parser = self._temp_parser(config, tmp_path)
+        summary = NotesImporter(temp_config, temp_parser).validate_and_import(
+            YamlFormatter.parse(str(path)), dry_run=False
+        )
+        assert summary.imported == 2
+        assert summary.not_found == 0
+        applied = {r.path for r in summary.results if r.status == ImportStatus.SUCCESS}
+        assert applied == {cls_note["path"], linked["path"]}
+
+    def test_import_without_guids_uses_ids(self, config, packages, tmp_path):
+        import yaml
+        from eaidl.notes_core import NotesImporter
+        from eaidl.notes_formats import YamlFormatter
+
+        path = tmp_path / "notes.yaml"
+        self._export_yaml(config, packages, path)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for n in data["notes"]:
+            n.pop("object_guid", None)
+            n.pop("note_guid", None)
+        # attribute notes have always needed their GUID; leave those out of the edit
+        cls_note = self._pick(data["notes"], "class_main")
+        linked = self._pick(data["notes"], "class_linked")
+        cls_note["content"] = "ID EDIT CLASS"
+        linked["content"] = "ID EDIT LINKED"
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+        notes = [n for n in YamlFormatter.parse(str(path)) if not n.note_type.value.startswith("attribute")]
+        temp_config, temp_parser = self._temp_parser(config, tmp_path)
+        summary = NotesImporter(temp_config, temp_parser).validate_and_import(notes, dry_run=False)
+        assert summary.imported == 2
+        assert summary.not_found == 0
+
+    def test_docx_roundtrip_keeps_guids(self, config, packages, tmp_path):
+        notes_export = NotesCollector(config, packages).collect_all_notes()
+        docx_path = str(tmp_path / "notes.docx")
+        DocxExporter(notes_export).export_to_file(docx_path)
+        parsed = DocxImporter(docx_path, config, ModelParser(config)).parse_document()
+        assert len(parsed) == len(notes_export.notes)
+        before = {n.path: (n.object_guid, n.note_guid) for n in notes_export.notes}
+        after = {n.path: (n.object_guid, n.note_guid) for n in parsed}
+        assert after == before

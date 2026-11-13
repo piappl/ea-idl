@@ -36,6 +36,7 @@ class YamlFormatter:
                     "namespace": note.namespace,
                     "object_name": note.object_name,
                     "object_guid": note.object_guid,
+                    "note_guid": note.note_guid,
                     "content": note.content_md,
                 }
                 for note in sorted(notes_export.notes, key=lambda n: n.path)
@@ -51,7 +52,7 @@ class YamlFormatter:
             f.write("# - You can edit the 'content' field of each note\n")
             f.write("# - Use markdown formatting: **bold**, *italic*, bullet lists\n")
             f.write(
-                "# - DO NOT modify: type, object_id, note_id, checksum, path, namespace, object_name, object_guid\n"
+                "# - DO NOT modify: type, object_id, note_id, checksum, path, namespace, object_name, object_guid, note_guid\n"
             )
             f.write("# - Empty content is OK (will clear the note in EA)\n")
             f.write("# - During import, only notes unchanged in EA since export will be updated\n")
@@ -89,6 +90,7 @@ class YamlFormatter:
                 checksum=note_dict.get("checksum", ""),
                 path=note_dict.get("path", ""),
                 object_guid=note_dict.get("object_guid"),
+                note_guid=note_dict.get("note_guid"),
             )
             notes.append(note)
 
@@ -105,7 +107,7 @@ WHAT YOU CAN EDIT:
 WHAT YOU MUST NOT EDIT:
 - type, object_id, note_id, checksum (needed for validation)
 - path, namespace, object_name (used for identification)
-- object_guid (unique identifier for attributes)
+- object_guid, note_guid (unique identifiers of the object and its Note)
 - The metadata section
 - The structure of the YAML file (don't add/remove notes)
 
@@ -334,7 +336,7 @@ Save this file when done and send it back for import.
     @staticmethod
     def _add_note_metadata_table(doc: Document, note: NoteMetadata):
         """Add metadata for a note (for round-trip validation)."""
-        num_rows = 6 if note.object_guid else 5
+        num_rows = 5 + bool(note.object_guid) + bool(note.note_guid)
         table = doc.add_table(rows=num_rows, cols=2)
         table.style = "Light Shading Accent 1"
 
@@ -353,9 +355,14 @@ Save this file when done and send it back for import.
         table.rows[4].cells[0].text = "Path"
         table.rows[4].cells[1].text = note.path
 
+        next_row = 5
         if note.object_guid:
-            table.rows[5].cells[0].text = "Object GUID"
-            table.rows[5].cells[1].text = note.object_guid
+            table.rows[next_row].cells[0].text = "Object GUID"
+            table.rows[next_row].cells[1].text = note.object_guid
+            next_row += 1
+        if note.note_guid:
+            table.rows[next_row].cells[0].text = "Note GUID"
+            table.rows[next_row].cells[1].text = note.note_guid
 
         # Make table small
         for row in table.rows:
@@ -419,10 +426,12 @@ Save this file when done and send it back for import.
         else:
             note_id = int(note_id)
 
-        # Parse object_guid (optional - only present for attributes)
+        # Parse object_guid (optional - absent in old files)
         object_guid = metadata.get("Object GUID")
         if object_guid == "":
             object_guid = None
+
+        note_guid = metadata.get("Note GUID") or None
 
         # Extract object_name from path (last component)
         path = metadata.get("Path", "unknown")
@@ -439,4 +448,5 @@ Save this file when done and send it back for import.
             checksum=metadata.get("Checksum", ""),
             path=path,
             object_guid=object_guid,
+            note_guid=note_guid,
         )
