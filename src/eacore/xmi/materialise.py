@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
+from typing import Any
 
 from eacore.backends.sql import SqlBackend
 from eacore.diff import diff
-from eacore.records import Record, RecordSet, Ref, key_str
+from eacore.records import Record, RecordSet, Ref, TextRefs, key_str
 from eacore.verify import clear_template
 
 
@@ -15,6 +17,10 @@ from eacore.verify import clear_template
 _ROOT_LINKS = {("t_package", "attr_parent_id"), ("t_object", "attr_package_id")}
 #: References EA stores as "none" when absent, with that value; zeroed with a warning when they leave the export.
 _ZEROED_LINKS = {("t_attribute", "attr_classifier"): "0"}
+#: References held in text (``TextRefs``), with the value EA stores when the text links nothing: a
+#: link leaving the export is removed from the text. A Note's PDATA4 (``idref1=<connector>;``) is
+#: NULL on a Note with no links (8 of the 9 Notes in nafv4.qea; eaedit's ``UNSET`` for Note PDATA4).
+_TEXT_LINKS: dict[tuple[str, str], Any] = {("t_object", "attr_pdata4"): None}
 #: Tagged value tables and the column holding the owner; a tag whose owner leaves the export is dropped.
 _TAG_OWNERS = {
     "t_objectproperties": "attr_object_id",
@@ -28,6 +34,32 @@ class DanglingReferenceError(ValueError):
     """A record refers to a record that is not in the export, and there is no safe way to write it."""
 
 
+def _refs(value: Any) -> tuple[Ref, ...]:
+    """The references ``value`` holds: itself for a ``Ref``, its ``refs`` for a ``TextRefs``."""
+    if isinstance(value, Ref):
+        return (value,)
+    return value.refs if isinstance(value, TextRefs) else ()
+
+
+def _strip_links(value: TextRefs, gone: set[Ref], unset: Any) -> TextRefs | str | Any:
+    """``value`` without its ``name=<id>;`` entries naming ``gone``, template and refs renumbered
+    together; ``unset`` when nothing but whitespace is left, the remaining text when no link is."""
+    marks = [f"\x00{i}\x00" for i in range(len(value.refs))]
+    text = value.template.format(*marks)
+    kept: list[tuple[str, Ref]] = []
+    for mark, ref in zip(marks, value.refs):
+        if ref in gone:
+            text = re.sub(r"[^;=\x00]*=" + re.escape(mark) + ";?", "", text)
+        else:
+            kept.append((mark, ref))
+    if not kept:
+        return text if text.strip() else unset
+    text = text.replace("{", "{{").replace("}", "}}")
+    for index, (mark, _) in enumerate(kept):
+        text = text.replace(mark, "{%d}" % index)
+    return TextRefs(text, tuple(ref for _, ref in kept))
+
+
 def detach(records: RecordSet) -> RecordSet:
     """Copy of ``records`` that a ``.qea`` can hold without the records the export left out.
 
@@ -37,7 +69,11 @@ def detach(records: RecordSet) -> RecordSet:
       EA never stores 0 as a connector end, and eaidl looks ends up.
     - An attribute's classifier outside the set becomes ``'0'``, EA's text for no classifier.
     - A tagged value whose owner is outside the set, or is a dropped connector, is dropped.
-    - One warning lists the dropped connectors, the dropped tagged values and the zeroed classifiers.
+    - A link held in text (a Note's PDATA4 ``idref1=<connector>;``) to a record outside the set or
+      to a dropped connector is removed from the text; with no link left the column takes EA's
+      value for none (NULL for a Note's PDATA4).
+    - One warning lists the dropped connectors, the dropped tagged values, the zeroed classifiers
+      and the removed links.
     - Any other reference to a missing record raises ``DanglingReferenceError``.
 
     ``records`` is not changed.
@@ -45,16 +81,20 @@ def detach(records: RecordSet) -> RecordSet:
     dropped = {
         record.key
         for record in records.records("t_connector")
-        if any(isinstance(v, Ref) and records.resolve(v) is None for v in record.values.values())
+        if any(records.resolve(ref) is None for v in record.values.values() for ref in _refs(v))
     }
+
+    def gone(ref: Ref) -> bool:
+        return records.resolve(ref) is None or (ref.table == "t_connector" and ref.key in dropped)
+
     tags = {
         (table, record.key)
         for table, column in _TAG_OWNERS.items()
         for record in records.records(table)
-        if isinstance(owner := record.values.get(column), Ref)
-        and (records.resolve(owner) is None or (owner.table == "t_connector" and owner.key in dropped))
+        if isinstance(owner := record.values.get(column), Ref) and gone(owner)
     }
     zeroed: list[str] = []
+    unlinked: list[str] = []
     out = RecordSet(records.tablemap)
     for table in records.tables():
         for record in records.records(table):
@@ -66,6 +106,20 @@ def detach(records: RecordSet) -> RecordSet:
                 continue
             values = dict(record.values)
             for column, value in record.values.items():
+                if isinstance(value, TextRefs):
+                    lost = [ref for ref in value.refs if gone(ref)]
+                    if not lost:
+                        continue
+                    if (table, column) not in _TEXT_LINKS:
+                        raise DanglingReferenceError(
+                            f"{table} {key_str(record.key)}.{column} refers to {lost[0].table} "
+                            f"{key_str(lost[0].key)}, which is not in the export"
+                        )
+                    values[column] = _strip_links(value, set(lost), _TEXT_LINKS[(table, column)])
+                    unlinked.extend(
+                        f"{table} {key_str(record.key)}.{column} -> {ref.table} {key_str(ref.key)}" for ref in lost
+                    )
+                    continue
                 if not isinstance(value, Ref) or records.resolve(value) is not None:
                     continue
                 if (table, column) in _ZEROED_LINKS:
@@ -91,6 +145,8 @@ def detach(records: RecordSet) -> RecordSet:
         )
     if zeroed:
         parts.append(f"zeroed {len(zeroed)} reference(s) to records outside the export: {', '.join(sorted(zeroed))}")
+    if unlinked:
+        parts.append(f"removed {len(unlinked)} link(s) to records outside the export: {', '.join(sorted(unlinked))}")
     if parts:
         warnings.warn("; ".join(parts), stacklevel=2)
     return out

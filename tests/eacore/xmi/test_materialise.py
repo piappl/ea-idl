@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from eacore.backends.sql import load_file
-from eacore.records import Record, RecordSet, Ref
+from eacore.records import Record, RecordSet, Ref, TextRefs
 from eacore.xmi.document import open_xmi
 from eacore.xmi.materialise import DanglingReferenceError, detach, materialise
 from eacore.xmi.reader import read_records
@@ -190,3 +190,71 @@ def test_tag_of_outside_element_is_handled(tmp_path):
         loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "core.qea"))
     assert loaded.keys("t_objectproperties") == kept
     assert loaded.keys("t_attributetag") == loaded.keys("t_connectortag") == set()
+
+
+MODEL = DATA / "nafv4-model.xmi"
+#: the sequence message in p6 that Note {FE0B8C60-…} links to (relatedlinks="idref1=EAID_DFC8864D_…;")
+LINKED_MESSAGE = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"
+
+
+def _linked_note_key(records: RecordSet) -> str:
+    """The model fixture's Note whose PDATA4 links to ``LINKED_MESSAGE``."""
+    (key,) = [
+        r.key
+        for r in records.records("t_object")
+        if isinstance(r.values.get("attr_pdata4"), TextRefs)
+        and Ref("t_connector", LINKED_MESSAGE) in r.values["attr_pdata4"].refs
+    ]
+    return key
+
+
+def test_note_link_to_connector_outside_the_export_is_handled(tmp_path):
+    """A Note's PDATA4 links (TextRefs) to a connector the export left out (R5): the link goes, the
+    column becomes NULL as on a .qea Note with no links, one warning names it, never a crash."""
+    records = read_records(open_xmi(MODEL))[0].copy()
+    note = _linked_note_key(records)
+    records.remove("t_connector", LINKED_MESSAGE)
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert note in message and "attr_pdata4" in message and LINKED_MESSAGE in message
+    assert detached.get("t_object", note).values.get("attr_pdata4") is None
+    with pytest.warns(UserWarning):
+        loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "model.qea"))
+    assert loaded.get("t_object", note).values["attr_pdata4"] is None
+
+
+def test_note_link_to_dropped_connector_is_handled(tmp_path):
+    """The linked connector is in the export but dropped (an end outside it): the link goes too."""
+    records = read_records(open_xmi(MODEL))[0].copy()
+    note = _linked_note_key(records)
+    connector = records.get("t_connector", LINKED_MESSAGE)
+    records.remove("t_connector", LINKED_MESSAGE)
+    records.add(
+        Record("t_connector", LINKED_MESSAGE, {**connector.values, "attr_end_object_id": Ref("t_object", MISSING)})
+    )
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1
+    assert note in str(caught[0].message) and "attr_pdata4" in str(caught[0].message)
+    assert detached.get("t_object", note).values.get("attr_pdata4") is None
+    with pytest.warns(UserWarning):
+        loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "model.qea"))
+    assert loaded.get("t_object", note).values["attr_pdata4"] is None
+
+
+def test_note_keeps_links_inside_the_export():
+    """Only the links that leave the export go; the template and refs stay consistent."""
+    records = read_records(open_xmi(MODEL))[0].copy()
+    note = _linked_note_key(records)
+    record = records.get("t_object", note)
+    records.remove("t_object", note)
+    value = TextRefs("idref1={0};idref2={1};", (Ref("t_connector", MISSING), Ref("t_connector", LINKED_MESSAGE)))
+    records.add(Record("t_object", note, {**record.values, "attr_pdata4": value}, record.rid))
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1 and MISSING in str(caught[0].message)
+    kept = detached.get("t_object", note).values["attr_pdata4"]
+    assert kept == TextRefs("idref2={0};", (Ref("t_connector", LINKED_MESSAGE),))
+    assert kept.template.format(*(r.key for r in kept.refs)) == f"idref2={LINKED_MESSAGE};"

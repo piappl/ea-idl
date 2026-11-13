@@ -386,3 +386,28 @@ def test_failed_write_back_says_nothing_written(tmp_path, monkeypatch):
     assert not (tmp_path / "nafv4-core.notes-imported.xmi").exists()
     saved = json.loads(report.read_text())
     assert saved["imported"] == 1
+
+
+def test_notes_round_trip_with_note_linked_to_connector_outside_the_export(tmp_path):
+    """Stage 1 regression guard: a Note linked (relatedlinks) to a connector the export does not
+    hold must not stop export-notes/import-notes (R5: the link is dropped from the temporary .qea)."""
+    data = (DATA / "nafv4-model.xmi").read_bytes()
+    start = data.index(b'<connector xmi:idref="EAID_DFC8864D_8C70_4576_9254_D5FE6F86143E"')
+    end = data.index(b"</connector>", start) + len(b"</connector>")
+    assert b'relatedlinks="idref1=EAID_DFC8864D_8C70_4576_9254_D5FE6F86143E;"' in data
+    source = tmp_path / "linked.xmi"
+    source.write_bytes(data[:start] + data[end:])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*outside the export")
+        exported = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+        assert exported["metadata"]["note_count"] > 0
+        _edit(exported, TIME, "Edited beside a dangling note link")
+        _invoke(
+            "import-notes",
+            "--config",
+            str(_config(tmp_path, f"xmi://{source}")),
+            "--input",
+            str(_write(tmp_path, exported)),
+            "--no-dry-run",
+        )
+    assert _class_note(tmp_path / "linked.notes-imported.xmi", TIME) == "Edited beside a dangling note link"
