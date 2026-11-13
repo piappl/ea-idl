@@ -46,8 +46,9 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
 - **EA diagrams** are not read yet (planned): `docs` and `export-model` have no EA diagrams, and `export-diagrams`
   finds none. The auto-generated class diagrams in `docs` are there.
 - **Order of tagged values.** Annotations that come from a class's tagged values (`@min`, `@ext::max_items`, ...)
-  are generated in the order of the tag rows. EA's XMI does not carry that order (it lists tags by name), so two
-  annotations on one class can come out in a different order than from the `.qea`. The IDL means the same.
+  come out in tag-name order, ignoring case (names that differ only in case in exact-name order), the same from the
+  `.qea` and from XMI: that is the order EA writes tags into XMI. This was a one-time change of the IDL generated
+  from a `.qea`, which used to follow the order of the tag rows.
 - **Relations leaving the export** are dropped with a warning, as for notes: a `core` export has no generalization
   or abstraction to a class outside `core`, and a Note's link to a connector outside it is removed.
 - **Integer ids** (`Object_ID`, `Package_ID`, ...) differ from the `.qea`; use GUIDs to match things up. The
@@ -60,25 +61,39 @@ What EA's XMI does not hold at all, so it is missing or a default value in the t
   sequence message's source end is an aggregate;
 - for packages, notes and parts: the abstract, active, root and leaf flags; for every element its effort, classifier
   and diagram id, and a class's PDATA4;
-- an operation's root and leaf flags, and a parameter's default value;
+- a connector's `IsSpec`, `IsSignal` and `IsStimulus` flags;
+- an operation's root and leaf flags (`IsRoot`/`IsLeaf`), and a parameter's default value;
+- a package's last load and last save dates while they are the zero date of a package made through EA's API (EA
+  exports a real date only);
 - EA's own `LastImportFileDate` package tag.
 
 What EA itself loses when it exports and re-imports a model, so it can't be read back either: a few attribute
 classifiers that EA swaps between "none" and `0`, the target role's display label, the sequence-message label
 geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea` has `0`, and the hidden "diagram properties"
 record of each diagram. EA's exporter also writes a default where the `.qea` holds nothing: an attribute's "const"
-flag (`0`), an element's text position (`tpos`, `0`), a style for interaction fragments and `isModel=1` for the root
-model package. The sequence diagram an interaction fragment sits on comes with the EA diagrams.
+flag (`0`), an element's text position (`tpos`, `0`), a style for interaction fragments, `isModel=1` for the root
+model package, and `Owned=0` in a connector end's style where the `.qea` style has no `Owned`. The sequence diagram
+an interaction fragment sits on comes with the EA diagrams.
 
-Not yet verified against an EA export: columns `eaidl` reads that the test models have no value for (NULL in the
-`.qea`, nothing in the XMI), so the comparison with the `.qea` cannot tell whether they come through. They are a
-connector end's element (`SourceElement`/`DestElement`), and the source end's role note and qualifier
-(`SourceRoleNote`, `SourceQualifier`), which are read the same way as the target end's. A connector end's multiplicity
-(`SourceCard`/`DestCard`), the target end's role note and qualifier, a connector's notes, an element's alias, an
-attribute's style, and an element's operations with their parameters, its constraints and its internal requirements
-are read, checked against an EA 16 export that has them. A connector end's role type
-(`SourceRoleType`/`DestRoleType`) is not in EA 16's export, so a model read from XMI has none. A model that uses
-these needs an export with values before reading it from XMI can be trusted for them.
+Not yet verified against an EA export: columns `eaidl` or eacore reads that the test models have no value for (NULL
+in the `.qea`, nothing in the XMI, or only one value), so the comparison with the `.qea` cannot tell whether they come
+through. They are:
+
+- a connector end's element (`SourceElement`/`DestElement`), and the source end's role note and qualifier
+  (`SourceRoleNote`, `SourceQualifier`), which are read the same way as the target end's;
+- an operation's stereotype, a parameter's notes, a parameter direction other than `in`, a requirement's stability,
+  and an operation return type or parameter type that is a class (read as a reference to it, as for attributes).
+
+A connector end's multiplicity (`SourceCard`/`DestCard`), the target end's role note and qualifier, a connector's
+notes, an element's alias, an attribute's style, and an element's operations with their parameters, its constraints
+and its internal requirements are read, checked against an EA 16 export that has them. A connector end's role type
+(`SourceRoleType`/`DestRoleType`) is not in EA 16's export, so a model read from XMI has none. An operation's tagged
+values and cross references (`t_operationtag`, and `t_xref` rows of an operation or parameter) are not read: the
+test export has none, so their form in the file is unknown. A model that uses these needs an export with values
+before reading it from XMI can be trusted for them.
+
+Two internal requirements of one element with the same name and type (EA allows this) are read as one: the later
+one is left out with a warning.
 
 A value the reader does not recognise (an unknown date format, scope, flag or number) is left out with a warning
 naming the record, column and value; the rest of the model is still read.

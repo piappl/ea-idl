@@ -23,6 +23,7 @@ IDS = ["core", "model", "probe"]
 
 #: Gaps between the XMI reader and the ``.qea``, keyed by ``(table, column, kind)``, with the reason each is allowed.
 #: Every entry must still occur in at least one fixture, so an entry is removed as soon as its gap is closed.
+#: XMI.md ("What reading XMI gives") states the same gaps for users; keep the two in step.
 KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # t_attribute: the XMI carries the rest (stage 2 task 3). Each key below covers only the rows
     # test_attribute_column_gaps_as_measured pins.
