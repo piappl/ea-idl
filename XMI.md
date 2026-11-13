@@ -33,9 +33,10 @@ with their GUIDs.
 - **Patch the original export.** Export XMI from EA, export notes, edit, import into the same XMI, import the result
   into EA.
 - **Apply to a fresh export.** The model moved on while the notes were being edited: export a new XMI and import the
-  notes file into it. Notes match by GUID, so this works even though EA renumbers ids on every import. A note that
-  changed in EA since the notes file was exported is skipped as a checksum mismatch and keeps EA's value; all other
-  edits are applied. `--strict` refuses the whole import instead.
+  notes file into it. Notes match by GUID, so this works even though EA renumbers ids on every import. A note edited
+  in the notes file that also changed in EA since the export is skipped as a checksum mismatch and keeps EA's value;
+  a note not edited in the file is left alone; all other edits are applied. `--strict` refuses the whole import
+  instead of skipping a mismatch.
 
 ## What is written
 
@@ -51,10 +52,13 @@ Relations leaving the exported package (e.g. a generalization to a class outside
 - A package note is written to `documentation` on the package element's `<properties>`. That location is inferred;
   no EA export with a package note has been observed yet.
 - A note cleared to empty is written as `documentation=""`. EA itself omits the attribute for an empty note.
-- Notes read from XMI have `\r\n` newlines, as EA stores them in a `.qea`. A Note-object note that a `.qea` holds with
-  bare `\n` newlines (e.g. one written by `import-notes`) therefore gets a different checksum when the same model is
-  read from XMI, and a notes file exported from that `.qea` reports it as a checksum mismatch against the XMI. Other
-  note kinds are checksummed after conversion to markdown, which does not depend on the newline form.
+- Notes read from XMI have `\r\n` newlines, as EA stores them in a `.qea`; `import-notes` writes `\r\n` too. A note
+  that a `.qea` holds with bare `\n` newlines (e.g. one written by an older `import-notes`) gets a different checksum
+  when the same model is read from XMI, so an edit to it in a notes file exported from that `.qea` reports a checksum
+  mismatch against the XMI.
+- `import-notes` writes edited note text the way EA does as far as observed: `\r\n` lines, lists as
+  `<ul>\r\n\t<li>...</li>\r\n</ul>`, and `&lt;` `&gt;` `&amp;` for `<` `>` `&`. Quotes are written as typed;
+  whether EA stores some of them as entities has not been observed. Text a reviewer did not edit is kept as stored.
 
 ## Exporter gate
 

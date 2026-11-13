@@ -94,6 +94,18 @@ uv run eaidl import-notes --config config/sqlite.yaml --input notes.docx --no-dr
 
 The export includes metadata for validation. Import supports **partial updates** (checksum-matched) for parallel editing workflows. Use `--strict` to fail on mismatches, `--report` for JSON output.
 
+Notes round-trip as EA stores them. The markdown is line based (one line is one line of the EA note, blank lines
+stay), `**bold**`, `*italic*`, `* item` and `1. item` lists are converted, other HTML tags such as `<u>` are kept as
+written, and `\*` is a literal `*`. On import only the parts of a note the reviewer edited are rewritten; the rest
+keeps EA's stored text byte for byte.
+
+- `checksum` is the MD5 of the note as EA stores it; `content_checksum` is the MD5 of the exported markdown. A note
+  whose markdown was not edited is skipped as unchanged, even if EA changed it since the export. An edited note is
+  written only if EA still holds what was exported; otherwise it is a checksum mismatch (a real conflict).
+- Notes files from before `content_checksum` existed exported package, class and attribute notes in a display form
+  (quotes replaced by `_`, blank lines dropped). Importing such a file skips the notes nobody edited and reports every
+  edited note as a checksum mismatch instead of writing it; export the notes again and redo those edits.
+
 Both commands also work on an EA XMI 2.1 export (`database_url: xmi://model.xmi`); see [XMI.md](./XMI.md).
 
 ## Export Full Model Structure
