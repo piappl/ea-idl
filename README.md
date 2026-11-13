@@ -103,8 +103,12 @@ keeps EA's stored text byte for byte.
   whose markdown was not edited is skipped as unchanged, even if EA changed it since the export. An edited note is
   written only if EA still holds what was exported; otherwise it is a checksum mismatch (a real conflict).
 - Notes files from before `content_checksum` existed exported package, class and attribute notes in a display form
-  (quotes replaced by `_`, blank lines dropped). Importing such a file skips the notes nobody edited and reports every
-  edited note as a checksum mismatch instead of writing it; export the notes again and redo those edits.
+  (quotes replaced by `_`, blank lines dropped). Importing such a file skips the notes nobody edited, as long as EA
+  has not changed them since the export; an old file can't tell an edit from an EA change, so such a note, and every
+  edited note, is reported as a checksum mismatch instead of being written (and `--strict` stops). Export the notes
+  again and redo those edits.
+- Two lists that follow each other directly in a note read as one markdown list. Editing an item in either writes
+  them back as a single list; no text is lost, but the boundary between them is.
 
 Both commands also work on an EA XMI 2.1 export (`database_url: xmi://model.xmi`); see [XMI.md](./XMI.md).
 
