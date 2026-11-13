@@ -2,28 +2,62 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 from eacore.backends.sql import SqlBackend
 from eacore.diff import diff
-from eacore.records import Record, RecordSet, Ref
+from eacore.records import Record, RecordSet, Ref, key_str
 from eacore.verify import clear_template
 
 
-def detach(records: RecordSet) -> RecordSet:
-    """Copy of ``records`` with every ``Ref`` to a record not in the set replaced by 0.
+#: Package links where EA stores 0 for a root; an exported package whose parent is not exported is a root.
+_ROOT_LINKS = {("t_package", "attr_parent_id"), ("t_object", "attr_package_id")}
 
-    An export of one package leaves out its parent, so the exported root points outside the file;
-    0 is what EA stores for "no parent", as for a repository root.
+
+class DanglingReferenceError(ValueError):
+    """A record refers to a record that is not in the export, and there is no safe way to write it."""
+
+
+def detach(records: RecordSet) -> RecordSet:
+    """Copy of ``records`` that a ``.qea`` can hold without the records the export left out.
+
+    - A package link (``t_package.attr_parent_id``, ``t_object.attr_package_id``) to a package not in
+      the set becomes 0, EA's value for a root.
+    - A connector with an end outside the set is dropped, with the ``t_xref`` rows of that connector,
+      and one warning lists them: EA never stores 0 as a connector end, and eaidl looks ends up.
+    - Any other reference to a missing record raises ``DanglingReferenceError``.
+
+    ``records`` is not changed.
     """
+    dropped = {
+        record.key
+        for record in records.records("t_connector")
+        if any(isinstance(v, Ref) and records.resolve(v) is None for v in record.values.values())
+    }
     out = RecordSet(records.tablemap)
     for table in records.tables():
         for record in records.records(table):
-            values = {
-                column: 0 if isinstance(value, Ref) and records.resolve(value) is None else value
-                for column, value in record.values.items()
-            }
+            if (table == "t_connector" and record.key in dropped) or (
+                table == "t_xref" and record.values.get("attr_client") in dropped
+            ):
+                continue
+            values = dict(record.values)
+            for column, value in record.values.items():
+                if not isinstance(value, Ref) or records.resolve(value) is not None:
+                    continue
+                if (table, column) not in _ROOT_LINKS:
+                    raise DanglingReferenceError(
+                        f"{table} {key_str(record.key)}.{column} refers to {value.table} "
+                        f"{key_str(value.key)}, which is not in the export"
+                    )
+                values[column] = 0
             out.add(Record(table, record.key, values, record.rid))
+    if dropped:
+        warnings.warn(
+            f"dropped {len(dropped)} connector(s) with an end outside the export: {', '.join(sorted(dropped))}",
+            stacklevel=2,
+        )
     return out
 
 
@@ -49,10 +83,11 @@ def materialise(records: RecordSet, template: Path, dest: Path) -> Path:
     Integer IDs are whatever SQLite allocates; identity is by GUID. Within a table, records are
     inserted in source row order where known (see ``_insert_order``), then in key order.
     """
+    detached = detach(records)  # raises before anything is written
     clear_template(template, dest, id_offset=0)
     backend = SqlBackend.for_file(dest)
     try:
-        changes = diff(backend.load(), detach(records))
+        changes = diff(backend.load(), detached)
         changes.inserts.sort(key=lambda insert: _insert_order(records, insert.record))
         backend.apply(changes)
     finally:

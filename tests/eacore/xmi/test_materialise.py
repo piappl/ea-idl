@@ -1,14 +1,24 @@
+import copy
 from pathlib import Path
+
+import pytest
 
 from eacore.backends.sql import load_file
 from eacore.records import Record, RecordSet, Ref
 from eacore.xmi.document import open_xmi
-from eacore.xmi.materialise import detach, materialise
+from eacore.xmi.materialise import DanglingReferenceError, detach, materialise
 from eacore.xmi.reader import read_records
 
 DATA = Path(__file__).parents[2] / "data"
 FIXTURE = DATA / "nafv4-core.xmi"
 CORE = "{753A4DFC-7876-4b00-BB5A-6274AD3817C3}"
+#: Abstraction «Implements» connectors from core into L7, which the export leaves out
+OUTBOUND = {"{3E51008F-7711-4058-9F41-407FB91C7EE3}", "{F610F724-B54B-493b-B763-ED4BD6079B71}"}
+MISSING = "{00000000-0000-0000-0000-000000000001}"
+
+
+def _read():
+    return read_records(open_xmi(FIXTURE))[0]
 
 
 def _project(loaded: RecordSet, like: RecordSet) -> RecordSet:
@@ -23,45 +33,91 @@ def _project(loaded: RecordSet, like: RecordSet) -> RecordSet:
 
 
 def test_materialise_loads_back(tmp_path):
-    records, _ = read_records(open_xmi(FIXTURE))
-    path = materialise(records, DATA / "empty.qea", tmp_path / "core.qea")
+    records = _read()
+    with pytest.warns(UserWarning, match="dropped 2 connector"):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "core.qea")
     loaded = load_file(path)
-    assert _project(loaded, records).same_records(detach(records))
+    with pytest.warns(UserWarning):
+        expected = detach(records)
+    assert _project(loaded, records).same_records(expected)
 
 
-def test_detach_zeroes_only_references_out_of_the_export():
-    records, _ = read_records(open_xmi(FIXTURE))
-    detached = detach(records)
+def test_detach_zeroes_root_package_links_only():
+    records = _read()
+    with pytest.warns(UserWarning):
+        detached = detach(records)
     changed = {
         (r.table, r.key, c)
-        for t in records.tables()
-        for r in records.records(t)
+        for t in detached.tables()
+        for r in detached.records(t)
         for c, v in r.values.items()
-        if detached.get(t, r.key).values[c] != v
+        if records.get(t, r.key).values[c] != v
     }
-    dangling = {
-        (r.table, r.key, c)
-        for t in records.tables()
-        for r in records.records(t)
-        for c, v in r.values.items()
-        if isinstance(v, Ref) and records.resolve(v) is None
-    }
-    assert changed == dangling
-    # core's parent package (Model) is not in the export; nor is L7, which two connectors lead to
-    assert ("t_package", CORE, "attr_parent_id") in changed
-    assert ("t_object", CORE, "attr_package_id") in changed
-    assert len(changed) == 4
+    # core's parent package (Model) is not in the export: core becomes a root
+    assert changed == {("t_package", CORE, "attr_parent_id"), ("t_object", CORE, "attr_package_id")}
     assert detached.get("t_package", CORE).values["attr_parent_id"] == 0
+    assert detached.get("t_object", CORE).values["attr_package_id"] == 0
+
+
+def test_detach_drops_connectors_leaving_the_export_and_their_xrefs():
+    records = _read()
+    xrefs = {r.key for r in records.records("t_xref") if r.values["attr_client"] in OUTBOUND}
+    assert xrefs
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert all(guid in message for guid in OUTBOUND)
+    assert detached.keys("t_connector") == records.keys("t_connector") - OUTBOUND
+    assert detached.keys("t_xref") == records.keys("t_xref") - xrefs
+    # only connectors and their xrefs go
+    for table in detached.tables():
+        if table not in ("t_connector", "t_xref"):
+            assert detached.keys(table) == records.keys(table), table
+
+
+def test_detach_does_not_change_its_input():
+    records = _read()
+    before = copy.deepcopy({t: {r.key: dict(r.values) for r in records.records(t)} for t in records.tables()})
+    with pytest.warns(UserWarning):
+        detach(records)
+    assert {t: {r.key: dict(r.values) for r in records.records(t)} for t in records.tables()} == before
     assert isinstance(records.get("t_package", CORE).values["attr_parent_id"], Ref)
+    assert records.keys("t_connector") >= OUTBOUND
+
+
+def test_dangling_generalization_is_dropped(tmp_path):
+    records = _read().copy()
+    connector = next(r for r in records.records("t_connector") if r.values["attr_connector_type"] == "Generalization")
+    records.remove("t_connector", connector.key)
+    records.add(
+        Record("t_connector", connector.key, {**connector.values, "attr_end_object_id": Ref("t_object", MISSING)})
+    )
+    with pytest.warns(UserWarning, match=connector.key.strip("{}").split("-")[0]):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "core.qea")
+    assert connector.key not in load_file(path).keys("t_connector")
+
+
+@pytest.mark.parametrize("table, column", [("t_attribute", "attr_object_id"), ("t_object", "attr_parentid")])
+def test_other_dangling_reference_raises(table, column):
+    records = _read().copy()
+    record = next(r for r in records.records(table) if r.key != CORE)
+    records.remove(table, record.key)
+    records.add(Record(table, record.key, {**record.values, column: Ref("t_object", MISSING)}))
+    with pytest.raises(DanglingReferenceError) as error:
+        detach(records)
+    for part in (table, record.key, column, MISSING):
+        assert part in str(error.value)
 
 
 def test_materialise_keeps_source_row_order(tmp_path):
     """eaidl reads rows in row-id order (e.g. a package's unlinked notes), so inserts follow ``ea_localid``."""
-    records, _ = read_records(open_xmi(FIXTURE))
-    loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "core.qea"))
+    records = _read()
+    with pytest.warns(UserWarning):
+        loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "core.qea"))
     qea = load_file(DATA / "nafv4.qea")
     for table in ("t_package", "t_object", "t_attribute", "t_connector"):
-        ordered = [r.key for r in records.records(table) if r.rid is not None]
+        ordered = [r.key for r in records.records(table) if r.rid is not None and r.key not in OUTBOUND]
         assert ordered, table
 
         def order(rs, keys=frozenset(ordered)):
