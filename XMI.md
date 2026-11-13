@@ -46,6 +46,16 @@ difference nothing is written.
 
 Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
 
+### Not yet confirmed against EA
+
+- A package note is written to `documentation` on the package element's `<properties>`. That location is inferred;
+  no EA export with a package note has been observed yet.
+- A note cleared to empty is written as `documentation=""`. EA itself omits the attribute for an empty note.
+- Notes read from XMI have `\r\n` newlines, as EA stores them in a `.qea`. A Note-object note that a `.qea` holds with
+  bare `\n` newlines (e.g. one written by `import-notes`) therefore gets a different checksum when the same model is
+  read from XMI, and a notes file exported from that `.qea` reports it as a checksum mismatch against the XMI. Other
+  note kinds are checksummed after conversion to markdown, which does not depend on the newline form.
+
 ## Exporter gate
 
 The file's `exporterID` (EA build) decides whether writes are allowed:
