@@ -376,6 +376,7 @@ class ModelParser:
         else:
             package.namespace = copy.copy(parent_package.namespace)
             package.namespace.append(package.name)
+        package.raw_notes = t_package_object.attr_note
         package.notes = strip_html(t_package_object.attr_note, special=True)
         package.stereotypes = self.get_stereotypes(t_package.attr_ea_guid)
         if parse_children:
@@ -967,6 +968,7 @@ class ModelParser:
         attribute.is_optional = "optional" in attribute.stereotypes
         attribute.is_ordered = to_bool(t_attribute.attr_isordered)
         attribute.is_static = to_bool(t_attribute.attr_isstatic)
+        attribute.raw_notes = t_attribute.attr_notes
         attribute.notes = strip_html(t_attribute.attr_notes, special=True)
         attribute.linked_notes = self.get_linked_notes(attribute.attribute_id)
 
@@ -1194,6 +1196,7 @@ class ModelParser:
                 if (m := re.search(r"(?:Parent|Implements)=(.*?);", t_object.attr_genlinks)) is not None
                 else None
             )
+        model_class.raw_notes = t_object.attr_note
         model_class.notes = strip_html(t_object.attr_note, special=True)
 
     def _parse_generalization(self, model_class: ModelClass) -> None:

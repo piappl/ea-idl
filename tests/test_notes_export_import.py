@@ -267,6 +267,8 @@ class TestNotesImport:
             # Modify checksum to simulate EA change
             if len(parsed_notes) > 0:
                 parsed_notes[0].checksum = "00000000000000000000000000000000"  # Invalid but valid length
+                # only an edited note conflicts; an unedited one is skipped whatever EA holds now
+                parsed_notes[0].content_md = "EDITED BY REVIEWER"
 
                 # Validate
                 summary = importer.validate_and_import(parsed_notes, dry_run=True)
@@ -332,6 +334,7 @@ class TestPartialImport:
 
                 parsed_notes[0].content_md = "MODIFIED BY REVIEWER"
                 parsed_notes[1].checksum = "11111111111111111111111111111111"  # Invalid but valid length
+                parsed_notes[1].content_md = "ALSO EDITED BY REVIEWER"  # an unedited note is not a conflict
                 # Note 2 unchanged
 
                 summary = importer.validate_and_import(parsed_notes, dry_run=True)

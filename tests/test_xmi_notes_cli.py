@@ -181,12 +181,21 @@ def test_import_into_fresh_export(tmp_path):
     assert _class_note(output, NATIONALITY) == "Nationality changed in EA"
     results = json.loads(report.read_text())
     status = {r["path"]: r["status"] for r in results["results"] if r["status"] != "unchanged"}
-    # MessageHeader was not edited in the notes file, but it changed in EA, so it is a mismatch too
+    # MessageHeader changed in EA but was not edited in the notes file, so it is no conflict
     assert status == {
         "core/common/types/Time": "success",
-        "core/message/MessageHeader": "checksum_mismatch",
         "core/message/Nationality": "checksum_mismatch",
     }
+
+
+def test_unedited_import_writes_nothing(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    edited = _write(tmp_path, data)
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+    assert "No note changed; no XMI file written." in result.output
+    assert not (tmp_path / "nafv4-core.notes-imported.xmi").exists()
 
 
 def test_in_place(tmp_path):
@@ -275,7 +284,7 @@ def test_unknown_exporter_warns_on_read(tmp_path, monkeypatch):
 
 
 def test_multiline_note_imports(tmp_path):
-    """Markdown with paragraphs and a list becomes HTML with bare newlines; it must reach the XMI."""
+    """Markdown with paragraphs and a list becomes EA's note form (CRLF lines, EA list); it must reach the XMI."""
     source = _copy(tmp_path, "nafv4-core.xmi")
     data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
     content = "Para one\n\nPara two\n\n- first\n- second"
@@ -288,13 +297,10 @@ def test_multiline_note_imports(tmp_path):
     output = tmp_path / "nafv4-core.notes-imported.xmi"
     assert "Wrote 1 note change(s)" in result.output
     after = _by_guid(_export(tmp_path, f"xmi://{output}", "after.yaml"))
-    # what the exporter gives for this HTML from a .qea too: list items as "*", and blank lines
-    # dropped because class notes pass through strip_html twice (pre-existing, not XMI-specific)
-    assert after[("class_main", TIME.upper(), None)] == "Para one\nPara two\n* first\n* second"
+    # blank lines are kept; list items come back as "*"
+    assert after[("class_main", TIME.upper(), None)] == "Para one\n\nPara two\n\n* first\n* second"
     stored = _class_note(output, TIME)
-    assert "<p>Para one</p>\r\n<p>Para two</p>" in stored
-    assert "<li>first</li>\r\n<li>second</li>" in stored
-    assert "\n" not in stored.replace("\r\n", "")
+    assert stored == "Para one\r\n\r\nPara two\r\n\r\n<ul>\r\n\t<li>first</li>\r\n\t<li>second</li>\r\n</ul>"
 
 
 class _ProbeTemporaryDirectory(tempfile.TemporaryDirectory):

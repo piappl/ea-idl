@@ -27,8 +27,14 @@ class NoteMetadata(BaseModel):
     namespace: List[str] = Field(..., description="Full namespace path")
     object_name: str = Field(..., min_length=1, description="Name of package/class/attribute")
     content_md: str = Field("", description="Markdown content")
-    content_html: str = Field("", description="Original HTML (for checksum)")
-    checksum: str = Field(..., min_length=32, max_length=32, description="MD5 of HTML content")
+    content_html: str = Field("", description="The note as EA stores it (for checksum)")
+    checksum: str = Field(..., min_length=32, max_length=32, description="MD5 of the note as EA stores it")
+    content_checksum: Optional[str] = Field(
+        None,
+        min_length=32,
+        max_length=32,
+        description="MD5 of the exported markdown, to tell whether the reviewer edited it (absent in older files)",
+    )
     path: str = Field(..., min_length=1, description="Hierarchical path for structure")
     object_guid: Optional[str] = Field(
         None, pattern=r"^\{[A-Fa-f0-9\-]+\}$", description="GUID for attributes (attr_object_id is not unique)"

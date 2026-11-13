@@ -32,6 +32,7 @@ class YamlFormatter:
                     "object_id": note.object_id,
                     "note_id": note.note_id,
                     "checksum": note.checksum,
+                    "content_checksum": note.content_checksum,
                     "path": note.path,
                     "namespace": note.namespace,
                     "object_name": note.object_name,
@@ -52,7 +53,8 @@ class YamlFormatter:
             f.write("# - You can edit the 'content' field of each note\n")
             f.write("# - Use markdown formatting: **bold**, *italic*, bullet lists\n")
             f.write(
-                "# - DO NOT modify: type, object_id, note_id, checksum, path, namespace, object_name, object_guid, note_guid\n"
+                "# - DO NOT modify: type, object_id, note_id, checksum, content_checksum, path, namespace, object_name,\n"
+                "#   object_guid, note_guid\n"
             )
             f.write("# - Empty content is OK (will clear the note in EA)\n")
             f.write("# - During import, only notes unchanged in EA since export will be updated\n")
@@ -88,6 +90,7 @@ class YamlFormatter:
                 content_md=note_dict.get("content", ""),
                 content_html="",  # Will be generated from markdown during import
                 checksum=note_dict.get("checksum", ""),
+                content_checksum=note_dict.get("content_checksum"),
                 path=note_dict.get("path", ""),
                 object_guid=note_dict.get("object_guid"),
                 note_guid=note_dict.get("note_guid"),
@@ -105,7 +108,7 @@ WHAT YOU CAN EDIT:
 - You can use markdown formatting: **bold**, *italic*, bullet lists
 
 WHAT YOU MUST NOT EDIT:
-- type, object_id, note_id, checksum (needed for validation)
+- type, object_id, note_id, checksum, content_checksum (needed for validation)
 - path, namespace, object_name (used for identification)
 - object_guid, note_guid (unique identifiers of the object and its Note)
 - The metadata section
@@ -116,11 +119,13 @@ FORMATTING GUIDE:
 - *italic text* = Italic
 - * bullet item = Bullet list
 - 1. numbered item = Numbered list
+- Each line is one line of the note in EA; a blank line stays a blank line
+- Other HTML tags (e.g. <u>underline</u>) are kept as written; \\* is a literal *
 
 PARALLEL REVIEW:
 - Multiple people can edit different sections of this file
-- During import, only notes unchanged in EA since export will be updated
-- Changed sections will be skipped (you'll get a report)
+- During import, an edited note is updated only if it is unchanged in EA since export
+- Edited notes changed in EA meanwhile are skipped (you'll get a report); notes you did not edit are never touched
 
 IMPORTANT:
 - Do NOT delete note entries from the YAML
@@ -257,11 +262,13 @@ FORMATTING GUIDE:
 - *italic text* = Italic
 - * bullet item = Bullet list
 - 1. numbered item = Numbered list
+- Each line is one line of the note in EA; a blank line stays a blank line
+- Other HTML tags (e.g. <u>underline</u>) are kept as written; \\* is a literal *
 
 PARALLEL REVIEW:
 - Multiple people can edit different sections of this document
-- During import, only notes unchanged in EA since export will be updated
-- Changed sections will be skipped (you'll get a report)
+- During import, an edited note is updated only if it is unchanged in EA since export
+- Edited notes changed in EA meanwhile are skipped (you'll get a report); notes you did not edit are never touched
 
 IMPORTANT:
 - Do NOT delete note sections
@@ -336,7 +343,7 @@ Save this file when done and send it back for import.
     @staticmethod
     def _add_note_metadata_table(doc: Document, note: NoteMetadata):
         """Add metadata for a note (for round-trip validation)."""
-        num_rows = 5 + bool(note.object_guid) + bool(note.note_guid)
+        num_rows = 5 + bool(note.content_checksum) + bool(note.object_guid) + bool(note.note_guid)
         table = doc.add_table(rows=num_rows, cols=2)
         table.style = "Light Shading Accent 1"
 
@@ -356,6 +363,10 @@ Save this file when done and send it back for import.
         table.rows[4].cells[1].text = note.path
 
         next_row = 5
+        if note.content_checksum:
+            table.rows[next_row].cells[0].text = "Content Checksum"
+            table.rows[next_row].cells[1].text = note.content_checksum
+            next_row += 1
         if note.object_guid:
             table.rows[next_row].cells[0].text = "Object GUID"
             table.rows[next_row].cells[1].text = note.object_guid
@@ -446,6 +457,7 @@ Save this file when done and send it back for import.
             content_md="",  # Will be filled from document
             content_html="",  # Will be generated from markdown
             checksum=metadata.get("Checksum", ""),
+            content_checksum=metadata.get("Content Checksum") or None,
             path=path,
             object_guid=object_guid,
             note_guid=note_guid,

@@ -197,6 +197,8 @@ class ModelDiagram(LocalBaseModel):
 
 class ModelClass(LocalBaseModel):
     name: str
+    #: The note exactly as EA stores it (``notes`` is display text); used by notes export/import
+    raw_notes: Optional[str] = None
     parent: Optional["ModelPackage"] = None
     object_id: int
     guid: Optional[EaGuid] = None
@@ -257,6 +259,8 @@ class ModelPackageInfo(LocalBaseModel):
 
 class ModelPackage(LocalBaseModel):
     package_id: int
+    #: The note exactly as EA stores it (``notes`` is display text); used by notes export/import
+    raw_notes: Optional[str] = None
     object_id: int
     parent: Optional["ModelPackage"] = None
     name: str
@@ -279,6 +283,8 @@ class ModelPackage(LocalBaseModel):
 
 
 class ModelAttribute(LocalBaseModel):
+    #: The note exactly as EA stores it (``notes`` is display text); used by notes export/import
+    raw_notes: Optional[str] = None
     #: Name of attribute, as it will be in output
     name: str
     #: Name of attribute, as it was in model

@@ -3,13 +3,13 @@
 import hashlib
 from typing import List, Optional
 
-import markdown
 from sqlalchemy import func
 
 from eaidl.config import Configuration
-from eaidl.html_utils import convert_to_ea_html, strip_html
+from eaidl.html_utils import strip_html
 from eaidl.load import ModelParser, base
 from eaidl.model import _normalise_ea_guid, ModelAttribute, ModelClass, ModelPackage
+from eaidl.notes_markup import ea_to_markdown, markdown_checksum, merge_markdown, normalise_markdown
 from eaidl.notes_model import (
     ImportStatus,
     ImportSummary,
@@ -54,7 +54,7 @@ class NotesCollector:
             object_id=package.object_id,
             namespace=package.namespace,
             object_name=package.name,
-            content_html=package.notes,
+            content_html=package.raw_notes,
             path=path,
             object_guid=package.guid,
         )
@@ -68,8 +68,6 @@ class NotesCollector:
                 namespace=package.namespace,
                 object_name=f"unlinked_{idx + 1}",
                 content_html=unlinked_note.content_html,
-                content_md=unlinked_note.content,
-                checksum=unlinked_note.checksum,
                 path=f"{path}/unlinked_{idx + 1}",
                 object_guid=package.guid,
                 note_guid=unlinked_note.guid,
@@ -93,7 +91,7 @@ class NotesCollector:
             object_id=cls.object_id,
             namespace=cls.namespace,
             object_name=cls.name,
-            content_html=cls.notes,
+            content_html=cls.raw_notes,
             path=path,
             object_guid=cls.guid,
         )
@@ -107,8 +105,6 @@ class NotesCollector:
                 namespace=cls.namespace,
                 object_name=cls.name,
                 content_html=linked_note.content_html,
-                content_md=linked_note.content,
-                checksum=linked_note.checksum,
                 path=f"{path}/linked_{idx + 1}",
                 object_guid=cls.guid,
                 note_guid=linked_note.guid,
@@ -128,7 +124,7 @@ class NotesCollector:
             object_id=attr.attribute_id,
             namespace=parent_namespace,
             object_name=attr.name,
-            content_html=attr.notes,
+            content_html=attr.raw_notes,
             path=path,
             object_guid=attr.guid,
         )
@@ -142,8 +138,6 @@ class NotesCollector:
                 namespace=parent_namespace,
                 object_name=attr.name,
                 content_html=linked_note.content_html,
-                content_md=linked_note.content,
-                checksum=linked_note.checksum,
                 path=f"{path}/linked_{idx + 1}",
                 object_guid=attr.guid,
                 note_guid=linked_note.guid,
@@ -158,20 +152,17 @@ class NotesCollector:
         content_html: Optional[str],
         path: str,
         note_id: Optional[int] = None,
-        content_md: Optional[str] = None,
-        checksum: Optional[str] = None,
         object_guid: Optional[str] = None,
         note_guid: Optional[str] = None,
     ):
-        """Add a note to the collection with metadata."""
-        # Handle None content by treating as empty string
+        """Add a note to the collection with metadata.
+
+        ``content_html`` is the note exactly as EA stores it: the checksum is taken of it, and the
+        markdown is converted from it with :func:`ea_to_markdown`, which import can write back.
+        """
         if content_html is None:
             content_html = ""
-        # If content_md and checksum not provided, compute them
-        if content_md is None:
-            content_md = strip_html(content_html) or ""
-        if checksum is None:
-            checksum = hashlib.md5(content_html.encode("utf-8")).hexdigest()
+        content_md = ea_to_markdown(content_html)
 
         note = NoteMetadata(
             note_type=note_type,
@@ -181,7 +172,8 @@ class NotesCollector:
             object_name=object_name,
             content_md=content_md,
             content_html=content_html,
-            checksum=checksum,
+            checksum=hashlib.md5(content_html.encode("utf-8")).hexdigest(),
+            content_checksum=markdown_checksum(content_md),
             path=path,
             object_guid=object_guid,
             note_guid=note_guid,
@@ -227,69 +219,67 @@ class NotesImporter:
 
         return summary
 
-    def _validate_note(self, note: NoteMetadata) -> NoteImportResult:
-        """Validate a single note against current EA database.
-
-        Returns ImportStatus indicating what to do with this note.
-        """
-        # Query current note content from database
-        current_html = self._get_current_note_html(note)
-
-        if current_html is None:
-            return NoteImportResult(
-                note_type=note.note_type,
-                object_id=note.object_id,
-                note_id=note.note_id,
-                path=note.path,
-                status=ImportStatus.NOT_FOUND,
-                message=f"Object not found in database: {note.path}",
-                object_guid=note.object_guid,
-                note_guid=note.note_guid,
-            )
-
-        # Calculate current checksum
-        current_checksum = hashlib.md5(current_html.encode("utf-8")).hexdigest()
-
-        # Compare with exported checksum
-        if current_checksum != note.checksum:
-            return NoteImportResult(
-                note_type=note.note_type,
-                object_id=note.object_id,
-                note_id=note.note_id,
-                path=note.path,
-                status=ImportStatus.CHECKSUM_MISMATCH,
-                message="Checksum mismatch: EA model changed since export",
-                old_content=strip_html(current_html),
-                object_guid=note.object_guid,
-                note_guid=note.note_guid,
-            )
-
-        # Checksum matches - check if content changed in document
-        current_md = strip_html(current_html)
-        if current_md.strip() == note.content_md.strip():
-            return NoteImportResult(
-                note_type=note.note_type,
-                object_id=note.object_id,
-                note_id=note.note_id,
-                path=note.path,
-                status=ImportStatus.CONTENT_UNCHANGED,
-                message="Content unchanged",
-                object_guid=note.object_guid,
-                note_guid=note.note_guid,
-            )
-
-        # All validation passed - this note can be imported
+    def _result(self, note: NoteMetadata, status: ImportStatus, message: str, **extra) -> NoteImportResult:
         return NoteImportResult(
             note_type=note.note_type,
             object_id=note.object_id,
             note_id=note.note_id,
             path=note.path,
-            status=ImportStatus.SUCCESS,
-            message="Ready to import",
-            old_content=current_md,
-            new_content=note.content_md,
+            status=status,
+            message=message,
             object_guid=note.object_guid,
             note_guid=note.note_guid,
+            **extra,
+        )
+
+    def _validate_note(self, note: NoteMetadata) -> NoteImportResult:
+        """Validate a single note against current EA database.
+
+        Returns ImportStatus indicating what to do with this note.
+        """
+        current_html = self._get_current_note_html(note)
+        if current_html is None:
+            return self._result(note, ImportStatus.NOT_FOUND, f"Object not found in database: {note.path}")
+
+        new_md = normalise_markdown(note.content_md)
+        current_md = ea_to_markdown(current_html)
+
+        # A note the reviewer did not edit is never a conflict, whatever EA holds now
+        if note.content_checksum is not None:
+            edited = markdown_checksum(note.content_md) != note.content_checksum
+        else:
+            # A file from before content checksums: its markdown was made the old, lossy way
+            edited = new_md not in (
+                normalise_markdown(current_md),
+                normalise_markdown(_legacy_markdown(note, current_html)),
+            )
+        if not edited or new_md == normalise_markdown(current_md):
+            return self._result(note, ImportStatus.CONTENT_UNCHANGED, "Content unchanged")
+
+        if note.content_checksum is None:
+            # writing its lossy markdown back would lose EA formatting and could carry "_" for quotes
+            return self._result(
+                note,
+                ImportStatus.CHECKSUM_MISMATCH,
+                "Notes file from an older eaidl: export the notes again and redo this edit",
+                old_content=current_md,
+            )
+
+        # Edited in the file: EA must still hold what was exported
+        if hashlib.md5(current_html.encode("utf-8")).hexdigest() != note.checksum:
+            return self._result(
+                note,
+                ImportStatus.CHECKSUM_MISMATCH,
+                "Checksum mismatch: EA model changed since export",
+                old_content=current_md,
+            )
+
+        return self._result(
+            note,
+            ImportStatus.SUCCESS,
+            "Ready to import",
+            old_content=current_md,
+            new_content=note.content_md,
         )
 
     @staticmethod
@@ -337,10 +327,7 @@ class NotesImporter:
         if row is None:
             return None
         if note.note_type == NoteType.ATTRIBUTE_MAIN:
-            # Apply strip_html to match how ModelParser stores notes
-            return strip_html(row.attr_notes or "", special=True)
-        if note.note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN):
-            return strip_html(row.attr_note or "", special=True)
+            return row.attr_notes or ""
         return row.attr_note or ""
 
     def _commit_imports(self):
@@ -349,27 +336,21 @@ class NotesImporter:
             if result.status != ImportStatus.SUCCESS:
                 continue
 
-            # Convert markdown back to HTML
-            html_content = markdown.markdown(result.new_content, extensions=["extra", "sane_lists"])
-
-            # Convert to EA-compatible HTML format (<b> instead of <strong>, etc.)
-            html_content = convert_to_ea_html(html_content)
-
-            # Update database based on note type
-            self._update_note_in_database(result, html_content)
+            self._update_note_in_database(result)
 
         # Commit all changes
         self.parser.session.commit()
 
-    def _update_note_in_database(self, result: NoteImportResult, html_content: str):
-        """Update a single note in the EA database."""
+    def _update_note_in_database(self, result: NoteImportResult):
+        """Write one edited note: only the edited parts change, the rest stays as EA stored it."""
         row = self._find_row(result.note_type, result.object_id, result.note_id, result.object_guid, result.note_guid)
         if row is None:
             return
-        if result.note_type == NoteType.ATTRIBUTE_MAIN:
-            row.attr_notes = html_content
-        else:
-            row.attr_note = html_content
+        column = "attr_notes" if result.note_type == NoteType.ATTRIBUTE_MAIN else "attr_note"
+        stored = getattr(row, column)
+        updated = merge_markdown(stored or "", result.new_content)
+        if updated != (stored or ""):
+            setattr(row, column, updated)
 
     def _generate_summary(self) -> ImportSummary:
         """Generate import summary from results."""
@@ -393,3 +374,10 @@ class NotesImporter:
             errors=status_counts[ImportStatus.ERROR],
             results=self.results,
         )
+
+
+def _legacy_markdown(note: NoteMetadata, stored: str) -> str:
+    """The markdown an eaidl before content checksums exported for ``stored``."""
+    if note.note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN, NoteType.ATTRIBUTE_MAIN):
+        return strip_html(strip_html(stored, special=True)) or ""
+    return strip_html(stored) or ""
