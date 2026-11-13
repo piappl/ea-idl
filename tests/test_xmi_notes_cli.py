@@ -350,3 +350,33 @@ def test_import_releases_temporary_qea(tmp_path, probe_tmpdir):
     assert probe_tmpdir.open_at_exit == [[], []]
     assert len(probe_tmpdir.kwargs) == 2
     assert all(k.get("ignore_cleanup_errors") is True for k in probe_tmpdir.kwargs)
+
+
+def test_failed_write_back_says_nothing_written(tmp_path, monkeypatch):
+    import eaidl.cli
+    from eacore.backends.xmi import XmiPatchError
+
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    original = source.read_bytes()
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Never written")
+    edited = _write(tmp_path, data)
+
+    def refuse(*args, **kwargs):
+        raise XmiPatchError("verification of the patched file failed: simulated")
+
+    monkeypatch.setattr(eaidl.cli, "write_back", refuse)
+    config = _config(tmp_path, f"xmi://{source}")
+    report = tmp_path / "report.json"
+    result = CliRunner().invoke(
+        cli,
+        ["import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--report", str(report)],
+    )
+
+    assert result.exit_code != 0
+    assert "simulated" in result.output
+    assert "nothing was written to the XMI" in result.output
+    assert source.read_bytes() == original
+    assert not (tmp_path / "nafv4-core.notes-imported.xmi").exists()
+    saved = json.loads(report.read_text())
+    assert saved["imported"] == 1

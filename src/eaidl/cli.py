@@ -342,6 +342,31 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
         parsed_notes = DocxFormatter.parse(input)
     click.echo(f"Parsed {len(parsed_notes)} notes from document")
 
+    def save_report(summary):
+        """Save the detailed report, if requested."""
+        if not report:
+            return
+        report_data = {
+            "total_notes": summary.total_notes,
+            "imported": summary.imported,
+            "skipped_checksum": summary.skipped_checksum,
+            "skipped_unchanged": summary.skipped_unchanged,
+            "not_found": summary.not_found,
+            "errors": summary.errors,
+            "results": [
+                {
+                    "note_type": r.note_type.value,
+                    "path": r.path,
+                    "status": r.status.value,
+                    "message": r.message,
+                }
+                for r in summary.results
+            ],
+        }
+        with open(report, "w") as f:
+            json.dump(report_data, f, indent=2)
+        click.echo(f"\n📄 Detailed report saved to {report}")
+
     # An XMI source is imported into a temporary .qea, then patched back into the XMI
     with materialised(config_obj) as (model_config, xmi):
         # Load model parser (for database access)
@@ -370,6 +395,8 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
                     warnings.filterwarnings("ignore", message="WARNING: EA15 exporter")
                     changes = write_back(xmi, dest, allow_unverified=allow_unverified)
             except XmiPatchError as exc:
+                click.echo("\nThe import above was not applied: nothing was written to the XMI.", err=True)
+                save_report(summary)
                 hint = " (pass --allow-unverified to write anyway)" if "not verified" in str(exc) else ""
                 raise click.ClickException(f"{exc}{hint}") from exc
             if changes.is_empty():
@@ -378,27 +405,7 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
                 click.echo(f"\nWrote {len(changes.updates)} note change(s) to {written}")
 
     # Save detailed report if requested
-    if report:
-        report_data = {
-            "total_notes": summary.total_notes,
-            "imported": summary.imported,
-            "skipped_checksum": summary.skipped_checksum,
-            "skipped_unchanged": summary.skipped_unchanged,
-            "not_found": summary.not_found,
-            "errors": summary.errors,
-            "results": [
-                {
-                    "note_type": r.note_type.value,
-                    "path": r.path,
-                    "status": r.status.value,
-                    "message": r.message,
-                }
-                for r in summary.results
-            ],
-        }
-        with open(report, "w") as f:
-            json.dump(report_data, f, indent=2)
-        click.echo(f"\n📄 Detailed report saved to {report}")
+    save_report(summary)
 
 
 @click.command()
