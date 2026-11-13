@@ -17,6 +17,9 @@ Notes live in EA's extension: ``element/properties/@documentation`` and
 ``ownedComment/@body``, which EA ignores on import; it is located too so a writer keeps both
 copies equal. EA omits the attribute for an empty note, so an absent attribute reads as ``None``
 and is located with ``present=False``.
+
+A package's ``t_package.attr_notes`` mirrors its ``t_object.attr_note`` and is located at the same
+places. It is located so a writer can tell which records a patch touches; it is not ``EDITABLE``.
 """
 
 from __future__ import annotations
@@ -143,6 +146,9 @@ class _Reader:
                 "t_package",
                 key,
                 {"attr_ea_guid": key, "attr_name": values["attr_name"], "attr_parent_id": parent, "attr_notes": note},
+                # EA mirrors a package's note into t_package; the file holds it once, with the object's note
+                "attr_notes",
+                locations,
             )
         self.add("t_object", key, values, "attr_note", locations)
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
@@ -178,5 +184,5 @@ class _Reader:
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:
-    """Records of ``doc`` in ``.qea`` form, and the locations of every ``EDITABLE`` value."""
+    """Records of ``doc`` in ``.qea`` form, and the locations of every ``EDITABLE`` value and its mirrors."""
     return _Reader(doc).read()

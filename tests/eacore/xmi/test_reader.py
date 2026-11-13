@@ -165,3 +165,11 @@ def test_empty_note_location_is_properties_tag(doc, read):
     key = "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"  # class Identifier, no note
     [loc] = source[("t_object", key, "attr_note")]
     assert (doc.tags[loc.tag_index].name, loc.attr, loc.present) == ("properties", "documentation", False)
+
+
+def test_package_note_location_mirrors_t_object(read):
+    rs, source = read
+    packages = [r.key for r in rs.records("t_package")]
+    assert packages
+    for key in packages:
+        assert source[("t_package", key, "attr_notes")] == source[("t_object", key, "attr_note")]

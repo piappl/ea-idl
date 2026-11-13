@@ -1,0 +1,253 @@
+"""XMI backend: read an EA XMI 2.1 export into records and patch note values in place.
+
+The file is never regenerated. A write replaces only the value spans of the notes it changes (or
+inserts the attribute where EA left an empty note out), so every other byte stays as EA wrote it.
+Each write is checked before it lands: the output is re-read, its records must differ from the
+original by exactly the intended changes, and its bytes outside the patched spans must equal the
+original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from eacore.changes import ChangeSet
+from eacore.diff import diff
+from eacore.records import Key, RecordSet, key_str
+from eacore.xmi.codec import decode_attr, encode_attr, note_from_xmi, note_to_xmi
+from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
+from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records
+
+_BOM = "﻿"
+
+Field = tuple[str, Key, str]
+
+
+class XmiPatchError(RuntimeError):
+    """A change set cannot be written safely to the XMI file; nothing was written."""
+
+
+@dataclass(frozen=True)
+class _Patch:
+    """Replace ``text[start:end]`` with ``value`` (``start == end`` inserts)."""
+
+    start: int
+    end: int
+    value: str
+    location: Location
+
+
+def _what(table: str, key: Key, column: str) -> str:
+    return f"{table} {key_str(key)} {column}"
+
+
+def provisional_warning(info: ExporterInfo) -> str:
+    return (
+        f"WARNING: EA15 exporter (build {info.exporter_id}) is provisional: "
+        "patched files are verified only against EA16's XMI; check the import in EA."
+    )
+
+
+class XmiBackend:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
+        self._doc: XmiDocument | None = None
+        self._records: RecordSet | None = None
+        self._source: SourceMap = {}
+
+    @classmethod
+    def for_file(cls, path: str | Path) -> XmiBackend:
+        return cls(path)
+
+    def _open(self) -> XmiDocument:
+        if self._doc is None:
+            self._doc = open_xmi(self.path)
+            self._records, self._source = read_records(self._doc)
+        return self._doc
+
+    def load(self) -> RecordSet:
+        """Records of the file in ``.qea`` form (cached until an in-place write)."""
+        self._open()
+        assert self._records is not None
+        return self._records
+
+    @property
+    def info(self) -> ExporterInfo:
+        return self._open().info
+
+    def apply(self, changes: ChangeSet, dest: Path | None = None, *, allow_unverified: bool = False) -> Path:
+        """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path."""
+        doc = self._open()
+        records = self.load()
+        dest = self.path if dest is None else Path(dest)
+
+        # 1. Only updates of editable columns.
+        for insert in changes.inserts:
+            raise XmiPatchError(f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI")
+        for delete in changes.deletes:
+            raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI")
+        for update in changes.updates:
+            for column in update.changes:
+                if column not in EDITABLE.get(update.table, frozenset()):
+                    raise XmiPatchError(f"{_what(update.table, update.key, column)}: column is not editable in XMI")
+
+        # 2. Exporter gate.
+        if doc.info.status == "unknown" and not allow_unverified:
+            raise XmiPatchError(
+                f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
+                "pass allow_unverified=True to write anyway"
+            )
+        if doc.info.status == "provisional":
+            warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
+
+        # 3. Old values at every location, then the patches.
+        patches: list[_Patch] = []
+        intended: dict[Location, Any] = {}
+        for update in changes.updates:
+            if records.get(update.table, update.key) is None:
+                raise XmiPatchError(f"{update.table} {key_str(update.key)}: no such record in {self.path}")
+            for column, (old, new) in update.changes.items():
+                what = _what(update.table, update.key, column)
+                locations = self._source.get((update.table, update.key, column))
+                if not locations:
+                    raise XmiPatchError(f"{what}: value not located in {self.path}")
+                for loc in locations:
+                    current = self._current(doc, loc)
+                    same = current == old or (not loc.present and current is None and old in (None, ""))
+                    if not same:
+                        raise XmiPatchError(
+                            f"{what}: file has {current!r} at <{doc.tags[loc.tag_index].name} {loc.attr}>, "
+                            f"change expects {old!r}"
+                        )
+                if old == new:
+                    continue
+                for loc in locations:
+                    patch = self._patch(doc, loc, new, what)
+                    if patch is None:
+                        continue
+                    if loc in intended:
+                        raise XmiPatchError(f"{what}: location changed twice")
+                    intended[loc] = "" if new is None else new
+                    patches.append(patch)
+
+        # 4. Patch back to front, 5. encode.
+        patches.sort(key=lambda p: p.start)
+        for before, after in zip(patches, patches[1:], strict=False):
+            if after.start < before.end or after.start == before.start:
+                raise XmiPatchError(f"overlapping patches at offset {after.start}")
+        text = doc.text
+        for patch in reversed(patches):
+            text = text[: patch.start] + patch.value + text[patch.end :]
+        bom = doc.raw.startswith(_BOM.encode("utf-8"))
+        try:
+            data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
+        except UnicodeEncodeError as exc:
+            raise XmiPatchError(f"cannot encode the patched file as {doc.encoding}: {exc}") from exc
+
+        if Path(self.path).read_bytes() != doc.raw:
+            raise XmiPatchError(f"{self.path} changed on disk since it was loaded; nothing was written")
+
+        # 5. Temp file next to dest, 6. verify, rename.
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            self._verify(doc, records, patches, intended, tmp, bom)
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        if dest.resolve() == self.path.resolve():
+            self._doc, self._records, self._source = None, None, {}
+        return dest
+
+    @staticmethod
+    def _current(doc: XmiDocument, loc: Location) -> str | None:
+        """The value at ``loc`` in ``.qea`` form, or None if the attribute is absent."""
+        span = doc.tags[loc.tag_index].attrs.get(loc.attr)
+        if span is None:
+            return None
+        return note_from_xmi(decode_attr(doc.text[span.start : span.end]))
+
+    @staticmethod
+    def _patch(doc: XmiDocument, loc: Location, new: str | None, what: str) -> _Patch | None:
+        tag = doc.tags[loc.tag_index]
+        escaped = encode_attr(note_to_xmi(new or ""), doc.encoding)
+        if loc.present:
+            span = tag.attrs[loc.attr]
+            if doc.text[span.start - 1] == "'":
+                escaped = escaped.replace("'", "&apos;")
+            return _Patch(span.start, span.end, escaped, loc)
+        if not new:
+            return None  # an empty note stays absent, as EA writes it
+        if loc.attr in tag.attrs:
+            raise XmiPatchError(f"{what}: <{tag.name} {loc.attr}> unexpectedly present")
+        # F6: append as the last attribute, i.e. just before EA's '/>' or '>'
+        at = max((span.end + 1 for span in tag.attrs.values()), default=tag.start + 1 + len(tag.name))
+        return _Patch(at, at, f' {loc.attr}="{escaped}"', loc)
+
+    def _verify(
+        self,
+        doc: XmiDocument,
+        records: RecordSet,
+        patches: list[_Patch],
+        intended: dict[Location, Any],
+        tmp: Path,
+        bom: bool,
+    ) -> None:
+        def fail(reason: str) -> XmiPatchError:
+            return XmiPatchError(f"verification of the patched file failed: {reason}; nothing was written")
+
+        # Bytes outside the patched spans are the original's.
+        written = tmp.read_bytes()
+        prefix = b"\xef\xbb\xbf" if bom else b""
+        if not written.startswith(prefix) or not doc.raw.startswith(prefix):
+            raise fail("byte order mark changed")
+        old_at = new_at = len(prefix)
+        cursor = 0
+        for patch in [*patches, None]:
+            end = len(doc.text) if patch is None else patch.start
+            segment = doc.text[cursor:end].encode(doc.encoding)
+            if doc.raw[old_at : old_at + len(segment)] != segment:
+                raise fail(f"original bytes at {old_at} do not re-encode identically")
+            if written[new_at : new_at + len(segment)] != segment:
+                raise fail(f"bytes outside the patched spans differ near byte {new_at}")
+            old_at += len(segment)
+            new_at += len(segment)
+            if patch is None:
+                break
+            old_at += len(doc.text[patch.start : patch.end].encode(doc.encoding))
+            new_at += len(patch.value.encode(doc.encoding))
+            cursor = patch.end
+        if old_at != len(doc.raw) or new_at != len(written):
+            raise fail("file length does not match the patches")
+
+        # Records differ by exactly the intended changes.
+        try:
+            reread, _ = read_records(open_xmi(tmp))
+        except UnsupportedXmiError as exc:
+            raise fail(f"output does not re-read: {exc}") from exc
+        expected: set[tuple[str, Key, str, Any]] = set()
+        for (table, key, column), locations in self._source.items():
+            hit = [intended[loc] for loc in locations if loc in intended]
+            if not hit:
+                continue
+            new = hit[0]
+            if records.get(table, key).values.get(column) != new:
+                expected.add((table, key, column, new))
+        got = diff(records, reread)
+        if got.inserts or got.deletes:
+            raise fail(f"{len(got.inserts)} records added and {len(got.deletes)} removed")
+        actual = {(u.table, u.key, c, new) for u in got.updates for c, (_, new) in u.changes.items()}
+        if actual != expected:
+            unexpected = sorted(f"{_what(t, k, c)} = {v!r}" for t, k, c, v in actual - expected)
+            missing = sorted(f"{_what(t, k, c)} = {v!r}" for t, k, c, v in expected - actual)
+            raise fail(f"unexpected changes {unexpected}, missing changes {missing}")

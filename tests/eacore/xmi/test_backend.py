@@ -1,0 +1,260 @@
+import shutil
+import warnings
+from pathlib import Path
+
+import pytest
+
+from eacore.backends import XmiBackend, XmiPatchError
+from eacore.changes import ChangeSet, Delete, Insert, Update
+from eacore.diff import diff
+from eacore.records import Record
+from eacore.xmi.document import open_xmi
+from eacore.xmi.reader import read_records
+
+DATA = Path(__file__).parents[2] / "data"
+FIXTURE = DATA / "nafv4-core.xmi"
+
+TIME = "{B7F3CB58-65C8-49ce-BF01-B9F067BC4E82}"  # class Time, note 'ISO timestamp'
+IDENTIFIER = "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"  # class Identifier, no note
+FORMATTED = "{24476653-7768-4516-84F2-19A83747D070}"  # Note element, two copies
+COMMON = "{95EEDE19-19A9-42ee-B347-7AD668A14E26}"  # package common, no note
+TEST_COMMENT = "{F8186DB3-32C9-48cb-A7EC-FBEFD47F4033}"  # attribute, note 'This is comment'
+
+
+@pytest.fixture
+def src(tmp_path):
+    path = tmp_path / "in.xmi"
+    shutil.copyfile(FIXTURE, path)
+    return path
+
+
+def _note(table, key, old, new):
+    column = "attr_note" if table == "t_object" else "attr_notes"
+    return ChangeSet(updates=[Update(table, key, {column: (old, new)})])
+
+
+def _changes(cs):
+    return {(u.table, u.key, c, old, new) for u in cs.updates for c, (old, new) in u.changes.items()}
+
+
+def _reread(path):
+    return read_records(open_xmi(path))
+
+
+def _with_exporter(path, exporter_id):
+    raw = path.read_bytes().replace(b'exporterID="1628"', f'exporterID="{exporter_id}"'.encode(), 1)
+    path.write_bytes(raw)
+
+
+def test_update_class_note(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    out = backend.apply(_note("t_object", TIME, "ISO timestamp", "ISO 8601 timestamp"), tmp_path / "out.xmi")
+    after, _ = _reread(out)
+    assert _changes(diff(before, after)) == {("t_object", TIME, "attr_note", "ISO timestamp", "ISO 8601 timestamp")}
+
+
+def test_bytes_outside_spans_unchanged(src, tmp_path):
+    raw = src.read_bytes()
+    out = XmiBackend.for_file(src).apply(_note("t_object", TIME, "ISO timestamp", "new & <b>"), tmp_path / "out.xmi")
+    new = out.read_bytes()
+    old_value, new_value = b'documentation="ISO timestamp"', b'documentation="new &amp; &lt;b&gt;"'
+    at = raw.index(old_value)
+    assert raw.count(old_value) == 1
+    assert new[:at] == raw[:at]
+    assert new[at : at + len(new_value)] == new_value
+    assert new[at + len(new_value) :] == raw[at + len(old_value) :]
+
+
+def test_set_note_on_element_without_note(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    out = backend.apply(_note("t_object", IDENTIFIER, None, "GT-NEW"), tmp_path / "out.xmi")
+    after, source = _reread(out)
+    assert _changes(diff(before, after)) == {("t_object", IDENTIFIER, "attr_note", None, "GT-NEW")}
+    [loc] = source[("t_object", IDENTIFIER, "attr_note")]
+    assert loc.present
+    raw, new = src.read_bytes(), out.read_bytes()
+    # F6: appended as the last attribute of <properties>
+    assert b'isAbstract="false" isActive="false" documentation="GT-NEW"/>' in new
+    assert len(new) == len(raw) + len(b' documentation="GT-NEW"')
+
+
+def test_clear_note(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    out = backend.apply(_note("t_object", TIME, "ISO timestamp", ""), tmp_path / "out.xmi")
+    after, _ = _reread(out)
+    assert after.get("t_object", TIME).values["attr_note"] == ""
+    assert _changes(diff(before, after)) == {("t_object", TIME, "attr_note", "ISO timestamp", "")}
+    assert b'documentation=""' in out.read_bytes()
+
+
+def test_clear_absent_note_is_noop(src, tmp_path):
+    out = XmiBackend.for_file(src).apply(_note("t_object", IDENTIFIER, None, ""), tmp_path / "out.xmi")
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_all_locations_updated(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    old = before.get("t_object", FORMATTED).values["attr_note"]
+    out = backend.apply(_note("t_object", FORMATTED, old, "Line one\r\nLine two"), tmp_path / "out.xmi")
+    doc = open_xmi(out)
+    after, source = read_records(doc)
+    assert _changes(diff(before, after)) == {("t_object", FORMATTED, "attr_note", old, "Line one\r\nLine two")}
+    locations = source[("t_object", FORMATTED, "attr_note")]
+    assert len(locations) == 2
+    for loc in locations:
+        span = doc.tags[loc.tag_index].attrs[loc.attr]
+        assert doc.text[span.start : span.end] == "Line one&#xA;Line two"
+
+
+def test_refuses_when_copies_disagree(src, tmp_path):
+    doc = open_xmi(src)
+    _, source = read_records(doc)
+    body = source[("t_object", FORMATTED, "attr_note")][1]
+    span = doc.tags[body.tag_index].attrs[body.attr]
+    text = doc.text[: span.start] + "Hand edited" + doc.text[span.end :]
+    src.write_bytes(text.encode(doc.encoding))
+    backend = XmiBackend.for_file(src)
+    old = backend.load().get("t_object", FORMATTED).values["attr_note"]
+    with pytest.raises(XmiPatchError, match="FORMATTED|24476653"):
+        backend.apply(_note("t_object", FORMATTED, old, "new"), tmp_path / "out.xmi")
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_non_encodable_char_roundtrip(src, tmp_path):
+    value = "zażółć\r\n<b>&amp;</b>"
+    backend = XmiBackend.for_file(src)
+    out = backend.apply(_note("t_attribute", TEST_COMMENT, "This is comment", value), tmp_path / "out.xmi")
+    after, _ = _reread(out)
+    assert after.get("t_attribute", TEST_COMMENT).values["attr_notes"] == value
+    raw = out.read_bytes()
+    assert "za&#x17C;ó&#x142;&#x107;".encode("windows-1252") in raw
+    assert b"&#x17C;\xf3&#x142;&#x107;&#xA;&lt;b&gt;&amp;amp;&lt;/b&gt;" in raw
+
+
+def test_refuses_unmapped_column(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    changes = ChangeSet(updates=[Update("t_object", TIME, {"attr_name": ("Time", "Timestamp")})])
+    with pytest.raises(XmiPatchError, match=r"t_object.*B7F3CB58.*attr_name"):
+        backend.apply(changes, tmp_path / "out.xmi")
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_refuses_package_table_update(src, tmp_path):
+    changes = ChangeSet(updates=[Update("t_package", COMMON, {"attr_notes": (None, "x")})])
+    with pytest.raises(XmiPatchError, match="t_package"):
+        XmiBackend.for_file(src).apply(changes, tmp_path / "out.xmi")
+
+
+def test_refuses_insert_and_delete(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    record = backend.load().get("t_object", TIME)
+    with pytest.raises(XmiPatchError, match="insert"):
+        backend.apply(ChangeSet(inserts=[Insert(Record("t_object", "{NEW}", dict(record.values)))]), tmp_path / "o")
+    with pytest.raises(XmiPatchError, match="delete"):
+        backend.apply(ChangeSet(deletes=[Delete("t_object", TIME, record)]), tmp_path / "o")
+    assert not (tmp_path / "o").exists()
+
+
+def test_refuses_unknown_record(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="NO-SUCH"):
+        XmiBackend.for_file(src).apply(_note("t_object", "{NO-SUCH}", None, "x"), tmp_path / "out.xmi")
+
+
+def test_refuses_stale_old_value(src, tmp_path):
+    with pytest.raises(XmiPatchError, match=r"B7F3CB58"):
+        XmiBackend.for_file(src).apply(_note("t_object", TIME, "something else", "new"), tmp_path / "out.xmi")
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_refuses_when_source_changed_since_load(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    backend.load()
+    src.write_bytes(src.read_bytes() + b"\r\n")
+    with pytest.raises(XmiPatchError, match="changed"):
+        backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
+
+
+def test_unknown_exporter_needs_flag(src, tmp_path):
+    _with_exporter(src, "9999")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend.for_file(src)
+        assert backend.info.status == "unknown"
+        with pytest.raises(XmiPatchError, match="allow_unverified"):
+            backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
+        assert not (tmp_path / "out.xmi").exists()
+        out = backend.apply(
+            _note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi", allow_unverified=True
+        )
+    assert _reread(out)[0].get("t_object", TIME).values["attr_note"] == "new"
+
+
+def test_provisional_warns(src, tmp_path):
+    _with_exporter(src, "1555")
+    backend = XmiBackend.for_file(src)
+    assert backend.info.status == "provisional"
+    with pytest.warns(UserWarning, match=r"^WARNING: EA15 exporter \(build 1555\) is provisional"):
+        backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
+
+
+def test_default_dest_in_place_only_when_none(src, tmp_path):
+    raw = src.read_bytes()
+    backend = XmiBackend.for_file(src)
+    out = backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
+    assert out == tmp_path / "out.xmi"
+    assert src.read_bytes() == raw
+    written = backend.apply(_note("t_object", TIME, "ISO timestamp", "in place"))
+    assert written == src
+    assert _reread(src)[0].get("t_object", TIME).values["attr_note"] == "in place"
+    # the backend reloads after an in-place write
+    assert backend.load().get("t_object", TIME).values["attr_note"] == "in place"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.xmi", "out.xmi"]
+
+
+def test_package_note_mirrors_to_t_package(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    out = backend.apply(_note("t_object", COMMON, None, "Common types"), tmp_path / "out.xmi")
+    after, source = _reread(out)
+    assert _changes(diff(before, after)) == {
+        ("t_object", COMMON, "attr_note", None, "Common types"),
+        ("t_package", COMMON, "attr_notes", None, "Common types"),
+    }
+    assert source[("t_package", COMMON, "attr_notes")] == source[("t_object", COMMON, "attr_note")]
+
+
+def test_failed_verification_leaves_no_file(src, tmp_path, monkeypatch):
+    import eacore.backends.xmi as xmi_backend
+
+    real = xmi_backend.read_records
+
+    def tampered(doc):
+        rs, source = real(doc)
+        if doc.path != src:
+            rs.get("t_object", IDENTIFIER).values["attr_note"] = "surprise"
+        return rs, source
+
+    monkeypatch.setattr(xmi_backend, "read_records", tampered)
+    raw = src.read_bytes()
+    with pytest.raises(XmiPatchError, match="verif"):
+        XmiBackend.for_file(src).apply(_note("t_object", TIME, "ISO timestamp", "new"))
+    assert src.read_bytes() == raw
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.xmi"]
+
+
+def test_byte_change_outside_spans_is_refused(src, tmp_path, monkeypatch):
+    real = XmiBackend._verify
+
+    def tampered(self, doc, records, patches, intended, tmp, bom):
+        raw = tmp.read_bytes()
+        tmp.write_bytes(raw.replace(b"\t<xmi:Documentation", b" <xmi:Documentation", 1))  # records unaffected
+        return real(self, doc, records, patches, intended, tmp, bom)
+
+    monkeypatch.setattr(XmiBackend, "_verify", tampered)
+    with pytest.raises(XmiPatchError, match="outside the patched spans"):
+        XmiBackend.for_file(src).apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.xmi"]
