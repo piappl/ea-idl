@@ -37,14 +37,18 @@ naming the file instead.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
   ``attr_end_object_id``, ``attr_stereotype``, ``attr_direction``, ``attr_subtype``, and per end
   (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``,
-  ``changeable``, ``isnavigable``, ``style`` and ``ts`` (``role/@targetScope``); ``attr_name``;
+  ``changeable``, ``isnavigable``, ``style``, ``ts`` (``role/@targetScope``), ``card``
+  (``type/@multiplicity``, as written), ``qualifier`` (``constraints/@qualifier``) and ``rolenote``
+  (``documentation/@value``); ``attr_notes`` from the connector's ``documentation/@value`` (a note, but
+  not in ``EDITABLE`` or the ``SourceMap``); ``attr_name``;
   from ``appearance`` head and line style, line colour, seqno and route style (``linemode``); from
   ``modifiers`` isRoot and isLeaf; ``attr_btm_mid_label`` (``extendedProperties/@conditional``),
   ``attr_top_end_label`` (``labels/@rt``); and from ``extendedProperties`` virtualInheritance,
   stateflags, ``privatedata1``–``5`` as PDATA1–5 and a sequence message's ``sequence_points`` as
   its end points; ``style/@value`` as StyleEx. An unknown aggregation is left out with a warning.
-  EA writes no cardinality, edges, bold, Target2 or diagram id for a connector in the fixtures; a
-  sequence message's ``extendedProperties/@diagram`` is a ``t_diagram`` reference, read with diagrams.
+  EA writes no role type, IsSpec, IsSignal, IsStimulus, edges, bold, Target2 or diagram id for a
+  connector in the fixtures; a sequence message's ``extendedProperties/@diagram`` is a ``t_diagram``
+  reference, read with diagrams.
 - ``t_xref``: every column EA writes in an ``xrefs/@value`` (``$XREFPROP=…$ENDXREF;``) of an
   element, attribute or connector: ``attr_xrefid``, ``attr_name``, ``attr_type``, ``attr_visibility``,
   ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``. A diagram's
@@ -628,6 +632,8 @@ class _Reader:
             "attr_virtualinheritance": extended_value("virtualInheritance"),
             "attr_stateflags": extended_value("stateflags"),
             "attr_styleex": self.attr(connector, "style", "value"),
+            # a note, but not editable: not in EDITABLE or the SourceMap (stage 3)
+            "attr_notes": self._note_value(connector),
         }
         for n in range(1, 6):
             columns[f"attr_pdata{n}"] = extended_value(f"privatedata{n}")
@@ -641,7 +647,16 @@ class _Reader:
             )
             columns[prefix + "style"] = self.attr(end, "style", "value")
             columns[prefix + "ts"] = self.attr(end, "role", "targetScope")
+            # multiplicity, qualifier and role note as written; EA writes no role type
+            columns[prefix + "card"] = self.attr(end, "type", "multiplicity")
+            columns[prefix + "qualifier"] = self.attr(end, "constraints", "qualifier")
+            columns[prefix + "rolenote"] = self._note_value(end)
         return {column: value for column, value in columns.items() if value is not None}
+
+    def _note_value(self, owner: ET.Element | None) -> str | None:
+        """``owner``'s ``documentation/@value`` in record form (CRLF), or None if absent."""
+        value = self.attr(owner, "documentation", "value")
+        return None if value is None else note_from_xmi(value)
 
 
 # Parsers of one XMI value into .qea form; each raises ValueError for a value it does not know.

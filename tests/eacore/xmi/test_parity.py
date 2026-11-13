@@ -103,17 +103,21 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # and @lastsavedate too in its re-export after an import (nafv4-core-reimported.xmi).
     ("t_package", "attr_lastloaddate", "column"): "not in XMI",
     ("t_package", "attr_lastsavedate", "column"): "not in XMI",
-    ("t_connector", "attr_destcard", "column"): "stage 2b task 4",
-    ("t_connector", "attr_destqualifier", "column"): "stage 2b task 4",
-    ("t_connector", "attr_destrolenote", "column"): "stage 2b task 4",
-    ("t_connector", "attr_destroletype", "column"): "stage 2b task 4",
-    ("t_connector", "attr_deststyle", "column"): "stage 2b task 4",
-    ("t_connector", "attr_issignal", "column"): "stage 2b task 4",
-    ("t_connector", "attr_isspec", "column"): "stage 2b task 4",
-    ("t_connector", "attr_isstimulus", "column"): "stage 2b task 4",
-    ("t_connector", "attr_notes", "column"): "stage 2b task 4",
-    ("t_connector", "attr_sourcecard", "column"): "stage 2b task 4",
-    ("t_connector", "attr_sourcestyle", "column"): "stage 2b task 4",
+    # the probe's association owns (made through the API) has DestRoleType 'int'; its export has no
+    # 'int' anywhere in the connector (source/target role, type, constraints, modifiers, style,
+    # documentation) nor in the UML ownedEnd, whose type is the end's class
+    ("t_connector", "attr_destroletype", "column"): "not in XMI",
+    # owns' .qea IsSpec/IsSignal/IsStimulus are 0 (NULL in every other connector); EA writes none of
+    # them for a connector: isSpecification occurs only in element properties
+    ("t_connector", "attr_issignal", "column"): "not in XMI",
+    ("t_connector", "attr_isspec", "column"): "not in XMI",
+    ("t_connector", "attr_isstimulus", "column"): "not in XMI",
+    # owns' .qea SourceStyle/DestStyle are 'Navigable=Unspecified;' (no Owned); EA's exporter writes
+    # 'Navigable=Unspecified;Owned=0;'. The export's other 76 ends (64 whose .qea style holds Owned=0,
+    # 12 with neither Owned nor Navigable) are written as stored, so no rule for dropping it can be
+    # inferred from the files; it is read as written. No EA import of the probe shows what EA stores.
+    ("t_connector", "attr_deststyle", "column"): "EA export default",
+    ("t_connector", "attr_sourcestyle", "column"): "EA export default",
     ("t_operation", None, "missing_row"): "stage 2b task 5",
     ("t_operationparams", None, "missing_row"): "stage 2b task 5",
     ("t_objectconstraint", None, "missing_row"): "stage 2b task 5",
@@ -357,20 +361,15 @@ CONNECTOR_COLUMN_GAPS = {
         ("t_connector", "attr_isleaf"): 2,
         ("t_connector", "attr_isroot"): 2,
         ("t_connector", "attr_top_end_label"): 27,
-        # stage 2b task 4: the probe's connector with every end property set
+        # the probe's association owns: what EA does not write for it, or writes otherwise (see KNOWN_GAPS)
         **{
             ("t_connector", c): 1
             for c in (
-                "attr_destcard",
-                "attr_destqualifier",
-                "attr_destrolenote",
                 "attr_destroletype",
                 "attr_deststyle",
                 "attr_issignal",
                 "attr_isspec",
                 "attr_isstimulus",
-                "attr_notes",
-                "attr_sourcecard",
                 "attr_sourcestyle",
             )
         },

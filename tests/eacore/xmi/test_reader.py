@@ -518,9 +518,8 @@ def test_unknown_attribute_value_is_omitted_with_warning(tmp_path, old, new, col
 
 @pytest.mark.parametrize("fixture", ["nafv4-core.xmi", "nafv4-model.xmi"])
 def test_connector_cardinality(qea, fixture):
-    """SourceCard/DestCard: no connector in the .qea has one, and EA writes no multiplicity for any
-    connector end, so the reader holds none. Exact values for a connector that has one need an
-    export of such a model (no fixture or ground-truth file has one)."""
+    """SourceCard/DestCard: no nafv4 connector in the .qea has one, and EA writes no multiplicity for
+    any of their ends, so the reader holds none (the probe's owns has both: test_probe_connector_end_columns)."""
     rs, _ = read_records(open_xmi(DATA / fixture))
     assert rs.records("t_connector")
     for record in rs.records("t_connector"):
@@ -918,3 +917,53 @@ def test_requirement_without_status_has_no_pdata1(tmp_path):
     values = rs.get("t_object", REQ_1).values
     assert "attr_status" not in values and "attr_pdata1" not in values
     assert values["attr_pdata2"] == "Medium"
+
+
+#: the probe's association owns, Alpha (source) to Zeta (target)
+OWNS = "{E3F34CDC-6714-48d4-A59B-6458D41189BC}"
+
+
+def test_probe_connector_end_columns(probe_read, probe_qea):
+    """type/@multiplicity is the end's Card, copied as written; constraints/@qualifier its Qualifier;
+    the end's documentation/@value its RoleNote; the connector's documentation/@value its Notes."""
+    rs, _ = probe_read
+    _exact(
+        rs,
+        probe_qea,
+        "t_connector",
+        OWNS,
+        {
+            "attr_sourcecard": "0..1",
+            "attr_destcard": "1..*",
+            "attr_destqualifier": "key",
+            "attr_destrolenote": "role note on items",
+            "attr_notes": "connector note",
+            "attr_sourcerole": "owner",
+            "attr_destrole": "items",
+        },
+    )
+    # the source end has none: an empty documentation element and no qualifier, as the .qea's NULL
+    values = rs.get("t_connector", OWNS).values
+    assert not {"attr_sourcequalifier", "attr_sourcerolenote"} & set(values)
+    assert probe_qea.get("t_connector", OWNS).values["attr_sourcequalifier"] is None
+    assert probe_qea.get("t_connector", OWNS).values["attr_sourcerolenote"] is None
+
+
+def test_connector_notes_are_not_editable(probe_read):
+    """Connector notes are read as notes but are not in the SourceMap or EDITABLE (stage 3)."""
+    _, source = probe_read
+    assert "t_connector" not in EDITABLE
+    assert not [key for key in source if key[0] == "t_connector"]
+
+
+@pytest.mark.parametrize("multiplicity", [b"*", b"0..*", b"1", b"2..5", b"n"])
+def test_connector_multiplicity_copied_as_written(tmp_path, multiplicity):
+    rs = _probe_with(tmp_path, b'multiplicity="1..*"', b'multiplicity="' + multiplicity + b'"')
+    assert rs.get("t_connector", OWNS).values["attr_destcard"] == multiplicity.decode()
+
+
+def test_connector_notes_newlines(tmp_path):
+    rs = _probe_with(tmp_path, b'value="connector note"', b'value="a&#xA;b"')
+    assert rs.get("t_connector", OWNS).values["attr_notes"] == "a\r\nb"
+    rs = _probe_with(tmp_path, b'value="role note on items"', b'value="a&#xA;b"')
+    assert rs.get("t_connector", OWNS).values["attr_destrolenote"] == "a\r\nb"

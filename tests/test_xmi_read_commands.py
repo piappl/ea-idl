@@ -418,28 +418,30 @@ EAIDL_READS = {
 ROW_IDS = {("t_object", "attr_object_id"), ("t_connector", "attr_connector_id")}
 #: Columns eaidl reads that the XMI reader does not, each with why that is not yet a parity gap.
 #: Listed in XMI.md as not yet verified against an EA export: the parity harness cannot see them.
-_NO_SAMPLE = "NULL in every nafv4.qea connector and nothing in either fixture: not yet verified against an EA export"
+_NO_SAMPLE = "NULL in every .qea connector and nothing in any fixture: not yet verified against an EA export"
+#: read as the Dest column is (verified on the probe's association), but no fixture has a source end value
+_SOURCE_END = "read like its Dest counterpart, but NULL in every .qea connector: not yet verified against an EA export"
+#: the probe's DestRoleType 'int' (set through EA's API) is nowhere in EA 16's export of it
+_NO_ROLE_TYPE = "not in XMI: EA 16 writes no connector end role type"
 UNVERIFIED: dict[tuple[str, str], str] = {
-    ("t_connector", "attr_sourcecard"): _NO_SAMPLE,
-    ("t_connector", "attr_destcard"): _NO_SAMPLE,
     ("t_connector", "attr_sourceelement"): _NO_SAMPLE,
     ("t_connector", "attr_destelement"): _NO_SAMPLE,
-    ("t_connector", "attr_sourcequalifier"): _NO_SAMPLE,
-    ("t_connector", "attr_destqualifier"): _NO_SAMPLE,
-    ("t_connector", "attr_sourcerolenote"): _NO_SAMPLE,
-    ("t_connector", "attr_destrolenote"): _NO_SAMPLE,
-    ("t_connector", "attr_sourceroletype"): _NO_SAMPLE,
-    ("t_connector", "attr_destroletype"): _NO_SAMPLE,
+    ("t_connector", "attr_sourcequalifier"): _SOURCE_END,
+    ("t_connector", "attr_sourcerolenote"): _SOURCE_END,
+    ("t_connector", "attr_sourceroletype"): _NO_ROLE_TYPE,
+    ("t_connector", "attr_destroletype"): _NO_ROLE_TYPE,
 }
+#: fixtures whose records count as read: the IDL fixtures and EA 16's export of the probe package
+READ_FIXTURES = [*FIXTURES, "nafv4-probe-core.xmi"]
 
 
 def test_columns_eaidl_reads_are_read_from_xmi_or_listed():
     """Every column eaidl's ModelParser reads is read by the XMI reader (it occurs in some record of
-    either fixture), is a row id, or is listed in UNVERIFIED with a reason (see XMI.md)."""
+    any of READ_FIXTURES), is a row id, or is listed in UNVERIFIED with a reason (see XMI.md)."""
     from eacore.backends import XmiBackend
 
     read: dict[str, set[str]] = {table: set() for table in EAIDL_READS}
-    for fixture in FIXTURES:
+    for fixture in READ_FIXTURES:
         records = XmiBackend.for_file(DATA / fixture).load()
         for table in EAIDL_READS:
             for record in records.records(table):
