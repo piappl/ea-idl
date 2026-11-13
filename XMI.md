@@ -47,18 +47,26 @@ difference nothing is written.
 
 Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
 
-### Not yet confirmed against EA
+### Confirmed against EA 16.1
 
-- A package note is written to `documentation` on the package element's `<properties>`. That location is inferred;
-  no EA export with a package note has been observed yet.
-- A note cleared to empty is written as `documentation=""`. EA itself omits the attribute for an empty note.
+An edited export of `core` from `tests/data/nafv4.qea` was imported into EA 16.1 (build 1628) with
+`scripts/ea_xmi.sh import`. `eacore diff` then showed EA's usual import changes plus exactly the edited notes, all
+stored with `\r\n` newlines. The edits were a class note, an attribute note, a linked and an unlinked Note, a package
+note added where there was none, and a note cleared to empty. They included lists, quotes and Polish letters.
+
+- A package note written to `documentation` on the package element's `<properties>` is stored in both the package's
+  object row and `t_package`.
+- A note cleared to empty is written as `documentation=""` (EA itself omits the attribute); EA stores it as empty.
+
+### Not yet confirmed
+
+- Exports from EA 15. Builds 1500–1599 are accepted as provisional; the check above has to be repeated with one.
 - Notes read from XMI have `\r\n` newlines, as EA stores them in a `.qea`; `import-notes` writes `\r\n` too. A note
   that a `.qea` holds with bare `\n` newlines (e.g. one written by an older `import-notes`) gets a different checksum
   when the same model is read from XMI, so an edit to it in a notes file exported from that `.qea` reports a checksum
   mismatch against the XMI.
-- `import-notes` writes edited note text the way EA does as far as observed: `\r\n` lines, lists as
-  `<ul>\r\n\t<li>...</li>\r\n</ul>`, and `&lt;` `&gt;` `&amp;` for `<` `>` `&`. Quotes are written as typed;
-  whether EA stores some of them as entities has not been observed. Text a reviewer did not edit is kept as stored.
+- Quotes are written as typed; EA 16.1 stored them that way, but whether EA writes some of them as entities in its own
+  edits has not been observed. Text a reviewer did not edit is kept as stored.
 
 ## Exporter gate
 
