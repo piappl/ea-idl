@@ -16,4 +16,5 @@ repos:
       # Run the formatter.
       - id: ruff-format
 # Templates are white-space sensitive, just leave them as those were created.
-exclude: src/eaidl/templates/.*
+# EA XMI fixtures are byte-exact exports (no final newline): the XMI tests patch and compare their bytes.
+exclude: ^(src/eaidl/templates/.*|tests/data/.*\.xmi)$
