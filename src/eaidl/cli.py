@@ -266,12 +266,15 @@ def export_notes(config_obj, debug, output, format):
     # Load model (an XMI source is read through a temporary .qea)
     with materialised(config_obj) as (model_config, _xmi):
         parser = ModelParser(model_config)
-        packages = parser.load()
+        try:
+            packages = parser.load()
 
-        # Collect notes
-        click.echo("Collecting notes from model...")
-        collector = NotesCollector(config_obj, packages)
-        notes_export = collector.collect_all_notes()
+            # Collect notes
+            click.echo("Collecting notes from model...")
+            collector = NotesCollector(config_obj, packages)
+            notes_export = collector.collect_all_notes()
+        finally:
+            parser.close()  # releases the temporary .qea before it is removed
 
     # Export to chosen format
     click.echo(f"Exporting {notes_export.metadata.note_count} notes to {output}...")
@@ -343,14 +346,16 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
     with materialised(config_obj) as (model_config, xmi):
         # Load model parser (for database access)
         parser = ModelParser(model_config)
-        parser.load()  # Initialize session
+        try:
+            parser.load()  # Initialize session
 
-        # Validate and import
-        mode = "DRY RUN" if dry_run else "LIVE IMPORT"
-        click.echo(f"\n{mode}: Validating and importing notes...")
-        importer = NotesImporter(model_config, parser)
-        summary = importer.validate_and_import(parsed_notes, dry_run=dry_run, strict=strict)
-        parser.session.close()
+            # Validate and import
+            mode = "DRY RUN" if dry_run else "LIVE IMPORT"
+            click.echo(f"\n{mode}: Validating and importing notes...")
+            importer = NotesImporter(model_config, parser)
+            summary = importer.validate_and_import(parsed_notes, dry_run=dry_run, strict=strict)
+        finally:
+            parser.close()  # releases the (temporary) .qea before it is patched back or removed
 
         # Print summary
         summary.print_report()

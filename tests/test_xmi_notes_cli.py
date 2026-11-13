@@ -1,7 +1,9 @@
 """eaidl export-notes / import-notes on an EA XMI 2.1 export."""
 
 import json
+import os
 import shutil
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -293,3 +295,58 @@ def test_multiline_note_imports(tmp_path):
     assert "<p>Para one</p>\r\n<p>Para two</p>" in stored
     assert "<li>first</li>\r\n<li>second</li>" in stored
     assert "\n" not in stored.replace("\r\n", "")
+
+
+class _ProbeTemporaryDirectory(tempfile.TemporaryDirectory):
+    """Records the kwargs and any file still open inside the directory when it is cleaned up."""
+
+    kwargs: list[dict] = []
+    open_at_exit: list[list[str]] = []
+
+    def __init__(self, *args, **kwargs):
+        type(self).kwargs.append(kwargs)
+        super().__init__(*args, **kwargs)
+
+    def __exit__(self, *exc):
+        fds = Path("/proc/self/fd")
+        opened = []
+        for fd in fds.iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith(self.name):
+                opened.append(target)
+        type(self).open_at_exit.append(opened)
+        return super().__exit__(*exc)
+
+
+@pytest.fixture
+def probe_tmpdir(monkeypatch):
+    import eaidl.xmi_source
+
+    if not Path("/proc/self/fd").is_dir():
+        pytest.skip("needs /proc/self/fd")
+    _ProbeTemporaryDirectory.kwargs = []
+    _ProbeTemporaryDirectory.open_at_exit = []
+    monkeypatch.setattr(eaidl.xmi_source.tempfile, "TemporaryDirectory", _ProbeTemporaryDirectory)
+    return _ProbeTemporaryDirectory
+
+
+def test_export_releases_temporary_qea(tmp_path, probe_tmpdir):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    assert probe_tmpdir.open_at_exit == [[]]
+    assert probe_tmpdir.kwargs == [{"prefix": "eaidl-xmi-", "ignore_cleanup_errors": True}]
+
+
+def test_import_releases_temporary_qea(tmp_path, probe_tmpdir):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Released")
+    edited = _write(tmp_path, data)
+    config = _config(tmp_path, f"xmi://{source}")
+    _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+    assert probe_tmpdir.open_at_exit == [[], []]
+    assert len(probe_tmpdir.kwargs) == 2
+    assert all(k.get("ignore_cleanup_errors") is True for k in probe_tmpdir.kwargs)

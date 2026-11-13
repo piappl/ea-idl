@@ -84,6 +84,11 @@ class ModelParser:
         self._validate_database_schema()
         self.session = Session(self.engine)
 
+    def close(self) -> None:
+        """Close the session and release every pooled connection (and so the database file)."""
+        self.session.close()
+        self.engine.dispose()
+
     def _validate_database_connection(self) -> None:
         """Validate that the database can be connected to and has tables."""
         try:

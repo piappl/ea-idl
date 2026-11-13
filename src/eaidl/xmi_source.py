@@ -66,7 +66,8 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
             UserWarning,
             stacklevel=3,
         )
-    with tempfile.TemporaryDirectory(prefix="eaidl-xmi-") as tmp:
+    # ignore_cleanup_errors: a file still held open (Windows) must not fail a finished command
+    with tempfile.TemporaryDirectory(prefix="eaidl-xmi-", ignore_cleanup_errors=True) as tmp:
         qea = Path(tmp) / f"{backend.path.stem}.qea"
         with as_file(files("eacore") / "data" / "empty.qea") as template:
             materialise(records, template, qea)

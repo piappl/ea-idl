@@ -323,5 +323,9 @@ class SqlBackend:
 
 
 def load_file(path: str | Path) -> RecordSet:
-    """Load a ``.qea``/``.qeax`` file."""
-    return SqlBackend.for_file(path).load()
+    """Load a ``.qea``/``.qeax`` file, and release it."""
+    backend = SqlBackend.for_file(path)
+    try:
+        return backend.load()
+    finally:
+        backend.close()

@@ -1,4 +1,7 @@
+import os
+import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -94,3 +97,20 @@ def test_file_hash_covers_wal_and_matches_backend(tmp_path):
     assert file_hash(path) != before
     path.with_name("m.qea-wal").write_bytes(b"")
     assert file_hash(path) == before
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd")
+def test_load_file_releases_the_file(nafv4_path, tmp_path):
+    # Windows cannot delete a file that a pooled connection still holds open
+    path = tmp_path / "copy.qea"
+    shutil.copyfile(nafv4_path, path)
+    load_file(path)
+    held = []
+    for fd in Path("/proc/self/fd").iterdir():
+        try:
+            target = os.readlink(fd)
+        except OSError:
+            continue
+        if target.startswith(str(tmp_path)):
+            held.append(target)
+    assert held == []
