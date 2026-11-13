@@ -885,3 +885,36 @@ def test_tag_notes_in_both_places_are_not_read(tmp_path):
     assert len(caught) == 1 and UNIT_TAG in str(caught[0].message)
     values = rs.get("t_attributetag", UNIT_TAG).values
     assert values["attr_value"] == "m" and "attr_notes" not in values
+
+
+CORE_TIMES = b'modified="2024-12-14 10:54:05" lastloaddate="2024-12-14 10:54:55"/>'
+
+
+def test_package_last_save_date(tmp_path):
+    """times/@lastsavedate is LastSaveDate, as EA writes it after an import (nafv4-core-reimported.xmi)."""
+    rs, _ = read_records(open_xmi(DATA / "nafv4-core-reimported.xmi"))
+    assert rs.get("t_package", CORE).values["attr_lastsavedate"] == "2026-11-12 16:27:36"
+    # absent in the original export: left out, as the .qea's NULL
+    data = FIXTURE.read_bytes()
+    assert data.count(CORE_TIMES) == 1
+    assert "attr_lastsavedate" not in read_records(open_xmi(FIXTURE))[0].get("t_package", CORE).values
+    odd = CORE_TIMES.replace(b"/>", b' lastsavedate="12/11/2026"/>')
+    (tmp_path / "odd.xmi").write_bytes(data.replace(CORE_TIMES, odd))
+    with pytest.warns(UserWarning) as caught:
+        rs, _ = read_records(open_xmi(tmp_path / "odd.xmi"))
+    assert len(caught) == 1 and CORE in str(caught[0].message) and "attr_lastsavedate" in str(caught[0].message)
+    assert "attr_lastsavedate" not in rs.get("t_package", CORE).values
+
+
+def test_priority_and_difficulty_only_for_a_requirement(tmp_path):
+    """A non-Requirement element's project/@priority and @difficulty are not its PDATA2/PDATA3."""
+    rs = _probe_with(tmp_path, b'sType="Requirement"', b'sType="Class"')
+    values = rs.get("t_object", REQ_1).values
+    assert not {"attr_pdata1", "attr_pdata2", "attr_pdata3"} & set(values)
+
+
+def test_requirement_without_status_has_no_pdata1(tmp_path):
+    rs = _probe_with(tmp_path, REQ_1_PROJECT, b'difficulty="Medium" priority="Medium"/>')
+    values = rs.get("t_object", REQ_1).values
+    assert "attr_status" not in values and "attr_pdata1" not in values
+    assert values["attr_pdata2"] == "Medium"

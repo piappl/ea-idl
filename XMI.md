@@ -73,8 +73,8 @@ Not yet verified against an EA export: columns `eaidl` reads that the reader doe
 model has no value for them (NULL in the `.qea`, nothing in the XMI), so the comparison with the `.qea` cannot tell
 whether they come through. They are a connector end's multiplicity (`SourceCard`/`DestCard`), role note, role type,
 qualifier and element (`SourceRoleNote`, `SourceRoleType`, `SourceQualifier`, `SourceElement` and their `Dest`
-counterparts). An element's alias and an attribute's style are not read either. A model that uses these needs an
-export with values before reading it from XMI can be trusted for them.
+counterparts). An element's alias and an attribute's style are read, checked against an EA 16 export that has them. A
+model that uses these needs an export with values before reading it from XMI can be trusted for them.
 
 A value the reader does not recognise (an unknown date format, scope, flag or number) is left out with a warning
 naming the record, column and value; the rest of the model is still read.

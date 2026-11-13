@@ -98,8 +98,9 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # diagrams
     # EA16 probe pair (nafv4-probe-core.xmi): what the stage 2b tasks read; each entry goes with its task
     # package probe's .qea LastLoadDate and LastSaveDate are '1899-12-30 00:00:00' (zero date of a
-    # package made through the API); its times element has only created and modified. EA writes
-    # times/@lastloaddate only for a real date (core's), and "lastsavedate" occurs in no fixture.
+    # package made through the API); its times element has only created and modified. Both are read
+    # where EA writes them, which it does for a real date only: times/@lastloaddate in core's export,
+    # and @lastsavedate too in its re-export after an import (nafv4-core-reimported.xmi).
     ("t_package", "attr_lastloaddate", "column"): "not in XMI",
     ("t_package", "attr_lastsavedate", "column"): "not in XMI",
     ("t_connector", "attr_destcard", "column"): "stage 2b task 4",

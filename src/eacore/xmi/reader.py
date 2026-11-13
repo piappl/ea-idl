@@ -5,15 +5,15 @@ note newlines as ``\\r\\n``), so they compare directly with ``SqlBackend.load``.
 listed below are read; the rest of the file is never interpreted and so is preserved on write.
 
 - ``t_package``: ``attr_ea_guid``, ``attr_name``, ``attr_parent_id``, ``attr_notes``, and from
-  ``packageproperties`` (version, tpos), ``times`` (created, modified, last load dates) and ``flags``
-  (``iscontrolled``, ``protected``, ``usedtd``, ``logxml``, ``batchsave``, ``batchload``,
+  ``packageproperties`` (version, tpos), ``times`` (created, modified, last load and save dates) and
+  ``flags`` (``iscontrolled``, ``protected``, ``usedtd``, ``logxml``, ``batchsave``, ``batchload``,
   ``packageflags``). The export's root package (no ``model`` element) is a t_package row only, as
   in the ``.qea``; its name is read from the UML ``packagedElement``.
 - ``t_object`` (packages' own rows, elements, Notes): ``attr_ea_guid``, ``attr_name``,
   ``attr_object_type``, ``attr_package_id``, ``attr_parentid``, ``attr_stereotype``, ``attr_note``,
   ``attr_genlinks``, ``attr_abstract``, and ``attr_pdata1`` for packages; and from ``project``
   (author, version, phase, complexity, status, created/modified dates; a Requirement's priority and
-  difficulty as PDATA2 and PDATA3, and its status as PDATA1 too), ``code`` (gentype),
+  difficulty as PDATA2 and PDATA3, and its status as PDATA1 too; other elements' are not read), ``code`` (gentype),
   ``style`` (``appearance`` colours, border width and style; ``styleex``), ``properties`` (scope,
   isSpecification, isRoot, isLeaf, isActive, nType, alias), ``extendedProperties`` (tagged; a Part's
   ``propertyType`` as PDATA1; a Note's ``relatedlinks`` as PDATA4) and ``model/@tpos``.
@@ -54,7 +54,9 @@ naming the file instead.
   connector's as ``t_connectortag``; each keyed by its ``xmi:id`` as ``attr_ea_guid``, with its owner
   (the enclosing element, attribute or connector), ``attr_property`` (``@name``) and, from
   ``@value``, ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``, and an empty value
-  before the marker is a NULL Value. An attribute's tag writes its notes as ``@notes`` instead.
+  before the marker is a NULL Value. A tag may write its notes as ``@notes`` instead (the probe's
+  attribute tag does), which is read for every tag table; notes in both places are left out with a
+  warning.
   Notes newlines are converted as for notes; the value is kept as written. Connector end tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read:
   the fixtures have none in the file.
 
@@ -436,9 +438,6 @@ class _Reader:
             "attr_tagged": parsed("attr_tagged", self.get(extended, "tagged") if extended is not None else None, _int),
             "attr_tpos": parsed("attr_tpos", self.attr(element, "model", "tpos"), _int),
             "attr_alias": self.attr(element, "properties", "alias"),
-            # EA writes these only for a Requirement (IEA §4.1.6: PDATA2 Priority, PDATA3 Difficulty)
-            "attr_pdata2": self.attr(element, "project", "priority"),
-            "attr_pdata3": self.attr(element, "project", "difficulty"),
             # a typed Part/Port/Object: the classifier's GUID, as text
             "attr_pdata1": self.get(extended, "propertyType") if extended is not None else None,
             # a Note linked to connectors: idref1=<connector>;...
@@ -446,8 +445,14 @@ class _Reader:
         }
         if self.attr(element, "properties", "sType") == "Requirement":
             # a Requirement's Status property is its PDATA1, which EA mirrors in Status (IEA §13.1.3);
-            # the file holds it once, as project/@status
-            columns["attr_pdata1"] = columns["attr_status"]
+            # the file holds it once, as project/@status. Its Priority and Difficulty are PDATA2 and
+            # PDATA3 (IEA §4.1.6). Each is left out where the attribute is absent.
+            requirement = {
+                "attr_pdata1": columns["attr_status"],
+                "attr_pdata2": self.attr(element, "project", "priority"),
+                "attr_pdata3": self.attr(element, "project", "difficulty"),
+            }
+            columns.update({column: value for column, value in requirement.items() if value is not None})
         appearance = self.pairs("t_object", key, "appearance", self.attr(element, "style", "appearance"))
         # other keys (VSwimLanes, HSwimLanes) are not t_object columns and are ignored
         for name, column in _APPEARANCE.items():
@@ -468,6 +473,7 @@ class _Reader:
             "attr_createddate": parsed("attr_createddate", self.attr(element, "times", "created"), _date),
             "attr_modifieddate": parsed("attr_modifieddate", self.attr(element, "times", "modified"), _date),
             "attr_lastloaddate": parsed("attr_lastloaddate", self.attr(element, "times", "lastloaddate"), _date),
+            "attr_lastsavedate": parsed("attr_lastsavedate", self.attr(element, "times", "lastsavedate"), _date),
             "attr_packageflags": self.attr(element, "flags", "packageFlags"),
         }
         for column, name in _PACKAGE_FLAGS.items():
