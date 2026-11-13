@@ -5,7 +5,7 @@ import pytest
 from eacore.backends.sql import load_file
 from eacore.records import Ref, TextRefs
 from eacore.xmi.codec import decode_attr, note_from_xmi
-from eacore.xmi.document import open_xmi
+from eacore.xmi.document import UnsupportedXmiError, open_xmi
 from eacore.xmi.reader import EDITABLE, Location, read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -678,3 +678,67 @@ def test_attribute_tag_is_read(tmp_path):
             "attr_value": "m",
         }
     ]
+
+
+def _owner_key(data: bytes, offset: int) -> str:
+    """GUID of the EA extension element or connector whose start tag precedes ``offset``."""
+    tag = max((b'<element xmi:idref="', b'<connector xmi:idref="'), key=lambda t: data.rfind(t, 0, offset))
+    start = data.rindex(tag, 0, offset) + len(tag)
+    xmi_id = data[start : data.index(b'"', start)].decode()
+    return "{" + xmi_id[5:].replace("_", "-") + "}"
+
+
+@pytest.mark.parametrize(
+    "old, new, table, column",
+    [
+        (b'created="2025-10-12 12:24:46"', b'created="12/10/2025"', "t_object", "attr_createddate"),
+        (
+            b'genlinks="Parent=string;" scope="public"',
+            b'genlinks="Parent=string;" scope="internal"',
+            "t_object",
+            "attr_scope",
+        ),
+        (b'isRoot="false" isLeaf', b'isRoot="maybe" isLeaf', "t_object", "attr_isroot"),
+        (b'nType="0" genlinks', b'nType="x" genlinks', "t_object", "attr_ntype"),
+        (b'appearance="BackColor=-1;', b'appearance="BackColor=red;', "t_object", "attr_backcolor"),
+        (b'linecolor="-1"', b'linecolor="blue"', "t_connector", "attr_linecolor"),
+        (b'iscontrolled="0" isprotected', b'iscontrolled="no" isprotected', "t_package", "attr_iscontrolled"),
+    ],
+    ids=["date", "scope", "boolean", "int", "appearance", "connector-int", "package-flag"],
+)
+def test_unexpected_stage2_value_is_omitted_with_warning(tmp_path, old, new, table, column):
+    """S2-R5 for every column stage 2 reads: an unexpected value leaves that column out of that row
+    with a warning naming the GUID, column and value; the read succeeds."""
+    data = FIXTURE.read_bytes()
+    offset = data.index(old)
+    key = _owner_key(data, offset)
+    (tmp_path / "odd.xmi").write_bytes(data[:offset] + new + data[offset + len(old) :])
+    value = new.split(b'"')[-2].decode().split(";")[0].split("=")[-1]
+    with pytest.warns(UserWarning) as caught:
+        rs, _ = read_records(open_xmi(tmp_path / "odd.xmi"))
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert key in message and column in message and value in message
+    record = rs.get(table, key)
+    assert column not in record.values
+    assert rs.get(table, key).values["attr_ea_guid"] == key
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (b'ea_localid="3"', b'ea_localid="three"'),
+        (b'position="0"', b'position="first"'),
+        (b'<element xmi:idref="EAID_', b'<element xmi:idref="NOTEA_'),
+    ],
+    ids=["row-id", "stage1-int", "key"],
+)
+def test_unexpected_structural_value_raises_naming_the_file(tmp_path, old, new):
+    """Values stage 1 depends on (row ids, keys, its columns) still raise, as UnsupportedXmiError naming the file."""
+    data = FIXTURE.read_bytes()
+    assert old in data
+    path = tmp_path / "odd.xmi"
+    path.write_bytes(data.replace(old, new, 1))
+    with pytest.raises(UnsupportedXmiError) as error:
+        read_records(open_xmi(path))
+    assert str(path) in str(error.value)

@@ -19,7 +19,11 @@ listed below are read; the rest of the file is never interpreted and so is prese
   Values are converted to ``.qea`` form (``true`` to 1, ``public`` to ``Public``).
 
 A column whose XMI attribute is absent is left out of the record and reads as None; no default is
-filled in where EA's exporter writes nothing.
+filled in where EA's exporter writes nothing. A value of a column read since stage 2 that does not
+parse (a date, scope, flag or number EA was not seen to write) is left out of that record with a
+warning naming the GUID, column and value; the rest of the file is still read. What stage 1 relies on
+(keys, references, row ids, note locations and the columns it read) raises ``UnsupportedXmiError``
+naming the file instead.
 - ``t_attribute``: ``attr_ea_guid``, ``attr_name``, ``attr_object_id``, ``attr_stereotype``, ``attr_notes``,
   ``attr_type``, ``attr_pos``, ``attr_lowerbound``, ``attr_upperbound``, ``attr_iscollection``,
   ``attr_isordered``, ``attr_isstatic``, ``attr_default``, ``attr_scope`` (``@scope``),
@@ -193,12 +197,43 @@ class _Reader:
         return self.get(element, name) if element is not None else None
 
     def flag(self, owner: ET.Element | None, child: str, name: str) -> int | None:
-        """``true``/``false`` or ``1``/``0`` as stored in a .qea integer column."""
-        value = self.attr(owner, child, name)
+        """``true``/``false`` or ``1``/``0`` as stored in a .qea integer column (stage 1: raises)."""
+        return self.strict(self.attr(owner, child, name), _bool01, f"{child}/@{name}")
+
+    def strict(self, raw: str | None, parse, what: str) -> Any:
+        """``parse(raw)``, or None for an absent ``raw``; ``UnsupportedXmiError`` naming the file if it fails."""
+        if raw is None:
+            return None
         try:
-            return _bool01(value)
+            return parse(raw)
         except ValueError:
-            raise UnsupportedXmiError(f"{self.doc.path}: {child}/@{name}={value!r} is not a boolean") from None
+            raise UnsupportedXmiError(f"{self.doc.path}: unexpected {what}={raw!r}") from None
+
+    def lenient(self, table: str, key: Key, column: str, raw: str | None, parse) -> Any:
+        """``parse(raw)``, or None for an absent ``raw``. A value that does not parse is not read: None,
+        with a warning naming the record, column and value (ruling S2-R5)."""
+        if raw is None:
+            return None
+        try:
+            return parse(raw)
+        except ValueError:
+            warnings.warn(f"{self.doc.path}: {table} {key}: unexpected {column} value {raw!r}, not read", stacklevel=3)
+            return None
+
+    def pairs(self, table: str, key: Key, what: str, value: str | None) -> dict[str, str]:
+        """``A=1;B=2;`` as a dict; an item without ``=`` is skipped with a warning (ruling S2-R5)."""
+        out: dict[str, str] = {}
+        for item in (value or "").split(";"):
+            if not item:
+                continue
+            if "=" not in item:
+                warnings.warn(
+                    f"{self.doc.path}: {table} {key}: unexpected {what} item {item!r}, not read", stacklevel=3
+                )
+                continue
+            name, text = item.split("=", 1)
+            out[name] = text
+        return out
 
     def ref(self, table: str, xmi_id: str | None) -> Ref | None:
         return None if not xmi_id else Ref(table, ea_guid(xmi_id))
@@ -207,7 +242,7 @@ class _Reader:
         """``model/@ea_localid``: the exporting repository's row id, used as the record's ``rid``."""
         model = self.child(owner, "model")
         value = self.get(model, "ea_localid") if model is not None else None
-        return int(value) if value else None
+        return self.strict(value or None, int, "model/@ea_localid")
 
     def add(
         self,
@@ -232,6 +267,8 @@ class _Reader:
                 for name, column in _XREF_FIELDS.items()
                 if (match := re.search(rf"\${name}=(.*?)\${name};", body, re.S))
             }
+            if "attr_xrefid" not in values:
+                raise UnsupportedXmiError(f"{self.doc.path}: xrefs/@value entry without an XID")
             self.add("t_xref", values["attr_xrefid"], values)
 
     def read_tags(self, owner: ET.Element, table: str, column: str, owner_ref: Ref) -> None:
@@ -243,6 +280,15 @@ class _Reader:
             self.add(table, key, values)
 
     def read(self) -> tuple[RecordSet, SourceMap]:
+        try:
+            return self._read()
+        except UnsupportedXmiError as error:
+            # e.g. ea_guid's "not an EA id": say which file
+            if str(self.doc.path) in str(error):
+                raise
+            raise UnsupportedXmiError(f"{self.doc.path}: {error}") from None
+
+    def _read(self) -> tuple[RecordSet, SourceMap]:
         root = self.doc.elements[0]
         extension = next(
             (c for c in root if _local(c) == "Extension" and c.get("extender") == "Enterprise Architect"), None
@@ -301,12 +347,12 @@ class _Reader:
         if abstract is not None:
             # a .qea stores '0'/'1' as text here; EA's package properties carry no isAbstract
             values["attr_abstract"] = str(abstract)
-        values.update(self.object_columns(element))
+        values.update(self.object_columns(element, key))
         if model is not None and self.get(model, "ea_eleType") == "package":
             values["attr_pdata1"] = Ref("t_package", key)
             package = {"attr_ea_guid": key, "attr_name": values["attr_name"], "attr_parent_id": parent}
             package["attr_notes"] = note
-            package.update(self.package_columns(element))
+            package.update(self.package_columns(element, key))
             self.add(
                 "t_package",
                 key,
@@ -343,54 +389,66 @@ class _Reader:
             "attr_parent_id": parent,
             "attr_notes": None,
         }
-        values.update(self.package_columns(element))
+        values.update(self.package_columns(element, key))
         self.add("t_package", key, values)
 
-    def object_columns(self, element: ET.Element) -> dict[str, Any]:
+    def object_columns(self, element: ET.Element, key: Key) -> dict[str, Any]:
         """``t_object`` columns of EA's project, code, style, properties, extendedProperties and model
-        elements, in .qea form. A column whose XMI attribute is absent is left out (reads as None)."""
-        project, style = self.child(element, "project"), self.child(element, "style")
+        elements, in .qea form. A column whose XMI attribute is absent is left out (reads as None), as
+        is one whose value does not parse (with a warning)."""
+        style = self.child(element, "style")
         extended = self.child(element, "extendedProperties")
+
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_object", key, column, raw, parse)
+
         columns: dict[str, Any] = {
             "attr_author": self.attr(element, "project", "author"),
             "attr_version": self.attr(element, "project", "version"),
             "attr_phase": self.attr(element, "project", "phase"),
             "attr_complexity": self.attr(element, "project", "complexity"),
             "attr_status": self.attr(element, "project", "status"),
-            "attr_createddate": _date(self.get(project, "created") if project is not None else None),
-            "attr_modifieddate": _date(self.get(project, "modified") if project is not None else None),
+            "attr_createddate": parsed("attr_createddate", self.attr(element, "project", "created"), _date),
+            "attr_modifieddate": parsed("attr_modifieddate", self.attr(element, "project", "modified"), _date),
             "attr_gentype": self.attr(element, "code", "gentype"),
             "attr_styleex": self.get(style, "styleex") if style is not None else None,
-            "attr_scope": _scope(self.attr(element, "properties", "scope")),
-            "attr_isspec": self.flag(element, "properties", "isSpecification"),
-            "attr_isroot": self.flag(element, "properties", "isRoot"),
-            "attr_isleaf": self.flag(element, "properties", "isLeaf"),
-            "attr_isactive": self.flag(element, "properties", "isActive"),
-            "attr_ntype": _int(self.attr(element, "properties", "nType")),
-            "attr_tagged": _int(self.get(extended, "tagged") if extended is not None else None),
-            "attr_tpos": _int(self.attr(element, "model", "tpos")),
+            "attr_scope": parsed("attr_scope", self.attr(element, "properties", "scope"), _scope),
+            "attr_isspec": parsed("attr_isspec", self.attr(element, "properties", "isSpecification"), _bool01),
+            "attr_isroot": parsed("attr_isroot", self.attr(element, "properties", "isRoot"), _bool01),
+            "attr_isleaf": parsed("attr_isleaf", self.attr(element, "properties", "isLeaf"), _bool01),
+            "attr_isactive": parsed("attr_isactive", self.attr(element, "properties", "isActive"), _bool01),
+            "attr_ntype": parsed("attr_ntype", self.attr(element, "properties", "nType"), _int),
+            "attr_tagged": parsed("attr_tagged", self.get(extended, "tagged") if extended is not None else None, _int),
+            "attr_tpos": parsed("attr_tpos", self.attr(element, "model", "tpos"), _int),
             # a typed Part/Port/Object: the classifier's GUID, as text
             "attr_pdata1": self.get(extended, "propertyType") if extended is not None else None,
             # a Note linked to connectors: idref1=<connector>;...
             "attr_pdata4": self.related_links(self.get(extended, "relatedlinks") if extended is not None else None),
         }
-        columns.update(_appearance(self.get(style, "appearance") if style is not None else None))
+        appearance = self.pairs("t_object", key, "appearance", self.attr(element, "style", "appearance"))
+        # other keys (VSwimLanes, HSwimLanes) are not t_object columns and are ignored
+        for name, column in _APPEARANCE.items():
+            columns[column] = parsed(column, appearance.get(name), int)
         return {column: value for column, value in columns.items() if value is not None}
 
-    def package_columns(self, element: ET.Element) -> dict[str, Any]:
+    def package_columns(self, element: ET.Element, key: Key) -> dict[str, Any]:
         """``t_package`` columns of EA's packageproperties, times and flags elements, in .qea form.
-        A column whose XMI attribute is absent is left out (reads as None)."""
-        times = self.child(element, "times")
+        A column whose XMI attribute is absent is left out (reads as None), as is one whose value
+        does not parse (with a warning)."""
+
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_package", key, column, raw, parse)
+
         columns: dict[str, Any] = {
             "attr_version": self.attr(element, "packageproperties", "version"),
-            "attr_tpos": _int(self.attr(element, "packageproperties", "tpos")),
-            "attr_createddate": _date(self.get(times, "created") if times is not None else None),
-            "attr_modifieddate": _date(self.get(times, "modified") if times is not None else None),
-            "attr_lastloaddate": _date(self.get(times, "lastloaddate") if times is not None else None),
+            "attr_tpos": parsed("attr_tpos", self.attr(element, "packageproperties", "tpos"), _int),
+            "attr_createddate": parsed("attr_createddate", self.attr(element, "times", "created"), _date),
+            "attr_modifieddate": parsed("attr_modifieddate", self.attr(element, "times", "modified"), _date),
+            "attr_lastloaddate": parsed("attr_lastloaddate", self.attr(element, "times", "lastloaddate"), _date),
             "attr_packageflags": self.attr(element, "flags", "packageFlags"),
         }
         for column, name in _PACKAGE_FLAGS.items():
-            columns[column] = self.flag(element, "flags", name)
+            columns[column] = parsed(column, self.attr(element, "flags", name), _bool01)
         return {column: value for column, value in columns.items() if value is not None}
 
     def related_links(self, value: str | None) -> TextRefs | None:
@@ -415,7 +473,7 @@ class _Reader:
             "attr_stereotype": self.get(stereotype, "stereotype") if stereotype is not None else None,
             "attr_notes": note,
             "attr_type": self.attr(attribute, "properties", "type"),
-            "attr_pos": _int(self.attr(attribute, "containment", "position")),
+            "attr_pos": self.strict(self.attr(attribute, "containment", "position"), int, "containment/@position"),
             "attr_lowerbound": self.attr(attribute, "bounds", "lower"),
             "attr_upperbound": self.attr(attribute, "bounds", "upper"),
             "attr_iscollection": self.flag(attribute, "properties", "collection"),
@@ -449,7 +507,9 @@ class _Reader:
             "attr_scope": scope,
             "attr_containment": self.attr(attribute, "containment", "containment"),
             "attr_styleex": self.attr(attribute, "styleex", "value"),
-            "attr_allowduplicates": self.flag(attribute, "properties", "duplicates"),
+            "attr_allowduplicates": self.lenient(
+                "t_attribute", guid, "attr_allowduplicates", self.attr(attribute, "properties", "duplicates"), _bool01
+            ),
             "attr_const": None if changeability is None else _CHANGEABILITY[changeability],
             "attr_classifier": self.classifier(self.get(attribute, "xmi:idref")),
         }
@@ -492,30 +552,34 @@ class _Reader:
             values[prefix + "role"] = self.attr(end, "role", "name")
             values[prefix + "containment"] = self.attr(end, "type", "containment")
             values[prefix + "isordered"] = self.flag(end, "modifiers", "isOrdered")
-        values.update(self.connector_columns(connector, source, target))
+        values.update(self.connector_columns(connector, key, source, target))
         self.add("t_connector", key, values, rid=self.local_id(connector))
         self.read_xrefs(connector)
         self.read_tags(connector, "t_connectortag", "attr_elementid", Ref("t_connector", key))
 
     def connector_columns(
-        self, connector: ET.Element, source: ET.Element | None, target: ET.Element | None
+        self, connector: ET.Element, key: Key, source: ET.Element | None, target: ET.Element | None
     ) -> dict[str, Any]:
         """``t_connector`` columns of EA's connector ends, appearance, modifiers, labels, extendedProperties
-        and style elements, in .qea form. A column whose XMI attribute is absent is left out (reads as None)."""
+        and style elements, in .qea form. A column whose XMI attribute is absent is left out (reads as
+        None), as is one whose value does not parse (with a warning)."""
         extended = self.child(connector, "extendedProperties")
 
         def extended_value(name: str) -> str | None:
             return self.get(extended, name) if extended is not None else None
 
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_connector", key, column, raw, parse)
+
         columns: dict[str, Any] = {
             "attr_name": self.get(connector, "name"),
-            "attr_headstyle": _int(self.attr(connector, "appearance", "headStyle")),
-            "attr_linestyle": _int(self.attr(connector, "appearance", "lineStyle")),
-            "attr_linecolor": _int(self.attr(connector, "appearance", "linecolor")),
-            "attr_seqno": _int(self.attr(connector, "appearance", "seqno")),
-            "attr_routestyle": _int(self.attr(connector, "appearance", "linemode")),
-            "attr_isroot": self.flag(connector, "modifiers", "isRoot"),
-            "attr_isleaf": self.flag(connector, "modifiers", "isLeaf"),
+            "attr_headstyle": parsed("attr_headstyle", self.attr(connector, "appearance", "headStyle"), _int),
+            "attr_linestyle": parsed("attr_linestyle", self.attr(connector, "appearance", "lineStyle"), _int),
+            "attr_linecolor": parsed("attr_linecolor", self.attr(connector, "appearance", "linecolor"), _int),
+            "attr_seqno": parsed("attr_seqno", self.attr(connector, "appearance", "seqno"), _int),
+            "attr_routestyle": parsed("attr_routestyle", self.attr(connector, "appearance", "linemode"), _int),
+            "attr_isroot": parsed("attr_isroot", self.attr(connector, "modifiers", "isRoot"), _bool01),
+            "attr_isleaf": parsed("attr_isleaf", self.attr(connector, "modifiers", "isLeaf"), _bool01),
             # the stored label; labels/@mb is EA's display label (a stereotype shows there too)
             "attr_btm_mid_label": extended_value("conditional"),
             # EA's import stores the target role label here (EA baseline loss, see test_parity)
@@ -526,49 +590,47 @@ class _Reader:
         }
         for n in range(1, 6):
             columns[f"attr_pdata{n}"] = extended_value(f"privatedata{n}")
-        columns.update(_sequence_points(extended_value("sequence_points")))
+        points = self.pairs("t_connector", key, "sequence_points", extended_value("sequence_points"))
+        for name, column in _SEQUENCE_POINTS.items():
+            columns[column] = parsed(column, points.get(name), int)
         for prefix, end in (("attr_source", source), ("attr_dest", target)):
             columns[prefix + "changeable"] = self.attr(end, "modifiers", "changeable")
-            columns[prefix + "isnavigable"] = self.flag(end, "modifiers", "isNavigable")
+            columns[prefix + "isnavigable"] = parsed(
+                prefix + "isnavigable", self.attr(end, "modifiers", "isNavigable"), _bool01
+            )
             columns[prefix + "style"] = self.attr(end, "style", "value")
             columns[prefix + "ts"] = self.attr(end, "role", "targetScope")
         return {column: value for column, value in columns.items() if value is not None}
 
 
-def _int(value: str | None) -> int | None:
-    return None if value is None else int(value)
+# Parsers of one XMI value into .qea form; each raises ValueError for a value it does not know.
 
 
-def _bool01(value: str | None) -> int | None:
-    """XMI ``true``/``false`` (or digits) to a .qea integer flag; ValueError for anything else."""
-    if value is None or value.isdigit():
-        return _int(value)
+def _int(value: str) -> int:
+    return int(value)
+
+
+def _bool01(value: str) -> int:
+    """XMI ``true``/``false`` (or digits) to a .qea integer flag."""
+    if value.isdigit():
+        return int(value)
     if value not in ("true", "false"):
         raise ValueError(value)
     return int(value == "true")
 
 
-def _date(value: str | None) -> str | None:
-    """EA writes dates as the .qea holds them, ``YYYY-MM-DD HH:MM:SS``; anything else is unsupported."""
-    if value is not None and not _DATE.fullmatch(value):
-        raise UnsupportedXmiError(f"unexpected date format {value!r}")
+def _date(value: str) -> str:
+    """EA writes dates as the .qea holds them, ``YYYY-MM-DD HH:MM:SS``."""
+    if not _DATE.fullmatch(value):
+        raise ValueError(value)
     return value
 
 
-def _scope(value: str | None) -> str | None:
+def _scope(value: str) -> str:
     """``public`` to ``Public``: XMI writes UML visibility, the .qea EA's scope name."""
-    if value is None:
-        return None
     if value not in _SCOPES:
-        raise UnsupportedXmiError(f"unknown scope {value!r}")
+        raise ValueError(value)
     return _SCOPES[value]
-
-
-def _sequence_points(value: str | None) -> dict[str, int]:
-    """A sequence message's ``extendedProperties/@sequence_points`` (``PtStartX=141;PtStartY=-174;…``)
-    to the .qea's integer end point columns."""
-    pairs = dict(item.split("=", 1) for item in (value or "").split(";") if item)
-    return {column: int(pairs[name]) for name, column in _SEQUENCE_POINTS.items() if name in pairs}
 
 
 def _tag_value(value: str | None) -> dict[str, str]:
@@ -583,13 +645,6 @@ def _tag_value(value: str | None) -> dict[str, str]:
     if text:
         columns["attr_value"] = text
     return columns
-
-
-def _appearance(value: str | None) -> dict[str, int]:
-    """``style/@appearance`` (``BackColor=-1;BorderWidth=1;…``) to the .qea's integer style columns.
-    Other keys (``VSwimLanes``, ``HSwimLanes``) are not t_object columns and are ignored."""
-    pairs = dict(item.split("=", 1) for item in (value or "").split(";") if item)
-    return {column: int(pairs[name]) for name, column in _APPEARANCE.items() if name in pairs}
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:
