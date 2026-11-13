@@ -22,6 +22,8 @@ import pydantic
 import hashlib
 from eaidl.validation.base import IDL_RESERVED_WORDS, DANGER_WORDS, apply_prefix_with_case
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from eaidl.model import (
     ModelAnnotation,
     ModelAnnotationType,
@@ -71,8 +73,29 @@ def column_reflect(inspector, table, column_info):
 
 
 class ModelParser:
+    #: Parsers opened inside each active ``closing_opened()`` block (innermost last).
+    _tracking: List[List["ModelParser"]] = []
+
+    @classmethod
+    @contextmanager
+    def closing_opened(cls) -> Iterator[None]:
+        """Close, on exit, every parser opened inside the block that is still open.
+
+        A command run on a temporary ``.qea`` (an XMI source) must release it before it is removed.
+        """
+        opened: List[ModelParser] = []
+        cls._tracking.append(opened)
+        try:
+            yield
+        finally:
+            # by identity: two blocks with no parser yet hold equal (empty) lists
+            del cls._tracking[next(i for i, t in enumerate(cls._tracking) if t is opened)]
+            for parser in opened:
+                parser.close()
+
     def __init__(self, config: Configuration) -> None:
         self.config = config
+        self._closed = False
         self.engine = sqlalchemy.create_engine(config.database_url, echo=False, future=True)
         # Top level package for current tree
         self.root_package_guid: Optional[str] = None
@@ -83,9 +106,14 @@ class ModelParser:
         base.prepare(autoload_with=self.engine)
         self._validate_database_schema()
         self.session = Session(self.engine)
+        for opened in self._tracking:
+            opened.append(self)
 
     def close(self) -> None:
         """Close the session and release every pooled connection (and so the database file)."""
+        if self._closed:
+            return
+        self._closed = True
         self.session.close()
         self.engine.dispose()
 

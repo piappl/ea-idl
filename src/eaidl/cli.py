@@ -19,8 +19,23 @@ from eacore.backends.xmi import XmiPatchError, provisional_warning
 log = logging.getLogger(__name__)
 
 
-def setup_command(func):
-    """Decorator to handle common CLI setup (logging, config loading, version)."""
+#: How a command treats an XMI ``database_url`` (see ``setup_command``).
+XMI_READ, XMI_OWN, XMI_REFUSE = "read", "own", "refuse"
+
+
+def setup_command(func=None, *, xmi=XMI_READ):
+    """Decorator to handle common CLI setup (logging, config loading, version, XMI source).
+
+    ``xmi`` says what happens when ``database_url`` is an EA XMI file:
+
+    - ``XMI_READ`` (default): the command runs on a temporary ``.qea`` materialised from the XMI;
+      parsers it opened are closed and the file is removed when it returns. Nothing is written back.
+    - ``XMI_OWN``: the command gets the configuration unchanged (it handles XMI itself, or never
+      opens the database).
+    - ``XMI_REFUSE``: a write command; it exits with an error instead of writing to a temporary copy.
+    """
+    if func is None:
+        return lambda f: setup_command(f, xmi=xmi)
 
     @wraps(func)
     def wrapper(config, debug, version=None, **kwargs):
@@ -43,8 +58,16 @@ def setup_command(func):
         if debug:
             log.debug(json.dumps(config_obj.model_dump(), indent=4))
 
-        # Call actual command with config_obj
-        return func(config_obj=config_obj, debug=debug, **kwargs)
+        if xmi == XMI_OWN or not is_xmi(config_obj.database_url):
+            return func(config_obj=config_obj, debug=debug, **kwargs)
+        if xmi == XMI_REFUSE:
+            name = click.get_current_context().info_name
+            raise click.ClickException(
+                f"{name} cannot write to an XMI file yet; import-notes is the only XMI write in this version"
+            )
+        # Read-only command on XMI: run it on a temporary .qea, then release and remove that file
+        with materialised(config_obj) as (model_config, _xmi), ModelParser.closing_opened():
+            return func(config_obj=model_config, debug=debug, **kwargs)
 
     return wrapper
 
@@ -74,7 +97,7 @@ def run(config_obj, debug):
 @click.option("--fix-enum-prefixes", is_flag=True, help="Fix enum attribute prefixes to match enum name.")
 @click.option("--enum-name", default=None, help="Specific enum name to check/fix (default: all enums).")
 @click.option("--dry-run/--no-dry-run", default=True, help="Dry run mode (show changes without committing).")
-@setup_command
+@setup_command(xmi=XMI_REFUSE)
 def change(config_obj, debug, version, check_enum_prefixes, fix_enum_prefixes, enum_name, dry_run):
     """Make bulk changes to EA model database (enums, connectors, etc.)."""
     changer = ModelChanger(config_obj)
@@ -227,7 +250,7 @@ def docs(config_obj, debug, output, raw):
 @click.option("--schema", required=True, help="Path to JSON schema file.")
 @click.option("--package", default="imported_schema", help="Root package name for imported schema.")
 @click.option("--debug", is_flag=True, help="Enable debug logging.")
-@setup_command
+@setup_command(xmi=XMI_REFUSE)
 def import_schema(config_obj, schema, package, debug):
     """Import JSON schema into EA database as IDL structures."""
     importer = JsonSchemaImporter(config_obj, schema, package)
@@ -247,7 +270,7 @@ def import_schema(config_obj, schema, package, debug):
     help="Output format (auto-detected from file extension if not specified).",
 )
 @click.option("--debug", default=False, is_flag=True, help="Enable debug.")
-@setup_command
+@setup_command(xmi=XMI_OWN)
 def export_notes(config_obj, debug, output, format):
     """Export EA model notes to YAML or DOCX format for editing."""
     from eaidl.notes_core import NotesCollector
@@ -307,7 +330,7 @@ def export_notes(config_obj, debug, output, format):
 @click.option("--in-place", is_flag=True, help="XMI source only: rewrite the source file.")
 @click.option("--allow-unverified", is_flag=True, help="XMI source only: write although the exporter is not verified.")
 @click.option("--debug", default=False, is_flag=True, help="Enable debug.")
-@setup_command
+@setup_command(xmi=XMI_OWN)
 def import_notes(config_obj, debug, input, format, dry_run, strict, report, output, in_place, allow_unverified):
     """Import edited notes from YAML or DOCX back to EA database."""
     from eaidl.notes_core import NotesImporter
@@ -596,7 +619,7 @@ def spellcheck(config_obj, debug):
 @click.option("--config", default="config.yaml", help="Configuration file.")
 @click.option("--debug", default=False, is_flag=True, help="Enable debug.")
 @click.option("--output", "-o", required=True, help="Output catalogue YAML file.")
-@setup_command
+@setup_command(xmi=XMI_OWN)  # never opens the database
 def catalogue(config_obj, debug, output):
     """Write the IDL stereotype catalogue (eacore catalogue format)."""
     from eaidl.catalogue import idl_catalogue

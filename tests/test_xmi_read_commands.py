@@ -1,0 +1,240 @@
+"""Every read-only eaidl command on an EA XMI 2.1 export gives what it gives on the ``.qea``.
+
+The XMI is materialised into a temporary ``.qea`` (``eaidl.xmi_source.materialised``) by one shared
+hook in ``setup_command``. Diagrams are not read from XMI until stage 5, so outputs that carry EA
+diagrams are compared with the diagram content removed; each such test says what it removes.
+"""
+
+import re
+import shutil
+import sqlite3
+import tempfile
+import warnings
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+import eaidl.load
+from eaidl.cli import cli
+
+DATA = Path(__file__).parent / "data"
+QEA = "sqlite:///" + (DATA / "nafv4.qea").as_posix()
+FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi"]
+WRITE_REFUSAL = "Error: {command} cannot write to an XMI file yet; import-notes is the only XMI write in this version"
+
+
+@pytest.fixture(autouse=True)
+def _quiet_dropped_connectors():
+    # the two Abstractions into L7 (outside the core export) are dropped on every read (stage 1 R5)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*dropped .* connector")
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _fixed_ext_guid(monkeypatch):
+    # eaidl adds a synthetic "ext" package with a random uuid4 GUID on every load (.qea too)
+    monkeypatch.setattr(eaidl.load, "uuid", SimpleNamespace(uuid4=lambda: "00000000-0000-0000-0000-00000000e470"))
+
+
+def _config(tmp_path: Path, database_url: str, name: str, **extra) -> Path:
+    """tests/data/config.yaml's settings (root: core, by GUID) with another ``database_url``."""
+    settings = yaml.safe_load((DATA / "config.yaml").read_text())
+    settings.update(database_url=database_url, **extra)
+    path = tmp_path / f"{name}.config.yaml"
+    path.write_text(yaml.safe_dump(settings))
+    return path
+
+
+def _xmi(fixture: str) -> str:
+    return "xmi://" + (DATA / fixture).as_posix()
+
+
+def _invoke(*args: str):
+    result = CliRunner().invoke(cli, list(args))
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    return result
+
+
+def _both(tmp_path: Path, fixture: str, *args: str, **extra) -> tuple:
+    """Run one command on the ``.qea`` and on ``fixture``; ``{out}`` in ``args`` becomes a per-run path."""
+    results = []
+    for name, url in (("qea", QEA), ("xmi", _xmi(fixture))):
+        config = _config(tmp_path, url, name, **extra)
+        run_args = [a.replace("{out}", str(tmp_path / name)) for a in args]
+        results.append(_invoke(run_args[0], "--config", str(config), *run_args[1:]))
+    return tuple(results)
+
+
+#: Annotation lines from class tags whose order differs: eaidl lists a class's t_objectproperties
+#: rows without ORDER BY, so annotations follow the .qea's PropertyID order (TemperatureMeasurement:
+#: minimum 42, exclusive_maximum 43). The XMI carries no PropertyID (no ea_localid on <tag>) and
+#: lists tags by name (exclusive_maximum, isEncapsulated, minimum, URI), so that order is not in the
+#: file; the materialised .qea allocates the ids in key (GUID) order.
+TAG_ORDER_LINES = {"@min(-40)", "@ext::exclusive_maximum(100)", "@ext::max_items(16)", "@ext::min_items(16)"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="tag (annotation) order: the .qea's t_objectproperties row order is not in the XMI (see TAG_ORDER_LINES)",
+)
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_idl_parity(tmp_path, fixture):
+    qea, xmi = _both(tmp_path, fixture, "run")
+    assert "module core" in qea.stdout
+    assert xmi.stdout == qea.stdout
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_idl_differs_only_in_tag_order(tmp_path, fixture):
+    """Until test_idl_parity passes: the same lines, and only TAG_ORDER_LINES move."""
+    qea, xmi = _both(tmp_path, fixture, "run")
+    q, x = qea.stdout.splitlines(), xmi.stdout.splitlines()
+    assert sorted(x) == sorted(q)
+    moved = {a.strip() for a, b in zip(q, x) if a != b} | {b.strip() for a, b in zip(q, x) if a != b}
+    assert moved == TAG_ORDER_LINES
+
+
+def _alpha_rename(text: str, pattern: str) -> str:
+    """Rename every ``pattern`` match (an integer-id alias) by order of first appearance."""
+    names: dict[str, str] = {}
+    return re.sub(pattern, lambda m: names.setdefault(m.group(0), f"<id{len(names)}>"), text)
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_packages_diagram_spellcheck_catalogue_match_qea(tmp_path, fixture):
+    for fmt in ("text", "json", "csv"):
+        qea, xmi = _both(tmp_path, fixture, "packages", "--format", fmt)
+        assert xmi.stdout == qea.stdout
+    # PlantUML of package dependencies, built from the loaded model (not an EA diagram). Its aliases
+    # are integer Package_IDs (pkg_3), which the materialised .qea reallocates; they are compared
+    # up to a consistent renaming.
+    qea, xmi = _both(tmp_path, fixture, "diagram")
+    assert "pkg_" in qea.stdout
+    assert _alpha_rename(xmi.stdout, r"pkg_\d+") == _alpha_rename(qea.stdout, r"pkg_\d+")
+    spell = {"spellcheck": {"enabled": True, "check_notes": True, "check_identifiers": True}}
+    qea, xmi = _both(tmp_path, fixture, "spellcheck", **spell)
+    assert "spelling issue" in qea.stdout
+    assert xmi.stdout == qea.stdout
+    _both(tmp_path, fixture, "catalogue", "--output", "{out}.catalogue.yaml")
+    assert (tmp_path / "xmi.catalogue.yaml").read_text() == (tmp_path / "qea.catalogue.yaml").read_text()
+
+
+@pytest.fixture
+def no_ea_diagrams(monkeypatch):
+    """Load no EA diagrams, from either source.
+
+    EA diagrams (t_diagram, t_diagramobjects, t_diagramlinks) are read from XMI only in stage 5, so
+    docs and export-model are compared without them: package ``diagrams`` in export-model, and in
+    docs the EA diagram tabs and pages of each package (the auto-generated class diagram stays).
+    """
+    with sqlite3.connect(DATA / "nafv4.qea") as db:
+        assert db.execute("SELECT COUNT(*) FROM t_diagram").fetchone()[0] > 0  # not a vacuous exclusion
+    monkeypatch.setattr(eaidl.load.ModelParser, "load_package_diagrams", lambda self, package_id: [])
+
+
+#: Classes of the core export with a generalization or abstraction to a class outside it (L7). The
+#: materialised .qea drops those connectors with a warning (stage 1 ruling R5), so export-model on
+#: nafv4-core.xmi has no such relation; nafv4-model.xmi has them all.
+OUTSIDE_CORE = "b2ca2761-3f36-4cf0-baca-64b20f260aa0"  # L7::Message
+
+
+def _without_outside(exported: dict) -> dict:
+    for package in exported["packages"]:
+        for cls in package.get("classes", []):
+            if "relations" in cls:
+                cls["relations"] = [r for r in cls["relations"] if r.get("target_guid") != OUTSIDE_CORE]
+    return exported
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_export_model_matches_qea_without_diagrams(tmp_path, fixture, no_ea_diagrams):
+    _both(tmp_path, fixture, "export-model", "--output", "{out}.model.yaml")
+    qea = yaml.safe_load((tmp_path / "qea.model.yaml").read_text(encoding="utf-8"))
+    xmi = yaml.safe_load((tmp_path / "xmi.model.yaml").read_text(encoding="utf-8"))
+    # metadata: export_date and database_url (the temporary .qea) differ by construction
+    assert xmi.pop("metadata")["root_packages"] == qea.pop("metadata")["root_packages"]
+    if fixture == "nafv4-core.xmi":
+        assert OUTSIDE_CORE in str(qea)
+        qea = _without_outside(qea)
+    assert xmi == qea
+
+
+#: Pages of classes whose annotations come from tags: they list them in tag row order (see
+#: TAG_ORDER_LINES), so they are compared line for line up to order.
+DOCS_TAG_ORDER_PAGES = {
+    "classes/core/common/types/TemperatureMeasurement.html",
+    "classes/core/message/GUIDBytes.html",
+}
+#: "Generated by EA-IDL on <time>" (page footers) and "// Auto-generated on <time>" (search.js)
+GENERATED_AT = re.compile(r"(Generated by EA-IDL on|Auto-generated on) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_docs_match_qea_without_diagrams(tmp_path, fixture, no_ea_diagrams):
+    _both(tmp_path, fixture, "docs", "--output", "{out}.docs")
+    qea, xmi = tmp_path / "qea.docs", tmp_path / "xmi.docs"
+    files = sorted(p.relative_to(qea).as_posix() for p in qea.rglob("*") if p.is_file())
+    assert files == sorted(p.relative_to(xmi).as_posix() for p in xmi.rglob("*") if p.is_file())
+    differing = set()
+    for name in files:
+        q = GENERATED_AT.sub(r"\1 <time>", (qea / name).read_text(encoding="utf-8", errors="replace"))
+        x = GENERATED_AT.sub(r"\1 <time>", (xmi / name).read_text(encoding="utf-8", errors="replace"))
+        if q != x:
+            differing.add(name)
+            assert sorted(x.splitlines()) == sorted(q.splitlines()), name
+    assert differing == DOCS_TAG_ORDER_PAGES
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_export_diagrams_runs_on_xmi(tmp_path, fixture):
+    config = _config(tmp_path, _xmi(fixture), "xmi")
+    result = _invoke("export-diagrams", "--config", str(config), "--output", str(tmp_path / "diagrams"))
+    # no t_diagram rows are read from XMI before stage 5
+    assert "No diagrams found." in result.output
+
+
+def test_temp_qea_is_released_and_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    opened, closed = [], []
+    real_init, real_close = eaidl.load.ModelParser.__init__, eaidl.load.ModelParser.close
+
+    def init(self, config):
+        opened.append(config.database_url)
+        real_init(self, config)
+
+    def close(self):
+        closed.append(self.config.database_url)
+        real_close(self)
+
+    monkeypatch.setattr(eaidl.load.ModelParser, "__init__", init)
+    monkeypatch.setattr(eaidl.load.ModelParser, "close", close)
+    config = _config(tmp_path, _xmi("nafv4-core.xmi"), "xmi")
+    _invoke("packages", "--config", str(config))
+    assert len(opened) == 1 and "eaidl-xmi-" in opened[0]
+    assert closed == opened
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["change", "--check-enum-prefixes"],
+        ["change", "--fix-enum-prefixes", "--no-dry-run"],
+        ["import-schema", "--schema", str(DATA / "cql2.json")],
+    ],
+    ids=["change-check", "change-fix", "import-schema"],
+)
+def test_write_commands_refuse_xmi(tmp_path, args):
+    xmi = tmp_path / "core.xmi"
+    shutil.copyfile(DATA / "nafv4-core.xmi", xmi)
+    config = _config(tmp_path, f"xmi://{xmi.as_posix()}", "xmi")
+    result = CliRunner().invoke(cli, [args[0], "--config", str(config), *args[1:]])
+    assert result.exit_code == 1, result.output
+    assert WRITE_REFUSAL.format(command=args[0]) in result.output
+    assert xmi.read_bytes() == (DATA / "nafv4-core.xmi").read_bytes()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["core.xmi", "xmi.config.yaml"]

@@ -1,7 +1,13 @@
 # EA XMI 2.1
 
-`eaidl export-notes` and `import-notes` also work on an XMI 2.1 file exported by Enterprise Architect, so notes can
-be edited without the `.qea`. Other `eaidl` commands still need a `.qea`.
+`eaidl` reads an XMI 2.1 file exported by Enterprise Architect as well as a `.qea`. Every read-only command works on
+it (`run`, `diagram`, `packages`, `docs`, `export-model`, `export-diagrams`, `spellcheck`, `catalogue`,
+`export-notes`), and `import-notes` can write edited notes back, so notes can be edited without the `.qea`. The other
+write commands, `change` and `import-schema`, refuse an XMI source:
+
+```
+Error: change cannot write to an XMI file yet; import-notes is the only XMI write in this version
+```
 
 ## Usage
 
@@ -13,6 +19,7 @@ root_packages: [core]
 ```
 
 ```bash
+uv run eaidl run --config xmi.yaml > model.idl
 uv run eaidl export-notes --config xmi.yaml --output notes.yaml
 uv run eaidl import-notes --config xmi.yaml --input notes.yaml                # dry run
 uv run eaidl import-notes --config xmi.yaml --input notes.yaml --no-dry-run   # writes core.notes-imported.xmi
@@ -27,6 +34,40 @@ EA.
 `scripts/ea_xmi.sh` drives EA through its COM API (natively on Windows, through Wine elsewhere):
 `export` writes a package as XMI 2.1, `import` reads an XMI file back into a model, and `tree` lists the packages
 with their GUIDs.
+
+Each command reads the XMI into a temporary `.qea` (GUIDs kept, integer ids reallocated), runs on it, and removes
+it. A read-only command never changes the XMI.
+
+## What reading XMI gives
+
+On the test model (`tests/data/nafv4.qea`, exported as `core` and as the whole model) the IDL, package list, package
+diagram, spelling report, notes, `export-model` and HTML docs are the same as from the `.qea`, except:
+
+- **EA diagrams** are not read yet (planned): `docs` and `export-model` have no EA diagrams, and `export-diagrams`
+  finds none. The auto-generated class diagrams in `docs` are there.
+- **Order of tagged values.** Annotations that come from a class's tagged values (`@min`, `@ext::max_items`, ...)
+  are generated in the order of the tag rows. EA's XMI does not carry that order (it lists tags by name), so two
+  annotations on one class can come out in a different order than from the `.qea`. The IDL means the same.
+- **Relations leaving the export** are dropped with a warning, as for notes: a `core` export has no generalization
+  or abstraction to a class outside `core`.
+- **Integer ids** (`Object_ID`, `Package_ID`, ...) differ from the `.qea`; use GUIDs to match things up. The
+  package diagram's aliases (`pkg_3`) are such ids. `export-model` names the temporary `.qea` as its `database_url`.
+
+What EA's XMI does not hold at all, so it is missing or a default value in the temporary `.qea` (none of it changes
+`eaidl`'s output on the test model):
+
+- the diagram a connector belongs to, connector end points and edges, whether a connector is bold, and whether a
+  sequence message's source end is an aggregate;
+- for packages, notes and parts: the abstract, active, root and leaf flags; for every element its effort, classifier
+  and diagram id, and a class's PDATA4;
+- EA's own `LastImportFileDate` package tag.
+
+What EA itself loses when it exports and re-imports a model, so it can't be read back either: an attribute's "const"
+flag where the `.qea` has none, a few attribute classifiers that EA swaps between "none" and `0`, the target role's
+display label, the sequence-message label geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea`
+has `0`, an element's text position (`tpos`), and the hidden "diagram properties" record of each diagram. EA's
+exporter also writes a default style for interaction fragments and `isModel=1` for the root model package where the
+`.qea` holds nothing. The sequence diagram an interaction fragment sits on comes with the EA diagrams.
 
 ## Two flows
 

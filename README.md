@@ -79,6 +79,8 @@ uv run eaidl export-model --config config/sqlite.yaml --output model.md --format
 uv run eaidl export-model --config config/sqlite.yaml --output model.md --format markdown --diagrams-dir images  # with diagram images
 ```
 
+Every read-only command also runs on an EA XMI 2.1 export (`database_url: xmi://model.xmi`; no EA diagrams yet); see [XMI.md](./XMI.md).
+
 ## Export and Import Notes for External Review
 
 Export model notes to DOCX for non-EA users to edit, then import changes back:
