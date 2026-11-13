@@ -400,3 +400,113 @@ def test_eacore_errors_reach_the_user_as_a_message(tmp_path, monkeypatch, comman
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.output.startswith("Error: ") and str(xmi) in result.output
     assert "Traceback" not in result.output
+
+
+#: t_object / t_attribute / t_connector columns eaidl's ModelParser reads, built by grepping
+#: src/eaidl/load.py for ``<row>.attr_*`` (rows of those tables under any variable name: t_object,
+#: note_obj, enum_obj, destination, …). Keep it in step with load.py; the test below greps load.py
+#: for directly qualified uses (``t_connector.attr_x``, ``TObject.attr_x``) to catch additions.
+EAIDL_READS = {
+    "t_object": {
+        "attr_abstract",
+        "attr_ea_guid",
+        "attr_genlinks",
+        "attr_name",
+        "attr_note",
+        "attr_object_id",
+        "attr_object_type",
+        "attr_package_id",
+        "attr_stereotype",
+    },
+    "t_attribute": {
+        "attr_default",
+        "attr_ea_guid",
+        "attr_iscollection",
+        "attr_isordered",
+        "attr_isstatic",
+        "attr_lowerbound",
+        "attr_name",
+        "attr_notes",
+        "attr_object_id",
+        "attr_pos",
+        "attr_type",
+        "attr_upperbound",
+    },
+    "t_connector": {
+        "attr_connector_id",
+        "attr_connector_type",
+        "attr_destaccess",
+        "attr_destcard",
+        "attr_destcontainment",
+        "attr_destelement",
+        "attr_destisordered",
+        "attr_destqualifier",
+        "attr_destrole",
+        "attr_destrolenote",
+        "attr_destroletype",
+        "attr_direction",
+        "attr_end_object_id",
+        "attr_sourceaccess",
+        "attr_sourcecard",
+        "attr_sourcecontainment",
+        "attr_sourceelement",
+        "attr_sourceisaggregate",
+        "attr_sourceisordered",
+        "attr_sourcequalifier",
+        "attr_sourcerole",
+        "attr_sourcerolenote",
+        "attr_sourceroletype",
+        "attr_start_object_id",
+        "attr_stereotype",
+        "attr_subtype",
+    },
+}
+#: Integer row ids: not read from the XMI; materialise allocates them (records are keyed by GUID).
+ROW_IDS = {("t_object", "attr_object_id"), ("t_connector", "attr_connector_id")}
+#: Columns eaidl reads that the XMI reader does not, each with why that is not yet a parity gap.
+#: Listed in XMI.md as not yet verified against an EA export: the parity harness cannot see them.
+_NO_SAMPLE = "NULL in every nafv4.qea connector and nothing in either fixture: not yet verified against an EA export"
+UNVERIFIED: dict[tuple[str, str], str] = {
+    ("t_connector", "attr_sourcecard"): _NO_SAMPLE,
+    ("t_connector", "attr_destcard"): _NO_SAMPLE,
+    ("t_connector", "attr_sourceelement"): _NO_SAMPLE,
+    ("t_connector", "attr_destelement"): _NO_SAMPLE,
+    ("t_connector", "attr_sourcequalifier"): _NO_SAMPLE,
+    ("t_connector", "attr_destqualifier"): _NO_SAMPLE,
+    ("t_connector", "attr_sourcerolenote"): _NO_SAMPLE,
+    ("t_connector", "attr_destrolenote"): _NO_SAMPLE,
+    ("t_connector", "attr_sourceroletype"): _NO_SAMPLE,
+    ("t_connector", "attr_destroletype"): _NO_SAMPLE,
+}
+
+
+def test_columns_eaidl_reads_are_read_from_xmi_or_listed():
+    """Every column eaidl's ModelParser reads is read by the XMI reader (it occurs in some record of
+    either fixture), is a row id, or is listed in UNVERIFIED with a reason (see XMI.md)."""
+    from eacore.backends import XmiBackend
+
+    read: dict[str, set[str]] = {table: set() for table in EAIDL_READS}
+    for fixture in FIXTURES:
+        records = XmiBackend.for_file(DATA / fixture).load()
+        for table in EAIDL_READS:
+            for record in records.records(table):
+                read[table].update(record.values)
+    missing = sorted(
+        (table, column)
+        for table, columns in EAIDL_READS.items()
+        for column in columns
+        if column not in read[table] and (table, column) not in ROW_IDS and (table, column) not in UNVERIFIED
+    )
+    assert missing == []
+    stale = sorted(key for key in UNVERIFIED if key[1] in read[key[0]])
+    assert stale == [], "now read from the XMI: remove from UNVERIFIED and the XMI.md caveat"
+    assert all(reason for reason in UNVERIFIED.values())
+
+
+def test_eaidl_reads_list_is_complete():
+    """Directly qualified column uses in load.py are all in EAIDL_READS (the list is a grep of it)."""
+    source = (Path(eaidl.load.__file__)).read_text(encoding="utf-8")
+    tables = {"t_object": "TObject", "t_attribute": "TAttribute", "t_connector": "TConnector"}
+    for table, cls in tables.items():
+        used = set(re.findall(rf"\b(?:{table}|{cls})\.(attr_\w+)", source))
+        assert used and used <= EAIDL_READS[table], sorted(used - EAIDL_READS[table])

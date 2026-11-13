@@ -49,7 +49,7 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
   are generated in the order of the tag rows. EA's XMI does not carry that order (it lists tags by name), so two
   annotations on one class can come out in a different order than from the `.qea`. The IDL means the same.
 - **Relations leaving the export** are dropped with a warning, as for notes: a `core` export has no generalization
-  or abstraction to a class outside `core`.
+  or abstraction to a class outside `core`, and a Note's link to a connector outside it is removed.
 - **Integer ids** (`Object_ID`, `Package_ID`, ...) differ from the `.qea`; use GUIDs to match things up. The
   package diagram's aliases (`pkg_3`) are such ids.
 
@@ -62,12 +62,22 @@ What EA's XMI does not hold at all, so it is missing or a default value in the t
   and diagram id, and a class's PDATA4;
 - EA's own `LastImportFileDate` package tag.
 
-What EA itself loses when it exports and re-imports a model, so it can't be read back either: an attribute's "const"
-flag where the `.qea` has none, a few attribute classifiers that EA swaps between "none" and `0`, the target role's
-display label, the sequence-message label geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea`
-has `0`, an element's text position (`tpos`), and the hidden "diagram properties" record of each diagram. EA's
-exporter also writes a default style for interaction fragments and `isModel=1` for the root model package where the
-`.qea` holds nothing. The sequence diagram an interaction fragment sits on comes with the EA diagrams.
+What EA itself loses when it exports and re-imports a model, so it can't be read back either: a few attribute
+classifiers that EA swaps between "none" and `0`, the target role's display label, the sequence-message label
+geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea` has `0`, and the hidden "diagram properties"
+record of each diagram. EA's exporter also writes a default where the `.qea` holds nothing: an attribute's "const"
+flag (`0`), an element's text position (`tpos`, `0`), a style for interaction fragments and `isModel=1` for the root
+model package. The sequence diagram an interaction fragment sits on comes with the EA diagrams.
+
+Not yet verified against an EA export: columns `eaidl` reads that the reader does not read yet, because the test
+model has no value for them (NULL in the `.qea`, nothing in the XMI), so the comparison with the `.qea` cannot tell
+whether they come through. They are a connector end's multiplicity (`SourceCard`/`DestCard`), role note, role type,
+qualifier and element (`SourceRoleNote`, `SourceRoleType`, `SourceQualifier`, `SourceElement` and their `Dest`
+counterparts). An element's alias and an attribute's style are not read either. A model that uses these needs an
+export with values before reading it from XMI can be trusted for them.
+
+A value the reader does not recognise (an unknown date format, scope, flag or number) is left out with a warning
+naming the record, column and value; the rest of the model is still read.
 
 ## Two flows
 
