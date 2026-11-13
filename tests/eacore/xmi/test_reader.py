@@ -5,7 +5,7 @@ import pytest
 from eacore.backends.sql import load_file
 from eacore.records import Ref, TextRefs
 from eacore.xmi.codec import decode_attr, note_from_xmi
-from eacore.xmi.document import open_xmi
+from eacore.xmi.document import UnsupportedXmiError, open_xmi
 from eacore.xmi.reader import EDITABLE, Location, read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -149,6 +149,11 @@ COLUMNS = {
         "attr_isordered",
         "attr_isstatic",
         "attr_default",
+        "attr_scope",
+        "attr_containment",
+        "attr_styleex",
+        "attr_allowduplicates",
+        "attr_const",
     ),
     "t_connector": (
         "attr_ea_guid",
@@ -176,9 +181,12 @@ COLUMNS = {
 _NOT_ALWAYS_EXPORTED = {
     "t_object": {"attr_abstract", "attr_isroot", "attr_isleaf", "attr_isactive", "attr_pdata1"},
     "t_package": {"attr_lastloaddate", "attr_packageflags"},
+    # absent for an attribute with no UML type
+    "t_attribute": {"attr_classifier"},
 }
-#: EA writes model/@tpos="0" where the .qea holds NULL (EA baseline loss; pinned in test_parity)
-_NOT_QEA_VALUE = {"attr_tpos"}
+#: EA baseline loss, pinned in test_parity: EA writes model/@tpos="0" and changeability="changeable"
+#: where the .qea holds NULL; the classifier differs in 4 rows (test_attribute_classifier_is_ref)
+_NOT_QEA_VALUE = {"attr_tpos", "attr_const", "attr_classifier"}
 
 
 @pytest.mark.parametrize("table", sorted(COLUMNS))
@@ -389,3 +397,60 @@ def test_part_and_note_pdata(model_read, qea):
     )
     for key, column in ((part, "attr_pdata1"), (note, "attr_pdata4")):
         assert rs.get("t_object", key).values[column] == qea.get("t_object", key).values[column]
+
+
+#: attributes whose .qea Classifier the XMI cannot reproduce (EA baseline loss, see test_parity)
+#: typed EAJava_int, .qea NULL
+INT_NULL_CLASSIFIER = {"{61158AB9-20F8-4dd8-8D72-29CF00373A1A}", "{3B3BA58C-0898-44e2-92DB-5B67FC1A1D8B}"}
+#: no UML type, .qea '0'
+UNTYPED = {"{BEC409F1-5290-4b09-89AB-6A949DA8E217}", "{873D5B47-B4A5-44af-8B7C-F81A9FDF92FE}"}
+
+
+def test_attribute_classifier_is_ref(read, qea):
+    """UML ``ownedAttribute/type/@xmi:idref``: an element's id is a Ref to it; a primitive
+    (``EAJava_int``) is '0', the .qea's text for "no classifier"; no type is no value."""
+    rs, _ = read
+    refs = 0
+    for record in rs.records("t_attribute"):
+        mine, theirs = (
+            record.values.get("attr_classifier"),
+            qea.get("t_attribute", record.key).values["attr_classifier"],
+        )
+        if record.key in UNTYPED:
+            assert "attr_classifier" not in record.values and theirs == "0", record.key
+        elif record.key in INT_NULL_CLASSIFIER:
+            assert mine == "0" and theirs is None, record.key
+        else:
+            assert mine == theirs and type(mine) is type(theirs), record.key
+            refs += isinstance(mine, Ref)
+    assert refs == 8
+    measurement = rs.get("t_attribute", "{8C669F9C-503D-4a59-9DED-F0A557601C60}")
+    assert measurement.values["attr_classifier"] == Ref("t_object", "{36EEA3C1-759D-4fa0-8719-20CE3C0B2E7B}")
+    assert rs.resolve(measurement.values["attr_classifier"]) is not None
+
+
+def test_attribute_columns_decoded(read, qea):
+    """Scope, containment and styleex as written; duplicates and changeability as .qea integers."""
+    rs, _ = read
+    one_value = rs.get("t_attribute", "{3A427351-42C1-49ec-A0AD-37D66FABDD73}").values
+    assert {c: one_value[c] for c in ("attr_scope", "attr_containment", "attr_styleex")} == {
+        "attr_scope": "Public",
+        "attr_containment": "Not Specified",
+        "attr_styleex": "volatile=0;union=0;",
+    }
+    for record in rs.records("t_attribute"):
+        values, theirs = record.values, qea.get("t_attribute", record.key).values
+        assert values["attr_allowduplicates"] == 0 and type(values["attr_allowduplicates"]) is int
+        # changeability="changeable" is Const 0; the .qea holds 0 or NULL (EA baseline loss)
+        assert values["attr_const"] == 0 and type(values["attr_const"]) is int
+        assert theirs["attr_const"] in (0, None)
+        for column in ("attr_scope", "attr_containment", "attr_styleex", "attr_allowduplicates"):
+            assert values[column] == theirs[column], (record.key, column)
+
+
+def test_unknown_changeability_is_unsupported(tmp_path):
+    """Only ``changeable`` is evidenced (Const 0); any other value is refused, not guessed."""
+    data = FIXTURE.read_bytes().replace(b'changeability="changeable"', b'changeability="frozen"', 1)
+    (tmp_path / "frozen.xmi").write_bytes(data)
+    with pytest.raises(UnsupportedXmiError, match="frozen"):
+        read_records(open_xmi(tmp_path / "frozen.xmi"))

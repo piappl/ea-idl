@@ -16,13 +16,15 @@ FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi"]
 #: Gaps between the XMI reader and the ``.qea``, keyed by ``(table, column, kind)``, with the reason each is allowed.
 #: Every entry must still occur in at least one fixture, so an entry is removed as soon as its gap is closed.
 KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
-    # t_attribute
-    ("t_attribute", "attr_allowduplicates", "column"): "stage 2 task 3",
-    ("t_attribute", "attr_classifier", "column"): "stage 2 task 3",
-    ("t_attribute", "attr_const", "column"): "stage 2 task 3",
-    ("t_attribute", "attr_containment", "column"): "stage 2 task 3",
-    ("t_attribute", "attr_scope", "column"): "stage 2 task 3",
-    ("t_attribute", "attr_styleex", "column"): "stage 2 task 3",
+    # t_attribute: the XMI carries the rest (stage 2 task 3). Each key below covers only the rows
+    # test_attribute_column_gaps_as_measured pins.
+    # .qea NULL; properties/@changeability="changeable" is always written, and EA's import of it
+    # stores 0 (baseline-diff: const None -> 0)
+    ("t_attribute", "attr_const", "column"): "EA baseline loss",
+    # the .qea has NULL for two attributes typed EAJava_int and '0' for two with no UML type; the XMI
+    # cannot tell them from the other rows, and EA's import swaps them (baseline-diff: classifier
+    # None -> '0' and '0' -> None)
+    ("t_attribute", "attr_classifier", "column"): "EA baseline loss",
     # t_connector
     ("t_connector", "attr_btm_mid_label", "column"): "stage 2 task 4",
     ("t_connector", "attr_destchangeable", "column"): "stage 2 task 4",
@@ -77,13 +79,13 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # a Class's PDATA4 '0'; EA writes it nowhere
     ("t_object", "attr_pdata4", "column"): "not in XMI",
     # .qea NULL; EA's exporter writes styleex="ConstructID=0;" for the InteractionFragment (model only)
-    ("t_object", "attr_styleex", "column"): "not in XMI",
+    ("t_object", "attr_styleex", "column"): "EA export default",
     # .qea NULL; model/@tpos is always written, and EA's import of it stores 0 (baseline-diff: tpos None -> 0)
     ("t_object", "attr_tpos", "column"): "EA baseline loss",
     # InteractionFragment PDATA1: the sequence diagram it sits on (extendedProperties/@diagram), model only
     ("t_object", "attr_pdata1", "column"): "stage 5 (diagrams)",
     # the root Model's .qea PackageFlags is NULL; EA's exporter writes packageFlags="isModel=1;" (model only)
-    ("t_package", "attr_packageflags", "column"): "not in XMI",
+    ("t_package", "attr_packageflags", "column"): "EA export default",
     # tagged values
     ("t_connectortag", None, "missing_row"): "stage 2 task 5",
     ("t_objectproperties", None, "missing_row"): "stage 2 task 5",
@@ -172,6 +174,16 @@ def test_object_and_package_column_gaps_as_measured(gaps, fixture):
         if g.kind == "column" and g.table in ("t_object", "t_package")
     }
     assert found == OBJECT_COLUMN_GAPS[fixture]
+
+
+#: Rows behind each t_attribute column gap; the same in both fixtures, which export the same attributes.
+ATTRIBUTE_COLUMN_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", "attr_const"): 37}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_attribute_column_gaps_as_measured(gaps, fixture):
+    found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_attribute"}
+    assert found == ATTRIBUTE_COLUMN_GAPS
 
 
 def test_root_package_object_row_is_compared(gaps):

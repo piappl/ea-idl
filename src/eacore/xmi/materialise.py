@@ -13,6 +13,8 @@ from eacore.verify import clear_template
 
 #: Package links where EA stores 0 for a root; an exported package whose parent is not exported is a root.
 _ROOT_LINKS = {("t_package", "attr_parent_id"), ("t_object", "attr_package_id")}
+#: References EA stores as "none" when absent, with that value; zeroed with a warning when they leave the export.
+_ZEROED_LINKS = {("t_attribute", "attr_classifier"): "0"}
 
 
 class DanglingReferenceError(ValueError):
@@ -24,8 +26,10 @@ def detach(records: RecordSet) -> RecordSet:
 
     - A package link (``t_package.attr_parent_id``, ``t_object.attr_package_id``) to a package not in
       the set becomes 0, EA's value for a root.
-    - A connector with an end outside the set is dropped, with the ``t_xref`` rows of that connector,
-      and one warning lists them: EA never stores 0 as a connector end, and eaidl looks ends up.
+    - A connector with an end outside the set is dropped, with the ``t_xref`` rows of that connector:
+      EA never stores 0 as a connector end, and eaidl looks ends up.
+    - An attribute's classifier outside the set becomes ``'0'``, EA's text for no classifier.
+    - One warning lists the dropped connectors and the zeroed classifiers.
     - Any other reference to a missing record raises ``DanglingReferenceError``.
 
     ``records`` is not changed.
@@ -35,6 +39,7 @@ def detach(records: RecordSet) -> RecordSet:
         for record in records.records("t_connector")
         if any(isinstance(v, Ref) and records.resolve(v) is None for v in record.values.values())
     }
+    zeroed: list[str] = []
     out = RecordSet(records.tablemap)
     for table in records.tables():
         for record in records.records(table):
@@ -46,18 +51,26 @@ def detach(records: RecordSet) -> RecordSet:
             for column, value in record.values.items():
                 if not isinstance(value, Ref) or records.resolve(value) is not None:
                     continue
-                if (table, column) not in _ROOT_LINKS:
+                if (table, column) in _ZEROED_LINKS:
+                    values[column] = _ZEROED_LINKS[(table, column)]
+                    zeroed.append(f"{table} {key_str(record.key)}.{column}")
+                elif (table, column) in _ROOT_LINKS:
+                    values[column] = 0
+                else:
                     raise DanglingReferenceError(
                         f"{table} {key_str(record.key)}.{column} refers to {value.table} "
                         f"{key_str(value.key)}, which is not in the export"
                     )
-                values[column] = 0
             out.add(Record(table, record.key, values, record.rid))
+    parts = []
     if dropped:
-        warnings.warn(
-            f"dropped {len(dropped)} connector(s) with an end outside the export: {', '.join(sorted(dropped))}",
-            stacklevel=2,
+        parts.append(
+            f"dropped {len(dropped)} connector(s) with an end outside the export: {', '.join(sorted(dropped))}"
         )
+    if zeroed:
+        parts.append(f"zeroed {len(zeroed)} reference(s) to records outside the export: {', '.join(sorted(zeroed))}")
+    if parts:
+        warnings.warn("; ".join(parts), stacklevel=2)
     return out
 
 

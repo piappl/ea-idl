@@ -22,7 +22,11 @@ A column whose XMI attribute is absent is left out of the record and reads as No
 filled in where EA's exporter writes nothing.
 - ``t_attribute``: ``attr_ea_guid``, ``attr_name``, ``attr_object_id``, ``attr_stereotype``, ``attr_notes``,
   ``attr_type``, ``attr_pos``, ``attr_lowerbound``, ``attr_upperbound``, ``attr_iscollection``,
-  ``attr_isordered``, ``attr_isstatic``, ``attr_default``.
+  ``attr_isordered``, ``attr_isstatic``, ``attr_default``, ``attr_scope`` (``@scope``),
+  ``attr_containment``, ``attr_styleex``, ``attr_allowduplicates`` (``properties/@duplicates``),
+  ``attr_const`` (``properties/@changeability``), and ``attr_classifier`` from the UML
+  ``ownedAttribute/type/@xmi:idref``: a ``Ref`` to an element, ``'0'`` for a primitive
+  (``EAJava_int``), absent for no type, as EA's own import stores them.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
   ``attr_end_object_id``, ``attr_stereotype``, ``attr_direction``, ``attr_subtype``, and per end
   (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``.
@@ -66,6 +70,8 @@ _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
 _SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
+#: an attribute's ``properties/@changeability`` to ``t_attribute.Const``; only ``changeable`` is evidenced
+_CHANGEABILITY = {"changeable": 0}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 #: ``style/@appearance`` keys to t_object columns
 _APPEARANCE = {
@@ -132,6 +138,8 @@ class _Reader:
         self.source: SourceMap = {}
         #: UML packagedElement by xmi:id, with its parent element (filled by ``read``)
         self.packaged: dict[str | None, tuple[ET.Element, ET.Element]] = {}
+        #: UML ownedAttribute by xmi:id (filled by ``read``)
+        self.owned_attributes: dict[str | None, ET.Element] = {}
 
     def get(self, element: ET.Element, name: str) -> str | None:
         """Unescaped value of attribute ``name`` (as written, e.g. ``xmi:idref``), or None if absent."""
@@ -209,6 +217,10 @@ class _Reader:
             self.get(c, "xmi:id"): c
             for c in root.iter()
             if _local(c) == "ownedComment" and (self.get(c, "xmi:id") or "").startswith("EAID_")
+        }
+        # an attribute's classifier is only in the UML tree
+        self.owned_attributes = {
+            self.get(c, "xmi:id"): c for c in root.iter() if _local(c) == "ownedAttribute" and self.get(c, "xmi:id")
         }
         # the root package's name and place are only in the UML tree
         self.packaged = {
@@ -374,8 +386,40 @@ class _Reader:
             "attr_isstatic": self.flag(attribute, "properties", "static"),
             "attr_default": self.attr(attribute, "initial", "body"),
         }
+        values.update(self.attribute_columns(attribute))
         self.add("t_attribute", key, values, "attr_notes", locations, rid=self.local_id(attribute))
         self.read_xrefs(attribute)
+
+    def attribute_columns(self, attribute: ET.Element) -> dict[str, Any]:
+        """``t_attribute`` columns of EA's attribute element and its UML ``ownedAttribute``, in .qea form.
+        A column whose XMI attribute is absent is left out (reads as None)."""
+        scope = self.get(attribute, "scope")
+        if scope is not None and scope not in _SCOPES.values():
+            raise UnsupportedXmiError(f"{self.doc.path}: unknown attribute scope {scope!r}")
+        changeability = self.attr(attribute, "properties", "changeability")
+        if changeability is not None and changeability not in _CHANGEABILITY:
+            raise UnsupportedXmiError(f"{self.doc.path}: unknown changeability {changeability!r}")
+        columns: dict[str, Any] = {
+            # EA's extension writes the .qea's scope name (Public); the UML visibility is lower case
+            "attr_scope": scope,
+            "attr_containment": self.attr(attribute, "containment", "containment"),
+            "attr_styleex": self.attr(attribute, "styleex", "value"),
+            "attr_allowduplicates": self.flag(attribute, "properties", "duplicates"),
+            "attr_const": None if changeability is None else _CHANGEABILITY[changeability],
+            "attr_classifier": self.classifier(self.get(attribute, "xmi:idref")),
+        }
+        return {column: value for column, value in columns.items() if value is not None}
+
+    def classifier(self, xmi_id: str | None) -> Ref | str | None:
+        """Classifier of the UML ``ownedAttribute`` ``xmi_id``, from its ``type/@xmi:idref``: a Ref to an
+        exported element's ``t_object``; ``'0'`` (the .qea's text for none) for a type that is not an
+        element (``EAJava_int``); None where the attribute has no type."""
+        owned = self.owned_attributes.get(xmi_id)
+        type_ = self.child(owned, "type") if owned is not None else None
+        idref = self.get(type_, "xmi:idref") if type_ is not None else None
+        if not idref:
+            return None
+        return Ref("t_object", ea_guid(idref)) if idref.startswith("EAID_") else "0"
 
     def read_connector(self, connector: ET.Element) -> None:
         key = ea_guid(self.get(connector, "xmi:idref"))

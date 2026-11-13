@@ -124,3 +124,22 @@ def test_materialise_keeps_source_row_order(tmp_path):
             return sorted(keys, key=lambda k: rs.get(table, k).rid)
 
         assert order(loaded) == order(qea), table
+
+
+def test_dangling_attribute_classifier_is_zeroed(tmp_path):
+    """An attribute typed by an element outside the export: Classifier becomes '0', EA's text for
+    "no classifier", and the warning that lists dropped connectors names it."""
+    records = _read().copy()
+    record = next(r for r in records.records("t_attribute") if isinstance(r.values.get("attr_classifier"), Ref))
+    records.remove("t_attribute", record.key)
+    records.add(Record("t_attribute", record.key, {**record.values, "attr_classifier": Ref("t_object", MISSING)}))
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert "dropped 2 connector" in message
+    assert record.key in message and "attr_classifier" in message
+    assert detached.get("t_attribute", record.key).values["attr_classifier"] == "0"
+    with pytest.warns(UserWarning):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "core.qea")
+    assert load_file(path).get("t_attribute", record.key).values["attr_classifier"] == "0"
