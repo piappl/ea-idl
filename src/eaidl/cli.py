@@ -98,7 +98,7 @@ def run(config_obj, debug):
 @click.option("--enum-name", default=None, help="Specific enum name to check/fix (default: all enums).")
 @click.option("--dry-run/--no-dry-run", default=True, help="Dry run mode (show changes without committing).")
 @setup_command(xmi=XMI_REFUSE)
-def change(config_obj, debug, version, check_enum_prefixes, fix_enum_prefixes, enum_name, dry_run):
+def change(config_obj, debug, check_enum_prefixes, fix_enum_prefixes, enum_name, dry_run):
     """Make bulk changes to EA model database (enums, connectors, etc.)."""
     changer = ModelChanger(config_obj)
 

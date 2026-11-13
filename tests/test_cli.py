@@ -62,10 +62,16 @@ class TestChangeCommand:
     def test_basic_execution(self, runner, temp_config):
         """Test change command (currently a placeholder)."""
         result = runner.invoke(change, ["--config", str(temp_config)])
-        # May succeed with no changes, just verify it doesn't crash
-        # Exit code could be 0 or non-zero depending on implementation
-        # Just check it completes without Python exceptions
-        assert "Traceback" not in result.output
+        # CliRunner keeps exceptions in result.exception, not in the output.
+        assert result.exception is None, repr(result.exception)
+        assert result.exit_code == 0
+        assert "Custom changes completed" in result.output
+
+    def test_check_enum_prefixes(self, runner, temp_config):
+        """--check-enum-prefixes only reads the model and reports."""
+        result = runner.invoke(change, ["--config", str(temp_config), "--check-enum-prefixes"])
+        assert result.exception is None, repr(result.exception)
+        assert result.exit_code == 0
 
     def test_version_flag(self, runner):
         """Test --version displays version number."""
@@ -76,8 +82,8 @@ class TestChangeCommand:
     def test_debug_flag(self, runner, temp_config):
         """Test --debug flag works."""
         result = runner.invoke(change, ["--config", str(temp_config), "--debug"])
-        # Should not crash
-        assert "Traceback" not in result.output
+        assert result.exception is None, repr(result.exception)
+        assert result.exit_code == 0
 
 
 class TestDiagramCommand:
