@@ -411,3 +411,22 @@ def test_notes_round_trip_with_note_linked_to_connector_outside_the_export(tmp_p
             "--no-dry-run",
         )
     assert _class_note(tmp_path / "linked.notes-imported.xmi", TIME) == "Edited beside a dangling note link"
+
+
+def test_export_notes_from_xmi_with_duplicate_requirement(tmp_path):
+    """Two internal requirements of one name and type on an element (EA has no unique index there):
+    the later one is left out with a warning, and export-notes still works (ruling S2b-R2)."""
+    requirement = (
+        b'<requirement name="R1 internal" description="internal requirement" reqtype="Functional" '
+        b'status="Proposed" difficulty="Medium" priority="Medium" lastupdate="2026-11-13 17:32:31"/>'
+    )
+    data = (DATA / "nafv4-probe-core.xmi").read_bytes()
+    assert data.count(requirement) == 1
+    source = tmp_path / "duplicate.xmi"
+    source.write_bytes(data.replace(requirement, requirement * 2))
+    plain = _copy(tmp_path, "nafv4-probe-core.xmi")
+    with pytest.warns(UserWarning, match="R1 internal"):
+        from_duplicate = _export(tmp_path, f"xmi://{source}", "duplicate.yaml")
+    from_plain = _export(tmp_path, f"xmi://{plain}", "plain.yaml")
+    assert from_duplicate["metadata"]["note_count"] > 0
+    assert _by_guid(from_duplicate) == _by_guid(from_plain)

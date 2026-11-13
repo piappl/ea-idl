@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from eacore.backends.sql import load_file
-from eacore.records import Ref, TextRefs
+from eacore.records import Ref, TextRefs, key_str
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, open_xmi
 from eacore.xmi.reader import EDITABLE, Location, read_records
@@ -1149,3 +1149,111 @@ def test_unexpected_operation_constraint_requirement_value_is_omitted_with_warni
         rs = _probe_with(tmp_path, old, new)
     assert len(caught) == 1 and column in str(caught[0].message)
     assert column not in rs.get(table, key).values
+
+
+R1_ELEMENT = (
+    b'<requirement name="R1 internal" description="internal requirement" reqtype="Functional" status="Proposed" '
+    b'difficulty="Medium" priority="Medium" lastupdate="2026-11-13 17:32:31"/>'
+)
+
+
+def test_duplicate_requirement_is_left_out_with_warning(tmp_path):
+    """EA has no unique index on t_objectrequires but its surrogate ReqID, so an element can hold two
+    requirements of one name and type. The later one is left out with a warning naming the file, the
+    element and the key (ruling S2b-R2); the rest of the file is still read."""
+    duplicate = R1_ELEMENT.replace(b"internal requirement", b"the duplicate")
+    with pytest.warns(UserWarning) as caught:
+        rs = _probe_with(tmp_path, R1_ELEMENT, R1_ELEMENT + duplicate)
+    [message] = [str(w.message) for w in caught]
+    assert str(tmp_path / "probe.xmi") in message
+    assert ALPHA in message and key_str(R1) in message
+    assert rs.get("t_objectrequires", R1).values["attr_notes"] == "internal requirement"
+    assert rs.keys("t_objectrequires") == {R1}
+    assert rs.get("t_operation", COMPUTE) is not None
+
+
+def test_constraint_and_requirement_warnings_name_the_key(tmp_path):
+    """A constraint's or requirement's key is shown as key_str writes it, not as a tuple's repr."""
+    for old, new, key in (
+        (b'weight="0.00"', b'weight="heavy"', POSITIVE),
+        (b'lastupdate="2026-11-13 17:32:31"', b'lastupdate="13/11/2026"', R1),
+    ):
+        with pytest.warns(UserWarning) as caught:
+            _probe_with(tmp_path, old, new)
+        [message] = [str(w.message) for w in caught]
+        assert key_str(key) in message and "Ref(" not in message
+
+
+PARAM_X_ELEMENT = b'<parameter xmi:idref="EAID_6639AC97_0E56_48a4_9645_DC41EC104B6C" visibility="public">'
+
+
+def test_parameter_without_idref_raises_naming_the_file(tmp_path):
+    with pytest.raises(UnsupportedXmiError, match=str(tmp_path / "probe.xmi")):
+        _probe_with(tmp_path, PARAM_X_ELEMENT, b'<parameter visibility="public">')
+
+
+def test_parameter_without_uml_counterpart_warns(tmp_path):
+    """A parameter whose UML ownedParameter is missing has no name, kind or classifier: a warning names it."""
+    old = b'ownedParameter xmi:id="EAID_6639AC97_0E56_48a4_9645_DC41EC104B6C"'
+    with pytest.warns(UserWarning) as caught:
+        rs = _probe_with(tmp_path, old, b'ownedParameter xmi:id="EAID_00000000_0E56_48a4_9645_DC41EC104B6C"')
+    [message] = [str(w.message) for w in caught]
+    assert PARAM_X in message and str(tmp_path / "probe.xmi") in message
+    values = rs.get("t_operationparams", PARAM_X).values
+    assert not {"attr_name", "attr_kind", "attr_classifier"} & set(values)
+    assert values["attr_type"] == "double"
+
+
+# A note written as an empty attribute: EA's exporter omits the attribute for an empty note (the
+# probe's source end has <documentation/>, NULL in its .qea), and EA stores an element note written as
+# documentation="" as empty (XMI.md, the stage 1 acceptance). The same is assumed here, unverified for
+# these notes: an empty attribute reads as '', an absent one as None (the column is left out).
+@pytest.mark.parametrize(
+    "old, empty, absent, table, key, column",
+    [
+        (
+            b'<documentation value="connector note"/>',
+            b'<documentation value=""/>',
+            b"<documentation/>",
+            "t_connector",
+            OWNS,
+            "attr_notes",
+        ),
+        (
+            b'<documentation value="role note on items"/>',
+            b'<documentation value=""/>',
+            b"<documentation/>",
+            "t_connector",
+            OWNS,
+            "attr_destrolenote",
+        ),
+        (
+            b'<documentation value="operation note"/>',
+            b'<documentation value=""/>',
+            b"<documentation/>",
+            "t_operation",
+            COMPUTE,
+            "attr_notes",
+        ),
+        (
+            b' description="limit &gt; 0"',
+            b' description=""',
+            b"",
+            "t_objectconstraint",
+            POSITIVE,
+            "attr_notes",
+        ),
+        (
+            b' description="internal requirement"',
+            b' description=""',
+            b"",
+            "t_objectrequires",
+            R1,
+            "attr_notes",
+        ),
+    ],
+    ids=["connector", "role-note", "operation", "constraint", "requirement"],
+)
+def test_empty_and_absent_notes(tmp_path, old, empty, absent, table, key, column):
+    assert _probe_with(tmp_path, old, empty).get(table, key).values[column] == ""
+    assert column not in _probe_with(tmp_path, old, absent).get(table, key).values

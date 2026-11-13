@@ -42,12 +42,15 @@ naming the file instead.
   element, absent for a primitive (the .qea's NULL). ``t_operationparams``, from its ``parameters/parameter``
   (the return pseudo-parameter ``EAID_RETURNID_…`` is no row): ``attr_type``, ``attr_pos``, ``attr_const``
   (``properties``), ``attr_notes``, and from the UML ``ownedParameter`` ``attr_name``, ``attr_kind``
-  (``@direction``) and ``attr_classifier`` (``@type``: a ``Ref``, or ``'0'`` for a primitive). EA writes
-  no IsRoot/IsLeaf for an operation and no default for a parameter.
+  (``@direction``) and ``attr_classifier`` (``@type``: a ``Ref``, or ``'0'`` for a primitive); a parameter
+  with no ``ownedParameter`` has none of the three, with a warning. EA writes no IsRoot/IsLeaf for an
+  operation and no default for a parameter. An operation's or parameter's ``tags`` and ``xrefs``
+  (``t_operationtag``, ``t_xref``) are not read: the probe's are empty, so their form is not evidenced.
 - ``t_objectconstraint`` and ``t_objectrequires``, from an element's ``constraints/constraint`` and
   ``requirements/requirement``: name, type, status and ``@description`` as notes; a constraint's
   ``@weight``; a requirement's stability, difficulty, priority and ``@lastupdate``. Keyed as in
-  ``EA_TABLEMAP``; ReqID is not in the file.
+  ``EA_TABLEMAP``; ReqID is not in the file. EA has no unique index on t_objectrequires besides ReqID,
+  so a later requirement with the key of an earlier one is left out with a warning (ruling S2b-R2).
   The notes of operations, parameters, constraints and requirements are read as notes but are not
   in ``EDITABLE`` or the ``SourceMap``.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
@@ -76,13 +79,13 @@ naming the file instead.
   ``@value``, ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``, and an empty value
   before the marker is a NULL Value. A tag may write its notes as ``@notes`` instead (the probe's
   attribute tag does), which is read for every tag table; notes in both places are left out with a
-  warning.
-  Notes newlines are converted as for notes; the value is kept as written. Connector end tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read:
-  the fixtures have none in the file.
+  warning. Notes newlines are converted as for notes; the value is kept as written. Connector end
+  tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read: the fixtures have none
+  in the file.
 
 Each record's ``rid`` is the exporting repository's row id (``model/@ea_localid``) where the file
-has it: Object_ID of elements, Package_ID of packages, ID of attributes, Connector_ID. A package's
-t_object row has none.
+has it: Object_ID of elements, Package_ID of packages, ID of attributes, OperationID of operations,
+Connector_ID. A package's t_object row has none.
 
 Notes live in EA's extension: ``element/properties/@documentation`` and
 ``attribute/documentation/@value``. A Note element also has a UML copy in
@@ -102,7 +105,7 @@ from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from eacore.records import Key, Record, RecordSet, Ref, TextRefs
+from eacore.records import Key, Record, RecordSet, Ref, TextRefs, key_str
 from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, XmiDocument
@@ -251,7 +254,9 @@ class _Reader:
         try:
             return parse(raw)
         except ValueError:
-            warnings.warn(f"{self.doc.path}: {table} {key}: unexpected {column} value {raw!r}, not read", stacklevel=3)
+            warnings.warn(
+                f"{self.doc.path}: {table} {key_str(key)}: unexpected {column} value {raw!r}, not read", stacklevel=3
+            )
             return None
 
     def pairs(self, table: str, key: Key, what: str, value: str | None) -> dict[str, str]:
@@ -663,6 +668,8 @@ class _Reader:
         """A ``t_operationparams`` row: name, direction and type from the UML ``ownedParameter``, the
         rest from EA's ``parameter`` element. The return pseudo-parameter is not a row."""
         xmi_id = self.get(parameter, "xmi:idref")
+        if xmi_id is None:
+            raise UnsupportedXmiError(f"{self.doc.path}: operation parameter without an xmi:idref")
         if xmi_id.startswith(_RETURN_PARAMETER):
             return
         key = ea_guid(xmi_id)
@@ -671,6 +678,11 @@ class _Reader:
             return self.lenient("t_operationparams", key, column, raw, parse)
 
         owned = self.owned_parameters.get(xmi_id)
+        if owned is None:
+            warnings.warn(
+                f"{self.doc.path}: t_operationparams {key}: no UML ownedParameter, name, kind and classifier not read",
+                stacklevel=2,
+            )
         kind = self.get(owned, "direction") if owned is not None else None
         if kind is not None and kind not in _PARAMETER_KINDS:
             warnings.warn(
@@ -726,6 +738,14 @@ class _Reader:
             ),
             "attr_notes": self._description(requirement),
         }
+        if self.rs.get("t_objectrequires", key) is not None:
+            # EA has no unique index on t_objectrequires but its surrogate ReqID, which is not in the
+            # file: a later requirement with the same key is left out (ruling S2b-R2)
+            warnings.warn(
+                f"{self.doc.path}: element {object_key}: another requirement with key {key_str(key)}, not read",
+                stacklevel=2,
+            )
+            return
         self.add("t_objectrequires", key, {column: value for column, value in columns.items() if value is not None})
 
     def _description(self, owner: ET.Element) -> str | None:
