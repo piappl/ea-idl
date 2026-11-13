@@ -94,6 +94,8 @@ uv run eaidl import-notes --config config/sqlite.yaml --input notes.docx --no-dr
 
 The export includes metadata for validation. Import supports **partial updates** (checksum-matched) for parallel editing workflows. Use `--strict` to fail on mismatches, `--report` for JSON output.
 
+Both commands also work on an EA XMI 2.1 export (`database_url: xmi://model.xmi`); see [XMI.md](./XMI.md).
+
 ## Export Full Model Structure
 
 The `export-model` command exports the complete model (all packages, classes, attributes, and relations) to a portable YAML or Markdown file. Packages are listed flat with child packages referenced by GUID.

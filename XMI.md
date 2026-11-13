@@ -1,0 +1,59 @@
+# EA XMI 2.1
+
+`eaidl export-notes` and `import-notes` also work on an XMI 2.1 file exported by Enterprise Architect, so notes can
+be edited without the `.qea`. Other `eaidl` commands still need a `.qea`.
+
+## Usage
+
+Point `database_url` at the XMI file, as `xmi://PATH` or as a plain path ending in `.xmi`:
+
+```yaml
+database_url: xmi://model/core.xmi
+root_packages: [core]
+```
+
+```bash
+uv run eaidl export-notes --config xmi.yaml --output notes.yaml
+uv run eaidl import-notes --config xmi.yaml --input notes.yaml                # dry run
+uv run eaidl import-notes --config xmi.yaml --input notes.yaml --no-dry-run   # writes core.notes-imported.xmi
+uv run eaidl import-notes ... --no-dry-run --output patched.xmi               # explicit output file
+uv run eaidl import-notes ... --no-dry-run --in-place                         # rewrite core.xmi
+```
+
+The source file is never changed unless you pass `--in-place`. If the default output `<stem>.notes-imported.xmi`
+already exists, the import refuses; remove it, or pass `--output` or `--in-place`. Then import the written file into
+EA.
+
+`scripts/ea_xmi.sh` drives EA through its COM API (natively on Windows, through Wine elsewhere):
+`export` writes a package as XMI 2.1, `import` reads an XMI file back into a model, and `tree` lists the packages
+with their GUIDs.
+
+## Two flows
+
+- **Patch the original export.** Export XMI from EA, export notes, edit, import into the same XMI, import the result
+  into EA.
+- **Apply to a fresh export.** The model moved on while the notes were being edited: export a new XMI and import the
+  notes file into it. Notes match by GUID, so this works even though EA renumbers ids on every import. A note that
+  changed in EA since the notes file was exported is skipped as a checksum mismatch and keeps EA's value; all other
+  edits are applied. `--strict` refuses the whole import instead.
+
+## What is written
+
+Only element notes and attribute notes (package, class, attribute and Note-object notes as `export-notes` lists
+them). Anything else in the file is left byte-for-byte as EA wrote it: a write replaces only the changed note values,
+using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output; on any
+difference nothing is written.
+
+Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
+
+## Exporter gate
+
+The file's `exporterID` (EA build) decides whether writes are allowed:
+
+| Exporter | Read | Write |
+|----------|------|-------|
+| verified EA16 build (1628) | yes | yes |
+| EA15 (build 1500-1599) | yes | yes, with `WARNING: EA15 exporter (build N) is provisional ...`; check the import in EA |
+| anything else | with a warning | only with `--allow-unverified` |
+
+Any `xmi:version` other than 2.1 is refused.

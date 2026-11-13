@@ -50,6 +50,9 @@ filterwarnings = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+eacore = ["data/*.qea"]
+
 [dependency-groups]
 # Development only: never published, installed by default by `uv sync`.
 # Pulls in every extra so the full test suite runs.

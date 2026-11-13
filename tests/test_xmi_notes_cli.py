@@ -1,0 +1,272 @@
+"""eaidl export-notes / import-notes on an EA XMI 2.1 export."""
+
+import json
+import shutil
+import warnings
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from eacore.backends.xmi import XmiBackend, provisional_warning
+from eacore.changes import ChangeSet, Update
+from eacore.xmi.document import ExporterInfo
+from eaidl.cli import cli
+
+DATA = Path(__file__).parent / "data"
+
+# class notes present in nafv4-core.xmi
+TIME = "{B7F3CB58-65C8-49ce-BF01-B9F067BC4E82}"
+HEADER = "{5BE95D32-6D93-4dfb-8010-F68E5891C7D7}"
+NATIONALITY = "{D8D46E4E-1FE4-46fe-83E9-5A02A6B395D8}"
+
+
+@pytest.fixture(autouse=True)
+def _quiet_dropped_connectors():
+    # the two Abstractions into L7 (outside the export) are dropped on every read
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*dropped .* connector")
+        yield
+
+
+def _config(tmp_path: Path, database_url: str, name: str = "config.yaml") -> Path:
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump({"database_url": database_url, "root_packages": ["core"]}))
+    return path
+
+
+def _copy(tmp_path: Path, fixture: str, name: str | None = None) -> Path:
+    dest = tmp_path / (name or fixture)
+    shutil.copyfile(DATA / fixture, dest)
+    return dest
+
+
+def _invoke(*args: str):
+    result = CliRunner().invoke(cli, list(args))
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    return result
+
+
+def _export(tmp_path: Path, database_url: str, out: str) -> dict:
+    config = _config(tmp_path, database_url, f"{out}.config.yaml")
+    output = tmp_path / out
+    _invoke("export-notes", "--config", str(config), "--output", str(output))
+    return yaml.safe_load(output.read_text(encoding="utf-8"))
+
+
+def _by_guid(data: dict) -> dict:
+    return {(n["type"], n["object_guid"], n["note_guid"]): n["content"] for n in data["notes"]}
+
+
+def _edit(data: dict, guid: str, content: str, note_type: str = "class_main") -> None:
+    note = next(n for n in data["notes"] if n["type"] == note_type and n["object_guid"].upper() == guid.upper())
+    note["content"] = content
+
+
+def _write(tmp_path: Path, data: dict, name: str = "edited.yaml") -> Path:
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _class_note(path: Path, guid: str) -> str:
+    return XmiBackend.for_file(path).load().get("t_object", guid).values["attr_note"]
+
+
+def test_is_xmi():
+    from eaidl.xmi_source import is_xmi
+
+    assert is_xmi("xmi://some/model.xmi")
+    assert is_xmi("xmi:///abs/model.export")
+    assert is_xmi("model.xmi")
+    assert is_xmi("/abs/Model.XMI")
+    assert not is_xmi("sqlite+pysqlite:///tests/data/nafv4.qea")
+    assert not is_xmi("model.qea")
+
+
+def test_export_notes_from_xmi(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    from_xmi = _export(tmp_path, f"xmi://{source}", "xmi.yaml")
+    from_qea = _export(tmp_path, f"sqlite+pysqlite:///{(DATA / 'nafv4.qea').resolve().as_posix()}", "qea.yaml")
+    assert from_xmi["metadata"]["note_count"] > 0
+    assert from_xmi["metadata"]["note_count"] == from_qea["metadata"]["note_count"]
+    assert _by_guid(from_xmi) == _by_guid(from_qea)
+
+
+def test_plain_xmi_path_is_accepted(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, str(source), "plain.yaml")
+    assert data["metadata"]["note_count"] > 0
+
+
+def test_roundtrip_edit_one_note(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    original = source.read_bytes()
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "ISO 8601 timestamp, **UTC**")
+    edited = _write(tmp_path, data)
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+
+    output = tmp_path / "nafv4-core.notes-imported.xmi"
+    assert output.is_file()
+    assert str(output) in result.output
+    assert source.read_bytes() == original
+
+    after = _by_guid(_export(tmp_path, f"xmi://{output}", "after.yaml"))
+    before = _by_guid(_export(tmp_path, f"xmi://{source}", "before.yaml"))
+    changed = {k for k in before if before[k] != after[k]}
+    assert changed == {("class_main", TIME.upper(), None)}
+    assert after[("class_main", TIME.upper(), None)] == "ISO 8601 timestamp, **UTC**"
+    assert _class_note(output, TIME) == "ISO 8601 timestamp, <b>UTC</b>"
+
+
+def test_roundtrip_every_note_kind(tmp_path):
+    """Package, attribute and Note-object notes, including one that was empty, all reach the XMI."""
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    edits = {}
+    for kind in ("package_main", "attribute_main", "class_linked", "package_unlinked"):
+        note = next(n for n in data["notes"] if n["type"] == kind)
+        note["content"] = f"New {kind} note"
+        edits[(kind, note["object_guid"], note["note_guid"])] = note["content"]
+    edited = _write(tmp_path, data)
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+    assert "Wrote 4 note change(s)" in result.output
+
+    after = _by_guid(_export(tmp_path, f"xmi://{tmp_path / 'nafv4-core.notes-imported.xmi'}", "after.yaml"))
+    before = _by_guid(_export(tmp_path, f"xmi://{source}", "before.yaml"))
+    # a linked Note object is listed under every element it links to, so all its entries change
+    shared = {k[2]: v for k, v in edits.items() if k[2]}
+    expected = {k: edits.get(k, shared.get(k[2], before[k])) for k in before}
+    assert after == expected
+
+
+def test_import_into_fresh_export(tmp_path):
+    """Flow b: a notes file from an older export applied to a newer one (ids renumbered by EA)."""
+    old = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{old}", "notes.yaml")
+    _edit(data, TIME, "Edited time")
+    _edit(data, NATIONALITY, "Edited nationality")
+    edited = _write(tmp_path, data)
+
+    fresh = _copy(tmp_path, "nafv4-core-reimported.xmi", "fresh.xmi")
+    backend = XmiBackend.for_file(fresh)
+    records = backend.load()
+    changes = ChangeSet(
+        updates=[
+            Update(
+                "t_object",
+                guid,
+                {"attr_note": (records.get("t_object", guid).values["attr_note"], new)},
+            )
+            for guid, new in ((HEADER, "Header changed in EA"), (NATIONALITY, "Nationality changed in EA"))
+        ]
+    )
+    backend.apply(changes, None)
+
+    config = _config(tmp_path, f"xmi://{fresh}")
+    report = tmp_path / "report.json"
+    _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--report", str(report))
+
+    output = tmp_path / "fresh.notes-imported.xmi"
+    assert _class_note(output, TIME) == "Edited time"
+    assert _class_note(output, HEADER) == "Header changed in EA"
+    assert _class_note(output, NATIONALITY) == "Nationality changed in EA"
+    results = json.loads(report.read_text())
+    status = {r["path"]: r["status"] for r in results["results"] if r["status"] != "unchanged"}
+    # MessageHeader was not edited in the notes file, but it changed in EA, so it is a mismatch too
+    assert status == {
+        "core/common/types/Time": "success",
+        "core/message/MessageHeader": "checksum_mismatch",
+        "core/message/Nationality": "checksum_mismatch",
+    }
+
+
+def test_in_place(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "In place")
+    edited = _write(tmp_path, data)
+
+    config = _config(tmp_path, f"xmi://{source}")
+    _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--in-place")
+
+    assert _class_note(source, TIME) == "In place"
+    assert not (tmp_path / "nafv4-core.notes-imported.xmi").exists()
+
+
+def test_explicit_output(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Elsewhere")
+    edited = _write(tmp_path, data)
+    target = tmp_path / "out" / "patched.xmi"
+    target.parent.mkdir()
+
+    config = _config(tmp_path, f"xmi://{source}")
+    _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--output", str(target))
+
+    assert _class_note(target, TIME) == "Elsewhere"
+
+
+def test_refuses_existing_default_output(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Again")
+    edited = _write(tmp_path, data)
+    existing = tmp_path / "nafv4-core.notes-imported.xmi"
+    existing.write_text("keep me")
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = CliRunner().invoke(cli, ["import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run"])
+
+    assert result.exit_code != 0
+    assert "already exists" in result.output
+    assert existing.read_text() == "keep me"
+
+
+def test_dry_run_writes_nothing(tmp_path):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    original = source.read_bytes()
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Not written")
+    edited = _write(tmp_path, data)
+    listing = sorted(p.name for p in tmp_path.iterdir())
+
+    config = _config(tmp_path, f"xmi://{source}")
+    _invoke("import-notes", "--config", str(config), "--input", str(edited))
+
+    assert source.read_bytes() == original
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(listing + ["config.yaml"])
+
+
+def test_provisional_exporter_warning_shown(tmp_path, monkeypatch):
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Provisional")
+    edited = _write(tmp_path, data)
+    info = ExporterInfo("2.1", "Enterprise Architect", "6.5", "1555", "provisional")
+    monkeypatch.setattr(XmiBackend, "info", property(lambda self: info))
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+
+    assert provisional_warning(info) in result.stderr
+
+
+def test_unknown_exporter_warns_on_read(tmp_path, monkeypatch):
+    from eaidl.utils import load_config
+    from eaidl.xmi_source import materialised
+
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    info = ExporterInfo("2.1", "Enterprise Architect", "6.5", "9999", "unknown")
+    monkeypatch.setattr(XmiBackend, "info", property(lambda self: info))
+    config = load_config(_config(tmp_path, f"xmi://{source}"))
+    with pytest.warns(UserWarning, match="'9999' is not verified"):
+        with materialised(config) as (_, m):
+            assert m is not None

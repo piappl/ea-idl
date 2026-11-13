@@ -1,6 +1,7 @@
 import click
 import json
 import logging
+import warnings
 from pathlib import Path
 from functools import wraps
 from eaidl.load import ModelParser
@@ -12,6 +13,8 @@ from eaidl.diagram import PackageDiagramGenerator
 from eaidl.html_export import export_html
 from eaidl.transforms import flatten_abstract_classes, apply_transforms
 from eaidl.json_schema_importer import JsonSchemaImporter
+from eaidl.xmi_source import is_xmi, materialised, write_back, xmi_path
+from eacore.backends.xmi import XmiPatchError, provisional_warning
 
 log = logging.getLogger(__name__)
 
@@ -260,14 +263,15 @@ def export_notes(config_obj, debug, output, format):
             click.echo("Error: Cannot detect format from file extension. Use --format to specify yaml or docx.")
             return
 
-    # Load model
-    parser = ModelParser(config_obj)
-    packages = parser.load()
+    # Load model (an XMI source is read through a temporary .qea)
+    with materialised(config_obj) as (model_config, _xmi):
+        parser = ModelParser(model_config)
+        packages = parser.load()
 
-    # Collect notes
-    click.echo("Collecting notes from model...")
-    collector = NotesCollector(config_obj, packages)
-    notes_export = collector.collect_all_notes()
+        # Collect notes
+        click.echo("Collecting notes from model...")
+        collector = NotesCollector(config_obj, packages)
+        notes_export = collector.collect_all_notes()
 
     # Export to chosen format
     click.echo(f"Exporting {notes_export.metadata.note_count} notes to {output}...")
@@ -291,9 +295,17 @@ def export_notes(config_obj, debug, output, format):
 @click.option("--dry-run/--no-dry-run", default=True, help="Dry run (no database changes).")
 @click.option("--strict", is_flag=True, help="Fail on any checksum mismatch.")
 @click.option("--report", default=None, help="Save detailed report to file (JSON).")
+@click.option(
+    "--output",
+    default=None,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="XMI source only: file to write (default: <stem>.notes-imported.xmi next to the source).",
+)
+@click.option("--in-place", is_flag=True, help="XMI source only: rewrite the source file.")
+@click.option("--allow-unverified", is_flag=True, help="XMI source only: write although the exporter is not verified.")
 @click.option("--debug", default=False, is_flag=True, help="Enable debug.")
 @setup_command
-def import_notes(config_obj, debug, input, format, dry_run, strict, report):
+def import_notes(config_obj, debug, input, format, dry_run, strict, report, output, in_place, allow_unverified):
     """Import edited notes from YAML or DOCX back to EA database."""
     from eaidl.notes_core import NotesImporter
     from eaidl.notes_formats import YamlFormatter, DocxFormatter
@@ -309,9 +321,15 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report):
             click.echo("Error: Cannot detect format from file extension. Use --format to specify yaml or docx.")
             return
 
-    # Load model parser (for database access)
-    parser = ModelParser(config_obj)
-    parser.load()  # Initialize session
+    dest = None
+    if is_xmi(config_obj.database_url):
+        if in_place and output is not None:
+            raise click.UsageError("--in-place and --output are mutually exclusive.")
+        source = xmi_path(config_obj.database_url)
+        if not in_place:
+            dest = output if output is not None else source.with_name(f"{source.stem}.notes-imported.xmi")
+            if not dry_run and output is None and dest.exists():
+                raise click.ClickException(f"{dest} already exists; remove it, or pass --output PATH or --in-place.")
 
     # Parse document
     click.echo(f"Parsing notes from {input}...")
@@ -321,14 +339,38 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report):
         parsed_notes = DocxFormatter.parse(input)
     click.echo(f"Parsed {len(parsed_notes)} notes from document")
 
-    # Validate and import
-    mode = "DRY RUN" if dry_run else "LIVE IMPORT"
-    click.echo(f"\n{mode}: Validating and importing notes...")
-    importer = NotesImporter(config_obj, parser)
-    summary = importer.validate_and_import(parsed_notes, dry_run=dry_run, strict=strict)
+    # An XMI source is imported into a temporary .qea, then patched back into the XMI
+    with materialised(config_obj) as (model_config, xmi):
+        # Load model parser (for database access)
+        parser = ModelParser(model_config)
+        parser.load()  # Initialize session
 
-    # Print summary
-    summary.print_report()
+        # Validate and import
+        mode = "DRY RUN" if dry_run else "LIVE IMPORT"
+        click.echo(f"\n{mode}: Validating and importing notes...")
+        importer = NotesImporter(model_config, parser)
+        summary = importer.validate_and_import(parsed_notes, dry_run=dry_run, strict=strict)
+        parser.session.close()
+
+        # Print summary
+        summary.print_report()
+
+        if xmi is not None and not dry_run:
+            if xmi.backend.info.status == "provisional":
+                click.echo(provisional_warning(xmi.backend.info), err=True)
+            written = dest if dest is not None else xmi.backend.path
+            try:
+                with warnings.catch_warnings():
+                    # shown above through click; not repeated as a Python warning
+                    warnings.filterwarnings("ignore", message="WARNING: EA15 exporter")
+                    changes = write_back(xmi, dest, allow_unverified=allow_unverified)
+            except XmiPatchError as exc:
+                hint = " (pass --allow-unverified to write anyway)" if "not verified" in str(exc) else ""
+                raise click.ClickException(f"{exc}{hint}") from exc
+            if changes.is_empty():
+                click.echo("\nNo note changed; no XMI file written.")
+            else:
+                click.echo(f"\nWrote {len(changes.updates)} note change(s) to {written}")
 
     # Save detailed report if requested
     if report:
