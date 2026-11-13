@@ -173,6 +173,19 @@ COLUMNS = {
         "attr_destisaggregate",
         "attr_sourceisordered",
         "attr_destisordered",
+        "attr_sourcechangeable",
+        "attr_destchangeable",
+        "attr_sourceisnavigable",
+        "attr_destisnavigable",
+        "attr_sourcestyle",
+        "attr_deststyle",
+        "attr_sourcets",
+        "attr_destts",
+        "attr_headstyle",
+        "attr_linestyle",
+        "attr_linecolor",
+        "attr_seqno",
+        "attr_routestyle",
     ),
 }
 
@@ -183,10 +196,31 @@ _NOT_ALWAYS_EXPORTED = {
     "t_package": {"attr_lastloaddate", "attr_packageflags"},
     # absent for an attribute with no UML type
     "t_attribute": {"attr_classifier"},
+    "t_connector": {
+        "attr_isroot",
+        "attr_isleaf",
+        "attr_virtualinheritance",
+        "attr_btm_mid_label",
+        "attr_top_end_label",
+        # sequence messages only (whole-model fixture)
+        "attr_name",
+        "attr_pdata1",
+        "attr_pdata2",
+        "attr_pdata3",
+        "attr_pdata4",
+        "attr_pdata5",
+        "attr_stateflags",
+        "attr_styleex",
+        "attr_ptstartx",
+        "attr_ptstarty",
+        "attr_ptendx",
+        "attr_ptendy",
+    },
 }
 #: EA baseline loss, pinned in test_parity: EA writes model/@tpos="0" and changeability="changeable"
 #: where the .qea holds NULL; the classifier differs in 4 rows (test_attribute_classifier_is_ref)
-_NOT_QEA_VALUE = {"attr_tpos", "attr_const", "attr_classifier"}
+#: and the target role's display label (labels/@rt), which the .qea holds in one row only
+_NOT_QEA_VALUE = {"attr_tpos", "attr_const", "attr_classifier", "attr_top_end_label"}
 
 
 @pytest.mark.parametrize("table", sorted(COLUMNS))
@@ -474,3 +508,93 @@ def test_unknown_attribute_value_is_omitted_with_warning(tmp_path, old, new, col
     assert column not in rs.get("t_attribute", FIRST_ATTRIBUTE).values
     others = [r for r in rs.records("t_attribute") if r.key != FIRST_ATTRIBUTE]
     assert len(others) == 40 and all(column in r.values for r in others)
+
+
+@pytest.mark.parametrize("fixture", ["nafv4-core.xmi", "nafv4-model.xmi"])
+def test_connector_cardinality(qea, fixture):
+    """SourceCard/DestCard: no connector in the .qea has one, and EA writes no multiplicity for any
+    connector end, so the reader holds none. Exact values for a connector that has one need an
+    export of such a model (no fixture or ground-truth file has one)."""
+    rs, _ = read_records(open_xmi(DATA / fixture))
+    assert rs.records("t_connector")
+    for record in rs.records("t_connector"):
+        theirs = qea.get("t_connector", record.key).values
+        for column in ("attr_sourcecard", "attr_destcard"):
+            assert record.values.get(column) is None and theirs[column] is None, (record.key, column)
+
+
+#: sequence message Message1 of package p2 (whole-model fixture)
+MESSAGE1 = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"
+
+
+def test_sequence_message_columns(model_read, qea):
+    """A sequence message's name, PDATA1–4, state flags, style, sequence number and end points."""
+    rs, _ = model_read
+    mine, theirs = rs.get("t_connector", MESSAGE1).values, qea.get("t_connector", MESSAGE1).values
+    expected = {
+        "attr_name": "Message1",
+        "attr_pdata1": "Asynchronous",
+        "attr_pdata2": "retval=void;params=;paramsDlg=Parameter1;",
+        "attr_pdata3": "Call",
+        "attr_pdata4": "1",
+        "attr_stateflags": (
+            "Activation=0;ExtendActivationUp=0;EndActivation=1;StopActivation=1;EndCoregionHead=0;StartCoregionHead=0;"
+        ),
+        "attr_styleex": "paramvalues=Argument1;",
+        "attr_seqno": 1,
+        "attr_routestyle": 1,
+        "attr_ptstartx": 141,
+        "attr_ptstarty": -174,
+        "attr_ptendx": 393,
+        "attr_ptendy": -174,
+    }
+    assert {c: mine[c] for c in expected} == expected
+    assert {c: theirs[c] for c in expected} == expected
+    # privatedata5 as EA writes it, without the label geometry the .qea holds (EA baseline loss)
+    assert mine["attr_pdata5"] == "SX=0;SY=-39;EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;"
+    assert theirs["attr_pdata5"].startswith("SX=0;SY=-39;EX=0;EY=0;$LLB=;LLT=;LMT=CX=94")
+    # the diagram it is on is read with diagrams (stage 5)
+    assert "attr_diagramid" not in mine
+
+
+def test_connector_columns_decoded(read, qea):
+    """End modifiers as .qea integers and text; appearance as integers; Btm_Mid_Label from
+    extendedProperties/@conditional, with its newline."""
+    rs, _ = read
+    for record in rs.records("t_connector"):
+        values = record.values
+        for column in ("attr_sourceisnavigable", "attr_destisnavigable", "attr_seqno", "attr_linecolor"):
+            assert type(values[column]) is int, (record.key, column)
+        assert values["attr_linecolor"] == -1
+        assert values["attr_sourcechangeable"] == values["attr_destchangeable"] == "none"
+        assert values["attr_sourcets"] == values["attr_destts"] == "instance"
+    implements = rs.get("t_connector", "{F610F724-B54B-493b-B763-ED4BD6079B71}").values
+    assert implements["attr_btm_mid_label"] == "«abstraction» \n«Implements»"
+    assert (
+        implements["attr_btm_mid_label"]
+        == qea.get("t_connector", implements["attr_ea_guid"]).values["attr_btm_mid_label"]
+    )
+    # labels/@mb="«union»" is EA's display label; with no conditional the .qea has no Btm_Mid_Label
+    union = rs.get("t_connector", "{37FA5808-2CA4-4cec-8582-FBB736A9F645}").values
+    assert "attr_btm_mid_label" not in union
+    assert qea.get("t_connector", union["attr_ea_guid"]).values["attr_btm_mid_label"] is None
+
+
+#: the first connector in the core fixture, whose source end has the first type/@aggregation
+FIRST_CONNECTOR = "{2BC6DCF2-52BA-4190-9F23-CAA8DB0CB9C0}"
+
+
+def test_unknown_aggregation_is_omitted_with_warning(tmp_path):
+    """An unknown connector end aggregation leaves that column out and warns (ruling S2-R5)."""
+    data = FIXTURE.read_bytes()
+    old = b'<type aggregation="none" containment'
+    assert data.index(old) > data.index(b'<connector xmi:idref="EAID_2BC6DCF2_52BA_4190_9F23_CAA8DB0CB9C0"')
+    (tmp_path / "odd.xmi").write_bytes(data.replace(old, b'<type aggregation="odd" containment', 1))
+    with pytest.warns(UserWarning) as caught:
+        rs, _ = read_records(open_xmi(tmp_path / "odd.xmi"))
+    assert len(caught) == 1
+    assert FIRST_CONNECTOR in str(caught[0].message) and repr("odd") in str(caught[0].message)
+    values = rs.get("t_connector", FIRST_CONNECTOR).values
+    assert values.get("attr_sourceisaggregate") is None and values["attr_destisaggregate"] == 0
+    others = [r for r in rs.records("t_connector") if r.key != FIRST_CONNECTOR]
+    assert len(others) == 37 and all(r.values["attr_sourceisaggregate"] == 0 for r in others)

@@ -29,10 +29,19 @@ filled in where EA's exporter writes nothing.
   (``EAJava_int``), absent for no type, as EA's own import stores them.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
   ``attr_end_object_id``, ``attr_stereotype``, ``attr_direction``, ``attr_subtype``, and per end
-  (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``.
+  (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``,
+  ``changeable``, ``isnavigable``, ``style`` and ``ts`` (``role/@targetScope``); ``attr_name``;
+  from ``appearance`` head and line style, line colour, seqno and route style (``linemode``); from
+  ``modifiers`` isRoot and isLeaf; ``attr_btm_mid_label`` (``extendedProperties/@conditional``),
+  ``attr_top_end_label`` (``labels/@rt``); and from ``extendedProperties`` virtualInheritance,
+  stateflags, ``privatedata1``–``5`` as PDATA1–5 and a sequence message's ``sequence_points`` as
+  its end points; ``style/@value`` as StyleEx. An unknown aggregation is left out with a warning.
+  EA writes no cardinality, edges, bold, Target2 or diagram id for a connector in the fixtures; a
+  sequence message's ``extendedProperties/@diagram`` is a ``t_diagram`` reference, read with diagrams.
 - ``t_xref``: every column EA writes in an ``xrefs/@value`` (``$XREFPROP=…$ENDXREF;``) of an
   element, attribute or connector: ``attr_xrefid``, ``attr_name``, ``attr_type``, ``attr_visibility``,
-  ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``.
+  ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``. A diagram's
+  "diagram properties" row is not among them: its XrefID is not in the file.
 
 Each record's ``rid`` is the exporting repository's row id (``model/@ea_localid``) where the file
 has it: Object_ID of elements, Package_ID of packages, ID of attributes, Connector_ID. A package's
@@ -82,6 +91,13 @@ _APPEARANCE = {
     "BorderWidth": "attr_borderwidth",
     "BorderStyle": "attr_borderstyle",
     "FontColor": "attr_fontcolor",
+}
+#: ``extendedProperties/@sequence_points`` keys of a sequence message to t_connector columns
+_SEQUENCE_POINTS = {
+    "PtStartX": "attr_ptstartx",
+    "PtStartY": "attr_ptstarty",
+    "PtEndX": "attr_ptendx",
+    "PtEndY": "attr_ptendy",
 }
 #: ``flags`` attributes of a package to t_package columns
 _PACKAGE_FLAGS = {
@@ -444,15 +460,58 @@ class _Reader:
         }
         for prefix, end in (("attr_source", source), ("attr_dest", target)):
             aggregation = self.attr(end, "type", "aggregation")
+            if aggregation is not None and aggregation not in _AGGREGATION:
+                # an unevidenced value is left out, not guessed, and the rest of the model is still read
+                warnings.warn(
+                    f"{self.doc.path}: connector {key}: unknown aggregation {aggregation!r}, IsAggregate not read",
+                    stacklevel=2,
+                )
+                aggregation = None
             values[prefix + "access"] = self.attr(end, "role", "visibility")
             values[prefix + "role"] = self.attr(end, "role", "name")
             values[prefix + "containment"] = self.attr(end, "type", "containment")
-            if aggregation is not None and aggregation not in _AGGREGATION:
-                raise UnsupportedXmiError(f"{self.doc.path}: unknown aggregation {aggregation!r}")
             values[prefix + "isaggregate"] = None if aggregation is None else _AGGREGATION[aggregation]
             values[prefix + "isordered"] = self.flag(end, "modifiers", "isOrdered")
+        values.update(self.connector_columns(connector, source, target))
         self.add("t_connector", key, values, rid=self.local_id(connector))
         self.read_xrefs(connector)
+
+    def connector_columns(
+        self, connector: ET.Element, source: ET.Element | None, target: ET.Element | None
+    ) -> dict[str, Any]:
+        """``t_connector`` columns of EA's connector ends, appearance, modifiers, labels, extendedProperties
+        and style elements, in .qea form. A column whose XMI attribute is absent is left out (reads as None)."""
+        extended = self.child(connector, "extendedProperties")
+
+        def extended_value(name: str) -> str | None:
+            return self.get(extended, name) if extended is not None else None
+
+        columns: dict[str, Any] = {
+            "attr_name": self.get(connector, "name"),
+            "attr_headstyle": _int(self.attr(connector, "appearance", "headStyle")),
+            "attr_linestyle": _int(self.attr(connector, "appearance", "lineStyle")),
+            "attr_linecolor": _int(self.attr(connector, "appearance", "linecolor")),
+            "attr_seqno": _int(self.attr(connector, "appearance", "seqno")),
+            "attr_routestyle": _int(self.attr(connector, "appearance", "linemode")),
+            "attr_isroot": self.flag(connector, "modifiers", "isRoot"),
+            "attr_isleaf": self.flag(connector, "modifiers", "isLeaf"),
+            # the stored label; labels/@mb is EA's display label (a stereotype shows there too)
+            "attr_btm_mid_label": extended_value("conditional"),
+            # EA's import stores the target role label here (EA baseline loss, see test_parity)
+            "attr_top_end_label": self.attr(connector, "labels", "rt"),
+            "attr_virtualinheritance": extended_value("virtualInheritance"),
+            "attr_stateflags": extended_value("stateflags"),
+            "attr_styleex": self.attr(connector, "style", "value"),
+        }
+        for n in range(1, 6):
+            columns[f"attr_pdata{n}"] = extended_value(f"privatedata{n}")
+        columns.update(_sequence_points(extended_value("sequence_points")))
+        for prefix, end in (("attr_source", source), ("attr_dest", target)):
+            columns[prefix + "changeable"] = self.attr(end, "modifiers", "changeable")
+            columns[prefix + "isnavigable"] = self.flag(end, "modifiers", "isNavigable")
+            columns[prefix + "style"] = self.attr(end, "style", "value")
+            columns[prefix + "ts"] = self.attr(end, "role", "targetScope")
+        return {column: value for column, value in columns.items() if value is not None}
 
 
 def _int(value: str | None) -> int | None:
@@ -482,6 +541,13 @@ def _scope(value: str | None) -> str | None:
     if value not in _SCOPES:
         raise UnsupportedXmiError(f"unknown scope {value!r}")
     return _SCOPES[value]
+
+
+def _sequence_points(value: str | None) -> dict[str, int]:
+    """A sequence message's ``extendedProperties/@sequence_points`` (``PtStartX=141;PtStartY=-174;…``)
+    to the .qea's integer end point columns."""
+    pairs = dict(item.split("=", 1) for item in (value or "").split(";") if item)
+    return {column: int(pairs[name]) for name, column in _SEQUENCE_POINTS.items() if name in pairs}
 
 
 def _appearance(value: str | None) -> dict[str, int]:

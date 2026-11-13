@@ -35,8 +35,17 @@ def test_eacore_diff_on_xmi_shows_no_note_changes():
     result = CliRunner().invoke(cli, ["diff", str(CORE), str(REIMPORTED)])
     assert result.exit_code == 0, result.output
     changed = set(re.findall(r"^\s+(attr_\w+):", result.output, re.M))
-    # EA's import stamps dates and fills NULL package columns (as in its own .qea baseline); notes round-trip
-    assert changed == {"attr_modifieddate", "attr_lastloaddate", "attr_batchload", "attr_batchsave", "attr_tpos"}
+    # EA's import stamps dates, fills NULL package columns and stores a connector's display label and
+    # VirtualInheritance (as in its own .qea baseline); notes round-trip
+    assert changed == {
+        "attr_modifieddate",
+        "attr_lastloaddate",
+        "attr_batchload",
+        "attr_batchsave",
+        "attr_tpos",
+        "attr_btm_mid_label",
+        "attr_virtualinheritance",
+    }
 
 
 def test_eacore_diff_xmi_against_itself_after_note_edit(tmp_path):

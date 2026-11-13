@@ -25,45 +25,38 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # cannot tell them from the other rows, and EA's import swaps them (baseline-diff: classifier
     # None -> '0' and '0' -> None)
     ("t_attribute", "attr_classifier", "column"): "EA baseline loss",
-    # t_connector
-    ("t_connector", "attr_btm_mid_label", "column"): "stage 2 task 4",
-    ("t_connector", "attr_destchangeable", "column"): "stage 2 task 4",
-    ("t_connector", "attr_destisnavigable", "column"): "stage 2 task 4",
-    ("t_connector", "attr_deststyle", "column"): "stage 2 task 4",
-    ("t_connector", "attr_destts", "column"): "stage 2 task 4",
-    ("t_connector", "attr_diagramid", "column"): "stage 2 task 4",
-    ("t_connector", "attr_end_edge", "column"): "stage 2 task 4",
-    ("t_connector", "attr_headstyle", "column"): "stage 2 task 4",
-    ("t_connector", "attr_isbold", "column"): "stage 2 task 4",
-    ("t_connector", "attr_isleaf", "column"): "stage 2 task 4",
-    ("t_connector", "attr_isroot", "column"): "stage 2 task 4",
-    ("t_connector", "attr_linecolor", "column"): "stage 2 task 4",
-    ("t_connector", "attr_linestyle", "column"): "stage 2 task 4",
-    ("t_connector", "attr_pdata5", "column"): "stage 2 task 4",
-    ("t_connector", "attr_ptendx", "column"): "stage 2 task 4",
-    ("t_connector", "attr_ptendy", "column"): "stage 2 task 4",
-    ("t_connector", "attr_ptstartx", "column"): "stage 2 task 4",
-    ("t_connector", "attr_ptstarty", "column"): "stage 2 task 4",
-    ("t_connector", "attr_routestyle", "column"): "stage 2 task 4",
-    ("t_connector", "attr_seqno", "column"): "stage 2 task 4",
-    ("t_connector", "attr_sourcechangeable", "column"): "stage 2 task 4",
-    ("t_connector", "attr_sourceisnavigable", "column"): "stage 2 task 4",
-    ("t_connector", "attr_sourcestyle", "column"): "stage 2 task 4",
-    ("t_connector", "attr_sourcets", "column"): "stage 2 task 4",
-    ("t_connector", "attr_start_edge", "column"): "stage 2 task 4",
-    ("t_connector", "attr_target2", "column"): "stage 2 task 4",
-    ("t_connector", "attr_top_end_label", "column"): "stage 2 task 4",
-    ("t_connector", "attr_virtualinheritance", "column"): "stage 2 task 4",
-    # whole-model fixture only: the sequence messages of package p2
-    ("t_connector", "attr_name", "column"): "stage 2 task 4",
-    ("t_connector", "attr_pdata1", "column"): "stage 2 task 4",
-    ("t_connector", "attr_pdata2", "column"): "stage 2 task 4",
-    ("t_connector", "attr_pdata3", "column"): "stage 2 task 4",
-    ("t_connector", "attr_pdata4", "column"): "stage 2 task 4",
-    ("t_connector", "attr_sourceisaggregate", "column"): "stage 2 task 4",
-    ("t_connector", "attr_stateflags", "column"): "stage 2 task 4",
-    ("t_connector", "attr_styleex", "column"): "stage 2 task 4",
-    ("t_xref", None, "missing_row"): "stage 2 task 4",
+    # t_connector: the XMI carries the rest (stage 2 task 4). Each key below covers only the rows
+    # test_connector_column_gaps_as_measured pins.
+    # labels/@rt is EA's display label of the target role, written for every named role; the .qea
+    # holds it in one row only, and EA's import stores it in all (baseline-diff: top_end_label None -> '+…')
+    ("t_connector", "attr_top_end_label", "column"): "EA baseline loss",
+    # .qea 'SX=0;SY=0;EX=0;EY=0;…'; EA writes privatedata5 only for sequence messages, and there
+    # without the label geometry (LMT=CX=…, never in the file); baseline-diff: pdata5 'SX=…' -> None
+    ("t_connector", "attr_pdata5", "column"): "EA baseline loss",
+    # .qea 0; nothing in the XMI, and EA's import stores NULL (baseline-diff: target2 0 -> None)
+    ("t_connector", "attr_target2", "column"): "EA baseline loss",
+    # .qea 0; connectors with no modifiers element (2 core, 2 + 3 sequence messages in model);
+    # baseline-diff: isroot/isleaf 0 -> None
+    ("t_connector", "attr_isleaf", "column"): "EA baseline loss",
+    ("t_connector", "attr_isroot", "column"): "EA baseline loss",
+    # .qea 0 (a sequence message: its diagram); EA writes no diagram id, edge, end points or bold for
+    # a connector. A sequence message's diagram (extendedProperties/@diagram) is a t_diagram Ref, read
+    # with diagrams (stage 5). Non-zero edges and points are lost by EA's import (baseline-diff:
+    # end_edge 4 -> 0, ptendx 406 -> 0); a sequence message's points are read from sequence_points.
+    ("t_connector", "attr_diagramid", "column"): "not in XMI",
+    ("t_connector", "attr_end_edge", "column"): "not in XMI",
+    ("t_connector", "attr_start_edge", "column"): "not in XMI",
+    ("t_connector", "attr_isbold", "column"): "not in XMI",
+    ("t_connector", "attr_ptendx", "column"): "not in XMI",
+    ("t_connector", "attr_ptendy", "column"): "not in XMI",
+    ("t_connector", "attr_ptstartx", "column"): "not in XMI",
+    ("t_connector", "attr_ptstarty", "column"): "not in XMI",
+    # .qea 0; a sequence message's source type element has no aggregation (model only)
+    ("t_connector", "attr_sourceisaggregate", "column"): "not in XMI",
+    # the "diagram properties" row of each diagram: its Description is the diagram's persistentstyle,
+    # but its XrefID is nowhere in the file, and EA's import makes a new row with a new id
+    # (baseline-diff: 8 × "- t_xref CustomProperties (diagram properties)" with a "+" of another id)
+    ("t_xref", None, "missing_row"): "EA baseline loss",
     # t_object / t_package: the XMI carries the rest (stage 2 task 2). Each key below covers only the
     # rows test_object_and_package_column_gaps_as_measured pins.
     # Packages, Notes and Parts: EA's properties element has no isAbstract/isRoot/isLeaf/isActive
@@ -184,6 +177,41 @@ ATTRIBUTE_COLUMN_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", 
 def test_attribute_column_gaps_as_measured(gaps, fixture):
     found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_attribute"}
     assert found == ATTRIBUTE_COLUMN_GAPS
+
+
+#: Rows behind each t_connector column gap, by fixture (see OBJECT_COLUMN_GAPS).
+_CONNECTOR_NOT_READ = (
+    "attr_diagramid",
+    "attr_end_edge",
+    "attr_start_edge",
+    "attr_isbold",
+    "attr_target2",
+    "attr_pdata5",
+)
+CONNECTOR_COLUMN_GAPS = {
+    "nafv4-core.xmi": {
+        **{("t_connector", c): 38 for c in _CONNECTOR_NOT_READ},
+        **{("t_connector", c): 38 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_isleaf"): 2,
+        ("t_connector", "attr_isroot"): 2,
+        ("t_connector", "attr_top_end_label"): 26,
+    },
+    "nafv4-model.xmi": {
+        **{("t_connector", c): 43 for c in _CONNECTOR_NOT_READ},
+        # the three sequence messages' points are read
+        **{("t_connector", c): 40 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_isleaf"): 5,
+        ("t_connector", "attr_isroot"): 5,
+        ("t_connector", "attr_sourceisaggregate"): 3,
+        ("t_connector", "attr_top_end_label"): 26,
+    },
+}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_connector_column_gaps_as_measured(gaps, fixture):
+    found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_connector"}
+    assert found == CONNECTOR_COLUMN_GAPS[fixture]
 
 
 def test_root_package_object_row_is_compared(gaps):
