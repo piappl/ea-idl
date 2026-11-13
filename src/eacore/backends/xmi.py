@@ -135,7 +135,8 @@ class XmiBackend:
                         continue
                     if loc in intended:
                         raise XmiPatchError(f"{what}: location changed twice")
-                    intended[loc] = "" if new is None else new
+                    # R7: the value as the reader will give it back (bare "\n" re-reads as "\r\n")
+                    intended[loc] = note_from_xmi(note_to_xmi(new or ""))
                     patches.append(patch)
 
         # 4. Patch back to front, 5. encode.

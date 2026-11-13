@@ -270,3 +270,26 @@ def test_unknown_exporter_warns_on_read(tmp_path, monkeypatch):
     with pytest.warns(UserWarning, match="'9999' is not verified"):
         with materialised(config) as (_, m):
             assert m is not None
+
+
+def test_multiline_note_imports(tmp_path):
+    """Markdown with paragraphs and a list becomes HTML with bare newlines; it must reach the XMI."""
+    source = _copy(tmp_path, "nafv4-core.xmi")
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    content = "Para one\n\nPara two\n\n- first\n- second"
+    _edit(data, TIME, content)
+    edited = _write(tmp_path, data)
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke("import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run")
+
+    output = tmp_path / "nafv4-core.notes-imported.xmi"
+    assert "Wrote 1 note change(s)" in result.output
+    after = _by_guid(_export(tmp_path, f"xmi://{output}", "after.yaml"))
+    # what the exporter gives for this HTML from a .qea too: list items as "*", and blank lines
+    # dropped because class notes pass through strip_html twice (pre-existing, not XMI-specific)
+    assert after[("class_main", TIME.upper(), None)] == "Para one\nPara two\n* first\n* second"
+    stored = _class_note(output, TIME)
+    assert "<p>Para one</p>\r\n<p>Para two</p>" in stored
+    assert "<li>first</li>\r\n<li>second</li>" in stored
+    assert "\n" not in stored.replace("\r\n", "")

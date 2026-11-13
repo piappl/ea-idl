@@ -110,6 +110,32 @@ def test_all_locations_updated(src, tmp_path):
         assert doc.text[span.start : span.end] == "Line one&#xA;Line two"
 
 
+@pytest.mark.parametrize(
+    "table, key, old", [("t_object", TIME, "ISO timestamp"), ("t_attribute", TEST_COMMENT, "This is comment")]
+)
+def test_bare_newline_value_is_written_in_record_form(src, tmp_path, table, key, old):
+    # R7: a value with bare "\n" (as markdown produces) is written, and re-reads in "\r\n" form
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    column = "attr_note" if table == "t_object" else "attr_notes"
+    value = "<p>Para one</p>\n<p>Para two</p>\n<ul>\n<li>a</li>\n</ul>"
+    out = backend.apply(_note(table, key, old, value), tmp_path / "out.xmi")
+    after, _ = _reread(out)
+    stored = "<p>Para one</p>\r\n<p>Para two</p>\r\n<ul>\r\n<li>a</li>\r\n</ul>"
+    assert after.get(table, key).values[column] == stored
+    assert _changes(diff(before, after)) == {(table, key, column, old, stored)}
+    assert b"&lt;p&gt;Para one&lt;/p&gt;&#xA;&lt;p&gt;Para two" in out.read_bytes()
+
+
+def test_bare_newline_value_on_two_copies(src, tmp_path):
+    backend = XmiBackend.for_file(src)
+    before = backend.load()
+    old = before.get("t_object", FORMATTED).values["attr_note"]
+    out = backend.apply(_note("t_object", FORMATTED, old, "Line one\nLine two"), tmp_path / "out.xmi")
+    after, _ = _reread(out)
+    assert _changes(diff(before, after)) == {("t_object", FORMATTED, "attr_note", old, "Line one\r\nLine two")}
+
+
 def test_refuses_when_copies_disagree(src, tmp_path):
     doc = open_xmi(src)
     _, source = read_records(doc)
