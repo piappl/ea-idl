@@ -5,7 +5,7 @@ import pytest
 from eacore.backends.sql import load_file
 from eacore.records import Ref, TextRefs
 from eacore.xmi.codec import decode_attr, note_from_xmi
-from eacore.xmi.document import UnsupportedXmiError, open_xmi
+from eacore.xmi.document import open_xmi
 from eacore.xmi.reader import EDITABLE, Location, read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -448,9 +448,29 @@ def test_attribute_columns_decoded(read, qea):
             assert values[column] == theirs[column], (record.key, column)
 
 
-def test_unknown_changeability_is_unsupported(tmp_path):
-    """Only ``changeable`` is evidenced (Const 0); any other value is refused, not guessed."""
-    data = FIXTURE.read_bytes().replace(b'changeability="changeable"', b'changeability="frozen"', 1)
-    (tmp_path / "frozen.xmi").write_bytes(data)
-    with pytest.raises(UnsupportedXmiError, match="frozen"):
-        read_records(open_xmi(tmp_path / "frozen.xmi"))
+#: the first attribute in the core fixture: the first changeability="changeable" and scope="Public"
+FIRST_ATTRIBUTE = "{F42167E5-A433-485e-A90E-9E0992BCECFC}"
+
+
+@pytest.mark.parametrize(
+    "old, new, column",
+    [
+        (b'changeability="changeable"', b'changeability="frozen"', "attr_const"),
+        (b'scope="Public"', b'scope="Internal"', "attr_scope"),
+    ],
+    ids=["changeability", "scope"],
+)
+def test_unknown_attribute_value_is_omitted_with_warning(tmp_path, old, new, column):
+    """Only evidenced values are mapped; another value leaves the column out of that row and warns,
+    and the rest of the model is still read (ruling S2-R5)."""
+    data = FIXTURE.read_bytes()
+    assert old in data
+    (tmp_path / "odd.xmi").write_bytes(data.replace(old, new, 1))
+    value = new.split(b'"')[1].decode()
+    with pytest.warns(UserWarning) as caught:
+        rs, _ = read_records(open_xmi(tmp_path / "odd.xmi"))
+    assert len(caught) == 1
+    assert FIRST_ATTRIBUTE in str(caught[0].message) and repr(value) in str(caught[0].message)
+    assert column not in rs.get("t_attribute", FIRST_ATTRIBUTE).values
+    others = [r for r in rs.records("t_attribute") if r.key != FIRST_ATTRIBUTE]
+    assert len(others) == 40 and all(column in r.values for r in others)

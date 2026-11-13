@@ -51,6 +51,7 @@ places. It is located so a writer can tell which records a patch touches; it is 
 from __future__ import annotations
 
 import re
+import warnings
 from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -70,7 +71,8 @@ _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
 _SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
-#: an attribute's ``properties/@changeability`` to ``t_attribute.Const``; only ``changeable`` is evidenced
+#: an attribute's ``properties/@changeability`` to ``t_attribute.Const``; only ``changeable`` is evidenced,
+#: and any other value leaves Const out with a warning
 _CHANGEABILITY = {"changeable": 0}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 #: ``style/@appearance`` keys to t_object columns
@@ -393,12 +395,19 @@ class _Reader:
     def attribute_columns(self, attribute: ET.Element) -> dict[str, Any]:
         """``t_attribute`` columns of EA's attribute element and its UML ``ownedAttribute``, in .qea form.
         A column whose XMI attribute is absent is left out (reads as None)."""
+        guid = ea_guid(self.get(attribute, "xmi:idref"))
         scope = self.get(attribute, "scope")
         if scope is not None and scope not in _SCOPES.values():
-            raise UnsupportedXmiError(f"{self.doc.path}: unknown attribute scope {scope!r}")
+            # an unevidenced value is left out, not guessed, and the rest of the model is still read
+            warnings.warn(f"{self.doc.path}: attribute {guid}: unknown scope {scope!r}, not read", stacklevel=2)
+            scope = None
         changeability = self.attr(attribute, "properties", "changeability")
         if changeability is not None and changeability not in _CHANGEABILITY:
-            raise UnsupportedXmiError(f"{self.doc.path}: unknown changeability {changeability!r}")
+            warnings.warn(
+                f"{self.doc.path}: attribute {guid}: unknown changeability {changeability!r}, Const not read",
+                stacklevel=2,
+            )
+            changeability = None
         columns: dict[str, Any] = {
             # EA's extension writes the .qea's scope name (Public); the UML visibility is lower case
             "attr_scope": scope,
