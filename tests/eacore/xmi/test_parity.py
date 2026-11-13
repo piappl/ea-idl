@@ -1,5 +1,6 @@
 """Record parity of XMI exports with the ``.qea`` they were exported from."""
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,7 @@ from eacore.backends import XmiBackend
 from eacore.backends.sql import load_file
 from eacore.records import Record, RecordSet, Ref
 from eacore.tablemap import EA_TABLEMAP
-from eacore.xmi.parity import Gap, apply_known_gaps, compare_to_qea
+from eacore.xmi.parity import Gap, _scope, apply_known_gaps, compare_to_qea
 
 DATA = Path(__file__).parents[2] / "data"
 FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi"]
@@ -18,9 +19,9 @@ FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi"]
 KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # t_attribute: the XMI carries the rest (stage 2 task 3). Each key below covers only the rows
     # test_attribute_column_gaps_as_measured pins.
-    # .qea NULL; properties/@changeability="changeable" is always written, and EA's import of it
-    # stores 0 (baseline-diff: const None -> 0)
-    ("t_attribute", "attr_const", "column"): "EA baseline loss",
+    # .qea NULL; EA's exporter always writes properties/@changeability="changeable", which reads as 0
+    # (S2-R4). EA's own import of it stores 0 too (baseline-diff: const None -> 0)
+    ("t_attribute", "attr_const", "column"): "EA export default",
     # the .qea has NULL for two attributes typed EAJava_int and '0' for two with no UML type; the XMI
     # cannot tell them from the other rows, and EA's import swaps them (baseline-diff: classifier
     # None -> '0' and '0' -> None)
@@ -75,8 +76,9 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     ("t_object", "attr_pdata4", "column"): "not in XMI",
     # .qea NULL; EA's exporter writes styleex="ConstructID=0;" for the InteractionFragment (model only)
     ("t_object", "attr_styleex", "column"): "EA export default",
-    # .qea NULL; model/@tpos is always written, and EA's import of it stores 0 (baseline-diff: tpos None -> 0)
-    ("t_object", "attr_tpos", "column"): "EA baseline loss",
+    # .qea NULL; EA's exporter always writes model/@tpos (0) (S2-R4). EA's own import of it stores 0
+    # too (baseline-diff: tpos None -> 0)
+    ("t_object", "attr_tpos", "column"): "EA export default",
     # InteractionFragment PDATA1: the sequence diagram it sits on (extendedProperties/@diagram), model only
     ("t_object", "attr_pdata1", "column"): "stage 5 (diagrams)",
     # the root Model's .qea PackageFlags is NULL; EA's exporter writes packageFlags="isModel=1;" (model only)
@@ -127,6 +129,45 @@ def test_core_gaps_as_measured(gaps):
         ("t_taggedvalue", "missing_row"): 1,
         ("t_xref", "missing_row"): 8,
     }
+
+
+#: The t_xref rows each fixture lacks, by (Name, Type): only each diagram's "diagram properties" row
+#: (see KNOWN_GAPS). KNOWN_GAPS allows missing t_xref rows per table, so without this pin a missing
+#: Stereotypes or CustomProperties row of an element, attribute or connector would pass unseen.
+MISSING_XREFS = {
+    "nafv4-core.xmi": {("CustomProperties", "diagram properties"): 8},
+    "nafv4-model.xmi": {("CustomProperties", "diagram properties"): 11},
+}
+
+
+def _missing_xrefs(xmi: RecordSet, qea: RecordSet) -> Counter:
+    """(Name, Type) of the scoped ``.qea`` t_xref rows that ``xmi`` lacks."""
+    scoped = _scope(xmi, qea).get("t_xref", {})
+    return Counter(
+        (scoped[key].values.get("attr_name"), scoped[key].values.get("attr_type"))
+        for key in scoped.keys() - xmi.keys("t_xref")
+    )
+
+
+@pytest.fixture(scope="module")
+def xmi_records() -> dict[str, RecordSet]:
+    return {name: XmiBackend.for_file(DATA / name).load() for name in FIXTURES}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_missing_xrefs_are_diagram_properties_only(qea, xmi_records, fixture):
+    assert _missing_xrefs(xmi_records[fixture], qea) == MISSING_XREFS[fixture]
+
+
+def test_missing_xref_pin_sees_a_lost_stereotypes_row(qea, xmi_records):
+    """The pin above fails if a Stereotypes row went missing, though the per-table key would hide it."""
+    records = xmi_records["nafv4-core.xmi"].copy()
+    lost = next(r for r in records.records("t_xref") if r.values.get("attr_name") == "Stereotypes")
+    records.remove("t_xref", lost.key)
+    missing = _missing_xrefs(records, qea)
+    assert missing != MISSING_XREFS["nafv4-core.xmi"]
+    assert missing[("Stereotypes", lost.values["attr_type"])] == 1
+    assert ("t_xref", None, "missing_row") in KNOWN_GAPS  # what the per-table key alone would let through
 
 
 NATIONALITY = "{D8D46E4E-1FE4-46fe-83E9-5A02A6B395D8}"
