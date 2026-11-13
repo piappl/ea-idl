@@ -96,7 +96,7 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # and EA's import rewrites it (baseline-diff: t_taggedvalue notes None -> '11/12/2026 16:27:20').
     ("t_taggedvalue", None, "missing_row"): "not in XMI",
     # diagrams
-    # EA16 probe pair (nafv4-probe-core.xmi): what the stage 2b tasks read; each entry goes with its task
+    # EA16 probe pair (nafv4-probe-core.xmi): what its export does not carry, or carries otherwise
     # package probe's .qea LastLoadDate and LastSaveDate are '1899-12-30 00:00:00' (zero date of a
     # package made through the API); its times element has only created and modified. Both are read
     # where EA writes them, which it does for a real date only: times/@lastloaddate in core's export,
@@ -118,10 +118,15 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # inferred from the files; it is read as written. No EA import of the probe shows what EA stores.
     ("t_connector", "attr_deststyle", "column"): "EA export default",
     ("t_connector", "attr_sourcestyle", "column"): "EA export default",
-    ("t_operation", None, "missing_row"): "stage 2b task 5",
-    ("t_operationparams", None, "missing_row"): "stage 2b task 5",
-    ("t_objectconstraint", None, "missing_row"): "stage 2b task 5",
-    ("t_objectrequires", None, "missing_row"): "stage 2b task 5",
+    # the probe's operation compute's .qea IsRoot/IsLeaf are 0; EA writes neither for an operation: in
+    # the export isRoot/isLeaf occur only in element properties and connector modifiers, and the UML
+    # ownedOperation has only name, visibility and concurrency
+    ("t_operation", "attr_isleaf", "column"): "not in XMI",
+    ("t_operation", "attr_isroot", "column"): "not in XMI",
+    # compute's parameters x and label have the .qea Default '<none>' (set by EA's API); the extension's
+    # parameter properties have no default and the UML ownedParameter no defaultValue. '&lt;none&gt;'
+    # occurs in the export only as a t_xref $SUP and as an element's code/@gentype
+    ("t_operationparams", "attr_default", "column"): "not in XMI",
     # diagrams
     ("t_diagram", None, "missing_row"): "stage 5 (diagrams)",
     ("t_diagramlinks", None, "missing_row"): "stage 5 (diagrams)",
@@ -172,16 +177,12 @@ def test_core_gaps_as_measured(gaps):
 
 
 def test_probe_row_gaps_as_measured(gaps):
-    """Row gaps of the probe export: nafv4's, plus the stage 2b operation, constraint and requirement rows."""
+    """Row gaps of the probe export: nafv4's; its operation, parameters, constraint and requirement are read."""
     rows = {(g.table, g.kind): g.count for g in gaps["nafv4-probe-core.xmi"] if g.column is None}
     assert rows == {
         ("t_diagram", "missing_row"): 8,
         ("t_diagramlinks", "missing_row"): 30,
         ("t_diagramobjects", "missing_row"): 38,
-        ("t_objectconstraint", "missing_row"): 1,
-        ("t_objectrequires", "missing_row"): 1,
-        ("t_operation", "missing_row"): 1,
-        ("t_operationparams", "missing_row"): 2,
         ("t_taggedvalue", "missing_row"): 1,
         ("t_xref", "missing_row"): 8,
     }
@@ -381,6 +382,26 @@ CONNECTOR_COLUMN_GAPS = {
 def test_connector_column_gaps_as_measured(gaps, fixture):
     found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_connector"}
     assert found == CONNECTOR_COLUMN_GAPS[fixture]
+
+
+#: Rows behind each column gap of the operation, constraint and requirement tables: the probe's only
+#: (nafv4 has none of these rows); see KNOWN_GAPS.
+OPERATION_COLUMN_GAPS = {
+    "nafv4-core.xmi": {},
+    "nafv4-model.xmi": {},
+    "nafv4-probe-core.xmi": {
+        ("t_operation", "attr_isleaf"): 1,
+        ("t_operation", "attr_isroot"): 1,
+        ("t_operationparams", "attr_default"): 2,
+    },
+}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_operation_constraint_requirement_column_gaps_as_measured(gaps, fixture):
+    tables = ("t_operation", "t_operationparams", "t_objectconstraint", "t_objectrequires")
+    found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table in tables}
+    assert found == OPERATION_COLUMN_GAPS[fixture]
 
 
 def test_root_package_object_row_is_compared(gaps):

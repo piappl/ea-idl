@@ -16,7 +16,13 @@ from eacore.verify import clear_template
 #: Package links where EA stores 0 for a root; an exported package whose parent is not exported is a root.
 _ROOT_LINKS = {("t_package", "attr_parent_id"), ("t_object", "attr_package_id")}
 #: References EA stores as "none" when absent, with that value; zeroed with a warning when they leave the export.
-_ZEROED_LINKS = {("t_attribute", "attr_classifier"): "0"}
+#: The value is what the .qea holds for a primitive type: '0' for an attribute or parameter, NULL for
+#: an operation's return type (the EA16 probe's compute(): int has Classifier NULL, its parameters '0').
+_ZEROED_LINKS = {
+    ("t_attribute", "attr_classifier"): "0",
+    ("t_operationparams", "attr_classifier"): "0",
+    ("t_operation", "attr_classifier"): None,
+}
 #: References held in text (``TextRefs``), with the value EA stores when the text links nothing: a
 #: link leaving the export is removed from the text. A Note's PDATA4 (``idref1=<connector>;``) is
 #: NULL on a Note with no links (8 of the 9 Notes in nafv4.qea; eaedit's ``UNSET`` for Note PDATA4).
@@ -67,7 +73,8 @@ def detach(records: RecordSet) -> RecordSet:
       the set becomes 0, EA's value for a root.
     - A connector with an end outside the set is dropped, with the ``t_xref`` rows of that connector:
       EA never stores 0 as a connector end, and eaidl looks ends up.
-    - An attribute's classifier outside the set becomes ``'0'``, EA's text for no classifier.
+    - An attribute's or parameter's classifier outside the set becomes ``'0'``, EA's text for no
+      classifier; an operation's return type classifier becomes NULL, as for a primitive return type.
     - A tagged value whose owner is outside the set, or is a dropped connector, is dropped.
     - A link held in text (a Note's PDATA4 ``idref1=<connector>;``) to a record outside the set or
       to a dropped connector is removed from the text; with no link left the column takes EA's

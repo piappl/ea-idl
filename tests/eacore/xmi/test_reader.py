@@ -967,3 +967,185 @@ def test_connector_notes_newlines(tmp_path):
     assert rs.get("t_connector", OWNS).values["attr_notes"] == "a\r\nb"
     rs = _probe_with(tmp_path, b'value="role note on items"', b'value="a&#xA;b"')
     assert rs.get("t_connector", OWNS).values["attr_destrolenote"] == "a\r\nb"
+
+
+#: the probe's operation compute(x: double, label: string): int of Alpha, its constraint and requirement
+COMPUTE = "{9CDDE8AC-8F54-4563-920E-DB709038AB1F}"
+PARAM_X = "{6639AC97-0E56-48a4-9645-DC41EC104B6C}"
+PARAM_LABEL = "{CA168C35-9858-4028-910E-0A1E40F1107B}"
+POSITIVE = (Ref("t_object", ALPHA), "Invariant", "positive")
+R1 = (Ref("t_object", ALPHA), "R1 internal", "Functional")
+
+
+def test_probe_operation_columns(probe_read, probe_qea):
+    """The extension's operation element: @scope, properties/@position, documentation/@value and its
+    type element's flags, in .qea form (text '0' where the .qea has text, integers where it has integers)."""
+    rs, _ = probe_read
+    _exact(
+        rs,
+        probe_qea,
+        "t_operation",
+        COMPUTE,
+        {
+            "attr_ea_guid": COMPUTE,
+            "attr_object_id": Ref("t_object", ALPHA),
+            "attr_name": "compute",
+            "attr_scope": "Public",
+            "attr_type": "int",
+            "attr_returnarray": "0",
+            "attr_isstatic": "0",
+            "attr_concurrency": "Sequential",
+            "attr_notes": "operation note",
+            "attr_abstract": "0",
+            "attr_synchronized": "0",
+            "attr_pos": 0,
+            "attr_const": 0,
+            "attr_pure": 0,
+            "attr_isquery": 0,
+        },
+    )
+    assert rs.get("t_operation", COMPUTE).rid == probe_qea.get("t_operation", COMPUTE).rid == 1
+    # a primitive return type (EAJava_int): no classifier, as the .qea's NULL
+    assert "attr_classifier" not in rs.get("t_operation", COMPUTE).values
+    assert probe_qea.get("t_operation", COMPUTE).values["attr_classifier"] is None
+
+
+def test_probe_operation_parameters(probe_read, probe_qea):
+    """Name, direction (Kind) and type (Classifier '0' for a primitive) are in the UML ownedParameter;
+    Type, Pos and Const in the extension. The return pseudo-parameter (EAID_RETURNID_…) is no row."""
+    rs, _ = probe_read
+    for key, name, type_ in ((PARAM_X, "x", "double"), (PARAM_LABEL, "label", "string")):
+        _exact(
+            rs,
+            probe_qea,
+            "t_operationparams",
+            key,
+            {
+                "attr_ea_guid": key,
+                "attr_operationid": Ref("t_operation", COMPUTE),
+                "attr_name": name,
+                "attr_type": type_,
+                "attr_pos": 0,
+                "attr_const": 0,
+                "attr_kind": "in",
+                "attr_classifier": "0",
+            },
+        )
+    assert rs.keys("t_operationparams") == {PARAM_X, PARAM_LABEL}
+
+
+def test_probe_constraint(probe_read, probe_qea):
+    rs, _ = probe_read
+    _exact(
+        rs,
+        probe_qea,
+        "t_objectconstraint",
+        POSITIVE,
+        {
+            "attr_object_id": Ref("t_object", ALPHA),
+            "attr_constraint": "positive",
+            "attr_constrainttype": "Invariant",
+            "attr_weight": 0.0,
+            "attr_notes": "limit > 0",
+            "attr_status": "Proposed",
+        },
+    )
+
+
+def test_probe_requirement(probe_read, probe_qea):
+    rs, _ = probe_read
+    _exact(
+        rs,
+        probe_qea,
+        "t_objectrequires",
+        R1,
+        {
+            "attr_object_id": Ref("t_object", ALPHA),
+            "attr_requirement": "R1 internal",
+            "attr_reqtype": "Functional",
+            "attr_status": "Proposed",
+            "attr_notes": "internal requirement",
+            "attr_difficulty": "Medium",
+            "attr_priority": "Medium",
+            "attr_lastupdate": "2026-11-13 17:32:31",
+        },
+    )
+
+
+def test_operation_constraint_requirement_notes_are_not_editable(probe_read):
+    """Their notes are read as notes but are not in the SourceMap or EDITABLE (stage 3)."""
+    _, source = probe_read
+    tables = {"t_operation", "t_operationparams", "t_objectconstraint", "t_objectrequires"}
+    assert set(EDITABLE) == {"t_object", "t_attribute"}
+    assert not [key for key in source if key[0] in tables]
+
+
+@pytest.mark.parametrize(
+    "old, new, table, key",
+    [
+        (b'value="operation note"', b'value="a&#xA;b"', "t_operation", COMPUTE),
+        (b'description="limit &gt; 0"', b'description="a&#xA;b"', "t_objectconstraint", POSITIVE),
+        (b'description="internal requirement"', b'description="a&#xA;b"', "t_objectrequires", R1),
+    ],
+    ids=["operation", "constraint", "requirement"],
+)
+def test_operation_constraint_requirement_notes_newlines(tmp_path, old, new, table, key):
+    rs = _probe_with(tmp_path, old, new)
+    assert rs.get(table, key).values["attr_notes"] == "a\r\nb"
+
+
+ZETA = "EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"
+
+
+def test_class_typed_parameter_and_return_are_classifier_refs(tmp_path):
+    """A parameter or return type naming an element is a Ref to it, as an attribute's classifier is."""
+    data = PROBE.read_bytes()
+    edits = {
+        b'name="x" direction="in" isStream="false" isException="false" isOrdered="false" isUnique="true" '
+        b'type="EAJava_double"': b'name="x" direction="in" isStream="false" isException="false" '
+        b'isOrdered="false" isUnique="true" type="' + ZETA.encode() + b'"',
+        b'direction="return" type="EAJava_int"': b'direction="return" type="' + ZETA.encode() + b'"',
+    }
+    for old, new in edits.items():
+        assert data.count(old) == 1
+        data = data.replace(old, new)
+    (tmp_path / "probe.xmi").write_bytes(data)
+    rs = read_records(open_xmi(tmp_path / "probe.xmi"))[0]
+    zeta = Ref("t_object", "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}")
+    assert rs.get("t_operationparams", PARAM_X).values["attr_classifier"] == zeta
+    assert rs.get("t_operationparams", PARAM_LABEL).values["attr_classifier"] == "0"
+    assert rs.get("t_operation", COMPUTE).values["attr_classifier"] == zeta
+
+
+@pytest.mark.parametrize(
+    "old, new, table, key, column",
+    [
+        (b'weight="0.00"', b'weight="heavy"', "t_objectconstraint", POSITIVE, "attr_weight"),
+        (b'lastupdate="2026-11-13 17:32:31"', b'lastupdate="13/11/2026"', "t_objectrequires", R1, "attr_lastupdate"),
+        (b'name="compute" scope="Public"', b'name="compute" scope="Everywhere"', "t_operation", COMPUTE, "attr_scope"),
+        (b'<properties position="0"/>', b'<properties position="first"/>', "t_operation", COMPUTE, "attr_pos"),
+        (b'isQuery="false"', b'isQuery="maybe"', "t_operation", COMPUTE, "attr_isquery"),
+        (
+            b'type="double" const="false"',
+            b'type="double" const="maybe"',
+            "t_operationparams",
+            PARAM_X,
+            "attr_const",
+        ),
+        (
+            b'name="x" direction="in"',
+            b'name="x" direction="sideways"',
+            "t_operationparams",
+            PARAM_X,
+            "attr_kind",
+        ),
+    ],
+    ids=["weight", "lastupdate", "scope", "pos", "isquery", "param-const", "kind"],
+)
+def test_unexpected_operation_constraint_requirement_value_is_omitted_with_warning(
+    tmp_path, old, new, table, key, column
+):
+    with pytest.warns(UserWarning) as caught:
+        rs = _probe_with(tmp_path, old, new)
+    assert len(caught) == 1 and column in str(caught[0].message)
+    assert column not in rs.get(table, key).values

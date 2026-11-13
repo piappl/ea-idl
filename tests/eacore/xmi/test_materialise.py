@@ -258,3 +258,46 @@ def test_note_keeps_links_inside_the_export():
     kept = detached.get("t_object", note).values["attr_pdata4"]
     assert kept == TextRefs("idref2={0};", (Ref("t_connector", LINKED_MESSAGE),))
     assert kept.template.format(*(r.key for r in kept.refs)) == f"idref2={LINKED_MESSAGE};"
+
+
+PROBE = DATA / "nafv4-probe-core.xmi"
+COMPUTE = "{9CDDE8AC-8F54-4563-920E-DB709038AB1F}"
+PARAM_X = "{6639AC97-0E56-48a4-9645-DC41EC104B6C}"
+
+
+def test_probe_operations_constraints_requirements_load_back(tmp_path):
+    records = read_records(open_xmi(PROBE))[0]
+    with pytest.warns(UserWarning):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "probe.qea")
+    loaded = load_file(path)
+    with pytest.warns(UserWarning):
+        expected = detach(records)
+    tables = ("t_operation", "t_operationparams", "t_objectconstraint", "t_objectrequires")
+    for table in tables:
+        assert expected.keys(table), table
+        assert loaded.keys(table) == expected.keys(table), table
+        for key in expected.keys(table):
+            values = expected.get(table, key).values
+            assert {c: loaded.get(table, key).values[c] for c in values} == values, (table, key)
+
+
+@pytest.mark.parametrize(
+    "table, key, none",
+    [("t_operationparams", PARAM_X, "0"), ("t_operation", COMPUTE, None)],
+    ids=["parameter", "return"],
+)
+def test_dangling_operation_classifier_is_zeroed(tmp_path, table, key, none):
+    """A parameter or return type outside the export: Classifier becomes what the probe's .qea holds
+    for a primitive type, '0' for a parameter and NULL for an operation, with a warning naming it."""
+    records = read_records(open_xmi(PROBE))[0].copy()
+    record = records.get(table, key)
+    records.remove(table, key)
+    records.add(Record(table, key, {**record.values, "attr_classifier": Ref("t_object", MISSING)}, record.rid))
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    message = " ".join(str(w.message) for w in caught)
+    assert f"{table} {key}.attr_classifier" in message
+    assert detached.get(table, key).values["attr_classifier"] == none
+    with pytest.warns(UserWarning):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "probe.qea")
+    assert load_file(path).get(table, key).values["attr_classifier"] == none

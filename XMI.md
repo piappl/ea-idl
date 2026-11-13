@@ -60,6 +60,7 @@ What EA's XMI does not hold at all, so it is missing or a default value in the t
   sequence message's source end is an aggregate;
 - for packages, notes and parts: the abstract, active, root and leaf flags; for every element its effort, classifier
   and diagram id, and a class's PDATA4;
+- an operation's root and leaf flags, and a parameter's default value;
 - EA's own `LastImportFileDate` package tag.
 
 What EA itself loses when it exports and re-imports a model, so it can't be read back either: a few attribute
@@ -73,8 +74,9 @@ Not yet verified against an EA export: columns `eaidl` reads that the test model
 `.qea`, nothing in the XMI), so the comparison with the `.qea` cannot tell whether they come through. They are a
 connector end's element (`SourceElement`/`DestElement`), and the source end's role note and qualifier
 (`SourceRoleNote`, `SourceQualifier`), which are read the same way as the target end's. A connector end's multiplicity
-(`SourceCard`/`DestCard`), the target end's role note and qualifier, a connector's notes, an element's alias and an
-attribute's style are read, checked against an EA 16 export that has them. A connector end's role type
+(`SourceCard`/`DestCard`), the target end's role note and qualifier, a connector's notes, an element's alias, an
+attribute's style, and an element's operations with their parameters, its constraints and its internal requirements
+are read, checked against an EA 16 export that has them. A connector end's role type
 (`SourceRoleType`/`DestRoleType`) is not in EA 16's export, so a model read from XMI has none. A model that uses
 these needs an export with values before reading it from XMI can be trusted for them.
 

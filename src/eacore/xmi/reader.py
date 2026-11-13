@@ -34,6 +34,22 @@ naming the file instead.
   ``attr_style`` (``style/@value``), and ``attr_classifier`` from the UML
   ``ownedAttribute/type/@xmi:idref``: a ``Ref`` to an element, ``'0'`` for a primitive
   (``EAJava_int``), absent for no type, as EA's own import stores them.
+- ``t_operation``, from an element's ``operations/operation``: ``attr_ea_guid``, ``attr_object_id``,
+  ``attr_name``, ``attr_scope`` (``@scope``), ``attr_stereotype``, ``attr_pos`` (``properties/@position``),
+  ``attr_notes`` (``documentation/@value``), and from ``type`` the return ``attr_type``, ``returnarray``,
+  ``synchronised``, ``concurrency``, ``static``, ``isAbstract``, ``const``, ``pure`` and ``isQuery``;
+  ``attr_classifier`` from the UML ``ownedOperation``'s return ``ownedParameter/@type``: a ``Ref`` to an
+  element, absent for a primitive (the .qea's NULL). ``t_operationparams``, from its ``parameters/parameter``
+  (the return pseudo-parameter ``EAID_RETURNID_…`` is no row): ``attr_type``, ``attr_pos``, ``attr_const``
+  (``properties``), ``attr_notes``, and from the UML ``ownedParameter`` ``attr_name``, ``attr_kind``
+  (``@direction``) and ``attr_classifier`` (``@type``: a ``Ref``, or ``'0'`` for a primitive). EA writes
+  no IsRoot/IsLeaf for an operation and no default for a parameter.
+- ``t_objectconstraint`` and ``t_objectrequires``, from an element's ``constraints/constraint`` and
+  ``requirements/requirement``: name, type, status and ``@description`` as notes; a constraint's
+  ``@weight``; a requirement's stability, difficulty, priority and ``@lastupdate``. Keyed as in
+  ``EA_TABLEMAP``; ReqID is not in the file.
+  The notes of operations, parameters, constraints and requirements are read as notes but are not
+  in ``EDITABLE`` or the ``SourceMap``.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
   ``attr_end_object_id``, ``attr_stereotype``, ``attr_direction``, ``attr_subtype``, and per end
   (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``,
@@ -101,6 +117,11 @@ _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
 _SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
+#: a parameter's UML ``ownedParameter/@direction`` (UML ParameterDirectionKind but ``return``, which is
+#: no t_operationparams row) is its t_operationparams.Kind, as written; another value is left out with a warning
+_PARAMETER_KINDS = frozenset({"in", "out", "inout"})
+#: an operation's return pseudo-parameter in EA's extension: no t_operationparams row in the .qea
+_RETURN_PARAMETER = "EAID_RETURNID_"
 #: an attribute's ``properties/@changeability`` to ``t_attribute.Const``: ``changeable`` (every nafv4
 #: attribute) and ``frozen`` (the EA16 probe's const attribute, Const 1 in its .qea); any other value
 #: leaves Const out with a warning
@@ -182,6 +203,9 @@ class _Reader:
         self.packaged: dict[str | None, tuple[ET.Element, ET.Element]] = {}
         #: UML ownedAttribute by xmi:id (filled by ``read``)
         self.owned_attributes: dict[str | None, ET.Element] = {}
+        #: UML ownedOperation and ownedParameter by xmi:id (filled by ``read``)
+        self.owned_operations: dict[str | None, ET.Element] = {}
+        self.owned_parameters: dict[str | None, ET.Element] = {}
 
     def get(self, element: ET.Element, name: str) -> str | None:
         """Unescaped value of attribute ``name`` (as written, e.g. ``xmi:idref``), or None if absent."""
@@ -325,6 +349,9 @@ class _Reader:
         self.owned_attributes = {
             self.get(c, "xmi:id"): c for c in root.iter() if _local(c) == "ownedAttribute" and self.get(c, "xmi:id")
         }
+        # a parameter's name, direction and type, and an operation's return type, are only in the UML tree
+        for name, found in (("ownedOperation", self.owned_operations), ("ownedParameter", self.owned_parameters)):
+            found.update({self.get(c, "xmi:id"): c for c in root.iter() if _local(c) == name and self.get(c, "xmi:id")})
         # the root package's name and place are only in the UML tree
         self.packaged = {
             self.get(c, "xmi:id"): (c, parent)
@@ -391,6 +418,12 @@ class _Reader:
         self.read_tags(element, "t_objectproperties", "attr_object_id", Ref("t_object", key))
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
             self.read_attribute(attribute, key)
+        for operation in self.children(self.child(element, "operations"), "operation"):
+            self.read_operation(operation, key)
+        for constraint in self.children(self.child(element, "constraints"), "constraint"):
+            self.read_constraint(constraint, key)
+        for requirement in self.children(self.child(element, "requirements"), "requirement"):
+            self.read_requirement(requirement, key)
 
     def read_root_package(self, element: ET.Element, xmi_id: str) -> None:
         """The export's root package: a ``t_package`` row only. Its name is in the UML tree, where a
@@ -567,9 +600,138 @@ class _Reader:
         owned = self.owned_attributes.get(xmi_id)
         type_ = self.child(owned, "type") if owned is not None else None
         idref = self.get(type_, "xmi:idref") if type_ is not None else None
-        if not idref:
-            return None
-        return Ref("t_object", ea_guid(idref)) if idref.startswith("EAID_") else "0"
+        return _classifier(idref, "0")
+
+    def read_operation(self, operation: ET.Element, object_key: str) -> None:
+        """A ``t_operation`` row from EA's ``operation`` element, and its parameters. The return type's
+        classifier is the UML ``ownedOperation``'s ``ownedParameter`` with ``direction="return"``."""
+        xmi_id = self.get(operation, "xmi:idref")
+        key = ea_guid(xmi_id)
+
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_operation", key, column, raw, parse)
+
+        def text_flag(column: str, name: str) -> str | None:
+            # text in the .qea ('0'), written as true/false
+            flag = parsed(column, self.attr(operation, "type", name), _bool01)
+            return None if flag is None else str(flag)
+
+        scope = self.get(operation, "scope")
+        if scope is not None and scope not in _SCOPES.values():
+            warnings.warn(
+                f"{self.doc.path}: t_operation {key}: unexpected attr_scope value {scope!r}, not read", stacklevel=2
+            )
+            scope = None
+        stereotype = self.child(operation, "stereotype")
+        owned = self.owned_operations.get(xmi_id)
+        returned = next(
+            (p for p in self.children(owned, "ownedParameter") if self.get(p, "direction") == "return"), None
+        )
+        columns: dict[str, Any] = {
+            "attr_ea_guid": key,
+            "attr_object_id": Ref("t_object", object_key),
+            "attr_name": self.get(operation, "name"),
+            # EA's extension writes the .qea's scope name (Public), as for attributes
+            "attr_scope": scope,
+            "attr_stereotype": self.get(stereotype, "stereotype") if stereotype is not None else None,
+            "attr_pos": parsed("attr_pos", self.attr(operation, "properties", "position"), _int),
+            "attr_type": self.attr(operation, "type", "type"),
+            # as written: text in the .qea
+            "attr_returnarray": self.attr(operation, "type", "returnarray"),
+            "attr_synchronized": self.attr(operation, "type", "synchronised"),
+            "attr_concurrency": self.attr(operation, "type", "concurrency"),
+            "attr_isstatic": text_flag("attr_isstatic", "static"),
+            "attr_abstract": text_flag("attr_abstract", "isAbstract"),
+            "attr_const": parsed("attr_const", self.attr(operation, "type", "const"), _bool01),
+            "attr_pure": parsed("attr_pure", self.attr(operation, "type", "pure"), _bool01),
+            "attr_isquery": parsed("attr_isquery", self.attr(operation, "type", "isQuery"), _bool01),
+            # a note, but not editable: not in EDITABLE or the SourceMap (stage 3)
+            "attr_notes": self._note_value(operation),
+            # a primitive return type is NULL in the .qea, unlike a parameter's '0'
+            "attr_classifier": _classifier(self.get(returned, "type") if returned is not None else None, None),
+        }
+        self.add(
+            "t_operation",
+            key,
+            {column: value for column, value in columns.items() if value is not None},
+            rid=self.local_id(operation),
+        )
+        for parameter in self.children(self.child(operation, "parameters"), "parameter"):
+            self.read_parameter(parameter, key)
+
+    def read_parameter(self, parameter: ET.Element, operation_key: str) -> None:
+        """A ``t_operationparams`` row: name, direction and type from the UML ``ownedParameter``, the
+        rest from EA's ``parameter`` element. The return pseudo-parameter is not a row."""
+        xmi_id = self.get(parameter, "xmi:idref")
+        if xmi_id.startswith(_RETURN_PARAMETER):
+            return
+        key = ea_guid(xmi_id)
+
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_operationparams", key, column, raw, parse)
+
+        owned = self.owned_parameters.get(xmi_id)
+        kind = self.get(owned, "direction") if owned is not None else None
+        if kind is not None and kind not in _PARAMETER_KINDS:
+            warnings.warn(
+                f"{self.doc.path}: t_operationparams {key}: unexpected attr_kind value {kind!r}, not read", stacklevel=2
+            )
+            kind = None
+        columns: dict[str, Any] = {
+            "attr_ea_guid": key,
+            "attr_operationid": Ref("t_operation", operation_key),
+            "attr_name": self.get(owned, "name") if owned is not None else None,
+            "attr_kind": kind,
+            "attr_classifier": _classifier(self.get(owned, "type") if owned is not None else None, "0"),
+            "attr_type": self.attr(parameter, "properties", "type"),
+            "attr_pos": parsed("attr_pos", self.attr(parameter, "properties", "pos"), _int),
+            "attr_const": parsed("attr_const", self.attr(parameter, "properties", "const"), _bool01),
+            "attr_notes": self._note_value(parameter),
+        }
+        self.add("t_operationparams", key, {column: value for column, value in columns.items() if value is not None})
+
+    def read_constraint(self, constraint: ET.Element, object_key: str) -> None:
+        """A ``t_objectconstraint`` row, keyed by its element, type and name; ``@description`` is its notes."""
+        owner = Ref("t_object", object_key)
+        name, type_ = self.get(constraint, "name"), self.get(constraint, "type")
+        key = (owner, type_, name)
+        columns: dict[str, Any] = {
+            "attr_object_id": owner,
+            "attr_constraint": name,
+            "attr_constrainttype": type_,
+            "attr_weight": self.lenient(
+                "t_objectconstraint", key, "attr_weight", self.get(constraint, "weight"), float
+            ),
+            "attr_status": self.get(constraint, "status"),
+            "attr_notes": self._description(constraint),
+        }
+        self.add("t_objectconstraint", key, {column: value for column, value in columns.items() if value is not None})
+
+    def read_requirement(self, requirement: ET.Element, object_key: str) -> None:
+        """A ``t_objectrequires`` row (an internal requirement), keyed by its element, name and type;
+        ``@description`` is its notes. ReqID, a surrogate, is not in the file."""
+        owner = Ref("t_object", object_key)
+        name, type_ = self.get(requirement, "name"), self.get(requirement, "reqtype")
+        key = (owner, name, type_)
+        columns: dict[str, Any] = {
+            "attr_object_id": owner,
+            "attr_requirement": name,
+            "attr_reqtype": type_,
+            "attr_status": self.get(requirement, "status"),
+            "attr_stability": self.get(requirement, "stability"),
+            "attr_difficulty": self.get(requirement, "difficulty"),
+            "attr_priority": self.get(requirement, "priority"),
+            "attr_lastupdate": self.lenient(
+                "t_objectrequires", key, "attr_lastupdate", self.get(requirement, "lastupdate"), _date
+            ),
+            "attr_notes": self._description(requirement),
+        }
+        self.add("t_objectrequires", key, {column: value for column, value in columns.items() if value is not None})
+
+    def _description(self, owner: ET.Element) -> str | None:
+        """``owner``'s ``@description`` (a constraint's or requirement's notes) in record form, or None."""
+        value = self.get(owner, "description")
+        return None if value is None else note_from_xmi(value)
 
     def read_connector(self, connector: ET.Element) -> None:
         key = ea_guid(self.get(connector, "xmi:idref"))
@@ -687,6 +849,15 @@ def _scope(value: str) -> str:
     if value not in _SCOPES:
         raise ValueError(value)
     return _SCOPES[value]
+
+
+def _classifier(idref: str | None, primitive: str | None) -> Ref | str | None:
+    """A UML type reference as a .qea Classifier: a Ref to an exported element's ``t_object`` for an
+    ``EAID_`` id; ``primitive`` (the .qea's value for none) for another type (``EAJava_int``); None for
+    no type."""
+    if not idref:
+        return None
+    return Ref("t_object", ea_guid(idref)) if idref.startswith("EAID_") else primitive
 
 
 def _tag_value(value: str | None) -> dict[str, str]:
