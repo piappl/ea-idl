@@ -10,6 +10,7 @@ original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import warnings
 from dataclasses import dataclass
@@ -161,6 +162,8 @@ class XmiBackend:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
             self._verify(doc, records, patches, intended, tmp, bom)
+            # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
+            os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
             os.replace(tmp, dest)
         except BaseException:
             tmp.unlink(missing_ok=True)

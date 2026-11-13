@@ -258,3 +258,17 @@ def test_byte_change_outside_spans_is_refused(src, tmp_path, monkeypatch):
     with pytest.raises(XmiPatchError, match="outside the patched spans"):
         XmiBackend.for_file(src).apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "out.xmi")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["in.xmi"]
+
+
+def test_write_keeps_file_mode(src, tmp_path):
+    src.chmod(0o640)
+    existing = tmp_path / "existing.xmi"
+    existing.write_bytes(b"")
+    existing.chmod(0o604)
+    backend = XmiBackend.for_file(src)
+    new = backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), tmp_path / "new.xmi")
+    assert new.stat().st_mode & 0o777 == 0o640  # a new dest takes the source's mode
+    backend.apply(_note("t_object", TIME, "ISO timestamp", "new"), existing)
+    assert existing.stat().st_mode & 0o777 == 0o604  # an existing dest keeps its own
+    backend.apply(_note("t_object", TIME, "ISO timestamp", "in place"))
+    assert src.stat().st_mode & 0o777 == 0o640
