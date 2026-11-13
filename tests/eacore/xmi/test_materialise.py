@@ -63,6 +63,9 @@ def test_detach_drops_connectors_leaving_the_export_and_their_xrefs():
     records = _read()
     xrefs = {r.key for r in records.records("t_xref") if r.values["attr_client"] in OUTBOUND}
     assert xrefs
+    # both connector tags of core belong to these connectors
+    tags = {r.key for r in records.records("t_connectortag") if r.values["attr_elementid"].key in OUTBOUND}
+    assert len(tags) == 2
     with pytest.warns(UserWarning) as caught:
         detached = detach(records)
     assert len(caught) == 1
@@ -70,9 +73,11 @@ def test_detach_drops_connectors_leaving_the_export_and_their_xrefs():
     assert all(guid in message for guid in OUTBOUND)
     assert detached.keys("t_connector") == records.keys("t_connector") - OUTBOUND
     assert detached.keys("t_xref") == records.keys("t_xref") - xrefs
-    # only connectors and their xrefs go
+    assert detached.keys("t_connectortag") == records.keys("t_connectortag") - tags == set()
+    assert all(tag in message for tag in tags)
+    # only connectors, their xrefs and their tags go
     for table in detached.tables():
-        if table not in ("t_connector", "t_xref"):
+        if table not in ("t_connector", "t_xref", "t_connectortag"):
             assert detached.keys(table) == records.keys(table), table
 
 
@@ -143,3 +148,45 @@ def test_dangling_attribute_classifier_is_zeroed(tmp_path):
     with pytest.warns(UserWarning):
         path = materialise(records, DATA / "empty.qea", tmp_path / "core.qea")
     assert load_file(path).get("t_attribute", record.key).values["attr_classifier"] == "0"
+
+
+def test_tag_of_outside_element_is_handled(tmp_path):
+    """A tagged value whose owner is not in the export (R5): dropped with a warning, never a crash."""
+    records = _read().copy()
+    orphans = {
+        "t_objectproperties": Record(
+            "t_objectproperties",
+            "{00000000-0000-0000-0000-0000000000A1}",
+            {
+                "attr_ea_guid": "{00000000-0000-0000-0000-0000000000A1}",
+                "attr_object_id": Ref("t_object", MISSING),
+                "attr_property": "kind",
+            },
+        ),
+        "t_attributetag": Record(
+            "t_attributetag",
+            "{00000000-0000-0000-0000-0000000000A2}",
+            {
+                "attr_ea_guid": "{00000000-0000-0000-0000-0000000000A2}",
+                "attr_elementid": Ref("t_attribute", MISSING),
+                "attr_property": "kind",
+            },
+        ),
+    }
+    for record in orphans.values():
+        records.add(record)
+    kept = records.keys("t_objectproperties") - {orphans["t_objectproperties"].key}
+    assert len(kept) == 69
+    with pytest.warns(UserWarning) as caught:
+        detached = detach(records)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert "dropped 2 connector" in message
+    for table, record in orphans.items():
+        assert table in message and record.key in message
+        assert record.key not in detached.keys(table)
+    assert detached.keys("t_objectproperties") == kept
+    with pytest.warns(UserWarning):
+        loaded = load_file(materialise(records, DATA / "empty.qea", tmp_path / "core.qea"))
+    assert loaded.keys("t_objectproperties") == kept
+    assert loaded.keys("t_attributetag") == loaded.keys("t_connectortag") == set()

@@ -42,6 +42,14 @@ filled in where EA's exporter writes nothing.
   element, attribute or connector: ``attr_xrefid``, ``attr_name``, ``attr_type``, ``attr_visibility``,
   ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``. A diagram's
   "diagram properties" row is not among them: its XrefID is not in the file.
+- Tagged values, from the ``tags/tag`` elements of EA's extension: an element's (a package's too,
+  owned by its t_object row) as ``t_objectproperties``, an attribute's as ``t_attributetag`` and a
+  connector's as ``t_connectortag``; each keyed by its ``xmi:id`` as ``attr_ea_guid``, with its owner
+  (the enclosing element, attribute or connector), ``attr_property`` (``@name``) and, from
+  ``@value``, ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``, and an empty value
+  before the marker is a NULL Value. Notes newlines are converted as for notes; the value is kept as
+  written. Connector end tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read:
+  the fixtures have none in the file.
 
 Each record's ``rid`` is the exporting repository's row id (``model/@ea_localid``) where the file
 has it: Object_ID of elements, Package_ID of packages, ID of attributes, Connector_ID. A package's
@@ -109,6 +117,8 @@ _PACKAGE_FLAGS = {
     "attr_batchload": "batchload",
 }
 _RELATED_LINK = re.compile(r"(EAID_[0-9A-Za-z_]+)")
+#: separates a tag's value from its notes in ``tag/@value``
+_TAG_NOTES = "#NOTES#"
 _XREF = re.compile(r"\$XREFPROP=(.*?)\$ENDXREF;", re.S)
 _XREF_FIELDS = {
     "XID": "attr_xrefid",
@@ -224,6 +234,14 @@ class _Reader:
             }
             self.add("t_xref", values["attr_xrefid"], values)
 
+    def read_tags(self, owner: ET.Element, table: str, column: str, owner_ref: Ref) -> None:
+        """Tagged values in ``owner``'s ``tags`` element as ``table`` rows owned by ``owner_ref``."""
+        for tag in self.children(self.child(owner, "tags"), "tag"):
+            key = ea_guid(self.get(tag, "xmi:id"))
+            values: dict[str, Any] = {"attr_ea_guid": key, column: owner_ref, "attr_property": self.get(tag, "name")}
+            values.update(_tag_value(self.get(tag, "value")))
+            self.add(table, key, values)
+
     def read(self) -> tuple[RecordSet, SourceMap]:
         root = self.doc.elements[0]
         extension = next(
@@ -303,6 +321,7 @@ class _Reader:
         else:
             self.add("t_object", key, values, "attr_note", locations, rid=self.local_id(element))
         self.read_xrefs(element)
+        self.read_tags(element, "t_objectproperties", "attr_object_id", Ref("t_object", key))
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
             self.read_attribute(attribute, key)
 
@@ -407,6 +426,7 @@ class _Reader:
         values.update(self.attribute_columns(attribute))
         self.add("t_attribute", key, values, "attr_notes", locations, rid=self.local_id(attribute))
         self.read_xrefs(attribute)
+        self.read_tags(attribute, "t_attributetag", "attr_elementid", Ref("t_attribute", key))
 
     def attribute_columns(self, attribute: ET.Element) -> dict[str, Any]:
         """``t_attribute`` columns of EA's attribute element and its UML ``ownedAttribute``, in .qea form.
@@ -466,15 +486,16 @@ class _Reader:
                     f"{self.doc.path}: connector {key}: unknown aggregation {aggregation!r}, IsAggregate not read",
                     stacklevel=2,
                 )
-                aggregation = None
+            else:
+                values[prefix + "isaggregate"] = None if aggregation is None else _AGGREGATION[aggregation]
             values[prefix + "access"] = self.attr(end, "role", "visibility")
             values[prefix + "role"] = self.attr(end, "role", "name")
             values[prefix + "containment"] = self.attr(end, "type", "containment")
-            values[prefix + "isaggregate"] = None if aggregation is None else _AGGREGATION[aggregation]
             values[prefix + "isordered"] = self.flag(end, "modifiers", "isOrdered")
         values.update(self.connector_columns(connector, source, target))
         self.add("t_connector", key, values, rid=self.local_id(connector))
         self.read_xrefs(connector)
+        self.read_tags(connector, "t_connectortag", "attr_elementid", Ref("t_connector", key))
 
     def connector_columns(
         self, connector: ET.Element, source: ET.Element | None, target: ET.Element | None
@@ -548,6 +569,20 @@ def _sequence_points(value: str | None) -> dict[str, int]:
     to the .qea's integer end point columns."""
     pairs = dict(item.split("=", 1) for item in (value or "").split(";") if item)
     return {column: int(pairs[name]) for name, column in _SEQUENCE_POINTS.items() if name in pairs}
+
+
+def _tag_value(value: str | None) -> dict[str, str]:
+    """``tag/@value`` to ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``. Only the
+    first marker separates; an empty value before it is NULL, as is an absent attribute."""
+    if value is None:
+        return {}
+    if _TAG_NOTES not in value:
+        return {"attr_value": value}
+    text, notes = value.split(_TAG_NOTES, 1)
+    columns = {"attr_notes": note_from_xmi(notes)}
+    if text:
+        columns["attr_value"] = text
+    return columns
 
 
 def _appearance(value: str | None) -> dict[str, int]:

@@ -55,7 +55,9 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     ("t_connector", "attr_sourceisaggregate", "column"): "not in XMI",
     # the "diagram properties" row of each diagram: its Description is the diagram's persistentstyle,
     # but its XrefID is nowhere in the file, and EA's import makes a new row with a new id
-    # (baseline-diff: 8 × "- t_xref CustomProperties (diagram properties)" with a "+" of another id)
+    # (baseline-diff: 8 × "- t_xref CustomProperties (diagram properties)" with a "+" of another id).
+    # baseline-diff covers only the core export: the model fixture's 3 extra rows (242F743C, 66ABE665,
+    # CEA2F632) rest on a grep (their XrefIDs occur nowhere in nafv4-model.xmi) and the analogy with core.
     ("t_xref", None, "missing_row"): "EA baseline loss",
     # t_object / t_package: the XMI carries the rest (stage 2 task 2). Each key below covers only the
     # rows test_object_and_package_column_gaps_as_measured pins.
@@ -79,10 +81,11 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     ("t_object", "attr_pdata1", "column"): "stage 5 (diagrams)",
     # the root Model's .qea PackageFlags is NULL; EA's exporter writes packageFlags="isModel=1;" (model only)
     ("t_package", "attr_packageflags", "column"): "EA export default",
-    # tagged values
-    ("t_connectortag", None, "missing_row"): "stage 2 task 5",
-    ("t_objectproperties", None, "missing_row"): "stage 2 task 5",
-    ("t_taggedvalue", None, "missing_row"): "stage 2 task 5",
+    # tagged values: the XMI carries every t_objectproperties and t_connectortag row (stage 2 task 5).
+    # The one t_taggedvalue row is core's LastImportFileDate (BaseClass PACKAGE), EA's own import
+    # bookkeeping: neither its PropertyID 1070057B-… nor "LastImportFileDate" occurs in either fixture,
+    # and EA's import rewrites it (baseline-diff: t_taggedvalue notes None -> '11/12/2026 16:27:20').
+    ("t_taggedvalue", None, "missing_row"): "not in XMI",
     # diagrams
     ("t_diagram", None, "missing_row"): "stage 5 (diagrams)",
     ("t_diagramlinks", None, "missing_row"): "stage 5 (diagrams)",
@@ -118,14 +121,36 @@ def test_core_gaps_as_measured(gaps):
     """Row gaps of the core export (column gaps are pinned by KNOWN_GAPS and its ratchet)."""
     rows = {(g.table, g.kind): g.count for g in gaps["nafv4-core.xmi"] if g.column is None}
     assert rows == {
-        ("t_connectortag", "missing_row"): 2,
         ("t_diagram", "missing_row"): 8,
         ("t_diagramlinks", "missing_row"): 30,
         ("t_diagramobjects", "missing_row"): 38,
-        ("t_objectproperties", "missing_row"): 69,
         ("t_taggedvalue", "missing_row"): 1,
         ("t_xref", "missing_row"): 8,
     }
+
+
+NATIONALITY = "{D8D46E4E-1FE4-46fe-83E9-5A02A6B395D8}"
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+def test_tagged_values_match_qea(qea, fixture):
+    """Every tag of class Nationality, exactly: name, value and notes (``#NOTES#…`` is the Notes column)."""
+
+    def tags(rs):
+        return sorted(
+            (r.key, r.values.get("attr_property"), r.values.get("attr_value"), r.values.get("attr_notes"))
+            for r in rs.records("t_objectproperties")
+            if r.values.get("attr_object_id") == Ref("t_object", NATIONALITY)
+        )
+
+    expected = tags(qea)
+    assert sorted((name, value, notes) for _, name, value, notes in expected) == [
+        ("URI", None, None),
+        ("isEncapsulated", None, "Values: true,false\r\n"),
+        ("max_items", "3", None),
+        ("min_items", "3", None),
+    ]
+    assert tags(XmiBackend.for_file(DATA / fixture).load()) == expected
 
 
 #: Rows behind each t_object / t_package column gap, by fixture: KNOWN_GAPS is per column, so this

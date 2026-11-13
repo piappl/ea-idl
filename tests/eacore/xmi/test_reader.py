@@ -187,6 +187,8 @@ COLUMNS = {
         "attr_seqno",
         "attr_routestyle",
     ),
+    "t_objectproperties": ("attr_ea_guid", "attr_object_id", "attr_property"),
+    "t_connectortag": ("attr_ea_guid", "attr_elementid", "attr_property"),
 }
 
 
@@ -216,6 +218,9 @@ _NOT_ALWAYS_EXPORTED = {
         "attr_ptendx",
         "attr_ptendy",
     },
+    # a tag without a value attribute has neither; "#NOTES#…" carries the Notes
+    "t_objectproperties": {"attr_value", "attr_notes"},
+    "t_connectortag": {"attr_value", "attr_notes"},
 }
 #: EA baseline loss, pinned in test_parity: EA writes model/@tpos="0" and changeability="changeable"
 #: where the .qea holds NULL; the classifier differs in 4 rows (test_attribute_classifier_is_ref)
@@ -595,6 +600,81 @@ def test_unknown_aggregation_is_omitted_with_warning(tmp_path):
     assert len(caught) == 1
     assert FIRST_CONNECTOR in str(caught[0].message) and repr("odd") in str(caught[0].message)
     values = rs.get("t_connector", FIRST_CONNECTOR).values
-    assert values.get("attr_sourceisaggregate") is None and values["attr_destisaggregate"] == 0
+    assert "attr_sourceisaggregate" not in values and values["attr_destisaggregate"] == 0
     others = [r for r in rs.records("t_connector") if r.key != FIRST_CONNECTOR]
     assert len(others) == 37 and all(r.values["attr_sourceisaggregate"] == 0 for r in others)
+
+
+def test_tag_tables_match_qea(read, qea):
+    """Core's tags: every element tag (packages' too) and both connector tags, keyed by the tag's GUID."""
+    rs, _ = read
+    assert len(rs.keys("t_objectproperties")) == 69
+    assert rs.keys("t_connectortag") == {
+        "{000200D0-E033-1be0-80A2-E1E95215D0EF}",
+        "{000200D0-E033-1be0-BE36-8792C87D58E6}",
+    }
+    for table in ("t_objectproperties", "t_connectortag"):
+        for record in rs.records(table):
+            other = qea.get(table, record.key).values
+            assert record.values == {c: v for c, v in other.items() if c in record.values}, record.key
+            assert all(other[c] is None for c in other.keys() - record.values.keys()), record.key
+    # a package's tags belong to its t_object row (the element is EAPK_, the tag's modelElement EAID_)
+    types = rs.get("t_objectproperties", "{003C79C6-FF0E-c1ff-9179-09A95CF8403B}").values
+    assert types["attr_object_id"] == Ref("t_object", "{3200EE85-BD01-48ad-972E-6D498867766A}")
+    assert types["attr_notes"] == "Values: Conceptual,Logical,Physical\r\n" and "attr_value" not in types
+
+
+#: Nationality's max_items tag in the core fixture
+MAX_ITEMS = b'name="max_items" value="3"'
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        # EA's encoding of Notes, as for every "Values: …" tag of the fixtures
+        (b"#NOTES#a&#xA;b", {"attr_notes": "a\r\nb"}),
+        # a value with notes: the text before the marker is the value (not in the fixtures)
+        (
+            b"false#NOTES#Values: true,false&#xA;Default: false&#xA;",
+            {"attr_value": "false", "attr_notes": "Values: true,false\r\nDefault: false\r\n"},
+        ),
+        # only the first marker separates; the rest is notes text
+        (b"#NOTES#x#NOTES#y", {"attr_notes": "x#NOTES#y"}),
+        (b"", {"attr_value": ""}),
+        (b"&quot;a&amp;b&quot;", {"attr_value": '"a&b"'}),
+    ],
+)
+def test_tag_value_and_notes_decoded(tmp_path, value, expected):
+    data = FIXTURE.read_bytes()
+    assert data.count(MAX_ITEMS) == 1
+    (tmp_path / "tag.xmi").write_bytes(data.replace(MAX_ITEMS, b'name="max_items" value="' + value + b'"'))
+    rs, _ = read_records(open_xmi(tmp_path / "tag.xmi"))
+    values = rs.get("t_objectproperties", "{44A4032C-9FFB-4f8f-86DF-6FCD7B026C28}").values
+    assert values == {
+        "attr_ea_guid": "{44A4032C-9FFB-4f8f-86DF-6FCD7B026C28}",
+        "attr_object_id": Ref("t_object", NATIONALITY),
+        "attr_property": "max_items",
+        **expected,
+    }
+
+
+def test_attribute_tag_is_read(tmp_path):
+    """No fixture attribute has a tag; one in an attribute's tags element is a t_attributetag row."""
+    data = FIXTURE.read_bytes()
+    start = data.index(b'<attribute xmi:idref="EAID_F42167E5_A433_485e_A90E_9E0992BCECFC"')
+    at = data.index(b"<tags/>", start)
+    assert at < data.index(b"</attribute>", start)
+    tag = (
+        b'<tags><tag xmi:id="EAID_00000000_0000_0000_0000_0000000000A1" name="unit" value="m" '
+        b'modelElement="EAID_F42167E5_A433_485e_A90E_9E0992BCECFC"/></tags>'
+    )
+    (tmp_path / "attr.xmi").write_bytes(data[:at] + tag + data[at + len(b"<tags/>") :])
+    rs, _ = read_records(open_xmi(tmp_path / "attr.xmi"))
+    assert [r.values for r in rs.records("t_attributetag")] == [
+        {
+            "attr_ea_guid": "{00000000-0000-0000-0000-0000000000A1}",
+            "attr_elementid": Ref("t_attribute", FIRST_ATTRIBUTE),
+            "attr_property": "unit",
+            "attr_value": "m",
+        }
+    ]

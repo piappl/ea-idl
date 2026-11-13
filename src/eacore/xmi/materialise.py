@@ -15,6 +15,13 @@ from eacore.verify import clear_template
 _ROOT_LINKS = {("t_package", "attr_parent_id"), ("t_object", "attr_package_id")}
 #: References EA stores as "none" when absent, with that value; zeroed with a warning when they leave the export.
 _ZEROED_LINKS = {("t_attribute", "attr_classifier"): "0"}
+#: Tagged value tables and the column holding the owner; a tag whose owner leaves the export is dropped.
+_TAG_OWNERS = {
+    "t_objectproperties": "attr_object_id",
+    "t_attributetag": "attr_elementid",
+    "t_operationtag": "attr_elementid",
+    "t_connectortag": "attr_elementid",
+}
 
 
 class DanglingReferenceError(ValueError):
@@ -29,7 +36,8 @@ def detach(records: RecordSet) -> RecordSet:
     - A connector with an end outside the set is dropped, with the ``t_xref`` rows of that connector:
       EA never stores 0 as a connector end, and eaidl looks ends up.
     - An attribute's classifier outside the set becomes ``'0'``, EA's text for no classifier.
-    - One warning lists the dropped connectors and the zeroed classifiers.
+    - A tagged value whose owner is outside the set, or is a dropped connector, is dropped.
+    - One warning lists the dropped connectors, the dropped tagged values and the zeroed classifiers.
     - Any other reference to a missing record raises ``DanglingReferenceError``.
 
     ``records`` is not changed.
@@ -39,12 +47,21 @@ def detach(records: RecordSet) -> RecordSet:
         for record in records.records("t_connector")
         if any(isinstance(v, Ref) and records.resolve(v) is None for v in record.values.values())
     }
+    tags = {
+        (table, record.key)
+        for table, column in _TAG_OWNERS.items()
+        for record in records.records(table)
+        if isinstance(owner := record.values.get(column), Ref)
+        and (records.resolve(owner) is None or (owner.table == "t_connector" and owner.key in dropped))
+    }
     zeroed: list[str] = []
     out = RecordSet(records.tablemap)
     for table in records.tables():
         for record in records.records(table):
-            if (table == "t_connector" and record.key in dropped) or (
-                table == "t_xref" and record.values.get("attr_client") in dropped
+            if (
+                (table == "t_connector" and record.key in dropped)
+                or (table == "t_xref" and record.values.get("attr_client") in dropped)
+                or (table, record.key) in tags
             ):
                 continue
             values = dict(record.values)
@@ -66,6 +83,11 @@ def detach(records: RecordSet) -> RecordSet:
     if dropped:
         parts.append(
             f"dropped {len(dropped)} connector(s) with an end outside the export: {', '.join(sorted(dropped))}"
+        )
+    if tags:
+        parts.append(
+            f"dropped {len(tags)} tagged value(s) of records outside the export: "
+            + ", ".join(f"{table} {key_str(key)}" for table, key in sorted(tags))
         )
     if zeroed:
         parts.append(f"zeroed {len(zeroed)} reference(s) to records outside the export: {', '.join(sorted(zeroed))}")
