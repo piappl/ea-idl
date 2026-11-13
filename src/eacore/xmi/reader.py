@@ -7,10 +7,20 @@ listed below are read; the rest of the file is never interpreted and so is prese
 - ``t_package``: ``attr_ea_guid``, ``attr_name``, ``attr_parent_id``, ``attr_notes``.
 - ``t_object`` (packages' own rows, elements, Notes): ``attr_ea_guid``, ``attr_name``,
   ``attr_object_type``, ``attr_package_id``, ``attr_parentid``, ``attr_stereotype``, ``attr_note``,
-  and ``attr_pdata1`` for packages.
-- ``t_attribute``: ``attr_ea_guid``, ``attr_name``, ``attr_object_id``, ``attr_stereotype``, ``attr_notes``.
-- ``t_connector`` (``NoteLink`` only): ``attr_ea_guid``, ``attr_connector_type``,
-  ``attr_start_object_id``, ``attr_end_object_id``.
+  ``attr_genlinks``, ``attr_abstract``, and ``attr_pdata1`` for packages.
+- ``t_attribute``: ``attr_ea_guid``, ``attr_name``, ``attr_object_id``, ``attr_stereotype``, ``attr_notes``,
+  ``attr_type``, ``attr_pos``, ``attr_lowerbound``, ``attr_upperbound``, ``attr_iscollection``,
+  ``attr_isordered``, ``attr_isstatic``, ``attr_default``.
+- ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
+  ``attr_end_object_id``, ``attr_stereotype``, ``attr_direction``, ``attr_subtype``, and per end
+  (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``.
+- ``t_xref``: every column EA writes in an ``xrefs/@value`` (``$XREFPROP=…$ENDXREF;``) of an
+  element, attribute or connector: ``attr_xrefid``, ``attr_name``, ``attr_type``, ``attr_visibility``,
+  ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``.
+
+Each record's ``rid`` is the exporting repository's row id (``model/@ea_localid``) where the file
+has it: Object_ID of elements, Package_ID of packages, ID of attributes, Connector_ID. A package's
+t_object row has none.
 
 Notes live in EA's extension: ``element/properties/@documentation`` and
 ``attribute/documentation/@value``. A Note element also has a UML copy in
@@ -24,6 +34,7 @@ places. It is located so a writer can tell which records a patch touches; it is 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -40,6 +51,19 @@ EDITABLE: dict[str, frozenset[str]] = {
 }
 
 _EA_ID_PREFIXES = ("EAID_", "EAPK_")
+#: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
+_AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
+_XREF = re.compile(r"\$XREFPROP=(.*?)\$ENDXREF;", re.S)
+_XREF_FIELDS = {
+    "XID": "attr_xrefid",
+    "NAM": "attr_name",
+    "TYP": "attr_type",
+    "VIS": "attr_visibility",
+    "PAR": "attr_partition",
+    "DES": "attr_description",
+    "CLT": "attr_client",
+    "SUP": "attr_supplier",
+}
 
 
 @dataclass(frozen=True)
@@ -93,13 +117,53 @@ class _Reader:
     def children(self, element: ET.Element | None, name: str) -> list[ET.Element]:
         return [] if element is None else [c for c in element if _local(c) == name]
 
+    def attr(self, owner: ET.Element | None, child: str, name: str) -> str | None:
+        """Value of attribute ``name`` of ``owner``'s first ``child`` element, or None if either is absent."""
+        element = self.child(owner, child) if owner is not None else None
+        return self.get(element, name) if element is not None else None
+
+    def flag(self, owner: ET.Element | None, child: str, name: str) -> int | None:
+        """``true``/``false`` or ``1``/``0`` as stored in a .qea integer column."""
+        value = self.attr(owner, child, name)
+        if value is None or value.isdigit():
+            return _int(value)
+        if value not in ("true", "false"):
+            raise UnsupportedXmiError(f"{self.doc.path}: {child}/@{name}={value!r} is not a boolean")
+        return int(value == "true")
+
     def ref(self, table: str, xmi_id: str | None) -> Ref | None:
         return None if not xmi_id else Ref(table, ea_guid(xmi_id))
 
-    def add(self, table: str, key: Key, values: dict[str, Any], note_column: str | None = None, locations=()):
-        self.rs.add(Record(table, key, values))
+    def local_id(self, owner: ET.Element) -> int | None:
+        """``model/@ea_localid``: the exporting repository's row id, used as the record's ``rid``."""
+        model = self.child(owner, "model")
+        value = self.get(model, "ea_localid") if model is not None else None
+        return int(value) if value else None
+
+    def add(
+        self,
+        table: str,
+        key: Key,
+        values: dict[str, Any],
+        note_column: str | None = None,
+        locations=(),
+        rid: int | None = None,
+    ):
+        self.rs.add(Record(table, key, values, rid))
         if note_column is not None:
             self.source[(table, key, note_column)] = list(locations)
+
+    def read_xrefs(self, owner: ET.Element) -> None:
+        """``t_xref`` rows from ``owner``'s ``xrefs/@value`` (EA's ``$XREFPROP=…$ENDXREF;`` encoding)."""
+        xrefs = self.child(owner, "xrefs")
+        text = self.get(xrefs, "value") if xrefs is not None else None
+        for body in _XREF.findall(text or ""):
+            values = {
+                column: match.group(1)
+                for name, column in _XREF_FIELDS.items()
+                if (match := re.search(rf"\${name}=(.*?)\${name};", body, re.S))
+            }
+            self.add("t_xref", values["attr_xrefid"], values)
 
     def read(self) -> tuple[RecordSet, SourceMap]:
         root = self.doc.elements[0]
@@ -139,7 +203,12 @@ class _Reader:
             "attr_parentid": self.ref("t_object", owner) if owner else 0,
             "attr_stereotype": self.get(properties, "stereotype") if properties is not None else None,
             "attr_note": note,
+            "attr_genlinks": self.attr(element, "properties", "genlinks"),
         }
+        abstract = self.flag(element, "properties", "isAbstract")
+        if abstract is not None:
+            # a .qea stores '0'/'1' as text here; EA's package properties carry no isAbstract
+            values["attr_abstract"] = str(abstract)
         if model is not None and self.get(model, "ea_eleType") == "package":
             values["attr_pdata1"] = Ref("t_package", key)
             self.add(
@@ -149,8 +218,13 @@ class _Reader:
                 # EA mirrors a package's note into t_package; the file holds it once, with the object's note
                 "attr_notes",
                 locations,
+                rid=self.local_id(element),
             )
-        self.add("t_object", key, values, "attr_note", locations)
+            # a package's ea_localid is its Package_ID; the file has no Object_ID for it
+            self.add("t_object", key, values, "attr_note", locations)
+        else:
+            self.add("t_object", key, values, "attr_note", locations, rid=self.local_id(element))
+        self.read_xrefs(element)
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
             self.read_attribute(attribute, key)
 
@@ -164,23 +238,45 @@ class _Reader:
             "attr_object_id": Ref("t_object", object_key),
             "attr_stereotype": self.get(stereotype, "stereotype") if stereotype is not None else None,
             "attr_notes": note,
+            "attr_type": self.attr(attribute, "properties", "type"),
+            "attr_pos": _int(self.attr(attribute, "containment", "position")),
+            "attr_lowerbound": self.attr(attribute, "bounds", "lower"),
+            "attr_upperbound": self.attr(attribute, "bounds", "upper"),
+            "attr_iscollection": self.flag(attribute, "properties", "collection"),
+            "attr_isordered": self.flag(attribute, "coords", "ordered"),
+            "attr_isstatic": self.flag(attribute, "properties", "static"),
+            "attr_default": self.attr(attribute, "initial", "body"),
         }
-        self.add("t_attribute", key, values, "attr_notes", locations)
+        self.add("t_attribute", key, values, "attr_notes", locations, rid=self.local_id(attribute))
+        self.read_xrefs(attribute)
 
     def read_connector(self, connector: ET.Element) -> None:
-        properties = self.child(connector, "properties")
-        connector_type = self.get(properties, "ea_type") if properties is not None else None
-        if connector_type != "NoteLink":
-            return
         key = ea_guid(self.get(connector, "xmi:idref"))
         source, target = self.child(connector, "source"), self.child(connector, "target")
         values = {
             "attr_ea_guid": key,
-            "attr_connector_type": connector_type,
+            "attr_connector_type": self.attr(connector, "properties", "ea_type"),
             "attr_start_object_id": self.ref("t_object", self.get(source, "xmi:idref") if source is not None else None),
             "attr_end_object_id": self.ref("t_object", self.get(target, "xmi:idref") if target is not None else None),
+            "attr_stereotype": self.attr(connector, "properties", "stereotype"),
+            "attr_direction": self.attr(connector, "properties", "direction"),
+            "attr_subtype": self.attr(connector, "properties", "subtype"),
         }
-        self.add("t_connector", key, values)
+        for prefix, end in (("attr_source", source), ("attr_dest", target)):
+            aggregation = self.attr(end, "type", "aggregation")
+            values[prefix + "access"] = self.attr(end, "role", "visibility")
+            values[prefix + "role"] = self.attr(end, "role", "name")
+            values[prefix + "containment"] = self.attr(end, "type", "containment")
+            if aggregation is not None and aggregation not in _AGGREGATION:
+                raise UnsupportedXmiError(f"{self.doc.path}: unknown aggregation {aggregation!r}")
+            values[prefix + "isaggregate"] = None if aggregation is None else _AGGREGATION[aggregation]
+            values[prefix + "isordered"] = self.flag(end, "modifiers", "isOrdered")
+        self.add("t_connector", key, values, rid=self.local_id(connector))
+        self.read_xrefs(connector)
+
+
+def _int(value: str | None) -> int | None:
+    return None if value is None else int(value)
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:

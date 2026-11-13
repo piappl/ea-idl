@@ -63,15 +63,22 @@ def test_other_keys_match_qea(read, qea, table):
     assert rs.keys(table) == _qea_keys(qea, table)
 
 
-def test_notelinks_match_qea(read, qea):
+def test_connectors_match_qea(read, qea):
     rs, _ = read
-    expected = {
-        r.key
-        for r in qea.records("t_connector")
-        if r.values["attr_connector_type"] == "NoteLink" and _under_core(qea, Ref("t_connector", r.key))
+    expected = {r.key for r in qea.records("t_connector") if _under_core(qea, Ref("t_connector", r.key))}
+    assert {"NoteLink", "Association", "Generalization"} <= {
+        qea.get("t_connector", key).values["attr_connector_type"] for key in expected
     }
-    assert expected
     assert rs.keys("t_connector") == expected
+
+
+def test_xrefs_match_qea(read, qea):
+    rs, _ = read
+    assert {r.values["attr_name"] for r in rs.records("t_xref")} == {"Stereotypes", "CustomProperties"}
+    for record in rs.records("t_xref"):
+        other = qea.get("t_xref", record.key)
+        assert other is not None, record.key
+        assert record.values == {c: other.values[c] for c in record.values}, record.key
 
 
 def test_notes_match_qea(read, qea):
@@ -96,10 +103,61 @@ COLUMNS = {
         "attr_parentid",
         "attr_stereotype",
         "attr_note",
+        "attr_genlinks",
+        "attr_abstract",
     ),
-    "t_attribute": ("attr_ea_guid", "attr_name", "attr_object_id", "attr_stereotype", "attr_notes"),
-    "t_connector": ("attr_ea_guid", "attr_connector_type", "attr_start_object_id", "attr_end_object_id"),
+    "t_attribute": (
+        "attr_ea_guid",
+        "attr_name",
+        "attr_object_id",
+        "attr_stereotype",
+        "attr_notes",
+        "attr_type",
+        "attr_pos",
+        "attr_lowerbound",
+        "attr_upperbound",
+        "attr_iscollection",
+        "attr_isordered",
+        "attr_isstatic",
+        "attr_default",
+    ),
+    "t_connector": (
+        "attr_ea_guid",
+        "attr_connector_type",
+        "attr_start_object_id",
+        "attr_end_object_id",
+        "attr_stereotype",
+        "attr_direction",
+        "attr_subtype",
+        "attr_sourceaccess",
+        "attr_destaccess",
+        "attr_sourcerole",
+        "attr_destrole",
+        "attr_sourcecontainment",
+        "attr_destcontainment",
+        "attr_sourceisaggregate",
+        "attr_destisaggregate",
+        "attr_sourceisordered",
+        "attr_destisordered",
+    ),
 }
+
+
+#: absent for some rows; test_reads_exactly_the_listed_columns says which
+_NOT_ALWAYS_EXPORTED = {"attr_abstract"}
+
+
+@pytest.mark.parametrize("table", sorted(COLUMNS))
+def test_reads_exactly_the_listed_columns(read, table):
+    rs, _ = read
+    for record in rs.records(table):
+        expected = set(COLUMNS[table])
+        if table == "t_object" and record.values["attr_object_type"] != "Class":
+            # EA exports isAbstract for classes only
+            expected -= {"attr_abstract"}
+        if table == "t_object" and record.values["attr_object_type"] == "Package":
+            expected |= {"attr_pdata1"}  # links the package's t_package row
+        assert set(record.values) == expected, (table, record.key)
 
 
 @pytest.mark.parametrize("table", sorted(COLUMNS))
@@ -108,6 +166,8 @@ def test_columns_match_qea(read, qea, table):
     for record in rs.records(table):
         other = qea.get(table, record.key)
         for column in COLUMNS[table]:
+            if column not in record.values and column in _NOT_ALWAYS_EXPORTED:
+                continue
             assert _empty_as_none(record.values[column]) == _empty_as_none(other.values[column]), (
                 table,
                 record.key,
@@ -173,3 +233,17 @@ def test_package_note_location_mirrors_t_object(read):
     assert packages
     for key in packages:
         assert source[("t_package", key, "attr_notes")] == source[("t_object", key, "attr_note")]
+
+
+@pytest.mark.parametrize("table", ["t_package", "t_object", "t_attribute", "t_connector"])
+def test_rid_is_source_row_id(read, qea, table):
+    """``ea_localid`` is the exporting repository's row id; packages' t_object rows have none in the file."""
+    rs, _ = read
+    with_rid = [r for r in rs.records(table) if r.rid is not None]
+    assert with_rid
+    for record in with_rid:
+        assert record.rid == qea.get(table, record.key).rid, (table, record.key)
+    if table == "t_object":
+        assert all(r.rid is None for r in rs.records(table) if r.values["attr_object_type"] == "Package")
+    else:
+        assert len(with_rid) == len(list(rs.records(table)))
