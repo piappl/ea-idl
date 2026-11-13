@@ -237,6 +237,10 @@ class Configuration(BaseModel):
     ]
     #: Database connection string, see https://docs.sqlalchemy.org/en/20/core/connections.html
     database_url: str = "sqlite+pysqlite:///tests/data/nafv4.qea"
+    #: The model source as the user named it, when ``database_url`` is a stand-in for it (an XMI
+    #: source is read through a temporary ``.qea``). ``None``: ``database_url`` is the source. Use
+    #: ``model_source`` to read it.
+    source_url: Optional[str] = None
     #: Globally unique identifier (GUID) or name of root package that we want to generate for.
     root_packages: List[str] = ["core"]
     #: Name of template
@@ -423,6 +427,11 @@ class Configuration(BaseModel):
     #: If True, emit @value annotation on enumeration attributes.
     #: When False (default), enumeration attributes are output without @value.
     enum_emit_value: bool = False
+
+    @property
+    def model_source(self) -> str:
+        """The model source to report to the user: ``source_url``, else ``database_url``."""
+        return self.source_url or self.database_url
 
     def find_annotation(self, name: str) -> tuple[str, AnnotationType] | None:
         """Find an annotation by direct key match or alias.

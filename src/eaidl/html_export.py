@@ -265,12 +265,8 @@ def generate_package_pages(
     engine = sqlalchemy.create_engine(config.database_url, echo=False, future=True)
     session = Session(engine)
 
-    # Create native extractor when using the native renderer
+    # Native extractor, created below (inside the try) when using the native renderer
     native_extractor = None
-    if config.diagrams.renderer == "native":
-        from eaidl.native_diagram_extractor import NativeDiagramExtractor
-
-        native_extractor = NativeDiagramExtractor.from_url(config.database_url)
 
     def process_package(package: ModelPackage, namespace_path: List[str]) -> None:
         """Recursively process package and nested packages."""
@@ -405,15 +401,22 @@ def generate_package_pages(
         for nested in package.packages:
             process_package(nested, namespace_path + [nested.name])
 
-    # Process all top-level packages
-    for package in packages:
-        if package.name != "ext":  # Skip internal 'ext' package
-            process_package(package, [package.name])
+    try:
+        if config.diagrams.renderer == "native":
+            from eaidl.native_diagram_extractor import NativeDiagramExtractor
 
-    # Close session
-    session.close()
-    if native_extractor is not None:
-        native_extractor.close()
+            native_extractor = NativeDiagramExtractor.from_url(config.database_url)
+
+        # Process all top-level packages
+        for package in packages:
+            if package.name != "ext":  # Skip internal 'ext' package
+                process_package(package, [package.name])
+    finally:
+        # Release the database file (an XMI source's temporary .qea is removed afterwards)
+        session.close()
+        engine.dispose()
+        if native_extractor is not None:
+            native_extractor.close()
 
     log.info("Generated all package pages")
 

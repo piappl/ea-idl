@@ -73,7 +73,8 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
             materialise(records, template, qea)
         before = load_file(qea)
         url = f"sqlite+pysqlite:///{qea.resolve().as_posix()}"
-        yield config.model_copy(update={"database_url": url}), MaterialisedXmi(backend, qea, before)
+        model_config = config.model_copy(update={"database_url": url, "source_url": config.model_source})
+        yield model_config, MaterialisedXmi(backend, qea, before)
 
 
 def write_back(m: MaterialisedXmi, dest: Path | None, *, allow_unverified: bool) -> ChangeSet:

@@ -5,6 +5,8 @@ hook in ``setup_command``. Diagrams are not read from XMI until stage 5, so outp
 diagrams are compared with the diagram content removed; each such test says what it removes.
 """
 
+import gc
+import os
 import re
 import shutil
 import sqlite3
@@ -19,6 +21,7 @@ from click.testing import CliRunner
 
 import eaidl.load
 from eaidl.cli import cli
+from eaidl.utils import load_config
 
 DATA = Path(__file__).parent / "data"
 QEA = "sqlite:///" + (DATA / "nafv4.qea").as_posix()
@@ -74,12 +77,22 @@ def _both(tmp_path: Path, fixture: str, *args: str, **extra) -> tuple:
 #: minimum 42, exclusive_maximum 43). The XMI carries no PropertyID (no ea_localid on <tag>) and
 #: lists tags by name (exclusive_maximum, isEncapsulated, minimum, URI), so that order is not in the
 #: file; the materialised .qea allocates the ids in key (GUID) order.
-TAG_ORDER_LINES = {"@min(-40)", "@ext::exclusive_maximum(100)", "@ext::max_items(16)", "@ext::min_items(16)"}
+#: Each entry: the declaration the two swapped lines annotate, then (.qea line, XMI line) per line.
+TAG_ORDER_SWAPS = [
+    (
+        "typedef float TemperatureMeasurement;",
+        [("@min(-40)", "@ext::exclusive_maximum(100)"), ("@ext::exclusive_maximum(100)", "@min(-40)")],
+    ),
+    (
+        "typedef octet GUIDBytes;",
+        [("@ext::max_items(16)", "@ext::min_items(16)"), ("@ext::min_items(16)", "@ext::max_items(16)")],
+    ),
+]
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="tag (annotation) order: the .qea's t_objectproperties row order is not in the XMI (see TAG_ORDER_LINES)",
+    reason="tag (annotation) order: the .qea's t_objectproperties row order is not in the XMI (see TAG_ORDER_SWAPS)",
 )
 @pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
 def test_idl_parity(tmp_path, fixture):
@@ -90,12 +103,17 @@ def test_idl_parity(tmp_path, fixture):
 
 @pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
 def test_idl_differs_only_in_tag_order(tmp_path, fixture):
-    """Until test_idl_parity passes: the same lines, and only TAG_ORDER_LINES move."""
+    """Until test_idl_parity passes: exactly the swaps in TAG_ORDER_SWAPS, nothing else."""
     qea, xmi = _both(tmp_path, fixture, "run")
     q, x = qea.stdout.splitlines(), xmi.stdout.splitlines()
-    assert sorted(x) == sorted(q)
-    moved = {a.strip() for a, b in zip(q, x) if a != b} | {b.strip() for a, b in zip(q, x) if a != b}
-    assert moved == TAG_ORDER_LINES
+    assert len(x) == len(q)
+    differing = [i for i, (a, b) in enumerate(zip(q, x)) if a != b]
+    swaps = []
+    for first, second in zip(differing[::2], differing[1::2]):
+        assert second == first + 1  # two adjacent lines swapped
+        assert q[second + 1] == x[second + 1]  # the declaration they annotate
+        swaps.append((q[second + 1].strip(), [(q[i].strip(), x[i].strip()) for i in (first, second)]))
+    assert swaps == TAG_ORDER_SWAPS
 
 
 def _alpha_rename(text: str, pattern: str) -> str:
@@ -155,8 +173,11 @@ def test_export_model_matches_qea_without_diagrams(tmp_path, fixture, no_ea_diag
     _both(tmp_path, fixture, "export-model", "--output", "{out}.model.yaml")
     qea = yaml.safe_load((tmp_path / "qea.model.yaml").read_text(encoding="utf-8"))
     xmi = yaml.safe_load((tmp_path / "xmi.model.yaml").read_text(encoding="utf-8"))
-    # metadata: export_date and database_url (the temporary .qea) differ by construction
-    assert xmi.pop("metadata")["root_packages"] == qea.pop("metadata")["root_packages"]
+    # metadata: the export_date differs by construction; the database_url is the source the user named
+    xmi_meta, qea_meta = xmi.pop("metadata"), qea.pop("metadata")
+    assert xmi_meta["database_url"] == _xmi(fixture)
+    assert qea_meta["database_url"] == QEA
+    assert xmi_meta["root_packages"] == qea_meta["root_packages"]
     if fixture == "nafv4-core.xmi":
         assert OUTSIDE_CORE in str(qea)
         qea = _without_outside(qea)
@@ -197,27 +218,130 @@ def test_export_diagrams_runs_on_xmi(tmp_path, fixture):
     assert "No diagrams found." in result.output
 
 
-def test_temp_qea_is_released_and_removed(tmp_path, monkeypatch):
+class _ProbeTemporaryDirectory(tempfile.TemporaryDirectory):
+    """Records, at cleanup, every file this process still has open inside the directory."""
+
+    open_at_exit: list[list[str]] = []
+
+    def __exit__(self, *exc):
+        opened = []
+        for fd in Path("/proc/self/fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith(self.name):
+                opened.append(target)
+        type(self).open_at_exit.append(opened)
+        return super().__exit__(*exc)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["run"],
+        ["diagram"],
+        ["packages"],
+        ["docs", "--output", "{out}.docs"],
+        ["export-model", "--output", "{out}.model.yaml"],
+        ["export-model", "--output", "{out}.model.md", "--format", "markdown"],
+        ["export-diagrams", "--output", "{out}.diagrams"],
+        ["spellcheck"],
+    ],
+    ids=lambda args: "-".join(a for a in args if not a.startswith("{")),
+)
+def test_temp_qea_is_released_and_removed(tmp_path, monkeypatch, args):
+    """Nothing the command opened holds the temporary .qea when it is removed (Windows could not)."""
+    import eaidl.xmi_source
+
+    if not Path("/proc/self/fd").is_dir():
+        pytest.skip("needs /proc/self/fd")
+    _ProbeTemporaryDirectory.open_at_exit = []
+    monkeypatch.setattr(eaidl.xmi_source.tempfile, "TemporaryDirectory", _ProbeTemporaryDirectory)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     (tmp_path / "tmp").mkdir()
-    opened, closed = [], []
-    real_init, real_close = eaidl.load.ModelParser.__init__, eaidl.load.ModelParser.close
-
-    def init(self, config):
-        opened.append(config.database_url)
-        real_init(self, config)
-
-    def close(self):
-        closed.append(self.config.database_url)
-        real_close(self)
-
-    monkeypatch.setattr(eaidl.load.ModelParser, "__init__", init)
-    monkeypatch.setattr(eaidl.load.ModelParser, "close", close)
-    config = _config(tmp_path, _xmi("nafv4-core.xmi"), "xmi")
-    _invoke("packages", "--config", str(config))
-    assert len(opened) == 1 and "eaidl-xmi-" in opened[0]
-    assert closed == opened
+    config = _config(tmp_path, _xmi("nafv4-core.xmi"), "xmi", spellcheck={"enabled": True})
+    gc.disable()  # a handle left open must not be closed by a collection before the probe looks
+    try:
+        _invoke(args[0], "--config", str(config), *[a.replace("{out}", str(tmp_path / "xmi")) for a in args[1:]])
+    finally:
+        gc.enable()
+    assert _ProbeTemporaryDirectory.open_at_exit == [[]]
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_export_html_releases_the_database(tmp_path):
+    """export_html's own engine is disposed (its session queries EA diagrams).
+
+    On XMI there are no EA diagrams before stage 5, so the session never connects and the probe
+    above cannot see this; a .qea copy shows it.
+    """
+    from eaidl.html_export import export_html
+    from eaidl.tree_utils import collect_packages
+
+    if not Path("/proc/self/fd").is_dir():
+        pytest.skip("needs /proc/self/fd")
+    qea = tmp_path / "model.qea"
+    shutil.copyfile(DATA / "nafv4.qea", qea)
+    config = load_config(str(DATA / "config.yaml")).model_copy(update={"database_url": f"sqlite:///{qea.as_posix()}"})
+    parser = eaidl.load.ModelParser(config)
+    try:
+        model = parser.load()
+    finally:
+        parser.close()
+    assert any(p.diagrams for p in collect_packages(model))  # the session is used
+    gc.disable()  # an unreleased connection otherwise closes whenever a collection happens to run
+    try:
+        export_html(config, model, tmp_path / "docs")
+        held = _open_files()
+    finally:
+        gc.enable()
+    assert os.path.realpath(qea) not in held, held  # other tests may hold other .qea files
+
+
+def test_model_parser_releases_the_database_when_validation_fails(tmp_path, monkeypatch):
+    if not Path("/proc/self/fd").is_dir():
+        pytest.skip("needs /proc/self/fd")
+    qea = tmp_path / "model.qea"
+    shutil.copyfile(DATA / "nafv4.qea", qea)
+    config = load_config(str(DATA / "config.yaml")).model_copy(update={"database_url": f"sqlite:///{qea.as_posix()}"})
+
+    def fail(self):
+        raise ValueError("schema check failed")
+
+    monkeypatch.setattr(eaidl.load.ModelParser, "_validate_database_schema", fail)
+    gc.disable()  # see test_export_html_releases_the_database
+    try:
+        with pytest.raises(ValueError, match="schema check failed"):
+            eaidl.load.ModelParser(config)
+        held = _open_files()
+    finally:
+        gc.enable()
+    assert os.path.realpath(qea) not in held, held  # other tests may hold other .qea files
+
+
+def _open_files() -> list[str]:
+    held = []
+    for fd in Path("/proc/self/fd").iterdir():
+        try:
+            held.append(os.readlink(fd))
+        except OSError:
+            continue
+    return held
+
+
+def test_docs_and_export_model_smoke_on_whole_model(tmp_path):
+    """Unpatched (EA diagram loading included) docs and export-model runs on nafv4-model.xmi."""
+    url = _xmi("nafv4-model.xmi")
+    config = _config(tmp_path, url, "xmi")
+    _invoke("docs", "--config", str(config), "--output", str(tmp_path / "docs"))
+    assert (tmp_path / "docs" / "index.html").is_file()
+    _invoke("export-model", "--config", str(config), "--output", str(tmp_path / "model.yaml"))
+    exported = yaml.safe_load((tmp_path / "model.yaml").read_text(encoding="utf-8"))
+    assert exported["metadata"]["database_url"] == url
+    assert exported["packages"]
+    _invoke("export-model", "--config", str(config), "--output", str(tmp_path / "model.md"), "--format", "markdown")
+    assert f"> Exported from `{url}` on " in (tmp_path / "model.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

@@ -80,7 +80,7 @@ class ModelExporter:
         all_packages = collect_packages(packages)
         return {
             "metadata": {
-                "database_url": self.config.database_url,
+                "database_url": self.config.model_source,
                 "root_packages": self.config.root_packages,
                 "export_date": datetime.now(timezone.utc).isoformat(),
             },

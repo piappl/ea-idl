@@ -51,7 +51,7 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
 - **Relations leaving the export** are dropped with a warning, as for notes: a `core` export has no generalization
   or abstraction to a class outside `core`.
 - **Integer ids** (`Object_ID`, `Package_ID`, ...) differ from the `.qea`; use GUIDs to match things up. The
-  package diagram's aliases (`pkg_3`) are such ids. `export-model` names the temporary `.qea` as its `database_url`.
+  package diagram's aliases (`pkg_3`) are such ids.
 
 What EA's XMI does not hold at all, so it is missing or a default value in the temporary `.qea` (none of it changes
 `eaidl`'s output on the test model):

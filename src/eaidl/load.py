@@ -102,9 +102,13 @@ class ModelParser:
         # Top level packages for all trees
         self.root_package_guids: List[str] = []
 
-        self._validate_database_connection()
-        base.prepare(autoload_with=self.engine)
-        self._validate_database_schema()
+        try:
+            self._validate_database_connection()
+            base.prepare(autoload_with=self.engine)
+            self._validate_database_schema()
+        except BaseException:
+            self.engine.dispose()  # release the database file; the caller never gets a parser to close
+            raise
         self.session = Session(self.engine)
         for opened in self._tracking:
             opened.append(self)
