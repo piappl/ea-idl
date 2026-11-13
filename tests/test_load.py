@@ -431,3 +431,36 @@ def test_tags_ordered_by_name_case_insensitive():
         "ext::multiLine",
         "ext::withNotes",
     ]
+
+
+def test_tags_differing_only_in_case_are_ordered_by_exact_name(tmp_path):
+    """Two tags whose names differ only in case tie on the case-insensitive key; the exact name breaks
+    the tie (``Foo`` before ``foo``), whatever the row order."""
+    import shutil
+    import sqlite3
+    from pathlib import Path
+
+    from eaidl.config import AnnotationType
+    from eaidl.tree_utils import find_class
+
+    path = tmp_path / "probe.qea"
+    shutil.copyfile(Path(__file__).parent / "data" / "nafv4-probe.qea", path)
+    with sqlite3.connect(path) as db:
+        (alpha_id,) = db.execute("SELECT Object_ID FROM t_object WHERE Name = 'Alpha'").fetchone()
+        # rows in the opposite of the expected order
+        for name, guid in (
+            ("foo", "{00000000-0000-0000-0000-00000000F001}"),
+            ("Foo", "{00000000-0000-0000-0000-00000000F002}"),
+        ):
+            db.execute(
+                "INSERT INTO t_objectproperties (Object_ID, Property, Value, ea_guid) VALUES (?, ?, ?, ?)",
+                (alpha_id, name, "1", guid),
+            )
+    db.close()
+    config = Configuration()
+    config.database_url = f"sqlite+pysqlite:///{path.as_posix()}"
+    config.root_packages = [CORE_PACKAGE_GUID]
+    for tag in ("foo", "Foo"):
+        config.annotations[tag] = AnnotationType(idl_default=False)
+    alpha = find_class(ModelParser(config).load(), lambda c: c.name == "Alpha")
+    assert [p for p in alpha.properties if p.lower() == "ext::foo"] == ["ext::Foo", "ext::foo"]

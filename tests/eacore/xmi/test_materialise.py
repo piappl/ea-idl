@@ -281,6 +281,33 @@ def test_probe_operations_constraints_requirements_load_back(tmp_path):
             assert {c: loaded.get(table, key).values[c] for c in values} == values, (table, key)
 
 
+ZETA = "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}"
+
+
+def test_class_typed_operation_return_and_parameter_load_back(tmp_path):
+    """A return type and a parameter type naming an exported class are Refs that load back as that
+    class's Object_ID, read back as the same Ref."""
+    data = PROBE.read_bytes()
+    zeta_id = b"EAID_" + ZETA[1:-1].replace("-", "_").encode()
+    for old in (
+        b'name="x" direction="in" isStream="false" isException="false" isOrdered="false" isUnique="true" '
+        b'type="EAJava_double"',
+        b'direction="return" type="EAJava_int"',
+    ):
+        assert data.count(old) == 1
+        data = data.replace(old, old.rpartition(b'type="')[0] + b'type="' + zeta_id + b'"')
+    (tmp_path / "probe.xmi").write_bytes(data)
+    records = read_records(open_xmi(tmp_path / "probe.xmi"))[0]
+    zeta = Ref("t_object", ZETA)
+    assert records.get("t_operation", COMPUTE).values["attr_classifier"] == zeta
+    assert records.get("t_operationparams", PARAM_X).values["attr_classifier"] == zeta
+    with pytest.warns(UserWarning):
+        path = materialise(records, DATA / "empty.qea", tmp_path / "probe.qea")
+    loaded = load_file(path)
+    assert loaded.get("t_operation", COMPUTE).values["attr_classifier"] == zeta
+    assert loaded.get("t_operationparams", PARAM_X).values["attr_classifier"] == zeta
+
+
 @pytest.mark.parametrize(
     "table, key, none",
     [("t_operationparams", PARAM_X, "0"), ("t_operation", COMPUTE, None)],
