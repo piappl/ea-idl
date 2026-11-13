@@ -10,11 +10,13 @@ from pathlib import Path
 import click
 import sqlalchemy as sa
 
+from eacore.backends import XmiBackend
 from eacore.backends.sql import NotAnEaRepositoryError, load_file
 from eacore.diff import diff
 from eacore.history import extract_version
 from eacore.report import dump_text, render_text, to_json
 from eacore.tablemap import EA_TABLEMAP
+from eacore.xmi.document import UnsupportedXmiError
 
 FORMAT = click.Choice(["text", "json"])
 
@@ -26,6 +28,8 @@ def _errors(path) -> Iterator[None]:
         yield
     except NotAnEaRepositoryError:
         raise click.ClickException(f"{path}: not an Enterprise Architect repository (no t_object table)") from None
+    except UnsupportedXmiError as exc:
+        raise click.ClickException(f"{path}: {exc}") from None
     except FileNotFoundError as exc:
         if exc.filename == "git":
             raise click.ClickException(f"{path}: git is not installed") from None
@@ -39,7 +43,10 @@ def _errors(path) -> Iterator[None]:
 
 
 def _load(path):
+    """Records of a ``.qea``/``.qeax`` repository, or of an EA XMI 2.1 export (``.xmi``)."""
     with _errors(path):
+        if Path(path).suffix.lower() == ".xmi":
+            return XmiBackend.for_file(path).load()
         return load_file(path)
 
 
