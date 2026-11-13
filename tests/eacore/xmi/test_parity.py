@@ -12,7 +12,14 @@ from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.parity import Gap, _scope, apply_known_gaps, compare_to_qea
 
 DATA = Path(__file__).parents[2] / "data"
-FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi"]
+FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi", "nafv4-probe-core.xmi"]
+#: The ``.qea`` each XMI was exported from. The probe pair is EA 16's export of a purpose-built package.
+QEA_OF = {
+    "nafv4-core.xmi": "nafv4.qea",
+    "nafv4-model.xmi": "nafv4.qea",
+    "nafv4-probe-core.xmi": "nafv4-probe.qea",
+}
+IDS = ["core", "model", "probe"]
 
 #: Gaps between the XMI reader and the ``.qea``, keyed by ``(table, column, kind)``, with the reason each is allowed.
 #: Every entry must still occur in at least one fixture, so an entry is removed as soon as its gap is closed.
@@ -89,6 +96,34 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # and EA's import rewrites it (baseline-diff: t_taggedvalue notes None -> '11/12/2026 16:27:20').
     ("t_taggedvalue", None, "missing_row"): "not in XMI",
     # diagrams
+    # EA16 probe pair (nafv4-probe-core.xmi): what the stage 2b tasks read; each entry goes with its task
+    ("t_attribute", "attr_derived", "column"): "stage 2b task 3",
+    ("t_attribute", "attr_length", "column"): "stage 2b task 3",
+    ("t_attribute", "attr_precision", "column"): "stage 2b task 3",
+    ("t_attribute", "attr_scale", "column"): "stage 2b task 3",
+    ("t_attribute", "attr_style", "column"): "stage 2b task 3",
+    ("t_attributetag", "attr_notes", "column"): "stage 2b task 3",
+    ("t_object", "attr_alias", "column"): "stage 2b task 3",
+    ("t_object", "attr_pdata2", "column"): "stage 2b task 3",
+    ("t_object", "attr_pdata3", "column"): "stage 2b task 3",
+    ("t_package", "attr_lastloaddate", "column"): "stage 2b task 3",
+    ("t_package", "attr_lastsavedate", "column"): "stage 2b task 3",
+    ("t_connector", "attr_destcard", "column"): "stage 2b task 4",
+    ("t_connector", "attr_destqualifier", "column"): "stage 2b task 4",
+    ("t_connector", "attr_destrolenote", "column"): "stage 2b task 4",
+    ("t_connector", "attr_destroletype", "column"): "stage 2b task 4",
+    ("t_connector", "attr_deststyle", "column"): "stage 2b task 4",
+    ("t_connector", "attr_issignal", "column"): "stage 2b task 4",
+    ("t_connector", "attr_isspec", "column"): "stage 2b task 4",
+    ("t_connector", "attr_isstimulus", "column"): "stage 2b task 4",
+    ("t_connector", "attr_notes", "column"): "stage 2b task 4",
+    ("t_connector", "attr_sourcecard", "column"): "stage 2b task 4",
+    ("t_connector", "attr_sourcestyle", "column"): "stage 2b task 4",
+    ("t_operation", None, "missing_row"): "stage 2b task 5",
+    ("t_operationparams", None, "missing_row"): "stage 2b task 5",
+    ("t_objectconstraint", None, "missing_row"): "stage 2b task 5",
+    ("t_objectrequires", None, "missing_row"): "stage 2b task 5",
+    # diagrams
     ("t_diagram", None, "missing_row"): "stage 5 (diagrams)",
     ("t_diagramlinks", None, "missing_row"): "stage 5 (diagrams)",
     ("t_diagramobjects", None, "missing_row"): "stage 5 (diagrams)",
@@ -96,16 +131,22 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
 
 
 @pytest.fixture(scope="module")
-def qea() -> RecordSet:
-    return load_file(DATA / "nafv4.qea")
+def qeas() -> dict[str, RecordSet]:
+    loaded = {name: load_file(DATA / name) for name in set(QEA_OF.values())}
+    return {fixture: loaded[name] for fixture, name in QEA_OF.items()}
 
 
 @pytest.fixture(scope="module")
-def gaps(qea) -> dict[str, list[Gap]]:
-    return {name: compare_to_qea(XmiBackend.for_file(DATA / name).load(), qea) for name in FIXTURES}
+def qea(qeas) -> RecordSet:
+    return qeas["nafv4-core.xmi"]
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+@pytest.fixture(scope="module")
+def gaps(qeas) -> dict[str, list[Gap]]:
+    return {name: compare_to_qea(XmiBackend.for_file(DATA / name).load(), qeas[name]) for name in FIXTURES}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
 def test_record_parity(gaps, fixture):
     assert apply_known_gaps(gaps[fixture], KNOWN_GAPS) == []
 
@@ -131,12 +172,29 @@ def test_core_gaps_as_measured(gaps):
     }
 
 
+def test_probe_row_gaps_as_measured(gaps):
+    """Row gaps of the probe export: nafv4's, plus the stage 2b operation, constraint and requirement rows."""
+    rows = {(g.table, g.kind): g.count for g in gaps["nafv4-probe-core.xmi"] if g.column is None}
+    assert rows == {
+        ("t_diagram", "missing_row"): 8,
+        ("t_diagramlinks", "missing_row"): 30,
+        ("t_diagramobjects", "missing_row"): 38,
+        ("t_objectconstraint", "missing_row"): 1,
+        ("t_objectrequires", "missing_row"): 1,
+        ("t_operation", "missing_row"): 1,
+        ("t_operationparams", "missing_row"): 2,
+        ("t_taggedvalue", "missing_row"): 1,
+        ("t_xref", "missing_row"): 8,
+    }
+
+
 #: The t_xref rows each fixture lacks, by (Name, Type): only each diagram's "diagram properties" row
 #: (see KNOWN_GAPS). KNOWN_GAPS allows missing t_xref rows per table, so without this pin a missing
 #: Stereotypes or CustomProperties row of an element, attribute or connector would pass unseen.
 MISSING_XREFS = {
     "nafv4-core.xmi": {("CustomProperties", "diagram properties"): 8},
     "nafv4-model.xmi": {("CustomProperties", "diagram properties"): 11},
+    "nafv4-probe-core.xmi": {("CustomProperties", "diagram properties"): 8},
 }
 
 
@@ -154,9 +212,9 @@ def xmi_records() -> dict[str, RecordSet]:
     return {name: XmiBackend.for_file(DATA / name).load() for name in FIXTURES}
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
-def test_missing_xrefs_are_diagram_properties_only(qea, xmi_records, fixture):
-    assert _missing_xrefs(xmi_records[fixture], qea) == MISSING_XREFS[fixture]
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_missing_xrefs_are_diagram_properties_only(qeas, xmi_records, fixture):
+    assert _missing_xrefs(xmi_records[fixture], qeas[fixture]) == MISSING_XREFS[fixture]
 
 
 def test_missing_xref_pin_sees_a_lost_stereotypes_row(qea, xmi_records):
@@ -173,8 +231,8 @@ def test_missing_xref_pin_sees_a_lost_stereotypes_row(qea, xmi_records):
 NATIONALITY = "{D8D46E4E-1FE4-46fe-83E9-5A02A6B395D8}"
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
-def test_tagged_values_match_qea(qea, fixture):
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_tagged_values_match_qea(qeas, fixture):
     """Every tag of class Nationality, exactly: name, value and notes (``#NOTES#…`` is the Notes column)."""
 
     def tags(rs):
@@ -184,7 +242,7 @@ def test_tagged_values_match_qea(qea, fixture):
             if r.values.get("attr_object_id") == Ref("t_object", NATIONALITY)
         )
 
-    expected = tags(qea)
+    expected = tags(qeas[fixture])
     assert sorted((name, value, notes) for _, name, value, notes in expected) == [
         ("URI", None, None),
         ("isEncapsulated", None, "Values: true,false\r\n"),
@@ -222,10 +280,29 @@ OBJECT_COLUMN_GAPS = {
         ("t_object", "attr_tpos"): 50,
         ("t_package", "attr_packageflags"): 1,
     },
+    # the probe adds the stage 2b columns (alias, pdata2/3, package load/save dates); its root Model
+    # row is not in the export, so there is no packageflags gap
+    "nafv4-probe-core.xmi": {
+        ("t_object", "attr_abstract"): 17,
+        ("t_object", "attr_alias"): 1,
+        ("t_object", "attr_classifier"): 44,
+        ("t_object", "attr_diagram_id"): 44,
+        ("t_object", "attr_effort"): 44,
+        ("t_object", "attr_isactive"): 17,
+        ("t_object", "attr_isleaf"): 17,
+        ("t_object", "attr_isroot"): 17,
+        ("t_object", "attr_pdata1"): 1,
+        ("t_object", "attr_pdata2"): 1,
+        ("t_object", "attr_pdata3"): 1,
+        ("t_object", "attr_pdata4"): 27,
+        ("t_object", "attr_tpos"): 41,
+        ("t_package", "attr_lastloaddate"): 1,
+        ("t_package", "attr_lastsavedate"): 1,
+    },
 }
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
 def test_object_and_package_column_gaps_as_measured(gaps, fixture):
     found = {
         (g.table, g.column): g.count
@@ -235,14 +312,33 @@ def test_object_and_package_column_gaps_as_measured(gaps, fixture):
     assert found == OBJECT_COLUMN_GAPS[fixture]
 
 
-#: Rows behind each t_attribute column gap; the same in both fixtures, which export the same attributes.
-ATTRIBUTE_COLUMN_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", "attr_const"): 37}
+#: Rows behind each t_attribute column gap; core and model export the same attributes. The probe adds
+#: one (const 'frozen' is unknown and not read, S2-R5) and the stage 2b columns.
+_NAFV4_ATTRIBUTE_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", "attr_const"): 37}
+ATTRIBUTE_COLUMN_GAPS = {
+    "nafv4-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
+    "nafv4-model.xmi": _NAFV4_ATTRIBUTE_GAPS,
+    "nafv4-probe-core.xmi": {
+        ("t_attribute", "attr_classifier"): 4,
+        ("t_attribute", "attr_const"): 38,
+        ("t_attribute", "attr_derived"): 3,
+        ("t_attribute", "attr_length"): 3,
+        ("t_attribute", "attr_precision"): 3,
+        ("t_attribute", "attr_scale"): 3,
+        ("t_attribute", "attr_style"): 1,
+        ("t_attributetag", "attr_notes"): 1,
+    },
+}
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
 def test_attribute_column_gaps_as_measured(gaps, fixture):
-    found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_attribute"}
-    assert found == ATTRIBUTE_COLUMN_GAPS
+    found = {
+        (g.table, g.column): g.count
+        for g in gaps[fixture]
+        if g.kind == "column" and g.table in ("t_attribute", "t_attributetag")
+    }
+    assert found == ATTRIBUTE_COLUMN_GAPS[fixture]
 
 
 #: Rows behind each t_connector column gap, by fixture (see OBJECT_COLUMN_GAPS).
@@ -271,10 +367,36 @@ CONNECTOR_COLUMN_GAPS = {
         ("t_connector", "attr_sourceisaggregate"): 3,
         ("t_connector", "attr_top_end_label"): 26,
     },
+    "nafv4-probe-core.xmi": {
+        **{("t_connector", c): 39 for c in _CONNECTOR_NOT_READ},
+        **{("t_connector", c): 39 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        # attr_pdata5 is 38: the probe's one extra connector has no pdata5 in the .qea
+        ("t_connector", "attr_pdata5"): 38,
+        ("t_connector", "attr_isleaf"): 2,
+        ("t_connector", "attr_isroot"): 2,
+        ("t_connector", "attr_top_end_label"): 27,
+        # stage 2b task 4: the probe's connector with every end property set
+        **{
+            ("t_connector", c): 1
+            for c in (
+                "attr_destcard",
+                "attr_destqualifier",
+                "attr_destrolenote",
+                "attr_destroletype",
+                "attr_deststyle",
+                "attr_issignal",
+                "attr_isspec",
+                "attr_isstimulus",
+                "attr_notes",
+                "attr_sourcecard",
+                "attr_sourcestyle",
+            )
+        },
+    },
 }
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=["core", "model"])
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
 def test_connector_column_gaps_as_measured(gaps, fixture):
     found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table == "t_connector"}
     assert found == CONNECTOR_COLUMN_GAPS[fixture]
