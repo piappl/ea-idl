@@ -97,17 +97,11 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     ("t_taggedvalue", None, "missing_row"): "not in XMI",
     # diagrams
     # EA16 probe pair (nafv4-probe-core.xmi): what the stage 2b tasks read; each entry goes with its task
-    ("t_attribute", "attr_derived", "column"): "stage 2b task 3",
-    ("t_attribute", "attr_length", "column"): "stage 2b task 3",
-    ("t_attribute", "attr_precision", "column"): "stage 2b task 3",
-    ("t_attribute", "attr_scale", "column"): "stage 2b task 3",
-    ("t_attribute", "attr_style", "column"): "stage 2b task 3",
-    ("t_attributetag", "attr_notes", "column"): "stage 2b task 3",
-    ("t_object", "attr_alias", "column"): "stage 2b task 3",
-    ("t_object", "attr_pdata2", "column"): "stage 2b task 3",
-    ("t_object", "attr_pdata3", "column"): "stage 2b task 3",
-    ("t_package", "attr_lastloaddate", "column"): "stage 2b task 3",
-    ("t_package", "attr_lastsavedate", "column"): "stage 2b task 3",
+    # package probe's .qea LastLoadDate and LastSaveDate are '1899-12-30 00:00:00' (zero date of a
+    # package made through the API); its times element has only created and modified. EA writes
+    # times/@lastloaddate only for a real date (core's), and "lastsavedate" occurs in no fixture.
+    ("t_package", "attr_lastloaddate", "column"): "not in XMI",
+    ("t_package", "attr_lastsavedate", "column"): "not in XMI",
     ("t_connector", "attr_destcard", "column"): "stage 2b task 4",
     ("t_connector", "attr_destqualifier", "column"): "stage 2b task 4",
     ("t_connector", "attr_destrolenote", "column"): "stage 2b task 4",
@@ -280,20 +274,16 @@ OBJECT_COLUMN_GAPS = {
         ("t_object", "attr_tpos"): 50,
         ("t_package", "attr_packageflags"): 1,
     },
-    # the probe adds the stage 2b columns (alias, pdata2/3, package load/save dates); its root Model
-    # row is not in the export, so there is no packageflags gap
+    # the probe adds package probe's zero load/save dates; its root Model row is not in the export,
+    # so there is no packageflags gap
     "nafv4-probe-core.xmi": {
         ("t_object", "attr_abstract"): 17,
-        ("t_object", "attr_alias"): 1,
         ("t_object", "attr_classifier"): 44,
         ("t_object", "attr_diagram_id"): 44,
         ("t_object", "attr_effort"): 44,
         ("t_object", "attr_isactive"): 17,
         ("t_object", "attr_isleaf"): 17,
         ("t_object", "attr_isroot"): 17,
-        ("t_object", "attr_pdata1"): 1,
-        ("t_object", "attr_pdata2"): 1,
-        ("t_object", "attr_pdata3"): 1,
         ("t_object", "attr_pdata4"): 27,
         ("t_object", "attr_tpos"): 41,
         ("t_package", "attr_lastloaddate"): 1,
@@ -312,22 +302,13 @@ def test_object_and_package_column_gaps_as_measured(gaps, fixture):
     assert found == OBJECT_COLUMN_GAPS[fixture]
 
 
-#: Rows behind each t_attribute column gap; core and model export the same attributes. The probe adds
-#: one (const 'frozen' is unknown and not read, S2-R5) and the stage 2b columns.
+#: Rows behind each t_attribute column gap; core and model export the same attributes. The probe's
+#: three new attributes have no gap (its const one is changeability="frozen", Const 1).
 _NAFV4_ATTRIBUTE_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", "attr_const"): 37}
 ATTRIBUTE_COLUMN_GAPS = {
     "nafv4-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
     "nafv4-model.xmi": _NAFV4_ATTRIBUTE_GAPS,
-    "nafv4-probe-core.xmi": {
-        ("t_attribute", "attr_classifier"): 4,
-        ("t_attribute", "attr_const"): 38,
-        ("t_attribute", "attr_derived"): 3,
-        ("t_attribute", "attr_length"): 3,
-        ("t_attribute", "attr_precision"): 3,
-        ("t_attribute", "attr_scale"): 3,
-        ("t_attribute", "attr_style"): 1,
-        ("t_attributetag", "attr_notes"): 1,
-    },
+    "nafv4-probe-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
 }
 
 

@@ -36,8 +36,13 @@ def test_eacore_diff_on_xmi_shows_no_note_changes():
     assert result.exit_code == 0, result.output
     changed = set(re.findall(r"^\s+(attr_\w+):", result.output, re.M))
     # EA's import stamps dates, fills NULL package columns and stores a connector's display label and
-    # VirtualInheritance (as in its own .qea baseline); notes round-trip
+    # VirtualInheritance (as in its own .qea baseline); notes round-trip. It also fills an attribute's
+    # NULL Derived/Length/Precision/Scale with 0 (baseline: derived None -> '0'), which its export then writes
     assert changed == {
+        "attr_derived",
+        "attr_length",
+        "attr_precision",
+        "attr_scale",
         "attr_modifieddate",
         "attr_lastloaddate",
         "attr_batchload",

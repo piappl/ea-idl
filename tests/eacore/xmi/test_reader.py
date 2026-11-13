@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import pytest
@@ -494,7 +495,7 @@ FIRST_ATTRIBUTE = "{F42167E5-A433-485e-A90E-9E0992BCECFC}"
 @pytest.mark.parametrize(
     "old, new, column",
     [
-        (b'changeability="changeable"', b'changeability="frozen"', "attr_const"),
+        (b'changeability="changeable"', b'changeability="addOnly"', "attr_const"),
         (b'scope="Public"', b'scope="Internal"', "attr_scope"),
     ],
     ids=["changeability", "scope"],
@@ -742,3 +743,145 @@ def test_unexpected_structural_value_raises_naming_the_file(tmp_path, old, new):
     with pytest.raises(UnsupportedXmiError) as error:
         read_records(open_xmi(path))
     assert str(path) in str(error.value)
+
+
+# The EA16 probe pair (nafv4-probe-core.xmi exported from nafv4-probe.qea): columns nafv4 has no
+# value for. Each value is checked against the .qea exactly, type included.
+PROBE = DATA / "nafv4-probe-core.xmi"
+ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
+REQ_1 = "{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}"
+LIMIT = "{84F30D97-157E-44a5-A3BB-5996D97693A6}"
+UNIT_TAG = "{0A651C6E-6257-491e-B421-094D7BDF89D3}"
+#: the probe's new attributes: limit (const, alias), aa_second and zz_last_name_first
+PROBE_ATTRIBUTES = (LIMIT, "{0B8380EF-9ABB-4ba6-B657-27D39107F602}", "{031D90C7-5FAB-45c1-8CB7-061234790BB3}")
+
+
+@pytest.fixture(scope="module")
+def probe_read():
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = read_records(open_xmi(PROBE))
+    # every value the probe has is known: 'frozen' too (S2b-R1)
+    assert [str(w.message) for w in caught] == []
+    return result
+
+
+@pytest.fixture(scope="module")
+def probe_qea():
+    return load_file(DATA / "nafv4-probe.qea")
+
+
+def _exact(rs, qea, table, key, expected):
+    got = {c: rs.get(table, key).values.get(c) for c in expected}
+    assert got == expected
+    assert got == {c: qea.get(table, key).values[c] for c in expected}
+    assert all(type(got[c]) is type(v) for c, v in expected.items())
+
+
+def test_probe_attribute_columns(probe_read, probe_qea):
+    """properties/@derived (text, as the .qea), @precision, @length, coords/@scale; style/@value is
+    the alias (t_attribute.Style); changeability="frozen" is Const 1 (S2b-R1)."""
+    rs, _ = probe_read
+    _exact(
+        rs,
+        probe_qea,
+        "t_attribute",
+        LIMIT,
+        {
+            "attr_derived": "0",
+            "attr_length": 0,
+            "attr_precision": 0,
+            "attr_scale": 0,
+            "attr_style": "LimitAlias",
+            "attr_const": 1,
+        },
+    )
+    for key in PROBE_ATTRIBUTES[1:]:
+        _exact(rs, probe_qea, "t_attribute", key, {"attr_derived": "0", "attr_length": 0, "attr_precision": 0})
+        # an empty style element: no alias, NULL in the .qea
+        assert "attr_style" not in rs.get("t_attribute", key).values
+        assert probe_qea.get("t_attribute", key).values["attr_style"] is None
+
+
+def test_nafv4_attributes_have_no_derived_or_size(read, qea):
+    """EA writes derived/precision/length/scale only where the .qea has them: nafv4's are all NULL."""
+    rs, _ = read
+    columns = ("attr_derived", "attr_length", "attr_precision", "attr_scale", "attr_style")
+    for record in rs.records("t_attribute"):
+        assert not set(columns) & set(record.values), record.key
+        assert all(qea.get("t_attribute", record.key).values[c] is None for c in columns), record.key
+
+
+def test_probe_attribute_tag_notes(probe_read, probe_qea):
+    """An attribute tag's notes are in tag/@notes, not after #NOTES# as for element tags."""
+    rs, _ = probe_read
+    _exact(rs, probe_qea, "t_attributetag", UNIT_TAG, {"attr_value": "m", "attr_notes": "attribute tag note"})
+
+
+def test_probe_element_alias_and_requirement_pdata(probe_read, probe_qea):
+    """properties/@alias is Alias; a Requirement's status, priority and difficulty are PDATA1-3."""
+    rs, _ = probe_read
+    _exact(rs, probe_qea, "t_object", ALPHA, {"attr_alias": "AlphaAlias"})
+    _exact(
+        rs,
+        probe_qea,
+        "t_object",
+        REQ_1,
+        {"attr_status": "Proposed", "attr_pdata1": "Proposed", "attr_pdata2": "Medium", "attr_pdata3": "Medium"},
+    )
+    # a Class's status is not its PDATA1, and it has no priority or difficulty
+    alpha = rs.get("t_object", ALPHA).values
+    assert alpha["attr_status"] == "Proposed"
+    assert not {"attr_pdata1", "attr_pdata2", "attr_pdata3"} & set(alpha)
+
+
+def _probe_with(tmp_path, old: bytes, new: bytes):
+    data = PROBE.read_bytes()
+    assert data.count(old) == 1
+    (tmp_path / "probe.xmi").write_bytes(data.replace(old, new))
+    return read_records(open_xmi(tmp_path / "probe.xmi"))[0]
+
+
+REQ_1_PROJECT = b'status="Proposed" difficulty="Medium" priority="Medium"/>'
+
+
+def test_requirement_priority_is_pdata2_and_difficulty_pdata3(tmp_path):
+    """The probe's priority and difficulty are equal; told apart, priority is PDATA2 and difficulty PDATA3."""
+    rs = _probe_with(tmp_path, REQ_1_PROJECT, b'status="Approved" difficulty="Low" priority="High"/>')
+    values = rs.get("t_object", REQ_1).values
+    assert (values["attr_pdata1"], values["attr_pdata2"], values["attr_pdata3"]) == ("Approved", "High", "Low")
+
+
+def test_attribute_tag_notes_newlines(tmp_path):
+    rs = _probe_with(tmp_path, b'notes="attribute tag note"', b'notes="a&#xA;b"')
+    assert rs.get("t_attributetag", UNIT_TAG).values["attr_notes"] == "a\r\nb"
+
+
+@pytest.mark.parametrize(
+    "old, new, column",
+    [
+        (
+            b'type="int" derived="0" precision="0" collection="false" length="0" static="0" duplicates="0" '
+            b'changeability="frozen"',
+            b'type="int" derived="0" precision="0" collection="false" length="ten" '
+            b'static="0" duplicates="0" changeability="frozen"',
+            "attr_length",
+        ),
+        (b'changeability="frozen"', b'changeability="addOnly"', "attr_const"),
+    ],
+    ids=["length", "changeability"],
+)
+def test_unexpected_probe_attribute_value_is_omitted_with_warning(tmp_path, old, new, column):
+    with pytest.warns(UserWarning) as caught:
+        rs = _probe_with(tmp_path, old, new)
+    assert len(caught) == 1 and LIMIT in str(caught[0].message)
+    assert column not in rs.get("t_attribute", LIMIT).values
+
+
+def test_tag_notes_in_both_places_are_not_read(tmp_path):
+    """No file has notes both after #NOTES# and in @notes; such a tag keeps its value, notes are left out."""
+    with pytest.warns(UserWarning) as caught:
+        rs = _probe_with(tmp_path, b'value="m" notes=', b'value="m#NOTES#x" notes=')
+    assert len(caught) == 1 and UNIT_TAG in str(caught[0].message)
+    values = rs.get("t_attributetag", UNIT_TAG).values
+    assert values["attr_value"] == "m" and "attr_notes" not in values

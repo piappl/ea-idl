@@ -12,9 +12,10 @@ listed below are read; the rest of the file is never interpreted and so is prese
 - ``t_object`` (packages' own rows, elements, Notes): ``attr_ea_guid``, ``attr_name``,
   ``attr_object_type``, ``attr_package_id``, ``attr_parentid``, ``attr_stereotype``, ``attr_note``,
   ``attr_genlinks``, ``attr_abstract``, and ``attr_pdata1`` for packages; and from ``project``
-  (author, version, phase, complexity, status, created/modified dates), ``code`` (gentype),
+  (author, version, phase, complexity, status, created/modified dates; a Requirement's priority and
+  difficulty as PDATA2 and PDATA3, and its status as PDATA1 too), ``code`` (gentype),
   ``style`` (``appearance`` colours, border width and style; ``styleex``), ``properties`` (scope,
-  isSpecification, isRoot, isLeaf, isActive, nType), ``extendedProperties`` (tagged; a Part's
+  isSpecification, isRoot, isLeaf, isActive, nType, alias), ``extendedProperties`` (tagged; a Part's
   ``propertyType`` as PDATA1; a Note's ``relatedlinks`` as PDATA4) and ``model/@tpos``.
   Values are converted to ``.qea`` form (``true`` to 1, ``public`` to ``Public``).
 
@@ -28,7 +29,9 @@ naming the file instead.
   ``attr_type``, ``attr_pos``, ``attr_lowerbound``, ``attr_upperbound``, ``attr_iscollection``,
   ``attr_isordered``, ``attr_isstatic``, ``attr_default``, ``attr_scope`` (``@scope``),
   ``attr_containment``, ``attr_styleex``, ``attr_allowduplicates`` (``properties/@duplicates``),
-  ``attr_const`` (``properties/@changeability``), and ``attr_classifier`` from the UML
+  ``attr_const`` (``properties/@changeability``: ``changeable`` 0, ``frozen`` 1), ``attr_derived``,
+  ``attr_length``, ``attr_precision`` (``properties``), ``attr_scale`` (``coords/@scale``), the alias
+  ``attr_style`` (``style/@value``), and ``attr_classifier`` from the UML
   ``ownedAttribute/type/@xmi:idref``: a ``Ref`` to an element, ``'0'`` for a primitive
   (``EAJava_int``), absent for no type, as EA's own import stores them.
 - ``t_connector``: ``attr_ea_guid``, ``attr_connector_type``, ``attr_start_object_id``,
@@ -51,8 +54,8 @@ naming the file instead.
   connector's as ``t_connectortag``; each keyed by its ``xmi:id`` as ``attr_ea_guid``, with its owner
   (the enclosing element, attribute or connector), ``attr_property`` (``@name``) and, from
   ``@value``, ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``, and an empty value
-  before the marker is a NULL Value. Notes newlines are converted as for notes; the value is kept as
-  written. Connector end tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read:
+  before the marker is a NULL Value. An attribute's tag writes its notes as ``@notes`` instead.
+  Notes newlines are converted as for notes; the value is kept as written. Connector end tags (``source``/``target``) and package ``t_taggedvalue`` rows are not read:
   the fixtures have none in the file.
 
 Each record's ``rid`` is the exporting repository's row id (``model/@ea_localid``) where the file
@@ -92,9 +95,10 @@ _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
 _SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
-#: an attribute's ``properties/@changeability`` to ``t_attribute.Const``; only ``changeable`` is evidenced,
-#: and any other value leaves Const out with a warning
-_CHANGEABILITY = {"changeable": 0}
+#: an attribute's ``properties/@changeability`` to ``t_attribute.Const``: ``changeable`` (every nafv4
+#: attribute) and ``frozen`` (the EA16 probe's const attribute, Const 1 in its .qea); any other value
+#: leaves Const out with a warning
+_CHANGEABILITY = {"changeable": 0, "frozen": 1}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 #: ``style/@appearance`` keys to t_object columns
 _APPEARANCE = {
@@ -277,6 +281,17 @@ class _Reader:
             key = ea_guid(self.get(tag, "xmi:id"))
             values: dict[str, Any] = {"attr_ea_guid": key, column: owner_ref, "attr_property": self.get(tag, "name")}
             values.update(_tag_value(self.get(tag, "value")))
+            notes = self.get(tag, "notes")
+            if notes is not None:
+                # an attribute tag's notes are an attribute of their own, not after #NOTES#
+                if "attr_notes" in values:
+                    warnings.warn(
+                        f"{self.doc.path}: {table} {key}: notes both in @notes and after #NOTES#, not read",
+                        stacklevel=2,
+                    )
+                    del values["attr_notes"]
+                else:
+                    values["attr_notes"] = note_from_xmi(notes)
             self.add(table, key, values)
 
     def read(self) -> tuple[RecordSet, SourceMap]:
@@ -420,11 +435,19 @@ class _Reader:
             "attr_ntype": parsed("attr_ntype", self.attr(element, "properties", "nType"), _int),
             "attr_tagged": parsed("attr_tagged", self.get(extended, "tagged") if extended is not None else None, _int),
             "attr_tpos": parsed("attr_tpos", self.attr(element, "model", "tpos"), _int),
+            "attr_alias": self.attr(element, "properties", "alias"),
+            # EA writes these only for a Requirement (IEA §4.1.6: PDATA2 Priority, PDATA3 Difficulty)
+            "attr_pdata2": self.attr(element, "project", "priority"),
+            "attr_pdata3": self.attr(element, "project", "difficulty"),
             # a typed Part/Port/Object: the classifier's GUID, as text
             "attr_pdata1": self.get(extended, "propertyType") if extended is not None else None,
             # a Note linked to connectors: idref1=<connector>;...
             "attr_pdata4": self.related_links(self.get(extended, "relatedlinks") if extended is not None else None),
         }
+        if self.attr(element, "properties", "sType") == "Requirement":
+            # a Requirement's Status property is its PDATA1, which EA mirrors in Status (IEA §13.1.3);
+            # the file holds it once, as project/@status
+            columns["attr_pdata1"] = columns["attr_status"]
         appearance = self.pairs("t_object", key, "appearance", self.attr(element, "style", "appearance"))
         # other keys (VSwimLanes, HSwimLanes) are not t_object columns and are ignored
         for name, column in _APPEARANCE.items():
@@ -488,8 +511,13 @@ class _Reader:
 
     def attribute_columns(self, attribute: ET.Element) -> dict[str, Any]:
         """``t_attribute`` columns of EA's attribute element and its UML ``ownedAttribute``, in .qea form.
-        A column whose XMI attribute is absent is left out (reads as None)."""
+        A column whose XMI attribute is absent is left out (reads as None), as is one whose value does
+        not parse (with a warning)."""
         guid = ea_guid(self.get(attribute, "xmi:idref"))
+
+        def parsed(column: str, raw: str | None, parse) -> Any:
+            return self.lenient("t_attribute", guid, column, raw, parse)
+
         scope = self.get(attribute, "scope")
         if scope is not None and scope not in _SCOPES.values():
             # an unevidenced value is left out, not guessed, and the rest of the model is still read
@@ -511,6 +539,13 @@ class _Reader:
                 "t_attribute", guid, "attr_allowduplicates", self.attr(attribute, "properties", "duplicates"), _bool01
             ),
             "attr_const": None if changeability is None else _CHANGEABILITY[changeability],
+            # text in the .qea ('0'), as written
+            "attr_derived": self.attr(attribute, "properties", "derived"),
+            "attr_length": parsed("attr_length", self.attr(attribute, "properties", "length"), _int),
+            "attr_precision": parsed("attr_precision", self.attr(attribute, "properties", "precision"), _int),
+            "attr_scale": parsed("attr_scale", self.attr(attribute, "coords", "scale"), _int),
+            # the attribute's alias
+            "attr_style": self.attr(attribute, "style", "value"),
             "attr_classifier": self.classifier(self.get(attribute, "xmi:idref")),
         }
         return {column: value for column, value in columns.items() if value is not None}
