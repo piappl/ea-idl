@@ -157,6 +157,19 @@ def test_rename_package_through_its_object_row(src, tmp_path, ea):
     _check(ours, ea, {("probe", "probe2")})
 
 
+def test_package_notes(src, tmp_path):
+    """A package's t_package and t_object notes are one documentation copy: written together, they compose."""
+    _apply(
+        src,
+        tmp_path,
+        ("t_package", PROBE, "attr_notes", "probe note"),
+        ("t_object", PROBE, "attr_note", "probe note"),
+    )
+    records = _records(tmp_path / "out.xmi")
+    assert records.get("t_package", ea_guid(PROBE)).values["attr_notes"] == "probe note"
+    assert records.get("t_object", ea_guid(PROBE)).values["attr_note"] == "probe note"
+
+
 def test_alias_element_and_attribute(src, tmp_path, ea):
     ours = _apply(src, tmp_path, ("t_object", ALPHA, "attr_alias", "A2"), ("t_attribute", LAST, "attr_style", "RA"))
     _check(ours, ea, {("AlphaAlias", "A2"), (None, "RA")})

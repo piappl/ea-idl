@@ -100,3 +100,36 @@ def test_allow_unverified_option_and_environment(xmi):
     assert not parse_config([str(xmi)], {}).config.allow_unverified
     assert parse_config([str(xmi), "--allow-unverified"], {}).config.allow_unverified
     assert parse_config([str(xmi)], {"EAEDIT_MCP_ALLOW_UNVERIFIED": "yes"}).config.allow_unverified
+
+
+def test_mcp_commit_of_unwritable_change_is_a_plain_error(xmi, tmp_path):
+    """A refused XMI commit replies like the other expected refusals: `error: …`, no exception class name."""
+    import asyncio
+
+    pytest.importorskip("mcp")
+    from mcp.client import Client
+
+    from eaedit.mcp.server import build_server
+
+    before = xmi.read_bytes()
+    workspace = Workspace(Config(xmi, out_dir=tmp_path / "out"))
+
+    async def go():
+        out = []
+        async with Client(build_server(workspace)) as client:
+            for name, args in [
+                ("open_session", {"policy": "off"}),
+                ("edit", {"op": "add_stereotype", "args": {"target": ALPHA, "name": "Fresh"}}),
+                ("commit", {}),
+            ]:
+                result = await client.call_tool(name, args)
+                out.append((result.is_error, "\n".join(c.text for c in result.content)))
+        return out
+
+    (_, opened), (_, edited), (is_error, text) = asyncio.run(go())
+    assert edited.startswith("ok"), edited
+    assert is_error, text
+    assert text.startswith("error: "), text
+    assert "XmiPatchError" not in text
+    assert "stage 4" in text
+    assert xmi.read_bytes() == before

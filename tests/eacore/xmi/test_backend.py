@@ -169,10 +169,23 @@ def test_refuses_unmapped_column(src, tmp_path):
     assert not (tmp_path / "out.xmi").exists()
 
 
-def test_refuses_package_table_update(src, tmp_path):
+def test_package_table_note_writes_its_object_twin_too(src, tmp_path):
+    """A package's t_package note is a mirror of its t_object note: one copy in the file, both rows read it."""
     changes = ChangeSet(updates=[Update("t_package", COMMON, {"attr_notes": (None, "x")})])
-    with pytest.raises(XmiPatchError, match="t_package"):
-        XmiBackend.for_file(src).apply(changes, tmp_path / "out.xmi")
+    out = XmiBackend.for_file(src).apply(changes, tmp_path / "out.xmi")
+    records = XmiBackend.for_file(out).load()
+    assert records.get("t_package", COMMON).values["attr_notes"] == "x"
+    assert records.get("t_object", COMMON).values["attr_note"] == "x"
+
+
+def test_root_package_note_refused(tmp_path):
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(FIXTURE.parent / "nafv4-model.xmi", path)
+    root = "{02BAEABD-6A12-4489-BCA3-8D33C05B81DB}"
+    changes = ChangeSet(updates=[Update("t_package", root, {"attr_notes": (None, "x")})])
+    with pytest.raises(XmiPatchError, match="root package"):
+        XmiBackend.for_file(path).apply(changes, tmp_path / "out.xmi")
+    assert not (tmp_path / "out.xmi").exists()
 
 
 def test_refuses_insert_and_delete(src, tmp_path):

@@ -83,6 +83,8 @@ EXPECTED = {
     ("t_connector", OWNS, "attr_destcard"): "0..*",
     ("t_package", PROBE, "attr_name"): "probe2",
     ("t_object", PROBE, "attr_name"): "probe2",
+    ("t_package", PROBE, "attr_notes"): "probe note",
+    ("t_object", PROBE, "attr_note"): "probe note",
     ("t_object", NOTE, "attr_note"): "Random note, edited.",
 }
 #: columns EA derives from an edited one, which read back changed with it
@@ -105,7 +107,7 @@ def test_every_stage3_op_commits_on_xmi(xmi):
         source_card="1",
         target_card="0..*",
     )
-    session.update_package(PROBE, name="probe2")
+    session.update_package(PROBE, name="probe2", notes="probe note")
     session.set_note_text(NOTE, "Random note, edited.")
     assert session.preview().unwritable == []
     session.commit()
@@ -237,4 +239,25 @@ def test_update_attribute_alias_xmi(xmi):
     result = diff(original, _open(xmi).original)
     changed = {(u.table, u.key, c): new for u in result.updates for c, (_, new) in u.changes.items()}
     assert changed == {("t_attribute", LAST, "attr_style"): "RA"}
+    assert not result.inserts and not result.deletes
+
+
+def test_rename_class_and_retype_attribute_to_it(xmi):
+    """The classifier's name the type text must agree with is its name after this change set's renames."""
+    session = _open(xmi)
+    original = session.original
+    session.update_element(ZETA, name="Zeta2")
+    session.set_classifier(SECOND, ZETA)
+    assert session.preview().unwritable == []
+    session.commit()
+    reopened = XmiBackend(xmi).load()
+    attribute = reopened.get("t_attribute", SECOND).values
+    assert (attribute["attr_type"], attribute["attr_classifier"]) == ("Zeta2", Ref("t_object", ZETA))
+    assert reopened.get("t_object", ZETA).values["attr_name"] == "Zeta2"
+    text = xmi.read_text(encoding="windows-1252")
+    # every name copy of Zeta is renamed: no name="Zeta" is left
+    assert 'name="Zeta"' not in text and 'name="Zeta2"' in text
+    start = text.index("EAID_0B8380EF_9ABB_4ba6_B657_27D39107F602")
+    assert 'xmi:idref="EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"' in text[start : start + 3000]
+    result = diff(original, reopened)
     assert not result.inserts and not result.deletes

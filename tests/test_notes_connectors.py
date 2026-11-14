@@ -156,6 +156,45 @@ def test_connector_note_import_xmi(tmp_path):
     assert after.get("t_connector", OWNS).values["attr_notes"] == "Alpha owns its Zeta"
 
 
+# association Options -> OptionValue (role value) in nafv4-probe-core.xmi, with an empty note
+OPTION_VALUE = "{1A73C0BF-ACBE-415A-BD6A-E221D4FE2839}"
+
+
+def test_first_note_on_empty_connector_xmi(tmp_path):
+    """EA omits an empty note: the first note inserts ``value`` into the connector's ``<documentation/>``."""
+    source = tmp_path / "probe.xmi"
+    shutil.copyfile(DATA / "nafv4-probe-core.xmi", source)
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    (entry,) = [n for n in _connector_notes(data) if n["object_guid"].upper() == OPTION_VALUE]
+    assert entry["content"] == ""
+    entry["content"] = "Options carry one value"
+    edited = _write(tmp_path, data)
+
+    output = tmp_path / "out.xmi"
+    config = _config(tmp_path, f"xmi://{source}")
+    result = _invoke(
+        "import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--output", str(output)
+    )
+    assert "Wrote 1 note change(s)" in result.output
+
+    text = output.read_text(encoding="windows-1252")
+    connector = text.index('<connector xmi:idref="EAID_1A73C0BF_ACBE_415a_BD6A_E221D4FE2839">')
+    end = text.index("</connector>", connector)
+    assert '<documentation value="Options carry one value"/>' in text[connector:end]
+    original = source.read_text(encoding="windows-1252")
+    start = original.index('<connector xmi:idref="EAID_1A73C0BF_ACBE_415a_BD6A_E221D4FE2839">')
+    assert "<documentation/>" in original[start : original.index("</connector>", start)]
+
+    before = XmiBackend.for_file(source).load()
+    after = XmiBackend.for_file(output).load()
+    changes = diff(before, after)
+    assert not changes.inserts and not changes.deletes
+    key = "{1A73C0BF-ACBE-415a-BD6A-E221D4FE2839}"
+    assert [(u.table, u.key, u.changes) for u in changes.updates] == [
+        ("t_connector", key, {"attr_notes": (None, "Options carry one value")})
+    ]
+
+
 def test_old_notes_file_without_connectors_imports(tmp_path):
     """A notes file from before connector notes (no connector_main entries) imports as before."""
     qea = _qea(tmp_path)

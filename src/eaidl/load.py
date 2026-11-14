@@ -1148,12 +1148,22 @@ class ModelParser:
         )
 
     def _parse_attribute_classifier(self, attribute: ModelAttribute, parent_class: ModelClass, t_attribute) -> None:
-        """Let the classifier element's current name win over a stale t_attribute.Type (EA keeps it on rename)."""
+        """Let the classifier element's current name win over a stale t_attribute.Type (EA keeps it on rename).
+
+        Only stale text is replaced: type text that names an element of the model is kept, so a correct type
+        never changes the IDL.
+        """
         classifier = t_attribute.attr_classifier
         if classifier is None or not str(classifier).strip().isdigit() or int(classifier) == 0:
             return
         element = self.get_object(int(classifier))
         if element is None or not element.attr_name or element.attr_name == attribute.type:
+            return
+        TObject = base.classes.t_object
+        if (
+            attribute.type
+            and self.session.query(TObject.attr_object_id).filter(TObject.attr_name == attribute.type).first()
+        ):
             return
         self._warn_stale_attribute_type(attribute, parent_class, element.attr_name, "classifier")
         attribute.type = element.attr_name

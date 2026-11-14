@@ -94,7 +94,9 @@ copies equal. EA omits the attribute for an empty note, so an absent attribute r
 and is located with ``present=False``.
 
 A package's ``t_package.attr_notes`` mirrors its ``t_object.attr_note`` and is located at the same
-places. It is located so a writer can tell which records a patch touches; it is not ``EDITABLE``.
+places, in the same form. They are mirrors, like a package's two name rows: written together (as
+eaedit's ``update_package`` does) they compose into the one copy, and either written alone changes both.
+The export's root package has only a ``t_package`` row and no note in the file: its note is refused.
 
 The other ``EDITABLE`` columns are located at every copy EA 16.1 rewrote for the same edit (probe 3),
 each with the ``forms`` form its attribute holds:
@@ -136,7 +138,7 @@ from eacore.xmi.forms import FORMS
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
     "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate"}),
-    "t_package": frozenset({"attr_name", "attr_modifieddate"}),
+    "t_package": frozenset({"attr_name", "attr_notes", "attr_modifieddate"}),
     "t_attribute": frozenset(
         {
             "attr_notes",
@@ -686,6 +688,7 @@ class _Reader:
         self.add("t_package", key, values)
         self.locate_in(("t_package", key, "attr_modifieddate"), element, "times", "modified", "date")
         self.refuse(("t_package", key, "attr_name"), "renaming the export's root package is not evidenced")
+        self.refuse(("t_package", key, "attr_notes"), "the export's root package has no note in the file")
 
     def object_columns(self, element: ET.Element, key: Key) -> dict[str, Any]:
         """``t_object`` columns of EA's project, code, style, properties, extendedProperties and model
@@ -1231,13 +1234,18 @@ def _classifier(idref: str | None, primitive: str | None) -> Ref | str | None:
 
 
 def refusal(
-    table: str, values: dict[str, Any], changes: dict[str, tuple[Any, Any]], source: SourceMap | None = None
+    table: str,
+    values: dict[str, Any],
+    changes: dict[str, tuple[Any, Any]],
+    source: SourceMap | None = None,
+    classifiers: dict[Key, str | None] | None = None,
 ) -> str | None:
     """Why ``changes`` to the record with ``values`` cannot be patched in place, or None.
 
     An attribute's type and classifier share the UML ``type/@xmi:idref`` and must agree after the
     change: a classifier Ref names an element of ``source`` whose name is the type; classifier ``'0'``
-    a primitive with an ``EAJava_<type>`` element. Adding that element is stage 4 (R4).
+    a primitive with an ``EAJava_<type>`` element. Adding that element is stage 4 (R4). ``classifiers``
+    gives the elements' names after the change set (default: ``source.classifiers``, as read).
 
     A tag's non-empty effective value (Value, or Notes when Value is ``<memo>``) has a profile
     application copy. Setting or clearing it makes EA add or remove that application and a profile
@@ -1248,7 +1256,8 @@ def refusal(
         if reason is not None:
             return reason
     if table == "t_attribute" and {"attr_type", "attr_classifier"} & changes.keys():
-        return _type_refusal(values, changes, source or SourceMap())
+        source = source or SourceMap()
+        return _type_refusal(values, changes, source, source.classifiers if classifiers is None else classifiers)
     if table not in _PROFILED_TAGS or not {"attr_value", "attr_notes"} & changes.keys():
         return None
 
@@ -1275,23 +1284,28 @@ def _bounds_refusal(values: dict[str, Any], changes: dict[str, tuple[Any, Any]])
     return None
 
 
-def _type_refusal(values: dict[str, Any], changes: dict[str, tuple[Any, Any]], source: SourceMap) -> str | None:
+def _type_refusal(
+    values: dict[str, Any],
+    changes: dict[str, tuple[Any, Any]],
+    source: SourceMap,
+    classifiers: dict[Key, str | None],
+) -> str | None:
     type_ = changes["attr_type"][1] if "attr_type" in changes else values.get("attr_type")
     classifier = changes["attr_classifier"][1] if "attr_classifier" in changes else values.get("attr_classifier")
     if isinstance(classifier, Ref):
-        if classifier.table != "t_object" or classifier.key not in source.classifiers:
+        if classifier.table != "t_object" or classifier.key not in classifiers:
             return (
                 f"attr_classifier {classifier!r} is not in this export as an element that can type an attribute "
                 "(a class, data type, enumeration, interface, …)"
             )
-        name = source.classifiers[classifier.key]
+        name = classifiers[classifier.key]
         if name != type_:
             return f"attr_type {type_!r} and attr_classifier (the element {name!r}) must agree: change them together"
         return None
     if classifier == "0":
         if type_ in source.primitives:
             return None
-        if type_ in source.classifiers.values():
+        if type_ in classifiers.values():
             return (
                 f"attr_type {type_!r} names an element but attr_classifier is '0' (a primitive): "
                 "they must agree, change them together"

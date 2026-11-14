@@ -635,6 +635,43 @@ def test_classifier_name_wins_over_stale_type(tmp_path, caplog):
     )
 
 
+def test_classifier_does_not_override_type_text_naming_an_existing_class(tmp_path, caplog):
+    """Type text that names a class of the model is kept even when the classifier points elsewhere."""
+    path = _nafv4_copy(
+        tmp_path,
+        # DataMessage.body: Type 'Measurement' (a class), Classifier now Store (57)
+        ("UPDATE t_attribute SET Classifier = '57' WHERE ID = 13", ()),
+        (
+            "DELETE FROM t_connector WHERE DestRole = 'body' AND Start_Object_ID = (SELECT Object_ID FROM t_object WHERE Name = 'DataMessage')",
+            (),
+        ),
+    )
+    config = _config_for(path)
+    config.validators_fail = []
+    config.validators_error = []
+    with caplog.at_level("WARNING"):
+        packages = ModelParser(config).load()
+    body = _find_attribute(packages, "DataMessage", "body")
+    assert body.type == "Measurement"
+    assert not any("does not match" in r.message and "body" in r.message for r in caplog.records)
+
+
+def test_classifier_and_association_both_on_renamed_class(tmp_path, caplog):
+    """The classifier fixes the stale type; the association then matches it by name and is taken."""
+    path = _nafv4_copy(
+        tmp_path,
+        RENAME_STORE,
+        ("UPDATE t_attribute SET Classifier = '57' WHERE ID = 38", ()),  # DataMessage.store -> Store
+    )
+    with caplog.at_level("WARNING"):
+        packages = ModelParser(_config_for(path)).load()
+    store = _find_attribute(packages, "DataMessage", "store")
+    assert store.type == "Store2"
+    assert store.connector is not None and store.connector.destination.role == "store"
+    stale = [r.message for r in caplog.records if "does not match" in r.message and "store" in r.message]
+    assert len(stale) == 1 and "classifier" in stale[0], stale
+
+
 def test_ambiguous_role_with_stale_type_is_not_guessed(tmp_path):
     """Two associations share the role and neither matches the type text: nothing is guessed."""
     path = _nafv4_copy(

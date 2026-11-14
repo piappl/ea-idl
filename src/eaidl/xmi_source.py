@@ -22,11 +22,10 @@ from eacore.backends.sql import load_file
 from eacore.backends.xmi import XmiBackend, XmiPatchError
 from eacore.changes import ChangeSet
 from eacore.diff import diff
-from eacore.records import RecordSet, key_str
+from eacore.records import RecordSet
 from eacore.translate import UnresolvedReferenceError
 from eacore.xmi.document import UnsupportedXmiError
 from eacore.xmi.materialise import DanglingReferenceError, materialise
-from eacore.xmi.reader import EDITABLE
 from eaidl.config import Configuration
 
 XMI_SCHEME = "xmi://"
@@ -105,19 +104,15 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
 def write_back(m: MaterialisedXmi, dest: Path | None, *, allow_unverified: bool) -> ChangeSet:
     """Patch what changed in ``m.qea_path`` into the XMI (``dest=None``: in place); return the changes.
 
-    Only ``EDITABLE`` columns can be written; anything else raises ``XmiPatchError`` and
-    nothing is written. An empty change set writes nothing.
+    Only ``EDITABLE`` columns can be written; anything else raises ``XmiPatchError`` naming every
+    reason the backend gives (as eaedit's preview does), and nothing is written. An empty change set
+    writes nothing.
     """
     changes = diff(m.before, load_file(m.qea_path))
-    for insert in changes.inserts:
-        raise XmiPatchError(f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI")
-    for delete in changes.deletes:
-        raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI")
-    for update in changes.updates:
-        for column in update.changes:
-            if column not in EDITABLE.get(update.table, frozenset()):
-                raise XmiPatchError(f"{update.table} {key_str(update.key)} {column}: column is not editable in XMI")
     if changes.is_empty():
         return changes
+    reasons = m.backend.check(changes, allow_unverified=allow_unverified)
+    if reasons:
+        raise XmiPatchError("; ".join(reasons))
     m.backend.apply(changes, dest, allow_unverified=allow_unverified)
     return changes

@@ -430,3 +430,30 @@ def test_export_notes_from_xmi_with_duplicate_requirement(tmp_path):
     from_plain = _export(tmp_path, f"xmi://{plain}", "plain.yaml")
     assert from_duplicate["metadata"]["note_count"] > 0
     assert _by_guid(from_duplicate) == _by_guid(from_plain)
+
+
+def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
+    """write_back refuses with the XMI backend's own reasons, all of them, as eaedit's preview lists them."""
+    import sqlite3
+
+    from eacore.backends.xmi import XmiPatchError
+    from eaidl.config import Configuration
+    from eaidl.xmi_source import materialised, write_back
+
+    xmi = _copy(tmp_path, "nafv4-core.xmi")
+    before = xmi.read_bytes()
+    config = Configuration(database_url=str(xmi), root_packages=["core"])
+    with materialised(config) as (_, m):
+        con = sqlite3.connect(m.qea_path)
+        with con:
+            con.execute("UPDATE t_object SET Stereotype = 'Fresh', Author = 'someone' WHERE ea_guid = ?", (TIME,))
+            (tag,) = con.execute("SELECT PropertyID FROM t_objectproperties LIMIT 1").fetchone()
+            con.execute("DELETE FROM t_objectproperties WHERE PropertyID = ?", (tag,))
+        con.close()
+        with pytest.raises(XmiPatchError) as raised:
+            write_back(m, None, allow_unverified=False)
+    message = str(raised.value)
+    assert "cannot delete t_objectproperties" in message and "(structural: stage 4)" in message
+    assert f"t_object {TIME} attr_stereotype: column is not editable in XMI" in message
+    assert f"t_object {TIME} attr_author: column is not editable in XMI" in message
+    assert xmi.read_bytes() == before

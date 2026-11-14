@@ -366,7 +366,7 @@ replaces the file, so a write that would not read back exactly as intended leave
 Only property edits can be written (see [XMI.md](./XMI.md#what-is-written)): names and aliases of elements,
 packages and attributes; element, attribute and connector notes and Note text; attribute types, classifiers and
 multiplicities; connector roles and multiplicities; values and notes of existing tagged values; and the modified
-dates the operations stamp. In operation terms: `update_element` (name, alias, notes), `update_package` (name),
+dates the operations stamp. In operation terms: `update_element` (name, alias, notes), `update_package` (name, notes),
 `update_attribute` (name, alias, notes, type, lower, upper), `set_classifier` on an attribute, `set_tag` on an
 existing, non-empty tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Adding or removing anything
 (elements, attributes, connectors, tags, stereotypes, diagrams) is structural and refused.

@@ -200,13 +200,18 @@ class XmiBackend:
                     reasons.append(f"{what}: cannot be written: {reason}")
                     refused_columns.add((update.table, update.key))
             by_record.setdefault((update.table, update.key), {}).update(update.changes)
+        # an attribute's type text must agree with its classifier's name as this change set leaves it
+        classifiers = dict(self._source.classifiers)
+        for (table, key), record_changes in by_record.items():
+            if table == "t_object" and key in classifiers and "attr_name" in record_changes:
+                classifiers[key] = record_changes["attr_name"][1]
         # a record's changes are judged together, however many updates carry them (a record with a column
         # already refused is not judged again: its changes cannot all be written anyway)
         for (table, key), record_changes in by_record.items():
             record = records.get(table, key)
             if record is None or (table, key) in refused_columns:
                 continue
-            reason = refusal(table, record.values, record_changes, self._source)
+            reason = refusal(table, record.values, record_changes, self._source, classifiers)
             if reason is not None:
                 reasons.append(f"{table} {key_str(key)}: {reason}")
         return reasons

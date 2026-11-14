@@ -81,8 +81,8 @@ Naming conventions follow Python ones (<https://peps.python.org/pep-0008/>):
   - direction is from source to destination
   - with TARGET set to name of field
   - the association decides the type: EA keeps the field's type text when the type's class is renamed, so a stale
-    type text (or one that differs from the attribute's classifier) is followed to the current class name, with a
-    warning
+    type text is followed to the current class name, with a warning. The attribute's classifier is followed only
+    when the type text names no element of the model; otherwise the one association with the field's role decides
 
 ![Sequences and optionals](./docs/images/data/sequences.png)
 

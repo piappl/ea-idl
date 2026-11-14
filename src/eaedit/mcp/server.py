@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
 from eacore.backends.sql import ConcurrentModificationError, NotAnEaRepositoryError, RepositoryLockedError
+from eacore.backends.xmi import XmiPatchError
 from eacore.catalogue import AmbiguousStereotype
 from eacore.integrity import check as integrity_check
 from eaedit import resolve
@@ -70,6 +71,7 @@ _EXPECTED = (
     RepositoryLockedError,
     ConcurrentModificationError,
     NotAnEaRepositoryError,
+    XmiPatchError,
     OSError,
 )
 
