@@ -10,11 +10,13 @@ a table without one is refused. The planner keeps the copies that are no records
   added with the first APP of that NAME and metaclass, removed with the last (F6, F7). A qualified stereotype's
   APP ``thecustomprofile:P__N`` applies the PROFILE stereotype ``P::N`` (its ``__EAStereoName``).
 
-Tags (F5-F10) and stereotypes (F11-F15) are planned here; a stereotype's ``t_xref`` rows and Stereotype column
-are planned per owner once every change is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a
-table besides its handler (the Stereotype column of elements, attributes and connectors).
+Tags (F5-F10), stereotypes (F11-F15) and attributes with their new primitive types (F16-F19) are planned here; a
+stereotype's ``t_xref`` rows and Stereotype column are planned per owner once every change is seen (a handler's
+``finish``). ``UPDATERS`` plan the updates of a table besides its handler (the Stereotype column of elements,
+attributes and connectors).
 
-New children of one parent are inserted together (EA order is not kept: ruling R1, appended).
+New children of one parent are inserted together (EA order is not kept: ruling R1, appended). New ids continue
+the file's counters (ruling R2): ``EAID_LI`` literal numbers and each kind's ``ea_localid``.
 """
 
 from __future__ import annotations
@@ -30,7 +32,15 @@ from eacore.records import Key, Record, RecordSet, Ref, key_str
 from eacore.xmi.codec import decode_attr, encode_attr, note_to_xmi
 from eacore.xmi.document import XmiDocument
 from eacore.xmi.edits import TextEdit, XmiPatchError, insert_child, remove_element
-from eacore.xmi.fragments import app, ext_tag, profile_stereotype, xrefs_value
+from eacore.xmi.fragments import (
+    app,
+    ext_attribute,
+    ext_tag,
+    primitive,
+    profile_stereotype,
+    uml_attribute,
+    xrefs_value,
+)
 from eacore.xmi.index import XmiIndex, xmi_id
 
 Field = tuple[str, Key, str]
@@ -91,14 +101,16 @@ class Context:
         self.encoding = encoding
         self.edits: list[TextEdit] = []
         self.handled: set[Field] = set()
-        self.inserted = {(i.record.table, i.record.key) for i in changes.inserts}
+        #: the records this change set inserts, by (table, key)
+        self.inserted = {(i.record.table, i.record.key): i.record for i in changes.inserts}
         self.deleted = {(d.table, d.key) for d in changes.deletes}
         self._children: dict[int, list[int]] = {}
         for tag in doc.tags:
             if tag.parent is not None:
                 self._children.setdefault(tag.parent, []).append(tag.index)
-        #: fragments to insert, by parent tag index, in planning order
-        self._inserts: dict[int, list[tuple[str, str]]] = {}
+        #: fragments to insert, by (parent tag index, sibling to insert after, element to wrap them in), in
+        #: planning order
+        self._inserts: dict[tuple[int, int | None, str | None], list[tuple[str, str]]] = {}
         self._removed: set[int] = set()
         #: APPs of thecustomprofile added and removed, by (NAME, metaclass), and the PROFILE stereotype's kind
         self._apps_added: Counter[tuple[str, str]] = Counter()
@@ -108,6 +120,13 @@ class Context:
         self.stereotype_owners: dict[str, list[str]] = {}
         #: the APP prefix the file writes each qualified profile's stereotypes under (``_Stereotypes.prefixes``)
         self.stereotype_prefixes: dict[str, str | None] | None = None
+        #: the last ``EAID_LI`` literal number and ``ea_localid`` (by kind) used, the file's or ours (R2)
+        self._literal = index.max_literal
+        self._localids = dict(index.max_localid)
+        #: primitive type names this plan adds an ``EAJava_<name>`` for (F17)
+        self.new_primitives: set[str] = set()
+        #: EXT ``attributes`` lists an attribute is removed from (``_Attributes.finish``)
+        self.attribute_lists: set[int] = set()
 
     # reading the document
 
@@ -155,8 +174,29 @@ class Context:
 
     # planning
 
-    def add_child(self, parent: int, fragment: str, what: str) -> None:
-        self._inserts.setdefault(parent, []).append((fragment, what))
+    def add_child(
+        self, parent: int, fragment: str, what: str, *, after: int | None = None, wrap: str | None = None
+    ) -> None:
+        """Insert ``fragment`` as the last child of ``parent`` (or right after its child ``after``); fragments
+        given with ``wrap`` go together into one new ``<wrap>`` element there."""
+        self._inserts.setdefault((parent, after, wrap), []).append((fragment, what))
+
+    def inserts_into(self, parent: int) -> bool:
+        return any(key[0] == parent for key in self._inserts)
+
+    def is_removed(self, index: int) -> bool:
+        return index in self._removed
+
+    def next_literals(self, count: int) -> list[int]:
+        """``count`` new ``EAID_LI`` numbers, after the file's largest (R2)."""
+        numbers = list(range(self._literal + 1, self._literal + 1 + count))
+        self._literal += count
+        return numbers
+
+    def next_localid(self, kind: str) -> int:
+        """A new ``ea_localid`` of ``kind`` (``attribute``, ``element`` …), after the file's largest (R2)."""
+        self._localids[kind] = self._localids.get(kind, 0) + 1
+        return self._localids[kind]
 
     def remove(self, index: int, what: str) -> None:
         if index in self._removed:
@@ -212,6 +252,8 @@ class Context:
         self._profile_tag.setdefault(key, tag)
 
     def remove_app(self, index: int, what: str) -> None:
+        if index in self._removed:
+            return  # already removed (and counted), e.g. with its owner and again for its tag
         prefix = self.doc.tags[index].name.partition(":")[0]
         meta = self.meta(index)
         self.remove(index, what)
@@ -251,10 +293,14 @@ class Context:
             elif left <= 0 and pair is not None:
                 self.remove(pair[0], what)
                 self.remove(pair[1], what)
-        for parent, entries in self._inserts.items():
+        for (parent, after, wrap), entries in self._inserts.items():
             what = "; ".join(w for _, w in entries)
+            fragment = "\n".join(f for f, _ in entries)
+            if wrap is not None:
+                body = "\n".join("\t" + line for line in fragment.split("\n"))
+                fragment = f"<{wrap}>\n{body}\n</{wrap}>"
             try:
-                self.edits.append(insert_child(self.doc, parent, "\n".join(f for f, _ in entries), what))
+                self.edits.append(insert_child(self.doc, parent, fragment, what, after=after))
             except XmiPatchError as exc:
                 reasons.append(str(exc))
         return reasons
@@ -273,8 +319,8 @@ def _effective(values: dict[str, Any]) -> str | None:
 
 @dataclass(frozen=True)
 class _Owner:
-    ext: int  # the EXT element, attribute or connector
-    tags: int  # its ``tags`` child
+    ext: int  # the EXT element, attribute or connector (-1: a new attribute, built whole)
+    tags: int  # its ``tags`` child (-1: a new attribute's)
     app_id: str  # the id APPs name it by
     meta: str | None  # the APP base; None where EA's is not evidenced
     kind: str  # for reasons: the owner's type
@@ -295,6 +341,9 @@ class _Tags:
         if not isinstance(ref, Ref) or ref.table != owner_table:
             raise Refused(f"{column} {ref!r} is no {owner_table} Ref")
         if (owner_table, ref.key) in ctx.inserted:
+            if owner_table == "t_attribute":
+                # its EXT tag is built inside the new attribute (``_Attributes``); only its APP is planned here
+                return _Owner(-1, -1, xmi_id(ref.key), "Property", "attribute")
             raise Refused(f"its owner {owner_table} {key_str(ref.key)} is inserted in the same change set")
         record = ctx.records.get(owner_table, ref.key)
         if record is None:
@@ -373,7 +422,8 @@ class _Tags:
         name = record.values.get("attr_property")
         if not name:
             raise Refused("a tag needs a name")
-        ctx.add_child(owner.tags, self.fragment(ctx, record.table, record.values), what)
+        if owner.tags >= 0:
+            ctx.add_child(owner.tags, self.fragment(ctx, record.table, record.values), what)
         effective = _effective(record.values)
         if effective is None:
             return
@@ -459,7 +509,7 @@ _STEREOTYPES = "Stereotypes"
 class _StereoOwner:
     table: str
     key: Key
-    ext: int  # its EXT element, attribute or connector
+    ext: int  # its EXT element, attribute or connector (-1: a new attribute, built whole with its xrefs)
     app_id: str  # the id its APPs name it by
     meta: str | None  # its APP base; None where EA's is not evidenced
     kind: str  # for reasons: the owner's type
@@ -568,6 +618,8 @@ class _Stereotypes:
     def owner(self, ctx: Context, guid: str) -> _StereoOwner:
         for table in ("t_object", "t_attribute", "t_connector"):
             if (table, guid) in ctx.inserted:
+                if table == "t_attribute":
+                    return _StereoOwner(table, guid, -1, xmi_id(guid), "Property", "attribute")
                 raise Refused(f"its owner {table} {guid} is inserted in the same change set")
         for table in ("t_object", "t_attribute", "t_connector"):
             record = ctx.records.get(table, guid)
@@ -624,16 +676,17 @@ class _Stereotypes:
             return  # its whole fragment goes, with its xrefs and APPs
         owner = self.owner(ctx, guid)
         what = f"stereotypes of {owner.table} {key_str(guid)}"
-        xrefs = ctx.child(owner.ext, "xrefs")
-        if xrefs is None or set(ctx.doc.tags[xrefs].attrs) - {"value"}:
-            raise Refused("its EXT copy has no single <xrefs> with only a value")
-        if new != old:
-            if (ctx.get(xrefs, "value") or "") != xrefs_value(old):
-                raise Refused("its xrefs value does not rebuild from its t_xref records")
-            text = xrefs_value(new)
-            fragment = f'<xrefs value="{encode_attr(text, ctx.encoding)}"/>' if text else "<xrefs/>"
-            ctx.replace(xrefs, fragment, what)
-        record = ctx.records.get(owner.table, guid)
+        if owner.ext >= 0:  # a new attribute's xrefs are built with it
+            xrefs = ctx.child(owner.ext, "xrefs")
+            if xrefs is None or set(ctx.doc.tags[xrefs].attrs) - {"value"}:
+                raise Refused("its EXT copy has no single <xrefs> with only a value")
+            if new != old:
+                if (ctx.get(xrefs, "value") or "") != xrefs_value(old):
+                    raise Refused("its xrefs value does not rebuild from its t_xref records")
+                text = xrefs_value(new)
+                fragment = f'<xrefs value="{encode_attr(text, ctx.encoding)}"/>' if text else "<xrefs/>"
+                ctx.replace(xrefs, fragment, what)
+        record = ctx.records.get(owner.table, guid) or ctx.inserted[owner.table, guid]
         column = ctx.changes_of(owner.table, guid).get("attr_stereotype")
         stereotype = (column[1] if column else record.values.get("attr_stereotype")) or None
         before, after = self.entries(old), self.entries(new)
@@ -753,6 +806,147 @@ class _Stereotypes:
         return found
 
 
+# Attributes
+
+_PRIMITIVE = "EAJava_"
+_ATTRIBUTE_LIST = "attributes"
+
+
+class _Attributes:
+    """Attributes (F16-F19): the UML ``ownedAttribute`` in the class and the EXT ``attribute`` in its
+    ``attributes``, with the attribute's new tags and ``t_xref`` rows built inside it (their APPs are the tag and
+    stereotype handlers'). EA writes no empty ``<attributes/>``: a class without attributes has none, so the first
+    new one inserts it right after ``extendedProperties``, and removing every attribute removes it. A primitive
+    type name with no ``EAJava_<name>`` gets one, once (F17); none is ever removed. A deleted attribute takes its
+    APPs with it; its tags and ``t_xref`` rows must be deleted in the same change set. Type and classifier
+    agreement is ``reader.refusal``'s (the backend applies it to new attributes)."""
+
+    def class_of(self, ctx: Context, values: dict[str, Any]) -> tuple[int, int]:
+        """The UML and EXT element of the attribute's class."""
+        ref = values.get("attr_object_id")
+        if not isinstance(ref, Ref) or ref.table != "t_object":
+            raise Refused(f"attr_object_id {ref!r} is no t_object Ref")
+        if ("t_object", ref.key) in ctx.inserted:
+            raise Refused(f"its class t_object {key_str(ref.key)} is inserted in the same change set")
+        if ctx.records.get("t_object", ref.key) is None:
+            raise Refused(f"its class t_object {key_str(ref.key)} is not in this export")
+        own = xmi_id(ref.key)
+        uml, ext = ctx.index.uml.get(own), ctx.index.ext_elements.get(own)
+        if uml is None or ctx.doc.tags[uml].name != "packagedElement" or ext is None:
+            raise Refused(f"its class t_object {key_str(ref.key)} has no UML packagedElement and EXT element")
+        return uml, ext
+
+    def type_ref(self, ctx: Context, values: dict[str, Any], what: str) -> str | None:
+        """The UML ``type/@xmi:idref``: the classifier's element id, or ``EAJava_<type>`` for a primitive
+        (classifier ``'0'``), added if the file has none; None for an untyped attribute (an enumeration
+        literal, F18)."""
+        type_, classifier = values.get("attr_type") or None, values.get("attr_classifier")
+        if isinstance(classifier, Ref):
+            own = xmi_id(classifier.key)
+            if classifier.table != "t_object" or own not in ctx.index.uml:
+                raise Refused(f"attr_classifier {classifier!r} has no UML element in this export to type it with")
+            return own
+        if classifier is None and type_ is None:
+            return None
+        if classifier != "0" or type_ is None:
+            raise Refused(
+                f"attr_type {type_!r} with attr_classifier {classifier!r}: EA types an attribute by an element Ref, "
+                "or by a primitive name with classifier '0'"
+            )
+        if type_ not in ctx.index.primitives and type_ not in ctx.new_primitives:
+            if not _XML_NAME.match(_PRIMITIVE + type_):
+                raise Refused(f"primitive type {type_!r} is no XML name for its EAJava_ PrimitiveType")
+            if ctx.index.primitive_package < 0:
+                raise Refused(f"no EA_Java_Types_Package in this export to hold the new primitive type {type_!r}")
+            ctx.add_child(
+                ctx.index.primitive_package,
+                primitive(type_, encoding=ctx.encoding),
+                f"{what}: primitive type {type_}",
+            )
+            ctx.new_primitives.add(type_)
+        return _PRIMITIVE + type_
+
+    def insert(self, ctx: Context, record: Record) -> None:
+        what = f"insert t_attribute {key_str(record.key)}"
+        values = record.values
+        if values.get("attr_ea_guid") != record.key:
+            raise Refused(f"attr_ea_guid {values.get('attr_ea_guid')!r} is not its key")
+        uml, ext = self.class_of(ctx, values)
+        if values.get("attr_lowerbound") is None or values.get("attr_upperbound") is None:
+            raise Refused("EA writes both bounds of an attribute: attr_lowerbound and attr_upperbound are needed")
+        type_ref = self.type_ref(ctx, values, what)
+        me = Ref("t_attribute", record.key)
+        tags = [i.record for i in ctx.changes.inserts if i.record.table == "t_attributetag"]
+        tags = [t for t in tags if t.values.get("attr_elementid") == me]
+        xrefs = [i.record.values for i in ctx.changes.inserts if i.record.table == "t_xref"]
+        xrefs = [x for x in xrefs if x.get("attr_client") == record.key]
+        xrefs.sort(key=lambda x: x.get("attr_name") != _STEREOTYPES)  # a Stereotypes row first (F13)
+        literals = 3 if values.get("attr_default") is not None else 2
+        try:
+            uml_fragment = uml_attribute(values, type_ref, ctx.next_literals(literals), encoding=ctx.encoding)
+            ext_fragment = ext_attribute(
+                values,
+                ctx.next_localid("attribute"),
+                tags=[ext_tag("t_attributetag", t.values, encoding=ctx.encoding) for t in tags],
+                xrefs=xrefs,
+                encoding=ctx.encoding,
+            )
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
+        ctx.add_child(uml, uml_fragment, what)
+        attributes = ctx.kids(ext, _ATTRIBUTE_LIST)
+        if len(attributes) > 1:
+            raise Refused(f"its class's EXT element has {len(attributes)} <attributes>")
+        if attributes:
+            ctx.add_child(attributes[0], ext_fragment, what)
+            return
+        extended = ctx.child(ext, "extendedProperties")
+        if extended is None:
+            raise Refused("its class's EXT element has no single <extendedProperties> to put <attributes> after")
+        ctx.add_child(ext, ext_fragment, what, after=extended, wrap=_ATTRIBUTE_LIST)
+
+    def delete(self, ctx: Context, record: Record) -> None:
+        what = f"delete t_attribute {key_str(record.key)}"
+        own = xmi_id(record.key)
+        uml, ext = ctx.index.uml.get(own), ctx.index.ext_attributes.get(own)
+        if uml is None or ctx.doc.tags[uml].name != "ownedAttribute" or ext is None:
+            raise Refused("it has no UML ownedAttribute and EXT attribute in this export")
+        me = Ref("t_attribute", record.key)
+        kept = [
+            f"t_attributetag {key_str(t.key)}"
+            for t in ctx.records.records("t_attributetag")
+            if t.values.get("attr_elementid") == me and ("t_attributetag", t.key) not in ctx.deleted
+        ]
+        kept += [
+            f"t_xref {key_str(x.key)}"
+            for x in ctx.records.records("t_xref")
+            if x.values.get("attr_client") == record.key and ("t_xref", x.key) not in ctx.deleted
+        ]
+        if kept:
+            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it)")
+        ctx.remove(uml, what)
+        ctx.remove(ext, what)
+        for i in ctx.apps(own):
+            if ctx.doc.tags[i].name.startswith(CUSTOM + ":"):
+                ctx.remove_app(i, what)
+            else:
+                ctx.remove(i, what)
+        if ctx.doc.tags[ext].parent is not None:
+            ctx.attribute_lists.add(ctx.doc.tags[ext].parent)
+
+    def update(self, ctx: Context, update: Update, record: Record) -> None:
+        """Column updates are the value path's (and the Stereotype column the stereotype updater's)."""
+
+    def finish(self, ctx: Context) -> list[str]:
+        """An ``attributes`` list left with no attribute is removed: EA writes none for a class without them."""
+        for parent in sorted(ctx.attribute_lists):
+            if ctx.inserts_into(parent):
+                continue
+            if all(ctx.is_removed(i) for i in ctx.kids(parent)):
+                ctx.remove(parent, f"<attributes> left empty at offset {ctx.doc.tags[parent].start}")
+        return []
+
+
 _TAGS = _Tags()
 _STEREO = _Stereotypes()
 HANDLERS: dict[str, Handler] = {
@@ -760,6 +954,7 @@ HANDLERS: dict[str, Handler] = {
     "t_attributetag": _TAGS,
     "t_connectortag": _TAGS,
     "t_xref": _STEREO,
+    "t_attribute": _Attributes(),
 }
 #: updaters of a table besides its handler: the owners' Stereotype column
 UPDATERS: dict[str, tuple[Updater, ...]] = {

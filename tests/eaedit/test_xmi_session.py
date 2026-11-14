@@ -308,3 +308,30 @@ def test_stereotypes_commit_on_xmi(tmp_path):
     assert (
         '<thecustomprofile:connTag base_Association="EAID_E3F34CDC_6714_48d4_A59B_6458D41189BC" connTag="c"/>' in text
     )
+
+
+def test_attributes_commit_on_xmi(tmp_path):
+    """Stage 4 attributes through a Session: new attributes typed by a primitive, by a class and by a new primitive
+    (EA's GUIDs from probe 4), a deleted attribute with a tag, and a reorder commit, and the file re-opens with
+    them."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    limit = "{84F30D97-157E-44a5-A3BB-5996D97693A6}"
+    added_int, added_class = "{3995BBE2-4EF3-42a9-93A2-F92DDFD1A1BF}", "{D4530F76-F8F4-460f-8451-42C1101BEAE9}"
+    added_new_prim = "{99AA4EB8-1E27-4b32-B32A-9D3D2FDED1AF}"
+    session = _open(path)
+    session.add_attribute(ZETA, "added_int", type="int", lower="0", notes="attr note", guid=added_int)
+    session.add_attribute(ZETA, "added_class", type=ALPHA, guid=added_class)
+    session.add_attribute(ZETA, "added_new_prim", type="float", guid=added_new_prim)
+    session.delete_attribute(limit)
+    session.move_attribute(LAST, 1)
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    assert records.get("t_attribute", added_class).values["attr_classifier"] == Ref("t_object", ALPHA)
+    assert records.get("t_attribute", added_new_prim).values["attr_type"] == "float"
+    assert records.get("t_attribute", limit) is None
+    assert [records.get("t_attribute", g).values["attr_pos"] for g in (SECOND, LAST)] == [0, 1]
+    text = path.read_text(encoding="cp1252")
+    assert text.count('xmi:id="EAJava_float"') == 1
+    assert 'base_Property="EAID_84F30D97_157E_44a5_A3BB_5996D97693A6"' not in text

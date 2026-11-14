@@ -109,7 +109,8 @@ each with the ``forms`` form its attribute holds:
 - ``t_object``: alias at ``properties/@alias`` (not a package's), modified date at
   ``project/@modified``; ``t_package``: modified date at ``times/@modified``;
 - ``t_attribute``: name at UML ``ownedAttribute/@name`` and EXT ``attribute/@name``, alias at
-  ``style/@value``;
+  ``style/@value``, position (Pos) at EXT ``containment/@position`` (EA keeps the attributes in name
+  order in the file, so a reorder changes only the positions);
 - ``t_connector``: an association's name at UML ``packagedElement/@name``, EXT ``connector/@name``
   and ``labels/@mt`` (other connector types refused); notes at ``documentation/@value``;
 - tags: Value and Notes in ``tag/@value`` (or an attribute tag's ``@notes``), and the profile
@@ -155,6 +156,7 @@ EDITABLE: dict[str, frozenset[str]] = {
             "attr_type",
             "attr_classifier",
             "attr_stereotype",
+            "attr_pos",
         }
     ),
     "t_connector": frozenset(
@@ -878,6 +880,7 @@ class _Reader:
             self.locate(name_field, [self.at(uml, "name", "text"), self.at(attribute, "name", "text")])
         # the alias; EA inserts @value into an empty <style/> (probe 3)
         self.locate_in(("t_attribute", key, "attr_style"), attribute, "style", "value", "text")
+        self.locate_in(("t_attribute", key, "attr_pos"), attribute, "containment", "position", "int")
         self.locate_bounds(attribute, key, uml)
         self.locate_type(attribute, key, uml)
         self.read_xrefs(attribute)
@@ -1316,13 +1319,16 @@ def refusal(
     changes: dict[str, tuple[Any, Any]],
     source: SourceMap | None = None,
     classifiers: dict[Key, str | None] | None = None,
+    *,
+    new_primitive: bool = False,
 ) -> str | None:
     """Why ``changes`` to the record with ``values`` cannot be patched in place, or None.
 
     An attribute's type and classifier share the UML ``type/@xmi:idref`` and must agree after the
     change: a classifier Ref names an element of ``source`` whose name is the type; classifier ``'0'``
-    a primitive with an ``EAJava_<type>`` element. Adding that element is stage 4 (R4). ``classifiers``
-    gives the elements' names after the change set (default: ``source.classifiers``, as read).
+    a primitive with an ``EAJava_<type>`` element. Adding that element is only planned for a new attribute
+    (``new_primitive``: the structural planner adds it). ``classifiers`` gives the elements' names after
+    the change set (default: ``source.classifiers``, as read).
 
     A tag's changes are not refused here: setting or clearing its effective value, or switching Value
     to or from ``<memo>``, is planned structurally (``eacore.xmi.structure``).
@@ -1333,7 +1339,8 @@ def refusal(
             return reason
     if table == "t_attribute" and {"attr_type", "attr_classifier"} & changes.keys():
         source = source or SourceMap()
-        return _type_refusal(values, changes, source, source.classifiers if classifiers is None else classifiers)
+        known = source.classifiers if classifiers is None else classifiers
+        return _type_refusal(values, changes, source, known, new_primitive)
     return None
 
 
@@ -1352,6 +1359,7 @@ def _type_refusal(
     changes: dict[str, tuple[Any, Any]],
     source: SourceMap,
     classifiers: dict[Key, str | None],
+    new_primitive: bool = False,
 ) -> str | None:
     type_ = changes["attr_type"][1] if "attr_type" in changes else values.get("attr_type")
     classifier = changes["attr_classifier"][1] if "attr_classifier" in changes else values.get("attr_classifier")
@@ -1373,6 +1381,8 @@ def _type_refusal(
                 f"attr_type {type_!r} names an element but attr_classifier is '0' (a primitive): "
                 "they must agree, change them together"
             )
+        if new_primitive:
+            return None
         return f"no PrimitiveType EAJava_{type_} in the file to type the attribute with (adding one is stage 4)"
     return f"attr_classifier {classifier!r} is neither an element Ref nor '0'"
 
