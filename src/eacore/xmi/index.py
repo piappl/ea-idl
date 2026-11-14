@@ -53,6 +53,8 @@ class XmiIndex:
     #: diagram objects (``diagram/elements/element``) by subject
     diagram_objects: dict[str, list[int]] = field(default_factory=dict)
     uml_model: int = -1
+    #: EA's extension's ``connectors`` list, -1 if there is none
+    connectors: int = -1
     primitivetypes: int = -1
     #: the package the primitives sit in (``EAJavaTypesPackage``), -1 if there is none
     primitive_package: int = -1
@@ -149,7 +151,8 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
             _count_localid(d, idx, d.first(operation, "model"), "operation")
         for link in d.kids(d.first(element, "links")):
             idx.links.setdefault(d.get(doc.tags[link], "xmi:id") or "", []).append(link)
-    for connector in d.kids(d.first(extension, "connectors"), "connector"):
+    idx.connectors = d.first(extension, "connectors")
+    for connector in d.kids(idx.connectors, "connector"):
         idx.ext_connectors[d.get(doc.tags[connector], "xmi:idref") or ""] = connector
         _count_localid(d, idx, d.first(connector, "model"), "connector")
     idx.primitivetypes = d.first(extension, "primitivetypes")

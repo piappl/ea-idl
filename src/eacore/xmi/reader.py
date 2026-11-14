@@ -121,9 +121,10 @@ each with the ``forms`` form its attribute holds:
   effective value and switching Value to or from ``<memo>`` add, remove or move the copy: the
   structural planner (``eacore.xmi.structure``) writes those.
 
-The Stereotype column of elements, attributes and connectors and the ``t_xref`` columns are ``EDITABLE``
-but not located (``PLANNED``): the structural planner rewrites them with the copies EA keeps (the owner's
-whole ``xrefs/@value``, its profile applications, a connector's label).
+The Stereotype column of elements, attributes and connectors, a connector's ends (``attr_start_object_id``,
+``attr_end_object_id``: a reconnect) and the ``t_xref`` columns are ``EDITABLE`` but not located (``PLANNED``):
+the structural planner rewrites them with the copies EA keeps (the owner's whole ``xrefs/@value``, its profile
+applications, a connector's label; a reconnected end's UML type, EXT end, ``links`` entries and diagram links).
 
 Refused columns are in ``SourceMap.refused`` with the reason, not in the map.
 """
@@ -168,6 +169,8 @@ EDITABLE: dict[str, frozenset[str]] = {
             "attr_destrole",
             "attr_sourcecard",
             "attr_destcard",
+            "attr_start_object_id",
+            "attr_end_object_id",
         }
     ),
     "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
@@ -192,7 +195,7 @@ EDITABLE: dict[str, frozenset[str]] = {
 PLANNED: dict[str, frozenset[str]] = {
     "t_object": frozenset({"attr_stereotype"}),
     "t_attribute": frozenset({"attr_stereotype"}),
-    "t_connector": frozenset({"attr_stereotype"}),
+    "t_connector": frozenset({"attr_stereotype", "attr_start_object_id", "attr_end_object_id"}),
     "t_xref": EDITABLE["t_xref"],
 }
 

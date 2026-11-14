@@ -321,3 +321,35 @@ def test_fragments_nest_with_relative_tabs(doc, rs, idx):
     assert f.profile_stereotype("newTag", "Class", tag=True, encoding=ENC) == relative(stereotype) + "\n" + relative(
         extension
     )
+
+
+NODE_ID = "{8A0299CF-0289-42f6-984A-BCD72B6581B9}"  # Node -> Identifier "id", navigable target (before export)
+SELF = "{73C21C82-3D34-46f5-A7E4-4130E050BE84}"  # Node -> Node "children", navigable target
+
+
+@pytest.mark.parametrize("key", [NODE_ID, SELF])
+def test_navigable_association_matches_ea(key):
+    """A navigable target end is not an ``ownedEnd`` of the association but an ``ownedAttribute`` (with
+    ``association=``) of the source class; the association keeps both ``memberEnd``s (EA's own text, byte for
+    byte, in the before export)."""
+    before = open_xmi(BEFORE)
+    rs, idx = read_records(before)[0], index_document(before)
+    connector = values(rs, "t_connector", key)
+    assert connector["attr_destisnavigable"] == 1
+    assert f.uml_association(connector, {}, encoding=ENC) == relative(before, idx.uml[xmi_id(key)])
+    end = idx.uml["EAID_dst" + xmi_id(key)[7:]]
+    assert before.tags[end].name == "ownedAttribute"
+    assert f.uml_navigable_end(connector, (), encoding=ENC) == relative(before, end)
+
+
+def test_navigable_source_end_not_evidenced():
+    connector = {"attr_ea_guid": NODE_ID, "attr_sourceisnavigable": 1, "attr_destisnavigable": 0}
+    with pytest.raises(ValueError, match="navigable src end"):
+        f.uml_association(connector, {}, encoding=ENC)
+    with pytest.raises(ValueError, match="not navigable"):
+        f.uml_navigable_end(connector, (), encoding=ENC)
+
+
+def relative(doc, index: int) -> str:
+    tag = doc.tags[index]
+    return "\n".join(line.removeprefix("\t" * tag.depth) for line in doc.text[tag.start : tag.close_end].split("\n"))

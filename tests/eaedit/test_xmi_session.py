@@ -335,3 +335,27 @@ def test_attributes_commit_on_xmi(tmp_path):
     text = path.read_text(encoding="cp1252")
     assert text.count('xmi:id="EAJava_float"') == 1
     assert 'base_Property="EAID_84F30D97_157E_44a5_A3BB_5996D97693A6"' not in text
+
+
+def test_connectors_commit_on_xmi(tmp_path):
+    """Stage 4 connectors through a Session: a new association with eaedit's defaults (a navigable target end, held
+    by the source class in UML), a deleted self-association and a reconnected target commit, and the file re-opens
+    with them."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    links, node_self = "{8DDC7CF1-005B-4c4f-958C-91F4DAF4B828}", "{73C21C82-3D34-46f5-A7E4-4130E050BE84}"
+    node_id, name = "{8A0299CF-0289-42f6-984A-BCD72B6581B9}", "{C80FCE8A-8284-4170-8861-36ECC06D8915}"
+    session = _open(path)
+    session.connect(ZETA, ALPHA, type="Association", name="links", guid=links)
+    session.delete_connector(node_self)
+    session.reconnect(node_id, target=name)
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    new = records.get("t_connector", links).values
+    assert new["attr_start_object_id"] == Ref("t_object", ZETA) and new["attr_destisnavigable"] == 1
+    assert records.get("t_connector", node_self) is None
+    assert records.get("t_connector", node_id).values["attr_end_object_id"] == Ref("t_object", name)
+    text = path.read_text(encoding="cp1252")
+    assert 'xmi:id="EAID_dstDC7CF1_005B_4c4f_958C_91F4DAF4B828"' in text  # the navigable end, in Zeta
+    assert "EAID_73C21C82_3D34_46f5_A7E4_4130E050BE84" not in text

@@ -69,6 +69,8 @@ class _Plan:
     intended: dict[Field, Any]
     inserts: list[Record]
     deletes: set[tuple[str, Key]]
+    #: columns of inserted records the export cannot hold, whose (default) values the planner accepted unwritten
+    unheld: frozenset[Field] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -278,7 +280,7 @@ class XmiBackend:
                     intended[(update.table, update.key, column)] = new
         inserts = [insert.record for insert in changes.inserts]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
-        return [], _Plan(edits, intended, inserts, deletes)
+        return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld))
 
     def _patches(
         self, doc: XmiDocument, records: RecordSet, changes: ChangeSet, handled: AbstractSet[Field] = frozenset()
@@ -483,6 +485,8 @@ class XmiBackend:
         for (table, key), record in wanted.items():
             back = added[table, key].values
             for column, value in record.values.items():
+                if (table, key, column) in plan.unheld:
+                    continue
                 if not _same_value(value, back.get(column)):
                     raise fail(f"{_what(table, key, column)} reads back as {back.get(column)!r}, not {value!r}")
         # updates as intended

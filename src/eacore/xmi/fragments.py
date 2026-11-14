@@ -243,44 +243,54 @@ def _end_readonly(changeable: Any) -> str:
     raise ValueError(f"the UML end of changeability {changeable!r} is not evidenced")
 
 
-def uml_association(values: Values, ends: Mapping[str, Sequence[int]], *, encoding: str) -> str:
-    """An association's UML ``packagedElement`` with a ``memberEnd`` and ``ownedEnd`` per end, target
-    (``dst``) first. ``ends`` gives the ``EAID_LI`` counters of each end's lowerValue and upperValue,
-    by ``src``/``dst``; an end without a multiplicity has none.
+_END_SIDES = (("dst", "attr_dest", "attr_end_object_id"), ("src", "attr_source", "attr_start_object_id"))
 
-    not written: the EXT connector's columns. A navigable end (EA writes it as an ``ownedAttribute`` of
-    the class) and an aggregate end are not evidenced and raise."""
+
+def _association_end(values: Values, side: str, literal_ids: Sequence[int], tag: str, encoding: str) -> str:
+    """One end's UML ``Property``: an ``ownedEnd`` of the association, or (navigable) an ``ownedAttribute`` of
+    the class at the other end. EA ids it ``EAID_src``/``EAID_dst`` + the connector id less its first two hex
+    digits (R2)."""
+    prefix, column = next((p, c) for s, p, c in _END_SIDES if s == side)
     guid = values["attr_ea_guid"]
     own = xmi_id(guid)
+    aggregate = values.get(prefix + "isaggregate") or 0
+    if aggregate:
+        raise ValueError(f"the UML form of an aggregate {side} end is not evidenced")
+    attrs = [
+        ("xmi:type", "uml:Property"),
+        ("xmi:id", f"EAID_{side}{own[7:]}"),
+        ("name", values.get(prefix + "role")),
+        ("visibility", _visibility(values.get(prefix + "access"))),
+        ("association", own),
+        ("isStatic", "false"),
+        ("isReadOnly", _end_readonly(values.get(prefix + "changeable"))),
+        ("isDerived", "false"),
+        ("isOrdered", _flag(values.get(prefix + "isordered") or 0)),
+        ("isUnique", "true"),
+        ("isDerivedUnion", "false"),
+        ("aggregation", _AGGREGATION[aggregate]),
+    ]
+    children = [_value_child("type", "xmi:idref", _id(values.get(column)), encoding)]
+    children += _bounds(_card(values.get(prefix + "card")), literal_ids, guid, encoding, True)
+    return _element(tag, attrs, encoding, children)
+
+
+def uml_association(values: Values, ends: Mapping[str, Sequence[int]], *, encoding: str) -> str:
+    """An association's UML ``packagedElement``: per end, target (``dst``) first, a ``memberEnd`` and, unless the
+    end is navigable, its ``ownedEnd``. ``ends`` gives the ``EAID_LI`` counters of each end's lowerValue and
+    upperValue, by ``src``/``dst``; an end without a multiplicity has none.
+
+    A navigable target end is written by ``uml_navigable_end`` into the source class instead (EA's form in every
+    fixture). not written: the EXT connector's columns. A navigable source end and an aggregate end are not
+    evidenced and raise."""
+    if values.get("attr_sourceisnavigable"):
+        raise ValueError("the UML form of a navigable src end is not evidenced")
+    own = xmi_id(values["attr_ea_guid"])
     children: list[str] = []
-    for side, prefix, element in (
-        ("dst", "attr_dest", values.get("attr_end_object_id")),
-        ("src", "attr_source", values.get("attr_start_object_id")),
-    ):
-        if values.get(prefix + "isnavigable"):
-            raise ValueError(f"the UML form of a navigable {side} end is not evidenced")
-        aggregate = values.get(prefix + "isaggregate") or 0
-        if aggregate:
-            raise ValueError(f"the UML form of an aggregate {side} end is not evidenced")
-        end_id = f"EAID_{side}{own[7:]}"
-        attrs = [
-            ("xmi:type", "uml:Property"),
-            ("xmi:id", end_id),
-            ("name", values.get(prefix + "role")),
-            ("visibility", _visibility(values.get(prefix + "access"))),
-            ("association", own),
-            ("isStatic", "false"),
-            ("isReadOnly", _end_readonly(values.get(prefix + "changeable"))),
-            ("isDerived", "false"),
-            ("isOrdered", _flag(values.get(prefix + "isordered") or 0)),
-            ("isUnique", "true"),
-            ("isDerivedUnion", "false"),
-            ("aggregation", _AGGREGATION[aggregate]),
-        ]
-        end_children = [_value_child("type", "xmi:idref", _id(element), encoding)]
-        end_children += _bounds(_card(values.get(prefix + "card")), ends.get(side, ()), guid, encoding, True)
-        children.append(_value_child("memberEnd", "xmi:idref", end_id, encoding))
-        children.append(_element("ownedEnd", attrs, encoding, end_children))
+    for side, prefix, _ in _END_SIDES:
+        children.append(_value_child("memberEnd", "xmi:idref", f"EAID_{side}{own[7:]}", encoding))
+        if not values.get(prefix + "isnavigable"):
+            children.append(_association_end(values, side, ends.get(side, ()), "ownedEnd", encoding))
     attrs = [
         ("xmi:type", "uml:Association"),
         ("xmi:id", own),
@@ -288,6 +298,15 @@ def uml_association(values: Values, ends: Mapping[str, Sequence[int]], *, encodi
         ("visibility", "public"),
     ]
     return _element("packagedElement", attrs, encoding, children)
+
+
+def uml_navigable_end(values: Values, literal_ids: Sequence[int], *, encoding: str) -> str:
+    """A navigable target end: an ``ownedAttribute`` (with ``association=``) of the source class, typed by the
+    target. ``literal_ids`` are its bounds' ``EAID_LI`` counters. No fixture has a navigable end with a
+    multiplicity: its bounds follow the ``ownedEnd``'s (type first)."""
+    if not values.get("attr_destisnavigable"):
+        raise ValueError("the dst end is not navigable: it is an ownedEnd of the association")
+    return _association_end(values, "dst", literal_ids, "ownedAttribute", encoding)
 
 
 def uml_generalization(values: Values, *, substitutable: str = "true", encoding: str) -> str:

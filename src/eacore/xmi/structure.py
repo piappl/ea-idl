@@ -10,10 +10,10 @@ a table without one is refused. The planner keeps the copies that are no records
   added with the first APP of that NAME and metaclass, removed with the last (F6, F7). A qualified stereotype's
   APP ``thecustomprofile:P__N`` applies the PROFILE stereotype ``P::N`` (its ``__EAStereoName``).
 
-Tags (F5-F10), stereotypes (F11-F15) and attributes with their new primitive types (F16-F19) are planned here; a
-stereotype's ``t_xref`` rows and Stereotype column are planned per owner once every change is seen (a handler's
-``finish``). ``UPDATERS`` plan the updates of a table besides its handler (the Stereotype column of elements,
-attributes and connectors).
+Tags (F5-F10), stereotypes (F11-F15), attributes with their new primitive types (F16-F19) and connectors with
+their reconnects (F23-F26) are planned here; a stereotype's ``t_xref`` rows and Stereotype column are planned
+per owner once every change is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a table besides its
+handler (the Stereotype column of elements, attributes and connectors).
 
 New children of one parent are inserted together (EA order is not kept: ruling R1, appended). New ids continue
 the file's counters (ruling R2): ``EAID_LI`` literal numbers and each kind's ``ea_localid``.
@@ -33,12 +33,19 @@ from eacore.xmi.codec import decode_attr, encode_attr, note_to_xmi
 from eacore.xmi.document import XmiDocument
 from eacore.xmi.edits import TextEdit, XmiPatchError, insert_child, remove_element
 from eacore.xmi.fragments import (
+    annotated_element,
     app,
     ext_attribute,
+    ext_connector,
     ext_tag,
+    links_entry,
     primitive,
     profile_stereotype,
+    uml_association,
     uml_attribute,
+    uml_dependency,
+    uml_generalization,
+    uml_navigable_end,
     xrefs_value,
 )
 from eacore.xmi.index import XmiIndex, xmi_id
@@ -71,6 +78,9 @@ class StructurePlan:
     refusals: list[str] = field(default_factory=list)
     #: update columns the planner wrote itself: the value path skips them
     handled: set[Field] = field(default_factory=set)
+    #: columns of inserted records the export cannot hold, with a value the planner accepted unwritten (EA's
+    #: default): the re-read is not expected to give them back
+    unheld: set[Field] = field(default_factory=set)
 
 
 class Refused(Exception):
@@ -127,6 +137,12 @@ class Context:
         self.new_primitives: set[str] = set()
         #: EXT ``attributes`` lists an attribute is removed from (``_Attributes.finish``)
         self.attribute_lists: set[int] = set()
+        #: EXT ``links`` lists an entry is removed from (``_Connectors.finish``)
+        self.link_lists: set[int] = set()
+        #: connectors whose reconnect is planned (``_Connectors.update``, once per connector)
+        self.reconnected: set[Key] = set()
+        #: columns of inserted records the export cannot hold (``StructurePlan.unheld``)
+        self.unheld: set[Field] = set()
 
     # reading the document
 
@@ -225,6 +241,26 @@ class Context:
         if head is None:
             raise Refused(f"<{tag.name} {name}> cannot be taken out")
         self.edits.append(TextEdit(tag.start + head.start(), span.end + 1, "", what))
+
+    def move(self, index: int, parent: int, values: dict[tuple[int, str], str], what: str) -> None:
+        """Cut the element and insert it as the last child of ``parent`` (R3), its lines re-indented, with the
+        attribute values ``values`` ((element in it, attribute) -> value) changed in the moved text."""
+        tag, text = self.doc.tags[index], self.doc.text
+        changes = []
+        for (inner, name), value in values.items():
+            span = self.doc.tags[inner].attrs.get(name)
+            if span is None:
+                raise Refused(f"<{self.doc.tags[inner].name}> has no {name} to change")
+            changes.append((span.start, span.end, encode_attr(value, self.encoding)))
+        body, cursor = [], tag.start
+        for start, end, value in sorted(changes):
+            body += [text[cursor:start], value]
+            cursor = end
+        body.append(text[cursor : tag.close_end])
+        drop = "\t" * tag.depth
+        fragment = "\n".join(line.removeprefix(drop) for line in "".join(body).split("\n"))
+        self.remove(index, what)
+        self.add_child(parent, fragment, what)
 
     def replace(self, index: int, fragment: str, what: str) -> None:
         """Replace a one-line, self-closing element with ``fragment`` (one line)."""
@@ -341,9 +377,13 @@ class _Tags:
         if not isinstance(ref, Ref) or ref.table != owner_table:
             raise Refused(f"{column} {ref!r} is no {owner_table} Ref")
         if (owner_table, ref.key) in ctx.inserted:
+            # its EXT tag is built inside the new attribute or connector (``_Attributes``, ``_Connectors``); only
+            # its APP is planned here
             if owner_table == "t_attribute":
-                # its EXT tag is built inside the new attribute (``_Attributes``); only its APP is planned here
                 return _Owner(-1, -1, xmi_id(ref.key), "Property", "attribute")
+            if owner_table == "t_connector":
+                kind = ctx.inserted[owner_table, ref.key].values.get("attr_connector_type") or "connector"
+                return _Owner(-1, -1, xmi_id(ref.key), "Association" if kind == "Association" else None, kind)
             raise Refused(f"its owner {owner_table} {key_str(ref.key)} is inserted in the same change set")
         record = ctx.records.get(owner_table, ref.key)
         if record is None:
@@ -618,8 +658,12 @@ class _Stereotypes:
     def owner(self, ctx: Context, guid: str) -> _StereoOwner:
         for table in ("t_object", "t_attribute", "t_connector"):
             if (table, guid) in ctx.inserted:
+                # a new attribute's or connector's xrefs are built with it (``ext=-1``)
                 if table == "t_attribute":
                     return _StereoOwner(table, guid, -1, xmi_id(guid), "Property", "attribute")
+                if table == "t_connector":
+                    kind = ctx.inserted[table, guid].values.get("attr_connector_type") or "connector"
+                    return _StereoOwner(table, guid, -1, xmi_id(guid), _CONNECTOR_META.get(kind), kind)
                 raise Refused(f"its owner {table} {guid} is inserted in the same change set")
         for table in ("t_object", "t_attribute", "t_connector"):
             record = ctx.records.get(table, guid)
@@ -676,7 +720,7 @@ class _Stereotypes:
             return  # its whole fragment goes, with its xrefs and APPs
         owner = self.owner(ctx, guid)
         what = f"stereotypes of {owner.table} {key_str(guid)}"
-        if owner.ext >= 0:  # a new attribute's xrefs are built with it
+        if owner.ext >= 0:  # a new attribute's or connector's xrefs are built with it
             xrefs = ctx.child(owner.ext, "xrefs")
             if xrefs is None or set(ctx.doc.tags[xrefs].attrs) - {"value"}:
                 raise Refused("its EXT copy has no single <xrefs> with only a value")
@@ -949,6 +993,418 @@ class _Attributes:
         return []
 
 
+# Connectors
+
+#: connector kinds EA was observed writing (ruling R7)
+_CONNECTOR_KINDS = frozenset({"Association", "Generalization", "Dependency", "NoteLink"})
+#: connector kinds a reconnect is planned for (a NoteLink's is not)
+_RECONNECT_KINDS = frozenset({"Association", "Generalization", "Dependency"})
+#: t_connector columns EA's XMI holds nowhere for a connector of those kinds (EA's own export of its own new
+#: connectors leaves them out; the sequence points are a message's only): a new connector may hold nothing or EA's
+#: default 0 there, which the re-read cannot give back
+_UNHELD = frozenset(
+    {
+        "attr_diagramid",
+        "attr_isbold",
+        "attr_target2",
+        "attr_start_edge",
+        "attr_end_edge",
+        "attr_ptstartx",
+        "attr_ptstarty",
+        "attr_ptendx",
+        "attr_ptendy",
+    }
+)
+#: t_connector columns located in its UML fragment (the value path's patches there go if the fragment moves)
+_UML_COLUMNS = ("attr_name", "attr_sourcerole", "attr_destrole", "attr_sourcecard", "attr_destcard")
+_ENDS = (("attr_start_object_id", "source", "src", "SOID"), ("attr_end_object_id", "target", "dst", "EOID"))
+_DUID = re.compile(r"(?:^|;)DUID=([^;]*)")
+
+
+@dataclass(frozen=True)
+class _End:
+    record: Record  # its t_object
+    own: str  # its xmi id
+    ext: int  # its EXT element
+    uml: int  # its UML element (-1: none)
+    localid: int
+
+
+class _Connectors:
+    """Connectors (F23-F26): an Association's UML ``packagedElement`` in its target's package (a navigable target
+    end is an ``ownedAttribute`` of the source class), a Generalization's ``generalization`` in the source, a
+    Dependency's ``packagedElement`` in the source's package, a NoteLink's ``annotatedElement`` in the note's
+    ``ownedComment``; the EXT ``connector`` (with its new tags and ``t_xref`` rows built inside) and a ``links`` entry
+    in each end's EXT element (two in one element for a self-connector). EA writes no empty ``<links/>``: the first
+    entry of an element without one opens it, and an element's last entry going takes it out.
+
+    A delete removes all of these, the APPs on the connector and its diagram links (R4; a link has no ``seqno``, F3);
+    its tags and ``t_xref`` rows must be deleted with it, as eaedit's ``delete_connector`` does. A reconnect (a
+    changed ``attr_start_object_id``/``attr_end_object_id``) retypes the end's UML Property (or a generalization's
+    ``general``, a dependency's ``supplier``/``client``), rewrites the EXT end and its ``model``, moves the ``links``
+    entry to the new end's element, moves the UML fragment where the new end puts it (R3: the association with its
+    target's package, a navigable end with its class, a generalization with its source, a dependency with its
+    source's package) and removes its diagram links from diagrams that do not show both new ends (F4); a link that
+    stays names the new end's diagram object (its DUID) as its SOID/EOID. Ends created in the same change set are
+    refused (elements are not yet written)."""
+
+    # the ends
+
+    def end(self, ctx: Context, values: dict[str, Any], column: str, side: str) -> _End:
+        ref = values.get(column)
+        if not isinstance(ref, Ref) or ref.table != "t_object":
+            raise Refused(f"its {side} {column} {ref!r} is no t_object Ref")
+        if ("t_object", ref.key) in ctx.inserted:
+            raise Refused(f"its {side} t_object {key_str(ref.key)} is inserted in the same change set")
+        record = ctx.records.get("t_object", ref.key)
+        if record is None:
+            raise Refused(f"its {side} t_object {key_str(ref.key)} is not in this export")
+        if record.values.get("attr_object_type") == "Package":
+            raise Refused(f"a connector end on a package ({key_str(ref.key)}) is not evidenced")
+        own = xmi_id(ref.key)
+        ext = ctx.index.ext_elements.get(own)
+        model = ctx.child(ext, "model") if ext is not None else None
+        localid = ctx.get(model, "ea_localid") if model is not None else None
+        if ext is None or localid is None or not localid.isdigit():
+            raise Refused(f"its {side} t_object {key_str(ref.key)} has no EXT element with an ea_localid")
+        return _End(record, own, ext, ctx.index.uml.get(own, -1), int(localid))
+
+    def holder(self, ctx: Context, end: _End, what: str) -> int:
+        """The end's UML class, to hold a generalization or a navigable association end."""
+        if end.uml < 0 or ctx.doc.tags[end.uml].name != "packagedElement":
+            raise Refused(f"{what}: {end.own} has no UML packagedElement to hold it")
+        return end.uml
+
+    def package(self, ctx: Context, end: _End, what: str) -> int:
+        """The UML package of the end's element, to hold an association or a dependency."""
+        package = ctx.index.uml.get(ctx.index.uml_package_of.get(end.own, ""), -1)
+        if package < 0:
+            raise Refused(f"{what}: {end.own} is in no UML package to hold it")
+        return package
+
+    def note(self, ctx: Context, source: _End, target: _End) -> tuple[_End, _End]:
+        """A NoteLink's note end and its other end."""
+        notes = [e for e in (source, target) if e.record.values.get("attr_object_type") == "Note"]
+        if len(notes) != 1:
+            raise Refused(f"a NoteLink with {len(notes)} Note ends is not evidenced")
+        note = notes[0]
+        if note.uml < 0 or ctx.doc.tags[note.uml].name != "ownedComment":
+            raise Refused(f"its note {note.own} has no UML ownedComment")
+        return note, (target if note is source else source)
+
+    def add_link(self, ctx: Context, end: _End, entry: str, what: str) -> None:
+        lists = ctx.kids(end.ext, "links")
+        if len(lists) > 1:
+            raise Refused(f"{end.own}'s EXT element has {len(lists)} <links>")
+        if lists:
+            ctx.add_child(lists[0], entry, what)
+        else:
+            ctx.add_child(end.ext, entry, what, wrap="links")
+
+    def remove_link(self, ctx: Context, entry: int, what: str) -> None:
+        ctx.remove(entry, what)
+        parent = ctx.doc.tags[entry].parent
+        if parent is not None:
+            ctx.link_lists.add(parent)
+
+    # inserts
+
+    def insert(self, ctx: Context, record: Record) -> None:
+        what = f"insert t_connector {key_str(record.key)}"
+        values = record.values
+        if values.get("attr_ea_guid") != record.key:
+            raise Refused(f"attr_ea_guid {values.get('attr_ea_guid')!r} is not its key")
+        kind = values.get("attr_connector_type")
+        if kind not in _CONNECTOR_KINDS:
+            raise Refused(f"a connector of type {kind} is not observed in EA")
+        unheld = sorted(c for c in _UNHELD if values.get(c) not in (None, 0))
+        if unheld:
+            raise Refused(f"EA's XMI holds no {', '.join(unheld)} of a {kind}: only 0 can be written")
+        ctx.unheld.update(("t_connector", record.key, c) for c in _UNHELD if c in values)
+        source = self.end(ctx, values, "attr_start_object_id", "source")
+        target = self.end(ctx, values, "attr_end_object_id", "target")
+        if ctx.index.connectors < 0:
+            raise Refused("this export has no EXT <connectors> to hold it")
+        # its Stereotype column must agree with its Stereotypes row, and that row gets its APP (``_Stereotypes``)
+        _STEREO.touch(ctx, record.key, what)
+        me = Ref("t_connector", record.key)
+        tags = [i.record for i in ctx.changes.inserts if i.record.table == "t_connectortag"]
+        tags = [t for t in tags if t.values.get("attr_elementid") == me]
+        xrefs = [i.record.values for i in ctx.changes.inserts if i.record.table == "t_xref"]
+        xrefs = [x for x in xrefs if x.get("attr_client") == record.key]
+        xrefs.sort(key=lambda x: x.get("attr_name") != _STEREOTYPES)  # a Stereotypes row first (F13)
+        try:
+            self.insert_uml(ctx, values, kind, source, target, what)
+            fragment = ext_connector(
+                values,
+                source.record.values,
+                target.record.values,
+                ctx.next_localid("connector"),
+                end_localids=(source.localid, target.localid),
+                tags=[ext_tag("t_connectortag", t.values, encoding=ctx.encoding) for t in tags],
+                xrefs=xrefs,
+                encoding=ctx.encoding,
+            )
+            entry = links_entry(values, encoding=ctx.encoding)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
+        ctx.add_child(ctx.index.connectors, fragment, what)
+        self.add_link(ctx, source, entry, what)
+        self.add_link(ctx, target, entry, what)
+
+    def insert_uml(
+        self, ctx: Context, values: dict[str, Any], kind: str, source: _End, target: _End, what: str
+    ) -> None:
+        if kind == "Association":
+            package = self.package(ctx, target, what)
+            # literal ids continue the file's counter in document order, target end first (R2)
+            ends = {
+                side: ctx.next_literals(2) if values.get(prefix + "card") is not None else []
+                for side, prefix in (("dst", "attr_dest"), ("src", "attr_source"))
+            }
+            association = uml_association(values, ends, encoding=ctx.encoding)
+            if values.get("attr_destisnavigable"):
+                end = uml_navigable_end(values, ends["dst"], encoding=ctx.encoding)
+                ctx.add_child(self.holder(ctx, source, what), end, what)
+            ctx.add_child(package, association, what)
+        elif kind == "Generalization":
+            ctx.add_child(self.holder(ctx, source, what), uml_generalization(values, encoding=ctx.encoding), what)
+        elif kind == "Dependency":
+            ctx.add_child(self.package(ctx, source, what), uml_dependency(values, encoding=ctx.encoding), what)
+        else:
+            note, _ = self.note(ctx, source, target)
+            note_ref = Ref("t_object", note.record.key)
+            ctx.add_child(note.uml, annotated_element(values, note=note_ref, encoding=ctx.encoding), what)
+
+    # deletes
+
+    def delete(self, ctx: Context, record: Record) -> None:
+        what = f"delete t_connector {key_str(record.key)}"
+        kind = record.values.get("attr_connector_type")
+        if kind not in _CONNECTOR_KINDS:
+            raise Refused(f"deleting a connector of type {kind} is not observed in EA")
+        me = Ref("t_connector", record.key)
+        kept = [
+            f"t_connectortag {key_str(t.key)}"
+            for t in ctx.records.records("t_connectortag")
+            if t.values.get("attr_elementid") == me and ("t_connectortag", t.key) not in ctx.deleted
+        ]
+        kept += [
+            f"t_xref {key_str(x.key)}"
+            for x in ctx.records.records("t_xref")
+            if x.values.get("attr_client") == record.key and ("t_xref", x.key) not in ctx.deleted
+        ]
+        if kept:
+            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it)")
+        own = xmi_id(record.key)
+        ext = ctx.index.ext_connectors.get(own)
+        if ext is None:
+            raise Refused("it has no EXT connector in this export")
+        for index in self.uml_fragments(ctx, record, kind, own):
+            ctx.remove(index, what)
+        ctx.remove(ext, what)
+        for entry in ctx.index.links.get(own, []):
+            self.remove_link(ctx, entry, what)
+        for i in ctx.apps(own):
+            if ctx.doc.tags[i].name.startswith(CUSTOM + ":"):
+                ctx.remove_app(i, what)
+            else:
+                ctx.remove(i, what)
+        for link in ctx.index.diagram_objects.get(own, []):
+            ctx.remove(link, what)
+
+    def uml_fragments(self, ctx: Context, record: Record, kind: str, own: str) -> list[int]:
+        """The connector's UML elements: an association and its ends held by a class, a generalization, a
+        dependency, or a NoteLink's ``annotatedElement``."""
+        expected = {
+            "Association": "packagedElement",
+            "Generalization": "generalization",
+            "Dependency": "packagedElement",
+        }
+        if kind in expected:
+            uml = ctx.index.uml.get(own)
+            if uml is None or ctx.doc.tags[uml].name != expected[kind]:
+                raise Refused(f"it has no UML {expected[kind]} in this export")
+            found = [uml]
+            if kind == "Association":
+                for side in ("src", "dst"):
+                    end = ctx.index.uml.get(f"EAID_{side}{own[7:]}")
+                    if end is not None and ctx.doc.tags[end].parent != uml:
+                        found.append(end)  # a navigable end, held by a class
+            return found
+        source = self.end_record(ctx, record.values, "attr_start_object_id")
+        target = self.end_record(ctx, record.values, "attr_end_object_id")
+        note, other = self.note(ctx, source, target)
+        found = [i for i in ctx.kids(note.uml, "annotatedElement") if ctx.get(i, "xmi:idref") == other.own]
+        if len(found) != 1:
+            raise Refused(f"{len(found)} <annotatedElement> of {other.own} in its note's ownedComment, expected 1")
+        return found
+
+    def end_record(self, ctx: Context, values: dict[str, Any], column: str) -> _End:
+        """An existing end as the file has it, whatever this change set does to it."""
+        ref = values.get(column)
+        if not isinstance(ref, Ref) or ctx.records.get("t_object", ref.key) is None:
+            raise Refused(f"its {column} {ref!r} is no t_object of this export")
+        own = xmi_id(ref.key)
+        return _End(ctx.records.get("t_object", ref.key), own, -1, ctx.index.uml.get(own, -1), 0)
+
+    # reconnects
+
+    def update(self, ctx: Context, update: Update, record: Record) -> None:
+        if not any(end[0] in update.changes for end in _ENDS):
+            return
+        if record.key in ctx.reconnected or ("t_connector", record.key) in ctx.deleted:
+            return  # planned once, from all its updates; a deleted connector goes whole
+        ctx.reconnected.add(record.key)
+        moved = [end for end in _ENDS if end[0] in ctx.changes_of("t_connector", record.key)]
+        what = f"reconnect t_connector {key_str(record.key)}"
+        kind = record.values.get("attr_connector_type")
+        if kind not in _RECONNECT_KINDS:
+            raise Refused(f"reconnecting a connector of type {kind} is not evidenced")
+        old = record.values
+        new = {**old, **{column: change[1] for column, change in ctx.changes_of("t_connector", record.key).items()}}
+        own = xmi_id(record.key)
+        ext = ctx.index.ext_connectors.get(own)
+        if ext is None:
+            raise Refused("it has no EXT connector in this export")
+        ends = {column: self.end(ctx, new, column, side) for column, side, _, _ in _ENDS}
+        olds = {column: self.end_record(ctx, old, column) for column, _, _, _ in _ENDS}
+        changed = {column for column, *_ in moved if ends[column].own != olds[column].own}
+        for column, side, _, _ in moved:
+            self.reconnect_ext(ctx, ext, side, ends[column], what)
+        self.reconnect_uml(ctx, record, kind, own, ends, changed, what)
+        self.reconnect_links(ctx, own, ends, new, what)
+        self.reconnect_diagrams(ctx, own, ends, changed, what)
+        ctx.handled.update(("t_connector", record.key, column) for column, *_ in moved)
+
+    def reconnect_ext(self, ctx: Context, ext: int, side: str, end: _End, what: str) -> None:
+        """F26: the EXT end's ``xmi:idref`` and its ``model`` (``ea_localid``, ``type``, ``name``)."""
+        holder = ctx.child(ext, side)
+        model = ctx.child(holder, "model") if holder is not None else None
+        if holder is None or model is None:
+            raise Refused(f"its EXT connector has no single <{side}> with a <model>")
+        ctx.set_attr(holder, "xmi:idref", end.own, what)
+        ctx.set_attr(model, "ea_localid", str(end.localid), what)
+        ctx.set_attr(model, "type", end.record.values.get("attr_object_type"), what, after=("ea_localid",))
+        ctx.set_attr(model, "name", end.record.values.get("attr_name"), what, after=("ea_localid", "type"))
+
+    def reconnect_uml(
+        self,
+        ctx: Context,
+        record: Record,
+        kind: str,
+        own: str,
+        ends: dict[str, _End],
+        changed: set[str],
+        what: str,
+    ) -> None:
+        source, target = ends["attr_start_object_id"], ends["attr_end_object_id"]
+        uml = self.uml_fragments(ctx, record, kind, own)[0]
+        # (element, attribute) -> new value, and element -> its new parent
+        values: dict[tuple[int, str], str] = {}
+        moves: dict[int, int] = {}
+        if kind == "Association":
+            for column, _, side, _ in _ENDS:
+                end = ctx.index.uml.get(f"EAID_{side}{own[7:]}")
+                type_ = ctx.child(end, "type") if end is not None else None
+                if type_ is None:
+                    raise Refused(f"its UML {side} end has no single <type>")
+                if column in changed:
+                    values[type_, "xmi:idref"] = ends[column].own
+                if ctx.doc.tags[end].parent != uml:
+                    # a navigable end, held by the class at the other end: it moves with that end
+                    other = "attr_end_object_id" if column == "attr_start_object_id" else "attr_start_object_id"
+                    if other in changed:
+                        moves[end] = self.holder(ctx, ends[other], what)
+            if "attr_end_object_id" in changed:
+                package = self.package(ctx, target, what)
+                if package != ctx.doc.tags[uml].parent:
+                    moves[uml] = package
+        elif kind == "Generalization":
+            if "attr_end_object_id" in changed:
+                values[uml, "general"] = target.own
+            if "attr_start_object_id" in changed:
+                moves[uml] = self.holder(ctx, source, what)
+        else:
+            if "attr_end_object_id" in changed:
+                values[uml, "supplier"] = target.own
+            if "attr_start_object_id" in changed:
+                values[uml, "client"] = source.own
+                package = self.package(ctx, source, what)
+                if package != ctx.doc.tags[uml].parent:
+                    moves[uml] = package
+        if moves:
+            located = [c for c in _UML_COLUMNS if c in ctx.changes_of("t_connector", record.key)]
+            if located:
+                raise Refused(f"the reconnect moves its UML fragment: change its {', '.join(located)} separately")
+        for index, parent in moves.items():
+            inside = {k: v for k, v in values.items() if self.within(ctx, k[0], index)}
+            ctx.move(index, parent, inside, what)
+            for k in inside:
+                del values[k]
+        for (index, name), value in values.items():
+            ctx.set_attr(index, name, value, what)
+
+    @staticmethod
+    def within(ctx: Context, index: int, ancestor: int) -> bool:
+        tags = ctx.doc.tags
+        return tags[ancestor].start <= tags[index].start and tags[index].close_end <= tags[ancestor].close_end
+
+    def reconnect_links(self, ctx: Context, own: str, ends: dict[str, _End], new: dict[str, Any], what: str) -> None:
+        """The ``links`` entries: each end element keeps (rewritten) or gains one, an old end's goes."""
+        source, target = ends["attr_start_object_id"], ends["attr_end_object_id"]
+        wanted = Counter([source.own, target.own])
+        by_own = {source.own: source, target.own: target}
+        for entry in ctx.index.links.get(own, []):
+            links = ctx.doc.tags[entry].parent
+            element = ctx.doc.tags[links].parent if links is not None else None
+            holder = ctx.get(element, "xmi:idref") if element is not None else None
+            if holder is not None and wanted[holder] > 0:
+                wanted[holder] -= 1
+                ctx.set_attr(entry, "start", source.own, what)
+                ctx.set_attr(entry, "end", target.own, what)
+            else:
+                self.remove_link(ctx, entry, what)
+        entry_text = links_entry(new, encoding=ctx.encoding)
+        for holder, count in wanted.items():
+            for _ in range(count):
+                self.add_link(ctx, by_own[holder], entry_text, what)
+
+    def reconnect_diagrams(self, ctx: Context, own: str, ends: dict[str, _End], changed: set[str], what: str) -> None:
+        """R4 (F4): a diagram link stays only where both new ends are shown, naming a moved end's diagram object."""
+        for link in ctx.index.diagram_objects.get(own, []):
+            elements = ctx.doc.tags[link].parent
+            shown = {}
+            for column, end in ends.items():
+                objects = [i for i in ctx.index.diagram_objects.get(end.own, []) if ctx.doc.tags[i].parent == elements]
+                shown[column] = objects[0] if objects else None
+            if None in shown.values():
+                ctx.remove(link, what)
+                continue
+            style = ctx.get(link, "style") or ""
+            for column, _, _, key in _ENDS:
+                if column not in changed:
+                    continue
+                duid = _DUID.search(ctx.get(shown[column], "style") or "")
+                if duid is None or not duid.group(1):
+                    style = None
+                    break
+                style = re.sub(rf"(?<![A-Za-z]){key}=[^;]*", f"{key}={duid.group(1)}", style)
+            if style is None:
+                ctx.remove(link, what)  # without its end's DUID the link cannot name it (as eaedit's reconnect)
+            elif style != (ctx.get(link, "style") or ""):
+                ctx.set_attr(link, "style", style, what)
+
+    def finish(self, ctx: Context) -> list[str]:
+        """A ``links`` list left with no entry is removed: EA writes none for an element without connectors."""
+        for parent in sorted(ctx.link_lists):
+            if ctx.inserts_into(parent):
+                continue
+            if all(ctx.is_removed(i) for i in ctx.kids(parent)):
+                ctx.remove(parent, f"<links> left empty at offset {ctx.doc.tags[parent].start}")
+        return []
+
+
 _TAGS = _Tags()
 _STEREO = _Stereotypes()
 HANDLERS: dict[str, Handler] = {
@@ -957,6 +1413,7 @@ HANDLERS: dict[str, Handler] = {
     "t_connectortag": _TAGS,
     "t_xref": _STEREO,
     "t_attribute": _Attributes(),
+    "t_connector": _Connectors(),
 }
 #: updaters of a table besides its handler: the owners' Stereotype column
 UPDATERS: dict[str, tuple[Updater, ...]] = {
@@ -1019,4 +1476,4 @@ def plan_structure(
         if finish is not None:
             refusals += finish(ctx)
     refusals += ctx.finish()
-    return StructurePlan(ctx.edits, refusals, ctx.handled)
+    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld)
