@@ -296,7 +296,11 @@ def test_every_editable_value_is_located(name):
                     if loc.present:
                         span = tag.attrs[loc.attr]
                         text = decode_attr(doc.text[span.start : span.end])
-                        assert FORMS[loc.form].read(text) == record.values.get(column), (table, record.key, column)
+                        form, value = FORMS[loc.form], record.values.get(column)
+                        read = form.read(text)
+                        # a derived copy (a bound of a multiplicity, an idref) holds the value, others equal it
+                        holds = form.matches(read, value) if form.matches else read == value
+                        assert holds, (table, record.key, column, loc.attr, read)
                     else:
                         assert loc.attr not in tag.attrs
                         assert FORMS[loc.form].read(None) in (None, "")

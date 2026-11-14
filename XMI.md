@@ -118,10 +118,11 @@ naming the record, column and value; the rest of the model is still read.
 
 ## What is written
 
-Only element notes and attribute notes (package, class, attribute and Note-object notes as `export-notes` lists
-them). Anything else in the file is left byte-for-byte as EA wrote it: a write replaces only the changed note values,
-using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output; on any
-difference nothing is written.
+`import-notes` writes element notes and attribute notes (package, class, attribute and Note-object notes as
+`export-notes` lists them). `eacore`'s XMI backend writes these notes and the properties listed below. Anything else
+in the file is left byte-for-byte as EA wrote it: a write replaces only the changed values, at every copy EA keeps of
+them, using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output: the
+file must read back with exactly the intended changes, or nothing is written.
 
 Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
 
@@ -139,6 +140,10 @@ edit was made in EA and the model exported again:
 | attribute alias | `style/@value` (inserted into an empty `<style/>`) |
 | association name | UML `packagedElement/@name`; EA's `connector/@name`; `labels/@mt` |
 | connector notes | `documentation/@value` |
+| attribute multiplicity (`LowerBound`, `UpperBound`) | EA's `bounds/@lower` and `@upper` as written; UML `lowerValue/@value`, `upperValue/@value` and `upperValue/@xmi:type` (`*` is `-1` in a `uml:LiteralUnlimitedNatural`, a number a `uml:LiteralInteger`) |
+| attribute type and classifier (`Type`, `Classifier`) | EA's `properties/@type`; UML `type/@xmi:idref`: `EAJava_<Type>` for a primitive (classifier `0`), the element's `EAID_…` for a class. The two must agree after the change: a class classifier needs the class's name as the type, classifier `0` a type with an `EAJava_<Type>` primitive in the file. EA moves `<type>` before `<lowerValue>` when an attribute changes between a primitive and a class; it is patched in place instead |
+| association role (`SourceRole`, `DestRole`) | the UML end's `@name` (`ownedEnd`, or a navigable end's `ownedAttribute`); EA's `source`/`target` `role/@name`; `labels/@lt` / `@rt` with its visibility sign kept (`+owner`). `labels/@rt` is also read as the connector's top end label, which changes with it |
+| association multiplicity (`SourceCard`, `DestCard`) | EA's `source`/`target` `type/@multiplicity` and `labels/@lb` / `@rb` as written; the UML end's `lowerValue/@value`, `upperValue/@value` and `upperValue/@xmi:type`, derived from `n`, `n..m` or `n..*` |
 | tag value and notes (element, attribute and connector tags) | `tag/@value` (`value#NOTES#notes`, the other half kept) or an attribute tag's `@notes`; for element and connector tags, the profile application `<profile:NAME base_Class="…" NAME="…"/>` holding the effective value (Value, or Notes when Value is `<memo>`) |
 
 Refused, with nothing written:
@@ -150,7 +155,25 @@ Refused, with nothing written:
 - emptying a name, alias or date: EA leaves an empty value out, so the attribute would have to be removed;
 - renaming an element that is not a UML `packagedElement` (a Note, a Part), the export's root package or a connector
   other than an association, and a package's alias: not observed in EA yet;
-- an edit where a copy EA rewrites is missing (e.g. a connector end without `model/@name`).
+- an edit where a copy EA rewrites is missing (e.g. a connector end without `model/@name`);
+- an attribute bound that is not a whole number (or `*` for the upper bound), or a connector multiplicity that is not
+  `n`, `n..m` or `n..*` (a bare `*` too): its UML bounds cannot be derived;
+- a multiplicity of a connector end whose UML end has no `lowerValue`/`upperValue`, or a multiplicity, type or
+  classifier of an attribute without UML `lowerValue`/`upperValue`/`type` or EA's `bounds`/`properties`: EA would
+  insert elements (stage 4);
+- an attribute type and classifier that would not agree (see above), and a primitive type with no `EAJava_<Type>`
+  element in the file: EA adds that element (stage 4);
+- the role or multiplicity of a connector other than an association, a first role on an end that has none (how EA
+  labels it is not observed), and clearing a role.
+
+Written, but not yet checked against EA's import of the result (EA was not observed making these edits):
+
+- naming an association that has no name;
+- the first notes of an element tag whose `tag` has no `@value` (written as `#NOTES#notes`);
+- an attribute tag's value set where it was empty;
+- a target end's role (`DestRole`), written as the source end's;
+- a change of a multiplicity's upper bound (EA's edits changed lower bounds only), written to UML `upperValue` as an
+  attribute's upper bound is.
 
 Not rewritten, as EA leaves them too: an attribute's `properties/@type` naming a renamed class, diagrams, `t_xref`,
 and the profile application on a notes-only edit of a tag whose value is not `<memo>`.

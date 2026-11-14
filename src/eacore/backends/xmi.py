@@ -27,7 +27,6 @@ from eacore.xmi.forms import FORMS
 from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records, refusal
 
 _BOM = "﻿"
-_UNWRITTEN = object()
 
 Field = tuple[str, Key, str]
 #: an attribute of a tag in the document: (tag index, attribute name)
@@ -40,6 +39,19 @@ def _same_value(a: Any, b: Any) -> bool:
     if isinstance(a, str) and isinstance(b, str):
         return a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
     return a == b
+
+
+#: columns sharing an attribute write in this order (see ``eacore.xmi.forms``)
+_FORM_ORDER = {name: i for i, name in enumerate(FORMS)}
+
+
+def _holds(form: str, read: Any, value: Any, *, exact: bool = False) -> bool:
+    """Whether an attribute in ``form`` that reads ``read`` holds column value ``value``: the form's
+    ``matches``, else equality (``exact``) or ``_same_value``. ``ValueError`` if ``value`` cannot be in it."""
+    matches = FORMS[form].matches
+    if matches is not None:
+        return matches(read, value)
+    return read == value if exact else _same_value(read, value)
 
 
 class XmiPatchError(RuntimeError):
@@ -109,6 +121,7 @@ class XmiBackend:
             )
         for delete in changes.deletes:
             raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)")
+        by_record: dict[tuple[str, Key], dict[str, tuple[Any, Any]]] = {}
         for update in changes.updates:
             for column in update.changes:
                 if column not in EDITABLE.get(update.table, frozenset()):
@@ -116,10 +129,13 @@ class XmiBackend:
                 reason = self._source.refused.get((update.table, update.key, column))
                 if reason is not None:
                     raise XmiPatchError(f"{_what(update.table, update.key, column)}: cannot be written: {reason}")
-            record = records.get(update.table, update.key)
-            reason = None if record is None else refusal(update.table, record.values, update.changes)
+            by_record.setdefault((update.table, update.key), {}).update(update.changes)
+        # a record's changes are judged together, however many updates carry them
+        for (table, key), record_changes in by_record.items():
+            record = records.get(table, key)
+            reason = None if record is None else refusal(table, record.values, record_changes, self._source)
             if reason is not None:
-                raise XmiPatchError(f"{update.table} {key_str(update.key)}: {reason}")
+                raise XmiPatchError(f"{table} {key_str(key)}: {reason}")
 
         # 2. Exporter gate.
         if doc.info.status == "unknown" and not allow_unverified:
@@ -134,7 +150,6 @@ class XmiBackend:
         patches: list[_Patch] = []
         final: dict[Slot, str] = {}
         intended: dict[Field, Any] = {}
-        slot_values: dict[tuple[Slot, str], Any] = {}
         pending: dict[Slot, list[tuple[str, str, Location, Any, Field]]] = {}
         seen: set[Field] = set()
         for update in changes.updates:
@@ -150,7 +165,11 @@ class XmiBackend:
                         current = self._current(doc, loc)
                     except ValueError as exc:
                         raise XmiPatchError(f"{what}: unreadable value in {self.path}: {exc}") from exc
-                    same = current == old or (not loc.present and current is None and old in (None, ""))
+                    try:
+                        same = _holds(loc.form, current, old, exact=True)
+                    except ValueError as exc:
+                        raise XmiPatchError(f"{what}: {exc}") from exc
+                    same = same or (not loc.present and current is None and old in (None, ""))
                     if not same:
                         raise XmiPatchError(
                             f"{what}: file has {current!r} at <{doc.tags[loc.tag_index].name} {loc.attr}>, "
@@ -169,46 +188,54 @@ class XmiBackend:
             tag = doc.tags[slot[0]]
             span = tag.attrs.get(slot[1])
             text = None if span is None else decode_attr(doc.text[span.start : span.end])
-            slot_values_of: dict[str, Any] = {}
+            entries.sort(key=lambda e: (_FORM_ORDER[e[2].form], e[0]))
             written: dict[str, tuple[Field, Any]] = {}  # form -> (field, new) already written to this slot
-            results: list[tuple[Field, str, Any]] = []
-            for column, what, loc, new, field in sorted(entries, key=lambda e: e[0]):
+            for column, what, loc, new, field in entries:
                 if loc.form in written:
                     first, first_new = written[loc.form]
                     if first != field and not _same_value(first_new, new):
                         raise XmiPatchError(f"{what}: {_what(*first)} writes a different value to the same attribute")
-                    results.append((field, loc.form, slot_values_of[loc.form]))
                     continue
                 try:
                     text = FORMS[loc.form].write(new, text)
-                    got = FORMS[loc.form].read(text)
                 except ValueError as exc:
                     raise XmiPatchError(f"{what}: {exc}") from exc
-                if not _same_value(got, new):
-                    raise XmiPatchError(f"{what}: {new!r} would read back as {got!r}")
                 written[loc.form] = (field, new)
-                slot_values_of[loc.form] = got
-                results.append((field, loc.form, got))
-            loc = entries[0][2]
-            patch = self._patch(doc, loc, text, entries[0][1])
+            # every column written here reads back from the composed text
+            results: list[tuple[Field, Any]] = []
+            for column, what, loc, new, field in entries:
+                try:
+                    got = FORMS[loc.form].read(text)
+                    holds = _holds(loc.form, got, new)
+                except ValueError as exc:
+                    raise XmiPatchError(f"{what}: {exc}") from exc
+                if not holds:
+                    raise XmiPatchError(f"{what}: {new!r} would read back as {got!r}")
+                if FORMS[loc.form].matches is None:
+                    results.append((field, got))
+            patch = self._patch(doc, entries[0][2], text, entries[0][1])
             if patch is not None:
                 final[slot] = text or ""
                 patches.append(patch)
-                for field, form, got in results:
+                for field, got in results:
                     intended[field] = got
-                    slot_values[slot, form] = got
-        # a column in the file at a patched attribute, not changed itself, mirrors a changed column of the
-        # same form; it must be written at every one of its locations, with one value
+        # a column not changed itself but located at a patched attribute (a mirror, or a column that
+        # shares it) may read differently there now; if so, it must read so at every one of its
+        # locations, with one value
         for field, locations in self._source.items():
             if field in intended:
                 continue
-            hits = [slot_values.get(((loc.tag_index, loc.attr), loc.form), _UNWRITTEN) for loc in locations]
-            written_values = [hit for hit in hits if hit is not _UNWRITTEN]
-            if not written_values:
-                continue
-            if len(written_values) != len(hits) or any(not _same_value(v, written_values[0]) for v in written_values):
+            hits = [loc for loc in locations if (loc.tag_index, loc.attr) in final]
+            try:
+                moved = [(loc, FORMS[loc.form].read(final[loc.tag_index, loc.attr])) for loc in hits]
+                if all(_same_value(value, self._current(doc, loc)) for loc, value in moved):
+                    continue
+            except ValueError as exc:
+                raise XmiPatchError(f"{_what(*field)}: {exc}") from exc
+            values = [value for loc, value in moved if FORMS[loc.form].matches is None]
+            if len(hits) != len(locations) or not values or any(not _same_value(v, values[0]) for v in values):
                 raise XmiPatchError(f"{_what(*field)}: the changes write only some of its copies, or different values")
-            intended[field] = written_values[0]
+            intended[field] = values[0]
 
         # 4. Patch back to front, 5. encode.
         patches.sort(key=lambda p: p.start)

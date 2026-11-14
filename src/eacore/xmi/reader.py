@@ -137,8 +137,27 @@ from eacore.xmi.forms import FORMS
 EDITABLE: dict[str, frozenset[str]] = {
     "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate"}),
     "t_package": frozenset({"attr_name", "attr_modifieddate"}),
-    "t_attribute": frozenset({"attr_notes", "attr_name", "attr_style"}),
-    "t_connector": frozenset({"attr_name", "attr_notes"}),
+    "t_attribute": frozenset(
+        {
+            "attr_notes",
+            "attr_name",
+            "attr_style",
+            "attr_lowerbound",
+            "attr_upperbound",
+            "attr_type",
+            "attr_classifier",
+        }
+    ),
+    "t_connector": frozenset(
+        {
+            "attr_name",
+            "attr_notes",
+            "attr_sourcerole",
+            "attr_destrole",
+            "attr_sourcecard",
+            "attr_destcard",
+        }
+    ),
     "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
     "t_attributetag": frozenset({"attr_value", "attr_notes"}),
     "t_connectortag": frozenset({"attr_value", "attr_notes"}),
@@ -222,11 +241,17 @@ class SourceMap(dict[Field, list[Location]]):
 
     ``refused`` maps a value that cannot be written to the reason: a copy EA rewrites that could not
     be placed in the file, or a kind of record whose copies the probes have not evidenced.
+
+    ``primitives`` are the type names with an ``EAJava_<name>`` PrimitiveType element in the file, and
+    ``classifiers`` the UML name of each ``EAID_`` packagedElement an attribute can be typed with, by
+    t_object key: an attribute's type and classifier must name the same one (``refusal``).
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.refused: dict[Field, str] = {}
+        self.primitives: frozenset[str] = frozenset()
+        self.classifiers: dict[Key, str | None] = {}
 
 
 def ea_guid(xmi_id: str) -> str:
@@ -258,6 +283,9 @@ class _Reader:
         self.packaged: dict[str | None, tuple[ET.Element, ET.Element]] = {}
         #: UML ownedAttribute by xmi:id (filled by ``read``)
         self.owned_attributes: dict[str | None, ET.Element] = {}
+        #: UML connector ends (ownedEnd, or a navigable end's ownedAttribute) by (association xmi:id,
+        #: "src" or "dst"); several for one key are ambiguous (filled by ``read``)
+        self.uml_ends: dict[tuple[str | None, str], list[ET.Element]] = {}
         #: UML ownedOperation and ownedParameter by xmi:id (filled by ``read``)
         self.owned_operations: dict[str | None, ET.Element] = {}
         self.owned_parameters: dict[str | None, ET.Element] = {}
@@ -299,6 +327,9 @@ class _Reader:
 
     def children(self, element: ET.Element | None, name: str) -> list[ET.Element]:
         return [] if element is None else [c for c in element if _local(c) == name]
+
+    def attrs(self, element: ET.Element, names: tuple[str, ...] = ("value", "xmi:type")) -> list[str | None]:
+        return [self.get(element, name) for name in names]
 
     def attr(self, owner: ET.Element | None, child: str, name: str) -> str | None:
         """Value of attribute ``name`` of ``owner``'s first ``child`` element, or None if either is absent."""
@@ -473,6 +504,23 @@ class _Reader:
             for c in parent
             if _local(c) == "packagedElement"
         }
+        # what an attribute can be typed with: a primitive EAJava_<name>, or an element EAID_…
+        self.source.primitives = frozenset(
+            xmi_id[len("EAJava_") :]
+            for xmi_id, (c, _) in self.packaged.items()
+            if xmi_id and xmi_id.startswith("EAJava_") and self.get(c, "xmi:type") == "uml:PrimitiveType"
+        )
+        self.source.classifiers = {
+            ea_guid(xmi_id): self.get(c, "name")
+            for xmi_id, (c, _) in self.packaged.items()
+            if xmi_id and xmi_id.startswith("EAID_")
+        }
+        # a connector end's UML Property (an ownedEnd, or a navigable end's ownedAttribute), which EA
+        # ids EAID_src…/EAID_dst…
+        for c in root.iter():
+            end_id = (self.get(c, "xmi:id") or "") if _local(c) in ("ownedEnd", "ownedAttribute") else ""
+            if end_id.startswith(("EAID_src", "EAID_dst")):
+                self.uml_ends.setdefault((self.get(c, "association"), end_id[5:8]), []).append(c)
         # a tag's value is copied into a profile application at the end of uml:Model:
         # <profile:NAME base_X="OWNER" NAME="…"/>
         model = self.child(root, "Model")
@@ -725,8 +773,42 @@ class _Reader:
             self.locate(name_field, [self.at(uml, "name", "text"), self.at(attribute, "name", "text")])
         # the alias; EA inserts @value into an empty <style/> (probe 3)
         self.locate_in(("t_attribute", key, "attr_style"), attribute, "style", "value", "text")
+        self.locate_bounds(attribute, key, uml)
+        self.locate_type(attribute, key, uml)
         self.read_xrefs(attribute)
         self.read_tags(attribute, "t_attributetag", "attr_elementid", Ref("t_attribute", key))
+
+    def locate_bounds(self, attribute: ET.Element, key: Key, uml: ET.Element | None) -> None:
+        """An attribute's bounds: EXT ``bounds/@lower``/``@upper`` as written, and the UML ownedAttribute's
+        ``lowerValue/@value``, ``upperValue/@value`` and ``upperValue/@xmi:type`` (probe 3)."""
+        bounds = self.child(attribute, "bounds")
+        for column, child, name, forms in (
+            ("attr_lowerbound", "lowerValue", "lower", {"value": "bound_lower"}),
+            ("attr_upperbound", "upperValue", "upper", {"value": "bound_upper", "xmi:type": "bound_upper_type"}),
+        ):
+            field = ("t_attribute", key, column)
+            value = self.child(uml, child) if uml is not None else None
+            if bounds is None or value is None or any(self.get(value, attr) is None for attr in forms):
+                self.refuse(field, f"no UML <{child}> or EXT <bounds> to hold it (inserting one is stage 4)")
+                continue
+            uml_copies = [self.at(value, attr, form) for attr, form in forms.items()]
+            self.locate(field, [*uml_copies, self.at(bounds, name, "text")])
+
+    def locate_type(self, attribute: ET.Element, key: Key, uml: ET.Element | None) -> None:
+        """An attribute's type at EXT ``properties/@type`` and, with its classifier, the UML
+        ``type/@xmi:idref``: ``EAJava_<type>`` for a primitive (classifier '0'), the element's id for a
+        class (probe 3). ``refusal`` keeps the two columns in agreement."""
+        type_ = self.child(uml, "type") if uml is not None else None
+        properties = self.child(attribute, "properties")
+        type_field, classifier_field = ("t_attribute", key, "attr_type"), ("t_attribute", key, "attr_classifier")
+        if type_ is None or self.get(type_, "xmi:idref") is None or properties is None:
+            reason = "no UML <type xmi:idref> or EXT <properties> to hold it (inserting one is stage 4)"
+            self.refuse(type_field, reason)
+            self.refuse(classifier_field, reason)
+            return
+        idref = self.at(type_, "xmi:idref", "idref")
+        self.locate(type_field, [self.at(properties, "type", "text"), self.at(type_, "xmi:idref", "idref_type")])
+        self.locate(classifier_field, [idref])
 
     def attribute_columns(self, attribute: ET.Element) -> dict[str, Any]:
         """``t_attribute`` columns of EA's attribute element and its UML ``ownedAttribute``, in .qea form.
@@ -963,6 +1045,7 @@ class _Reader:
             # probe 3: UML Association, EXT connector and its middle label
             names = [self.at(uml, "name", "text"), self.at(connector, "name", "text"), self.at(labels, "mt", "text")]
             self.locate(name_field, names)
+        self.locate_ends(connector, key, values["attr_connector_type"], source, target, labels)
         for end in (source, target):
             # a connector end names its element: EA rewrites it on a rename (probe 3: Store, 10 ends)
             model = self.child(end, "model") if end is not None else None
@@ -973,6 +1056,58 @@ class _Reader:
                 )
         self.read_xrefs(connector)
         self.read_tags(connector, "t_connectortag", "attr_elementid", Ref("t_connector", key))
+
+    def locate_ends(
+        self,
+        connector: ET.Element,
+        key: Key,
+        connector_type: str | None,
+        source: ET.Element | None,
+        target: ET.Element | None,
+        labels: ET.Element | None,
+    ) -> None:
+        """An association's roles and multiplicities, per end (probe 3, the source end; the target end
+        by symmetry). A role at the UML end's ``@name``, EXT ``role/@name`` and the label ``@lt``/``@rt``
+        (visibility sign kept); a multiplicity at EXT ``type/@multiplicity`` and the label ``@lb``/``@rb``
+        as written, and as bounds in the UML end's ``lowerValue`` and ``upperValue``. The target role
+        label is read as ``attr_top_end_label`` too, so it is located as that column's mirror."""
+        if labels is not None:
+            self.locate(("t_connector", key, "attr_top_end_label"), [self.at(labels, "rt", "text")])
+        xmi_id = self.get(connector, "xmi:idref")
+        for prefix, end, side, role_label, card_label in (
+            ("attr_source", source, "src", "lt", "lb"),
+            ("attr_dest", target, "dst", "rt", "rb"),
+        ):
+            role_field, card_field = ("t_connector", key, prefix + "role"), ("t_connector", key, prefix + "card")
+            ends = self.uml_ends.get((xmi_id, side), [])
+            if connector_type != "Association" or end is None or labels is None or len(ends) != 1:
+                reason = (
+                    f"the {side} end of a {connector_type} connector without one UML end and labels is not evidenced"
+                )
+                self.refuse(role_field, reason)
+                self.refuse(card_field, reason)
+                continue
+            uml = ends[0]
+            role = self.child(end, "role")
+            if role is None:
+                self.refuse(role_field, "no <role> element to hold it")
+            else:
+                roles = [self.at(uml, "name", "text"), self.at(role, "name", "text")]
+                self.locate(role_field, [*roles, self.at(labels, role_label, "label_role")])
+            type_ = self.child(end, "type")
+            lower, upper = self.child(uml, "lowerValue"), self.child(uml, "upperValue")
+            if type_ is None:
+                self.refuse(card_field, "no <type> element to hold it")
+            elif lower is None or upper is None or None in (self.get(lower, "value"), *self.attrs(upper)):
+                self.refuse(card_field, "the UML end has no lowerValue and upperValue (inserting them is stage 4)")
+            else:
+                cards = [self.at(type_, "multiplicity", "text"), self.at(labels, card_label, "text")]
+                bounds = [
+                    self.at(lower, "value", "card_lower"),
+                    self.at(upper, "value", "card_upper"),
+                    self.at(upper, "xmi:type", "card_upper_type"),
+                ]
+                self.locate(card_field, [*cards, *bounds])
 
     def connector_columns(
         self, connector: ET.Element, key: Key, source: ET.Element | None, target: ET.Element | None
@@ -1069,13 +1204,21 @@ def _classifier(idref: str | None, primitive: str | None) -> Ref | str | None:
     return Ref("t_object", ea_guid(idref)) if idref.startswith("EAID_") else primitive
 
 
-def refusal(table: str, values: dict[str, Any], changes: dict[str, tuple[Any, Any]]) -> str | None:
+def refusal(
+    table: str, values: dict[str, Any], changes: dict[str, tuple[Any, Any]], source: SourceMap | None = None
+) -> str | None:
     """Why ``changes`` to the record with ``values`` cannot be patched in place, or None.
+
+    An attribute's type and classifier share the UML ``type/@xmi:idref`` and must agree after the
+    change: a classifier Ref names an element of ``source`` whose name is the type; classifier ``'0'``
+    a primitive with an ``EAJava_<type>`` element. Adding that element is stage 4 (R4).
 
     A tag's non-empty effective value (Value, or Notes when Value is ``<memo>``) has a profile
     application copy. Setting or clearing it makes EA add or remove that application and a profile
     stereotype, and switching Value to or from ``<memo>`` moves the copy: structural, stage 4 (R1).
     """
+    if table == "t_attribute" and {"attr_type", "attr_classifier"} & changes.keys():
+        return _type_refusal(values, changes, source or SourceMap())
     if table not in _PROFILED_TAGS or not {"attr_value", "attr_notes"} & changes.keys():
         return None
 
@@ -1090,6 +1233,28 @@ def refusal(table: str, values: dict[str, Any], changes: dict[str, tuple[Any, An
     if bool(effective(old_value, old_notes)) != bool(effective(new_value, new_notes)):
         return "setting or clearing a tag's value adds or removes its profile application (stage 4)"
     return None
+
+
+def _type_refusal(values: dict[str, Any], changes: dict[str, tuple[Any, Any]], source: SourceMap) -> str | None:
+    type_ = changes["attr_type"][1] if "attr_type" in changes else values.get("attr_type")
+    classifier = changes["attr_classifier"][1] if "attr_classifier" in changes else values.get("attr_classifier")
+    if isinstance(classifier, Ref):
+        if classifier.table != "t_object" or classifier.key not in source.classifiers:
+            return f"attr_classifier {classifier!r} is no element of the file to type the attribute with"
+        name = source.classifiers[classifier.key]
+        if name != type_:
+            return f"attr_type {type_!r} and attr_classifier (the element {name!r}) must agree: change them together"
+        return None
+    if classifier == "0":
+        if type_ in source.primitives:
+            return None
+        if type_ in source.classifiers.values():
+            return (
+                f"attr_type {type_!r} names an element but attr_classifier is '0' (a primitive): "
+                "they must agree, change them together"
+            )
+        return f"no PrimitiveType EAJava_{type_} in the file to type the attribute with (adding one is stage 4)"
+    return f"attr_classifier {classifier!r} is neither an element Ref nor '0'"
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:

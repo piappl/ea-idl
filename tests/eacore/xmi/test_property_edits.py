@@ -1,10 +1,11 @@
-"""Names, aliases, tags, dates and connector notes, patched as EA16 writes them (probe 3).
+"""Names, aliases, tags, dates, attribute types and multiplicities, connector notes, roles and
+multiplicities, patched as EA16 writes them (probe 3).
 
 Each test applies one of the probe's edits to EA's "before" export and compares the output with
 EA's own "after" export: every attribute the patch changed must read as in EA's file, and every
 attribute EA rewrote for that edit must have been changed. Attributes are matched by the nearest
-``xmi:id``/``xmi:idref``/``base_*`` owner, the element path below it and the attribute name, since
-offsets differ between the files.
+``xmi:id``/``xmi:idref``/``base_*`` owner (not a ``<type xmi:idref>``, a reference), the element path
+below it and the attribute name, since offsets differ between the files.
 """
 
 import shutil
@@ -14,7 +15,7 @@ import pytest
 
 from eacore.backends import XmiBackend, XmiPatchError
 from eacore.changes import ChangeSet, Insert, Update
-from eacore.records import Record
+from eacore.records import Record, Ref
 from eacore.xmi.codec import decode_attr
 from eacore.xmi.document import open_xmi
 from eacore.xmi.reader import ea_guid
@@ -35,6 +36,20 @@ MULTI_LINE = "EAID_4109E854_F0F3_4b04_90F7_A02D14E2CF8C"
 UNIT = "EAID_0A651C6E_6257_491e_B421_094D7BDF89D3"  # attribute tag
 MINIMUM = "EAID_F8910226_9E4D_45cb_94B7_98B4BB8E0670"  # tag of TemperatureMeasurement
 STAMP = "2026-11-14 13:47:21"
+SECOND = "EAID_0B8380EF_9ABB_4ba6_B657_27D39107F602"  # attribute aa_second of Alpha
+ZETA = "EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"
+# LAST's UML lowerValue and upperValue
+LAST_LOWER, LAST_UPPER = "EAID_LI000089_5FAB_45c1_8CB7_061234790BB3", "EAID_LI000090_5FAB_45c1_8CB7_061234790BB3"
+# the UML ends of OWNS and their lowerValue/upperValue
+OWNS_SRC, OWNS_DST = "EAID_srcF34CDC_6714_48d4_A59B_6458D41189BC", "EAID_dstF34CDC_6714_48d4_A59B_6458D41189BC"
+OWNS_BOUNDS = (
+    "EAID_LI000083__6714_48d4_A59B_6458D41189BC",
+    "EAID_LI000084__6714_48d4_A59B_6458D41189BC",
+    "EAID_LI000091__6714_48d4_A59B_6458D41189BC",
+    "EAID_LI000092__6714_48d4_A59B_6458D41189BC",
+)
+# an association whose UML ends have no lowerValue/upperValue (no multiplicities)
+VALUES = "EAID_E3ECD278_63A0_4b02_9CD1_501E29B6975A"
 
 
 def _attributes(path):
@@ -49,7 +64,9 @@ def _attributes(path):
         names, node = [], element
         while True:
             node_tag = doc.tags[index[id(node)]]
-            ids = {n: v for n, v in node_tag.attrs.items() if n in ("xmi:id", "xmi:idref") or n.startswith("base_")}
+            # an attribute's <type xmi:idref> refers to its type, which an edit may change: not an owner
+            owner_ids = ("xmi:id",) if node_tag.name == "type" else ("xmi:id", "xmi:idref")
+            ids = {n: v for n, v in node_tag.attrs.items() if n in owner_ids or n.startswith("base_")}
             if ids or id(node) not in parents:
                 span = next(iter(ids.values()), None)
                 owner = None if span is None else doc.text[span.start : span.end]
@@ -95,14 +112,14 @@ def _apply(src, tmp_path, *updates):
     return {k: (before.get(k), patched[k]) for k in patched if before.get(k) != patched[k]}
 
 
-def _check(ours, ea, edits):
+def _check(ours, ea, edits, owners=None):
     """Every attribute we changed reads as in EA's after file, and every attribute EA rewrote from
-    ``old`` to ``new`` (for each pair in ``edits``) was changed."""
+    ``old`` to ``new`` (for each pair in ``edits``; only under ``owners`` if given) was changed."""
     _, ea_changes = ea
     assert ours, "nothing written"
     for key, (old, new) in ours.items():
         assert ea_changes.get(key) == (old, new), key
-    expected = {key for key, pair in ea_changes.items() if pair in edits}
+    expected = {key for key, pair in ea_changes.items() if pair in edits and (owners is None or key[0] in owners)}
     assert expected <= ours.keys(), sorted(expected - ours.keys())
 
 
@@ -248,3 +265,155 @@ def test_new_tag_refused_names_stage_4(src, tmp_path):
     insert = Insert(Record("t_objectproperties", "{NEW}", values))
     with pytest.raises(XmiPatchError, match="stage 4"):
         backend.apply(ChangeSet(inserts=[insert]), tmp_path / "out.xmi")
+
+
+def _records(path):
+    return XmiBackend.for_file(path).load()
+
+
+def test_multiplicity_edit(src, tmp_path, ea):
+    ours = _apply(
+        src, tmp_path, ("t_attribute", LAST, "attr_lowerbound", "0"), ("t_attribute", LAST, "attr_upperbound", "*")
+    )
+    edits = {("1", "0"), ("1", "*"), ("1", "-1"), ("uml:LiteralInteger", "uml:LiteralUnlimitedNatural")}
+    _check(ours, ea, edits, owners={LAST, LAST_LOWER, LAST_UPPER})
+    # UML lowerValue/@value, upperValue/@value and @xmi:type; EXT bounds/@lower and @upper
+    assert len(ours) == 5
+    record = _records(tmp_path / "out.xmi").get("t_attribute", ea_guid(LAST))
+    assert (record.values["attr_lowerbound"], record.values["attr_upperbound"]) == ("0", "*")
+
+
+def test_upper_bound_star_round_trip(src, tmp_path):
+    _apply(src, tmp_path, ("t_attribute", LAST, "attr_upperbound", "*"))
+    starred = tmp_path / "starred.xmi"
+    (tmp_path / "out.xmi").rename(starred)
+    _apply(starred, tmp_path, ("t_attribute", LAST, "attr_upperbound", "1"))
+    assert (tmp_path / "out.xmi").read_bytes() == BEFORE.read_bytes()
+
+
+@pytest.mark.parametrize("value", ["many", "-1", "", None])
+def test_bound_that_is_no_number_refused(src, tmp_path, value):
+    with pytest.raises(XmiPatchError, match="whole number"):
+        _apply(src, tmp_path, ("t_attribute", LAST, "attr_upperbound", value))
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_type_to_existing_primitive(src, tmp_path, ea):
+    ours = _apply(src, tmp_path, ("t_attribute", LAST, "attr_type", "double"))
+    _check(ours, ea, {("int", "double"), ("EAJava_int", "EAJava_double")}, owners={LAST})
+    # EXT properties/@type, UML type/@xmi:idref
+    assert len(ours) == 2
+
+
+def test_type_to_class(src, tmp_path, ea):
+    zeta = Ref("t_object", ea_guid(ZETA))
+    ours = _apply(
+        src, tmp_path, ("t_attribute", SECOND, "attr_type", "Zeta"), ("t_attribute", SECOND, "attr_classifier", zeta)
+    )
+    # EA also moved <type> before <lowerValue>; we patch it in place (ruling R3)
+    _check(ours, ea, {("double", "Zeta"), ("EAJava_double", ZETA)}, owners={SECOND})
+    assert len(ours) == 2
+    record = _records(tmp_path / "out.xmi").get("t_attribute", ea_guid(SECOND))
+    assert (record.values["attr_type"], record.values["attr_classifier"]) == ("Zeta", zeta)
+
+
+def test_type_class_to_primitive_round_trip(src, tmp_path):
+    zeta = Ref("t_object", ea_guid(ZETA))
+    _apply(
+        src, tmp_path, ("t_attribute", SECOND, "attr_type", "Zeta"), ("t_attribute", SECOND, "attr_classifier", zeta)
+    )
+    classed = tmp_path / "classed.xmi"
+    (tmp_path / "out.xmi").rename(classed)
+    _apply(
+        classed,
+        tmp_path,
+        ("t_attribute", SECOND, "attr_type", "double"),
+        ("t_attribute", SECOND, "attr_classifier", "0"),
+    )
+    assert (tmp_path / "out.xmi").read_bytes() == BEFORE.read_bytes()
+
+
+def test_type_to_missing_primitive_refused_names_stage_4(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="stage 4"):
+        _apply(src, tmp_path, ("t_attribute", LAST, "attr_type", "wstring"))
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_type_and_classifier_must_agree(src, tmp_path):
+    zeta = Ref("t_object", ea_guid(ZETA))
+    # the idref would still name a primitive
+    with pytest.raises(XmiPatchError, match="agree"):
+        _apply(src, tmp_path, ("t_attribute", SECOND, "attr_type", "Zeta"))
+    # the idref would name Zeta, the type text another
+    with pytest.raises(XmiPatchError, match="agree"):
+        _apply(src, tmp_path, ("t_attribute", SECOND, "attr_classifier", zeta))
+    with pytest.raises(XmiPatchError, match="agree"):
+        _apply(
+            src,
+            tmp_path,
+            ("t_attribute", SECOND, "attr_type", "Alpha"),
+            ("t_attribute", SECOND, "attr_classifier", zeta),
+        )
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_connector_roles_and_cards(src, tmp_path, ea):
+    ours = _apply(
+        src,
+        tmp_path,
+        ("t_connector", OWNS, "attr_sourcerole", "owner2"),
+        ("t_connector", OWNS, "attr_sourcecard", "1"),
+        ("t_connector", OWNS, "attr_destcard", "0..*"),
+    )
+    edits = {("owner", "owner2"), ("+owner", "+owner2"), ("0..1", "1"), ("1..*", "0..*"), ("0", "1"), ("1", "0")}
+    _check(ours, ea, edits, owners={OWNS, ALPHA, ZETA, OWNS_SRC, OWNS_DST, *OWNS_BOUNDS})
+    # role: UML ownedEnd/@name, EXT role/@name, labels/@lt; each card: EXT type/@multiplicity,
+    # labels/@lb or @rb, the UML end's lowerValue/@value (its upperValue is unchanged)
+    assert len(ours) == 9
+    record = _records(tmp_path / "out.xmi").get("t_connector", ea_guid(OWNS))
+    assert [record.values[c] for c in ("attr_sourcerole", "attr_sourcecard", "attr_destcard")] == [
+        "owner2",
+        "1",
+        "0..*",
+    ]
+
+
+def test_dest_role_keeps_its_label_sign(src, tmp_path):
+    ours = _apply(src, tmp_path, ("t_connector", OWNS, "attr_destrole", "things"))
+    assert sorted(ours.values()) == [("+items", "+things"), ("items", "things"), ("items", "things")]
+    # the target role label is read as Top_End_Label too
+    record = _records(tmp_path / "out.xmi").get("t_connector", ea_guid(OWNS))
+    assert record.values["attr_top_end_label"] == "+things"
+
+
+def test_card_upper_bound_round_trip(src, tmp_path):
+    ours = _apply(src, tmp_path, ("t_connector", OWNS, "attr_sourcecard", "0..*"))
+    assert sorted(ours.values()) == [
+        ("0..1", "0..*"),
+        ("0..1", "0..*"),
+        ("1", "-1"),
+        ("uml:LiteralInteger", "uml:LiteralUnlimitedNatural"),
+    ]
+    starred = tmp_path / "starred.xmi"
+    (tmp_path / "out.xmi").rename(starred)
+    _apply(starred, tmp_path, ("t_connector", OWNS, "attr_sourcecard", "0..1"))
+    assert (tmp_path / "out.xmi").read_bytes() == BEFORE.read_bytes()
+
+
+@pytest.mark.parametrize("card", ["*", "many", "1..", "", None])
+def test_card_that_does_not_parse_refused(src, tmp_path, card):
+    """``n``, ``n..m`` and ``n..*`` only: the UML bounds are derived from it (ruling R5)."""
+    with pytest.raises(XmiPatchError, match=r"n\.\.m|removed"):
+        _apply(src, tmp_path, ("t_connector", OWNS, "attr_destcard", card))
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_card_of_end_without_uml_bounds_refused_names_stage_4(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="stage 4"):
+        _apply(src, tmp_path, ("t_connector", VALUES, "attr_destcard", "1"))
+
+
+def test_first_role_refused(src, tmp_path):
+    """The source end has no role: EA's label for a new role (its visibility sign) is not evidenced."""
+    with pytest.raises(XmiPatchError, match="label"):
+        _apply(src, tmp_path, ("t_connector", VALUES, "attr_sourcerole", "origin"))
