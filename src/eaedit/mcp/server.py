@@ -46,6 +46,7 @@ INSTRUCTIONS = (
     "focus (the packages you mean to change), call edit once per change (operations lists them), check the result "
     "with preview, and finish with commit (writes the model) or export_changes (writes a change package for review "
     "and leaves the model alone). undo takes back the last edit, discard the whole session."
+    " A model can be an EA XMI export: preview names the changes it cannot write, and commit refuses them."
     " Several models can be open at once (open_model, models); tools take model= to pick one, else the default."
 )
 
@@ -353,13 +354,14 @@ def build_server(models: Models | Workspace) -> MCPServer:
         out: str | None = None,
         read_only: bool = False,
         default: bool = False,
+        allow_unverified: bool = False,
     ) -> str:
-        """Open another .qea model beside the ones already open, with its own rules: `catalogues` (MDG XML, YAML or
+        """Open another model (.qea, or an EA XMI 2.1 export) beside the ones already open, with its own rules: `catalogues` (MDG XML, YAML or
         .qea stereotype catalogues), `idl_configs` (eaidl configs), default session `focus` and `policy`. `name`
         (default: the file name without extension) is what `model=` takes in other tools. A relative `path` is under
         the default model's folder; relative catalogue and config paths are under the opened model's folder. `out` is
         its output directory (default: eaedit-out-<file name> next to it). `read_only=true` refuses every edit, for a
-        model you only consult. `default=true` makes calls without `model` go to it. Nothing is shared between
+        model you only consult. `allow_unverified=true` lets an XMI from an exporter eacore has not verified be written. `default=true` makes calls without `model` go to it. Nothing is shared between
         models but the author and timezone. Example: open_model(path="../source/A.qea", name="source", read_only=true)"""
         opened = registry.open(
             path,
@@ -371,6 +373,7 @@ def build_server(models: Models | Workspace) -> MCPServer:
             out,
             read_only,
             default,
+            allow_unverified,
         )
         workspace = registry.get(opened)
         config = workspace.config
@@ -750,6 +753,7 @@ _ENV = {
     "policy": ("POLICY", None),
     "out_dir": ("OUT", None),
     "read_only": ("READ_ONLY", None),
+    "allow_unverified": ("ALLOW_UNVERIFIED", None),
 }
 #: Spellings of a yes/no environment variable.
 _TRUE = ("1", "true", "yes")
@@ -762,6 +766,7 @@ _MODEL_OPTIONS = {
     "policy": "--policy",
     "out_dir": "--out",
     "read_only": "--read-only",
+    "allow_unverified": "--allow-unverified",
 }
 
 
@@ -780,7 +785,7 @@ def _env(name: str) -> str:
 
 @click.command(
     "eaedit-mcp",
-    help=f"Serve MODEL (an EA .qea file, or {ENV}MODEL) to an agent as an MCP server over stdio. MODEL is optional: "
+    help=f"Serve MODEL (an EA .qea file or EA XMI 2.1 export, or {ENV}MODEL) to an agent as an MCP server over stdio. MODEL is optional: "
     "the agent can open models later with open_model. List options repeat on the command line; in the environment "
     f"paths are separated by {os.pathsep!r} and packages by ';'.",
 )
@@ -797,6 +802,12 @@ def _env(name: str) -> str:
 @click.option("--policy", help=f"Default focus policy: {', '.join(POLICIES)} {_env('policy')}.")
 @click.option("--out", "out_dir", help=f"Output directory [default: <model dir>/eaedit-out] {_env('out_dir')}.")
 @click.option("--read-only", "read_only", is_flag=True, help=f"Refuse every edit of MODEL {_env('read_only')}.")
+@click.option(
+    "--allow-unverified",
+    "allow_unverified",
+    is_flag=True,
+    help=f"Write an XMI from an exporter eacore has not verified {_env('allow_unverified')}.",
+)
 def _command(**values: Any) -> dict:
     return values
 
@@ -812,7 +823,7 @@ def parse_config(argv: Sequence[str], env: Mapping[str, str]) -> Startup:
         if given not in (None, (), False) or ENV + suffix not in env:
             continue
         raw = env[ENV + suffix]
-        if name == "read_only":
+        if name in ("read_only", "allow_unverified"):
             flag = raw.strip().lower()
             if flag not in _TRUE + _FALSE:
                 choices = ", ".join(v for v in _TRUE + _FALSE if v)
@@ -843,6 +854,7 @@ def parse_config(argv: Sequence[str], env: Mapping[str, str]) -> Startup:
         policy=policy,
         out_dir=Path(values["out_dir"]) if values["out_dir"] else None,
         read_only=bool(values["read_only"]),
+        allow_unverified=bool(values["allow_unverified"]),
     )
     return Startup(config, values["author"], values["timezone"])
 

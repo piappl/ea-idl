@@ -208,6 +208,8 @@ def change_report(
             + [f"- {w.code}: {agent_words(w.message, working, original)}" for w in preview.warnings]
             + [""]
         )
+    if preview.unwritable:
+        out += ["## Unwritable", ""] + [f"- {agent_words(r, working, original)}" for r in preview.unwritable] + [""]
     if preview.new_issues:
         out += ["## Integrity", ""]
         out += [f"- {i.severity}: {agent_words(i.message, working, original)}" for i in preview.new_issues] + [""]

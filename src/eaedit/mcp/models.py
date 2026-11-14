@@ -51,6 +51,7 @@ class Models:
         out: str | None = None,
         read_only: bool = False,
         default: bool = False,
+        allow_unverified: bool = False,
     ) -> str:
         """Open a model file and load it at once, so a bad file or catalogue fails here and registers nothing.
 
@@ -78,6 +79,7 @@ class Models:
             policy=policy,
             out_dir=out_dir,
             read_only=read_only,
+            allow_unverified=allow_unverified,
         )
         workspace = Workspace(config)
         self._check(workspace, name or model.stem)

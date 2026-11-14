@@ -44,6 +44,8 @@ class Config:
     policy: str = "connected"
     out_dir: Path | None = None  # default: <model dir>/eaedit-out
     read_only: bool = False
+    #: Edit an XMI from an exporter eacore has not verified (EA's own export is verified).
+    allow_unverified: bool = False
 
     def __post_init__(self) -> None:
         self.model = Path(self.model)
@@ -88,7 +90,13 @@ class Workspace:
     def _open(self, focus: list[str], policy: str) -> Session:
         c = self.config
         return Session.open(
-            c.model, focus=focus, policy=policy, catalogues=c.catalogues, author=c.author, timezone=c.timezone
+            c.model,
+            focus=focus,
+            policy=policy,
+            catalogues=c.catalogues,
+            author=c.author,
+            timezone=c.timezone,
+            allow_unverified=c.allow_unverified,
         )
 
     def snapshot(self) -> Session:

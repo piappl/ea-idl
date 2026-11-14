@@ -1,0 +1,102 @@
+"""eaedit-mcp on an EA XMI 2.1 export: sessions, commits, IDL diffs and the preview's unwritable changes."""
+
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from eacore.backends import XmiBackend, XmiPatchError
+from eaedit import Session
+from eaedit.mcp.idl import idl_diff
+from eaedit.mcp.report import change_report
+from eaedit.mcp.server import parse_config
+from eaedit.mcp.workspace import Config, Workspace
+
+XMI = Path(__file__).resolve().parents[2] / "data" / "nafv4-probe-core.xmi"
+FIXED = datetime(2026, 11, 14, 9, 30, 0)
+ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
+MESSAGE = "{308FD88F-3514-4a20-942B-5CF2F35B042F}"  # struct core::message::Message (no attribute is typed by it)
+
+
+@pytest.fixture
+def xmi(tmp_path):
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(XMI, path)
+    return path
+
+
+@pytest.fixture
+def config(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        'database_url: "sqlite:///unused.qea"\n'
+        'root_packages: ["{753A4DFC-7876-4b00-BB5A-6274AD3817C3}"]\n'
+        'template: "idl_just_defs.jinja2"\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_open_session_and_commit_on_xmi(xmi, tmp_path):
+    ws = Workspace(Config(xmi, out_dir=tmp_path / "out"))
+    assert ws.snapshot().get(ALPHA)["name"] == "Alpha"
+    ws.open_session(policy="off")
+    ws.run("update_element", {"el": ALPHA, "name": "Alpha2"})
+    ws.commit()
+    ws.close()
+    assert XmiBackend(xmi).load().get("t_object", ALPHA).values["attr_name"] == "Alpha2"
+
+
+def test_idl_diff_on_xmi(xmi, config):
+    session = Session.open(xmi, policy="off", clock=lambda: FIXED)
+    session.update_element(MESSAGE, name="Envelope")
+    result = idl_diff(session, config)
+    assert result.error is None, result.error
+    lines = result.diff.splitlines()
+    assert any(line.startswith("-") and "Message" in line for line in lines)
+    assert any(line.startswith("+") and "Envelope" in line for line in lines)
+    session.backend.close()
+
+
+def test_preview_reports_unwritable(xmi):
+    session = Session.open(xmi, policy="off", clock=lambda: FIXED)
+    session.add_stereotype(ALPHA, "Fresh")
+    text = change_report(session, title="Preview")
+    assert "## Unwritable" in text
+    assert "cannot insert stereotype definition (Fresh, Class) into XMI" in text
+    session.backend.close()
+
+
+def test_preview_carries_provisional_warning(xmi):
+    xmi.write_bytes(xmi.read_bytes().replace(b'exporterID="1628"', b'exporterID="1555"', 1))
+    session = Session.open(xmi, policy="off", clock=lambda: FIXED)
+    session.update_element(ALPHA, name="Alpha2")
+    text = change_report(session, title="Preview")
+    assert "provisional-exporter: EA15 exporter (build 1555) is provisional" in text
+    assert "## Unwritable" not in text
+    session.backend.close()
+
+
+def test_allow_unverified_reaches_the_session(xmi, tmp_path):
+    xmi.write_bytes(xmi.read_bytes().replace(b'exporterID="1628"', b'exporterID="9999"', 1))
+    for allowed in (False, True):
+        ws = Workspace(Config(xmi, out_dir=tmp_path / f"out{allowed}", allow_unverified=allowed))
+        ws.open_session(policy="off")
+        ws.run("update_element", {"el": ALPHA, "name": f"Alpha{allowed}"})
+        if allowed:
+            ws.commit()
+            assert (
+                XmiBackend(xmi, allow_unverified=True).load().get("t_object", ALPHA).values["attr_name"] == "AlphaTrue"
+            )
+        else:
+            with pytest.raises(XmiPatchError, match="not verified"):
+                ws.commit()
+            ws.discard()
+        ws.close()
+
+
+def test_allow_unverified_option_and_environment(xmi):
+    assert not parse_config([str(xmi)], {}).config.allow_unverified
+    assert parse_config([str(xmi), "--allow-unverified"], {}).config.allow_unverified
+    assert parse_config([str(xmi)], {"EAEDIT_MCP_ALLOW_UNVERIFIED": "yes"}).config.allow_unverified

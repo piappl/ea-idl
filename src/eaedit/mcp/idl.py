@@ -8,15 +8,18 @@ import logging
 import shutil
 import tempfile
 import warnings
+from importlib.resources import as_file, files
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from eacore.backends import XmiBackend, is_xmi
 from eacore.backends.sql import SqlBackend
 from eacore.changes import Delete, Insert, Update
 from eacore.records import RecordSet, Ref
+from eacore.xmi.materialise import materialise
 from eaedit import resolve
 from eaidl.config import Configuration
 from eaidl.generate import generate
@@ -132,6 +135,14 @@ def _outside_roots(session, changes, roots: list[str]) -> list[str]:
 
 
 def _copy_model(path: Path, directory: str) -> Path:
+    """A ``.qea`` copy of the model in ``directory``: a byte copy of a repository, a materialised one of an XMI."""
+    if is_xmi(path):
+        copy = Path(directory) / f"{path.stem}.qea"
+        with as_file(files("eacore") / "data" / "empty.qea") as template:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # dropped connectors are reported by the reader, not by every copy
+                materialise(XmiBackend(path).load(), template, copy)
+        return copy
     copy = Path(directory) / path.name
     shutil.copyfile(path, copy)
     # A model EA has open may be in WAL mode: its latest pages are in the -wal file.

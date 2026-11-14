@@ -38,7 +38,7 @@ changes. Paths in it are placeholders.
 
 | Option | Environment variable | Meaning |
 |--------|----------------------|---------|
-| `MODEL` | `EAEDIT_MCP_MODEL` | The `.qea` file, the default model. Optional: without it the server starts with no model and the agent opens them with `open_model`. |
+| `MODEL` | `EAEDIT_MCP_MODEL` | The `.qea` file or EA XMI 2.1 export (see XMI exports below), the default model. Optional: without it the server starts with no model and the agent opens them with `open_model`. |
 | `-c`, `--catalogue` (repeatable) | `EAEDIT_MCP_CATALOGUES` | MDG XML, YAML or `.qea` stereotype catalogue. |
 | `--idl-config` (repeatable) | `EAEDIT_MCP_IDL_CONFIGS` | An eaidl config: the default for `idl` and `idl_diff`, and the configs `preview(idl=true)`, commit reports and change packages use. Optional. |
 | `--author` | `EAEDIT_MCP_AUTHOR` | Author written on new items. |
@@ -47,10 +47,21 @@ changes. Paths in it are placeholders.
 | `--policy` | `EAEDIT_MCP_POLICY` | Default focus policy, how changes outside the focus are treated: `package` (refused outside the focus), `connected` (default; also allows connectors and diagram changes reaching out of it), `advisory` (allowed, with a warning) or `off`. |
 | `--out` | `EAEDIT_MCP_OUT` | Output directory, default `eaedit-out` next to the model. |
 | `--read-only` | `EAEDIT_MCP_READ_ONLY` | Refuse every edit of `MODEL` (in the environment: `1`, `true` or `yes`). |
+| `--allow-unverified` | `EAEDIT_MCP_ALLOW_UNVERIFIED` | Write an XMI from an exporter eacore has not verified (in the environment: `1`, `true` or `yes`). Default off. |
 
 These options describe the startup model; without `MODEL`, all but `--author` and `--timezone` are refused (they
 apply to every model opened). An option given on the command line wins over its environment variable. In the environment, list values are separated
 by the OS path separator (`:` on Linux), except `EAEDIT_MCP_FOCUS`, which uses `;`.
+
+## XMI exports
+
+`MODEL` (and `open_model`) can also be an EA XMI 2.1 export; the file's content decides, not its extension. Everything
+reads as for a `.qea`. A commit writes the XMI in place, and only the property edits eacore can patch into XMI (names,
+aliases, tags, notes, attribute types and multiplicities, connector ends, dates); `preview` lists every staged change
+that cannot be written under an `Unwritable` heading, and `commit` refuses until they are undone. A provisional EA15
+exporter adds a `provisional-exporter` warning; an exporter eacore has not verified is read-only unless
+`--allow-unverified` (or `allow_unverified=true` on `open_model`) is given. `idl`, `idl_diff` and IDL in `preview`
+work on a temporary `.qea` built from the XMI. Diagrams are not read from XMI, so the diagram tools see none.
 
 ## Tools
 
@@ -58,7 +69,7 @@ Every reply is plain text. A failure is a reply starting with `error:` that says
 
 Models:
 
-- `open_model`: open another `.qea` beside the ones already open, with its own catalogues, eaidl configs, default
+- `open_model`: open another `.qea` or XMI beside the ones already open, with its own catalogues, eaidl configs, default
   focus and policy, output directory and `name` (default: the file name without extension). `read_only=true` refuses
   every edit (`open_session`, `edit`, `undo`, `discard`, `commit`, `export_changes`, `apply_changes`, `import_svg`),
   for a model you only consult. A relative model path is under the default model's folder; relative catalogue and
