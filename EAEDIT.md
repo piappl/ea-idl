@@ -371,9 +371,12 @@ dates the operations stamp. In operation terms: `update_element` (name, alias, n
 non-empty tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Adding or removing anything
 (elements, attributes, connectors, tags, stereotypes, diagrams) is structural and refused.
 
-`preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`);
-`commit()` then raises `XmiPatchError` and writes nothing. The list holds the first refusal only, as the write stops
-there. A file from an exporter eaedit has not verified (see [XMI.md](./XMI.md#exporter-gate)) is written only with
+`preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`):
+one reason per added or removed record and per column that cannot be written, and the exporter gate; when all of
+those pass, the first reason a value cannot be placed in the file. `commit()` then raises `XmiPatchError` and writes
+nothing. An EA15 export (provisional exporter) is written, with a `provisional-exporter` warning in
+`Preview.warnings`. After a commit the session's baseline is the file as re-read, so the columns EA derives from an
+edit (a connector end's label from its role) are current for the next commit. A file from an exporter eaedit has not verified (see [XMI.md](./XMI.md#exporter-gate)) is written only with
 `Session.open(..., allow_unverified=True)` or `--allow-unverified` on `eaedit preview`/`eaedit apply`.
 
 ## Acceptance checklist in EA

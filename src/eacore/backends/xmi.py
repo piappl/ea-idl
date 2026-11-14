@@ -124,15 +124,15 @@ class XmiBackend:
         return self._open().info
 
     def check(self, changes: ChangeSet, *, allow_unverified: bool = False) -> list[str]:
-        """Why ``apply`` would refuse ``changes``: its first refusal, as ``apply`` stops there (empty: it would
-        write them). Nothing is written."""
+        """Why ``apply`` would refuse ``changes``: every structural or non-editable change and the exporter gate,
+        else the first reason the patches cannot be placed (empty: it would write them). Nothing is written."""
         return self._plan(changes, allow_unverified)[0]
 
     def apply(self, changes: ChangeSet, dest: Path | None = None, *, allow_unverified: bool = False) -> Path:
         """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path."""
         reasons, plan = self._plan(changes, allow_unverified)
         if reasons:
-            raise XmiPatchError(reasons[0])
+            raise XmiPatchError("; ".join(reasons))
         assert plan is not None
         patches, intended = plan
         doc = self._open()
@@ -175,28 +175,41 @@ class XmiBackend:
             self._doc, self._records, self._source = None, None, SourceMap()
         return dest
 
-    def _structural(self, changes: ChangeSet, records: RecordSet) -> str | None:
-        """1. Only updates of editable columns, and none that is structural in the file: the first refusal."""
-        for insert in changes.inserts:
-            return f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
-        for delete in changes.deletes:
-            return f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)"
+    def _structural(self, changes: ChangeSet, records: RecordSet) -> list[str]:
+        """1. Only updates of editable columns, and none that is structural in the file: every refusal, one per
+        insert, delete, non-editable or refused column, and record whose changes together cannot be written."""
+        reasons = [
+            f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
+            for insert in changes.inserts
+        ]
+        reasons += [
+            f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)"
+            for delete in changes.deletes
+        ]
         by_record: dict[tuple[str, Key], dict[str, tuple[Any, Any]]] = {}
+        refused_columns: set[tuple[str, Key]] = set()
         for update in changes.updates:
             for column in update.changes:
+                what = _what(update.table, update.key, column)
                 if column not in EDITABLE.get(update.table, frozenset()):
-                    return f"{_what(update.table, update.key, column)}: column is not editable in XMI"
+                    reasons.append(f"{what}: column is not editable in XMI")
+                    refused_columns.add((update.table, update.key))
+                    continue
                 reason = self._source.refused.get((update.table, update.key, column))
                 if reason is not None:
-                    return f"{_what(update.table, update.key, column)}: cannot be written: {reason}"
+                    reasons.append(f"{what}: cannot be written: {reason}")
+                    refused_columns.add((update.table, update.key))
             by_record.setdefault((update.table, update.key), {}).update(update.changes)
-        # a record's changes are judged together, however many updates carry them
+        # a record's changes are judged together, however many updates carry them (a record with a column
+        # already refused is not judged again: its changes cannot all be written anyway)
         for (table, key), record_changes in by_record.items():
             record = records.get(table, key)
-            reason = None if record is None else refusal(table, record.values, record_changes, self._source)
+            if record is None or (table, key) in refused_columns:
+                continue
+            reason = refusal(table, record.values, record_changes, self._source)
             if reason is not None:
-                return f"{table} {key_str(key)}: {reason}"
-        return None
+                reasons.append(f"{table} {key_str(key)}: {reason}")
+        return reasons
 
     def _plan(
         self, changes: ChangeSet, allow_unverified: bool
@@ -204,13 +217,15 @@ class XmiBackend:
         """Steps 1-3 of ``apply``: the reasons it would refuse, else the patches and the values they write."""
         doc = self._open()
         records = self.load()
-        reason = self._structural(changes, records)
-        if reason is not None:
-            return [reason], None
+        reasons = self._structural(changes, records)
         # 2. Exporter gate.
         if doc.info.status == "unknown" and not (allow_unverified or self.allow_unverified):
-            reason = f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
-            return [reason + "pass allow_unverified=True to write anyway"], None
+            reasons.append(
+                f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
+                "pass allow_unverified=True to write anyway"
+            )
+        if reasons:
+            return reasons, None
         try:
             return [], self._patches(doc, records, changes)
         except XmiPatchError as exc:

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from eacore.backends import XmiBackend, open_backend
+from eacore.backends.xmi import provisional_warning
 from eacore.backends.sql import SqlBackend
 from eacore.catalogue import Catalogue, CatalogueSet
 from eacore.changes import ChangeSet, Delete, Insert, Update
@@ -491,14 +492,26 @@ class Session:
             changes,
             render_text(changes, self.original, self.working),
             self._new_issues(),
-            list(self.warnings),
+            [*self.warnings, *self._backend_warnings()],
             touched,
             list(outside),
             diagrams,
             list(refused),
             judged_by,
-            self.backend.check(changes) if isinstance(self.backend, XmiBackend) else [],
+            self._unwritable(changes),
         )
+
+    def _unwritable(self, changes: ChangeSet) -> list[str]:
+        """Why ``commit`` would not write ``changes`` to the model file (an XMI export only)."""
+        return self.backend.check(changes) if isinstance(self.backend, XmiBackend) else []
+
+    def _backend_warnings(self) -> list[EditWarning]:
+        """What the model file's backend warns about before a write: an EA15 (provisional) XMI exporter."""
+        if isinstance(self.backend, XmiBackend) and self.backend.info.status == "provisional":
+            return [
+                EditWarning("provisional-exporter", provisional_warning(self.backend.info).removeprefix("WARNING: "))
+            ]
+        return []
 
     def commit(self) -> ChangeSet:
         changes = self.changes()
@@ -509,7 +522,13 @@ class Session:
         if errors:
             raise CommitRefusedError(errors)
         self.backend.apply(changes)
-        self.original = self.working.copy()
+        if isinstance(self.backend, XmiBackend):
+            # The file as re-read: it holds the columns EA derives from the edited ones (a role's end label).
+            self.original = self.backend.load()
+            self.original.meta["path"] = str(self.path)
+            self.working = self.original.copy()
+        else:
+            self.original = self.working.copy()
         self._baseline_issues = None
         self._done.clear()
         self.log.clear()

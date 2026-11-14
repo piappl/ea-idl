@@ -115,7 +115,13 @@ def test_every_stage3_op_commits_on_xmi(xmi):
         assert reopened.get(table, key).values.get(column) == value, (table, key, column)
     changed = {(u.table, u.key, c): new for u in diff(original, reopened).updates for c, (_, new) in u.changes.items()}
     dates = {k: v for k, v in changed.items() if k[2] == "attr_modifieddate"}
-    assert set(dates.values()) == {STAMP}
+    # stamped only on the records the ops stamp: the element, the package (both rows) and the note
+    assert dates == {
+        ("t_object", ALPHA, "attr_modifieddate"): STAMP,
+        ("t_package", PROBE, "attr_modifieddate"): STAMP,
+        ("t_object", PROBE, "attr_modifieddate"): STAMP,
+        ("t_object", NOTE, "attr_modifieddate"): STAMP,
+    }
     assert {k: v for k, v in changed.items() if k not in dates} == {**EXPECTED, **DERIVED}
     assert not diff(original, reopened).inserts and not diff(original, reopened).deletes
 
@@ -123,9 +129,18 @@ def test_every_stage3_op_commits_on_xmi(xmi):
 def test_preview_names_unwritable_changes(xmi):
     session = _open(xmi)
     session.add_stereotype(ALPHA, "Fresh")
+    changes = session.changes()
+    assert [i.record.table for i in changes.inserts] == ["t_stereotypes", "t_xref"]
+    assert [(u.table, u.key, sorted(u.changes)) for u in changes.updates] == [
+        ("t_object", ALPHA, ["attr_modifieddate", "attr_stereotype"])
+    ]
     reasons = session.preview().unwritable
-    assert len(reasons) == 1
-    assert "stage 4" in reasons[0]
+    # every insert and the update are named, each once
+    assert len(reasons) == 3
+    assert sum("cannot insert t_stereotypes" in r and "stage 4" in r for r in reasons) == 1
+    xref = changes.inserts[1].record.key
+    assert sum(f"cannot insert t_xref {xref}" in r and "stage 4" in r for r in reasons) == 1
+    assert sum(f"t_object {ALPHA} attr_stereotype" in r and "not editable" in r for r in reasons) == 1
     before = xmi.read_bytes()
     with pytest.raises(XmiPatchError, match="stage 4"):
         session.commit()
@@ -145,6 +160,39 @@ def test_qea_preview_has_no_unwritable(nafv4_path, qea_copy):
 def unverified(xmi):
     xmi.write_bytes(xmi.read_bytes().replace(b'exporterID="1628"', b'exporterID="9999"', 1))
     return xmi
+
+
+def test_unverified_gate_named_with_structural_changes(unverified):
+    session = _open(unverified)
+    session.add_stereotype(ALPHA, "Fresh")
+    reasons = session.preview().unwritable
+    assert any("stage 4" in r for r in reasons)
+    assert any("not verified" in r for r in reasons)
+
+
+def test_provisional_exporter_warns_in_preview(xmi):
+    xmi.write_bytes(xmi.read_bytes().replace(b'exporterID="1628"', b'exporterID="1555"', 1))
+    session = _open(xmi)
+    session.update_element(ALPHA, name="Alpha2")
+    preview = session.preview()
+    assert preview.unwritable == []
+    assert [w.code for w in preview.warnings] == ["provisional-exporter"]
+    assert "EA15 exporter (build 1555) is provisional" in preview.warnings[0].message
+
+
+def test_second_commit_after_derived_column(xmi):
+    """EA derives the target end's label from its role: the baseline after a commit is the file as re-read."""
+    session = _open(xmi)
+    session.update_connector(OWNS, target_role="things")
+    session.commit()
+    assert session.original.get("t_connector", OWNS).values["attr_top_end_label"] == "+things"
+    session.update_connector(OWNS, target_role="stuff")
+    assert session.preview().unwritable == []
+    session.commit()
+    reloaded = XmiBackend(xmi).load()
+    assert reloaded.get("t_connector", OWNS).values["attr_top_end_label"] == "+stuff"
+    assert diff(session.original, reloaded).is_empty()
+    assert session.changes().is_empty()
 
 
 def test_unverified_exporter_needs_flag(unverified):
