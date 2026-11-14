@@ -104,6 +104,12 @@ def topological_sort_classes(classes: List[ModelClass], scc_map: Dict[int, Set[i
                     return False  # Found a hard (direct) dependency
         return found_any
 
+    def order_key(cls_id: int):
+        # Ties within dependency order follow EA's project browser (TreePos, then name). object_id is last
+        # only to stay deterministic; EA renumbers it on every XMI import.
+        cls = id_to_class[cls_id]
+        return (cls.tree_pos, cls.name or "", cls.object_id)
+
     for cls in classes:
         for dep_id in cls.depends_on:
             if dep_id not in id_to_class:
@@ -123,7 +129,7 @@ def topological_sort_classes(classes: List[ModelClass], scc_map: Dict[int, Set[i
     queue = deque(
         sorted(
             [cls_id for cls_id, degree in in_degree.items() if degree == 0],
-            key=lambda x: (id_to_class[x].object_id, id_to_class[x].name or ""),
+            key=order_key,
         )
     )
     sorted_classes: List[ModelClass] = []
@@ -133,12 +139,12 @@ def topological_sort_classes(classes: List[ModelClass], scc_map: Dict[int, Set[i
         sorted_classes.append(id_to_class[u_id])
 
         # Sort successors for determinism
-        for v_id in sorted(adj[u_id], key=lambda x: (id_to_class[x].object_id, id_to_class[x].name or "")):
+        for v_id in sorted(adj[u_id], key=order_key):
             in_degree[v_id] -= 1
             if in_degree[v_id] == 0:
                 queue.append(v_id)
         # Re-sort the queue to maintain determinism
-        temp_list = sorted(list(queue), key=lambda x: (id_to_class[x].object_id, id_to_class[x].name or ""))
+        temp_list = sorted(list(queue), key=order_key)
         queue = deque(temp_list)
 
     if len(sorted_classes) != len(classes):

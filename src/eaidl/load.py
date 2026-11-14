@@ -1218,6 +1218,8 @@ class ModelParser:
             object_id=t_object.attr_object_id,
             guid=t_object.attr_ea_guid,
             parent=parent_package,
+            # EA's own XMI import stores an unset TreePos as 0
+            tree_pos=t_object.attr_tpos or 0,
         )
 
         # Handle reserved words for class names

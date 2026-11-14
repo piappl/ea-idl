@@ -370,6 +370,7 @@ EAIDL_READS = {
         "attr_object_type",
         "attr_package_id",
         "attr_stereotype",
+        "attr_tpos",
     },
     "t_attribute": {
         "attr_default",

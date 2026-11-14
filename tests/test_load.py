@@ -513,3 +513,29 @@ def test_empty_valued_value_annotation_is_left_out(caplog, annotation, key):
     assert key not in alpha.properties
     warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
     assert any("emptyValue" in m and "Alpha" in m for m in warnings), warnings
+
+
+def test_classes_follow_tree_pos_not_object_id(tmp_path):
+    """Class order within a package follows TreePos, so it survives EA renumbering Object_IDs on import."""
+    import shutil
+    import sqlite3
+    from pathlib import Path
+
+    path = tmp_path / "probe.qea"
+    shutil.copyfile(Path(__file__).parent / "data" / "nafv4-probe.qea", path)
+    with sqlite3.connect(path) as db:
+        for name, tpos in (("Zeta", 3), ("Alpha", 2), ("Mid", 1)):
+            db.execute("UPDATE t_object SET TPos = ? WHERE Name = ?", (tpos, name))
+    db.close()
+    config = Configuration()
+    config.database_url = f"sqlite+pysqlite:///{path.as_posix()}"
+    config.root_packages = [CORE_PACKAGE_GUID]
+
+    def walk(packages):
+        for package in packages:
+            yield package
+            yield from walk(package.packages)
+
+    probe = next(p for p in walk(ModelParser(config).load()) if p.name == "probe")
+    names = [c.name for c in probe.classes]
+    assert names.index("Mid") < names.index("Alpha")

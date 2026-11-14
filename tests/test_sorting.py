@@ -252,3 +252,22 @@ class TestTopologicalSortPackages:
         assert "Inter-package dependencies (showing which classes cause the cycle):" in error_msg
         # Should show the actual class names
         assert "ClassInP1" in error_msg or "ClassInP2" in error_msg
+
+
+def test_independent_classes_follow_project_browser_order():
+    """Without dependencies between them, classes follow EA's project-browser order (TreePos, then name),
+    not object_id, which EA renumbers on every XMI import."""
+    classes = [
+        ModelClass(name="Alpha", object_id=1, tree_pos=2),
+        ModelClass(name="Zeta", object_id=2, tree_pos=1),
+        ModelClass(name="Mid", object_id=3, tree_pos=2),
+    ]
+    assert [c.name for c in topological_sort_classes(classes)] == ["Zeta", "Alpha", "Mid"]
+
+
+def test_dependencies_still_come_first_whatever_the_tree_pos():
+    classes = [
+        ModelClass(name="User", object_id=1, tree_pos=1, depends_on=[2]),
+        ModelClass(name="Base", object_id=2, tree_pos=2),
+    ]
+    assert [c.name for c in topological_sort_classes(classes)] == ["Base", "User"]

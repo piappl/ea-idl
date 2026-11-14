@@ -29,10 +29,10 @@ def test_scc_topological_sorting():
     # Both edges are SOFT and within the same SCC, so they're both ignored:
     # src=Nodes, dep_id=Node. is_soft(Nodes, Node) is True (typedef sequence<>). Edge ignored.
     # src=Node, dep_id=Nodes. is_soft(Node, Nodes) is True (collection member). Edge ignored.
-    # Result: Both have in-degree 0, so sorting falls back to object_id order.
+    # Result: Both have in-degree 0, so sorting falls back to project-browser order (TreePos, then name).
     sorted_classes = topological_sort_classes(classes, scc_map)
 
-    assert [c.name for c in sorted_classes] == ["Nodes", "Node"]
+    assert [c.name for c in sorted_classes] == ["Node", "Nodes"]
 
 
 def test_typedef_direct_reference_is_hard_dependency():

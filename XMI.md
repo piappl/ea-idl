@@ -49,6 +49,10 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
   come out in tag-name order, ignoring case (names that differ only in case in exact-name order), the same from the
   `.qea` and from XMI: that is the order EA writes tags into XMI. This was a one-time change of the IDL generated
   from a `.qea`, which used to follow the order of the tag rows.
+- **Order of classes.** Within a package, classes that don't depend on each other come out in EA's project-browser
+  order (TreePos, then name), the same from the `.qea` and from XMI. EA renumbers `Object_ID` on every XMI import,
+  so the old tie-break on it changed the IDL with each round trip. This was a one-time change of the class order
+  generated from a `.qea`.
 - **A tag with no value** (EA stores NULL, XMI writes an empty value) gives a bare annotation if the annotation takes
   no value (`@optional`, or a custom annotation without `idl_types`); an annotation that takes a value (`@min`,
   `@ext::max_items`, ...) is left out, since it is invalid IDL without one. Both log a warning naming the class and

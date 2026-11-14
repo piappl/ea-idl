@@ -201,6 +201,8 @@ class ModelClass(LocalBaseModel):
     raw_notes: Optional[str] = None
     parent: Optional["ModelPackage"] = None
     object_id: int
+    #: Position in EA's project browser (TreePos); orders classes that don't depend on each other
+    tree_pos: int = 0
     guid: Optional[EaGuid] = None
     is_abstract: Optional[bool] = None
     alias: Optional[str] = None
