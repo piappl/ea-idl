@@ -52,7 +52,11 @@ class XmiIndex:
     primitives: dict[str, int] = field(default_factory=dict)
     #: diagram objects (``diagram/elements/element``) by subject
     diagram_objects: dict[str, list[int]] = field(default_factory=dict)
+    #: diagrams (``diagrams/diagram``) by the ids in their ``model/@owner`` and ``model/@package``
+    diagrams_of: dict[str, list[int]] = field(default_factory=dict)
     uml_model: int = -1
+    #: EA's extension's ``elements`` list, -1 if there is none
+    elements: int = -1
     #: EA's extension's ``connectors`` list, -1 if there is none
     connectors: int = -1
     primitivetypes: int = -1
@@ -139,7 +143,8 @@ def _index_uml(d: _Doc, idx: XmiIndex) -> None:
 
 def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
     doc = d.doc
-    for element in d.kids(d.first(extension, "elements"), "element"):
+    idx.elements = d.first(extension, "elements")
+    for element in d.kids(idx.elements, "element"):
         idx.ext_elements[d.get(doc.tags[element], "xmi:idref") or ""] = element
         model = d.first(element, "model")
         if model >= 0:
@@ -184,6 +189,12 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
             if stereotype in stereotypes:
                 idx.profile_stereotypes[stereotype] = (stereotypes[stereotype], i)
     for diagram in d.kids(d.first(extension, "diagrams"), "diagram"):
+        model = d.first(diagram, "model")
+        if model >= 0:
+            for name in ("owner", "package"):
+                owner = d.get(doc.tags[model], name)
+                if owner and diagram not in idx.diagrams_of.get(owner, []):
+                    idx.diagrams_of.setdefault(owner, []).append(diagram)
         for element in d.kids(d.first(diagram, "elements"), "element"):
             subject = d.get(doc.tags[element], "subject")
             if subject:

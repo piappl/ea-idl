@@ -475,7 +475,7 @@ UNTYPED = {"{BEC409F1-5290-4b09-89AB-6A949DA8E217}", "{873D5B47-B4A5-44af-8B7C-F
 
 def test_attribute_classifier_is_ref(read, qea):
     """UML ``ownedAttribute/type/@xmi:idref``: an element's id is a Ref to it; a primitive
-    (``EAJava_int``) is '0', the .qea's text for "no classifier"; no type is no value."""
+    (``EAJava_int``) is '0', the .qea's text for "no classifier"; no type is '0' too, as the .qea has it."""
     rs, _ = read
     refs = 0
     for record in rs.records("t_attribute"):
@@ -484,7 +484,7 @@ def test_attribute_classifier_is_ref(read, qea):
             qea.get("t_attribute", record.key).values["attr_classifier"],
         )
         if record.key in UNTYPED:
-            assert "attr_classifier" not in record.values and theirs == "0", record.key
+            assert mine == "0" and theirs == "0", record.key
         elif record.key in INT_NULL_CLASSIFIER:
             assert mine == "0" and theirs is None, record.key
         else:

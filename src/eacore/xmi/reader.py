@@ -33,7 +33,8 @@ naming the file instead.
   ``attr_length``, ``attr_precision`` (``properties``), ``attr_scale`` (``coords/@scale``), the alias
   ``attr_style`` (``style/@value``), and ``attr_classifier`` from the UML
   ``ownedAttribute/type/@xmi:idref``: a ``Ref`` to an element, ``'0'`` for a primitive
-  (``EAJava_int``), absent for no type, as EA's own import stores them.
+  (``EAJava_int``) and for an ``ownedAttribute`` with no type (an enumeration literal, as EA stores it),
+  absent for an attribute with no UML ``ownedAttribute``.
 - ``t_operation``, from an element's ``operations/operation``: ``attr_ea_guid``, ``attr_object_id``,
   ``attr_name``, ``attr_scope`` (``@scope``), ``attr_stereotype``, ``attr_pos`` (``properties/@position``),
   ``attr_notes`` (``documentation/@value``), and from ``type`` the return ``attr_type``, ``returnarray``,
@@ -122,9 +123,12 @@ each with the ``forms`` form its attribute holds:
   structural planner (``eacore.xmi.structure``) writes those.
 
 The Stereotype column of elements, attributes and connectors, a connector's ends (``attr_start_object_id``,
-``attr_end_object_id``: a reconnect) and the ``t_xref`` columns are ``EDITABLE`` but not located (``PLANNED``):
-the structural planner rewrites them with the copies EA keeps (the owner's whole ``xrefs/@value``, its profile
-applications, a connector's label; a reconnected end's UML type, EXT end, ``links`` entries and diagram links).
+``attr_end_object_id``: a reconnect), an element's package (``t_object.attr_package_id``, a package's with
+``t_package.attr_parent_id``: a move), a Part's ``attr_pdata1`` (cleared) and the ``t_xref`` columns are ``EDITABLE``
+but not located (``PLANNED``): the structural planner rewrites them with the copies EA keeps (the owner's whole
+``xrefs/@value``, its profile applications, a connector's label; a reconnected end's UML type, EXT end, ``links``
+entries and diagram links; a moved element's UML and EXT element, cut and re-inserted in its new package; a Part's
+``propertyType`` and UML ``type``).
 
 Refused columns are in ``SourceMap.refused`` with the reason, not in the map.
 """
@@ -145,8 +149,18 @@ from eacore.xmi.forms import FORMS
 
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
-    "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate", "attr_stereotype"}),
-    "t_package": frozenset({"attr_name", "attr_notes", "attr_modifieddate"}),
+    "t_object": frozenset(
+        {
+            "attr_note",
+            "attr_name",
+            "attr_alias",
+            "attr_modifieddate",
+            "attr_stereotype",
+            "attr_package_id",
+            "attr_pdata1",
+        }
+    ),
+    "t_package": frozenset({"attr_name", "attr_notes", "attr_modifieddate", "attr_parent_id"}),
     "t_attribute": frozenset(
         {
             "attr_notes",
@@ -193,7 +207,8 @@ EDITABLE: dict[str, frozenset[str]] = {
 #: ``EDITABLE`` columns the structural planner writes with the copies EA keeps of them (``eacore.xmi.structure``):
 #: they are not located in the ``SourceMap``
 PLANNED: dict[str, frozenset[str]] = {
-    "t_object": frozenset({"attr_stereotype"}),
+    "t_object": frozenset({"attr_stereotype", "attr_package_id", "attr_pdata1"}),
+    "t_package": frozenset({"attr_parent_id"}),
     "t_attribute": frozenset({"attr_stereotype"}),
     "t_connector": frozenset({"attr_stereotype", "attr_start_object_id", "attr_end_object_id"}),
     "t_xref": EDITABLE["t_xref"],
@@ -965,11 +980,14 @@ class _Reader:
     def classifier(self, xmi_id: str | None) -> Ref | str | None:
         """Classifier of the UML ``ownedAttribute`` ``xmi_id``, from its ``type/@xmi:idref``: a Ref to an
         exported element's ``t_object``; ``'0'`` (the .qea's text for none) for a type that is not an
-        element (``EAJava_int``); None where the attribute has no type."""
+        element (``EAJava_int``) and for an ``ownedAttribute`` with no type (EA stores '0' for an enumeration
+        literal, probe 4); None where the attribute has no UML ``ownedAttribute``."""
         owned = self.owned_attributes.get(xmi_id)
-        type_ = self.child(owned, "type") if owned is not None else None
+        if owned is None:
+            return None
+        type_ = self.child(owned, "type")
         idref = self.get(type_, "xmi:idref") if type_ is not None else None
-        return _classifier(idref, "0")
+        return _classifier(idref, "0") or "0"
 
     def read_operation(self, operation: ET.Element, object_key: str) -> None:
         """A ``t_operation`` row from EA's ``operation`` element, and its parameters. The return type's

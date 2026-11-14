@@ -25,7 +25,7 @@ from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import Key, Record, RecordSet, key_str
 from eacore.xmi.codec import decode_attr, encode_attr
-from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits
+from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits, resolve_moves
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
@@ -241,13 +241,13 @@ class XmiBackend:
             if reason is not None:
                 reasons.append(f"{table} {key_str(key)}: {reason}")
         # a new attribute's bounds, type and classifier are judged as an edited one's (its new primitive is
-        # planned; an untyped one, classifier None, is the planner's to judge)
+        # planned; an untyped one, no type and classifier '0', is the planner's to judge)
         for insert in changes.inserts:
             record = insert.record
             if record.table != "t_attribute":
                 continue
             new = {column: (None, value) for column, value in record.values.items()}
-            if record.values.get("attr_classifier") is None:
+            if record.values.get("attr_type") is None and record.values.get("attr_classifier") in (None, "0"):
                 new = {c: v for c, v in new.items() if c not in ("attr_type", "attr_classifier")}
             reason = refusal(record.table, {}, new, self._source, classifiers, new_primitive=True)
             if reason is not None:
@@ -270,7 +270,7 @@ class XmiBackend:
             return reasons, None
         try:
             patches, intended = self._patches(doc, records, changes, structure.handled)
-            edits = merge_edits([*patches, *structure.edits])
+            edits = merge_edits(resolve_moves(doc.text, [*patches, *structure.edits], structure.moves))
         except XmiPatchError as exc:
             return [str(exc)], None
         # the columns the planner wrote read back as the change set has them

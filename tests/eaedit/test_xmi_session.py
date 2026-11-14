@@ -359,3 +359,82 @@ def test_connectors_commit_on_xmi(tmp_path):
     text = path.read_text(encoding="cp1252")
     assert 'xmi:id="EAID_dstDC7CF1_005B_4c4f_958C_91F4DAF4B828"' in text  # the navigable end, in Zeta
     assert "EAID_73C21C82_3D34_46f5_A7E4_4130E050BE84" not in text
+
+
+FRESH = "{32E9D5EA-185B-43ec-9465-F08A6C63E14B}"
+FRESH_ENUM = "{AAFF0628-B561-4118-A477-5619E8B297D3}"
+FRESH_PKG = "{967F9088-2ECC-489f-9264-0AFDDC6B9856}"
+IN_FRESH = "{F72D9280-CF1B-486c-811F-37B5C9C54612}"
+DATA_PKG = "{B68C47BB-5B85-42e7-8FD5-131C7126DCFB}"
+
+
+def test_create_elements_and_packages_commit_on_xmi(tmp_path):
+    """Stage 4 elements through a Session (EA's GUIDs from probe 4): a class created with an MDG stereotype, an
+    attribute, a tag and an association in one commit (all built inside the new class), an enumeration with an
+    untyped literal, a package with a class, and an element created and deleted again (no change)."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    session = _open(path)
+    session.create_element(PROBE, "Fresh", stereotype="NAFv4-Core::DataElement", notes="fresh note", guid=FRESH)
+    session.add_attribute(FRESH, "count", type="int")
+    session.set_tag(FRESH, "k", "v")
+    session.connect(FRESH, ALPHA, type="Association", name="links")
+    session.create_element(PROBE, "FreshEnum", type="Enumeration", guid=FRESH_ENUM)
+    session.add_attribute(FRESH_ENUM, "LIT_A")
+    session.create_package(PROBE, "fresh_pkg", guid=FRESH_PKG)
+    session.create_element(FRESH_PKG, "InFresh", guid=IN_FRESH)
+    gone = session.create_element(PROBE, "Gone")
+    session.delete_element(gone.guid)
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    fresh = records.get("t_object", FRESH).values
+    assert fresh["attr_stereotype"] == "DataElement" and fresh["attr_note"] == "fresh note"
+    attributes = {r.values["attr_name"]: r.values for r in records.records("t_attribute")}
+    assert attributes["count"]["attr_object_id"] == Ref("t_object", FRESH)
+    assert attributes["LIT_A"]["attr_classifier"] == "0" and attributes["LIT_A"].get("attr_type") is None
+    assert records.get("t_object", IN_FRESH).values["attr_package_id"] == Ref("t_package", FRESH_PKG)
+    assert records.get("t_package", FRESH_PKG).values["attr_parent_id"] == Ref("t_package", PROBE)
+    assert not [r for r in records.records("t_object") if r.values.get("attr_name") == "Gone"]
+    text = path.read_text(encoding="cp1252")
+    assert '<NAFv4-Core:DataElement base_Class="EAID_32E9D5EA_185B_43ec_9465_F08A6C63E14B"/>' in text
+    assert '<thecustomprofile:k base_Class="EAID_32E9D5EA_185B_43ec_9465_F08A6C63E14B" k="v"/>' in text
+
+
+def test_create_then_delete_element_is_no_change_on_xmi(tmp_path):
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    session = _open(path)
+    created = session.create_element(PROBE, "Gone")
+    session.delete_element(created.guid)
+    assert session.changes().is_empty()
+    session.commit()
+    assert path.read_bytes() == (DATA / "nafv4-probe4-before.xmi").read_bytes()
+
+
+def test_delete_and_move_elements_and_packages_commit_on_xmi(tmp_path):
+    """Stage 4 deletes and moves through a Session: delete_element of Children (with its association, diagram object
+    and the Part typed by it), move_element of REQ-1 and move_package of mover to data, and delete_package(doomed,
+    recursive=True)."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    children, part = "{FE6E7731-F42B-46db-AFFC-CBDD49D38C53}", "{E0978C47-CD85-479b-87B5-55693D91EB09}"
+    req, mover = "{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}", "{921CAE5B-D59B-462f-96A2-56441F73D83B}"
+    doomed, doomed_class = "{786F91D1-915C-4c33-B799-0EFD78C1E04E}", "{DEEFB965-685A-48bf-A6A4-5A722CD33027}"
+    session = _open(path)
+    session.delete_element(children)
+    session.move_element(req, DATA_PKG)
+    session.move_package(mover, DATA_PKG)
+    session.delete_package(doomed, recursive=True)
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    for table, key in (("t_object", children), ("t_object", doomed), ("t_package", doomed), ("t_object", doomed_class)):
+        assert records.get(table, key) is None
+    assert records.get("t_object", part).values.get("attr_pdata1") is None
+    assert records.get("t_object", req).values["attr_package_id"] == Ref("t_package", DATA_PKG)
+    assert records.get("t_package", mover).values["attr_parent_id"] == Ref("t_package", DATA_PKG)
+    assert records.get("t_object", mover).values["attr_package_id"] == Ref("t_package", DATA_PKG)
+    text = path.read_text(encoding="cp1252")
+    assert "EAID_FE6E7731_F42B_46db_AFFC_CBDD49D38C53" not in text
+    assert "DoomedClass" not in text

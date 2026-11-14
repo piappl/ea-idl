@@ -38,6 +38,17 @@ _APPEARANCE = (
     ("HSwimLanes", None),
     ("BorderStyle", "attr_borderstyle"),
 )
+#: the classifier flags EA writes in an element's EXT ``properties``, by object type (probe 4: none for a Package or
+#: a Requirement, no ``isActive`` for an Enumeration)
+_CLASSIFIER_FLAGS = {
+    "Class": (
+        ("isRoot", "attr_isroot"),
+        ("isLeaf", "attr_isleaf"),
+        ("isAbstract", "attr_abstract"),
+        ("isActive", "attr_isactive"),
+    ),
+    "Enumeration": (("isRoot", "attr_isroot"), ("isLeaf", "attr_isleaf"), ("isAbstract", "attr_abstract")),
+}
 _CHANGEABILITY = {0: "changeable", 1: "frozen"}
 _AGGREGATION = {0: "none", 1: "shared", 2: "composite"}
 _SIGNS = {"Public": "+", "Private": "-", "Protected": "#", "Package": "~"}
@@ -368,7 +379,8 @@ def ext_element(
 
     not written: attr_pdata1 of a package (its ea_eleType says it), attr_pdata1 of a Requirement (it
     mirrors attr_status), a Part's attr_pdata1 and a Note's attr_pdata4 (no supported kind has them),
-    t_package attr_ea_guid, attr_name, attr_parent_id and attr_notes (the t_object row's copies)."""
+    t_package attr_ea_guid, attr_name, attr_parent_id and attr_notes (the t_object row's copies), and the
+    classifier flags EA does not write for the object type (``_CLASSIFIER_FLAGS``)."""
     values = object_values
     object_type = values.get("attr_object_type")
     if object_type not in _EXT_TYPES:
@@ -394,11 +406,11 @@ def ext_element(
         ("alias", values.get("attr_alias")),
         ("scope", _visibility(values.get("attr_scope"))),
         ("stereotype", values.get("attr_stereotype")),
-        ("isRoot", _flag(values.get("attr_isroot"))),
-        ("isLeaf", _flag(values.get("attr_isleaf"))),
-        ("isAbstract", _flag(values.get("attr_abstract"))),
-        ("isActive", _flag(values.get("attr_isactive"))),
     ]
+    # EA writes the classifier flags of a Class, an Enumeration's without isActive, and none for a Package or a
+    # Requirement (probe 4), whatever its .qea holds
+    flags = _CLASSIFIER_FLAGS.get(object_type, ())
+    properties += [(name, _flag(values.get(column))) for name, column in flags]
     requirement = object_type == "Requirement"
     project = [
         ("author", values.get("attr_author")),

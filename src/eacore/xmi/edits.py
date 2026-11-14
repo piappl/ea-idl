@@ -4,7 +4,7 @@ An edit replaces ``text[start:end]`` with ``value`` (``start == end`` inserts). 
 ``XmiDocument`` and applied together, back to front, with ``merge_edits`` resolving the ones that touch.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
@@ -199,3 +199,74 @@ def merge_edits(edits: Sequence[E]) -> list[E]:
         if not insert:
             cover = edit
     return kept
+
+
+def resolve_moves(text: str, edits: Sequence[Edit], moves: Mapping[str, tuple[int, int, int]]) -> list[Edit]:
+    """Build the copies of moved elements: each placeholder in an insert's value (``moves``: placeholder ->
+    (start, end, depth) of the moved element's lines in ``text``) becomes the element's lines with every edit inside
+    them applied (value patches, attribute and child edits), re-indented to the placeholder's depth. Those edits are
+    taken out of the list; the element's own removal stays. An insert exactly at a moved element's start or end is
+    outside it."""
+    if not moves:
+        return list(edits)
+    spans = sorted(moves.items(), key=lambda m: m[1][1] - m[1][0])  # innermost first
+
+    def owner(edit: Edit) -> str | None:
+        for token, (start, end, _) in spans:
+            if edit.start == start and edit.end == end and _is_removal(edit):
+                continue  # the move's own removal
+            if edit.start == edit.end:
+                if start < edit.start < end:
+                    return token
+            elif start <= edit.start and edit.end <= end:
+                return token
+        return None
+
+    outer: list[Edit] = []
+    inner: dict[str, list[Edit]] = {token: [] for token in moves}
+    for edit in edits:
+        token = owner(edit)
+        (outer if token is None else inner[token]).append(edit)
+    bodies: dict[str, str] = {}
+
+    def body(token: str, seen: tuple[str, ...] = ()) -> str:
+        if token in seen:
+            raise XmiPatchError("a moved element would be moved into itself")
+        if token not in bodies:
+            start, end, depth = moves[token]
+            lines = text[start:end]
+            for edit in reversed(merge_edits(inner[token])):
+                lines = lines[: edit.start - start] + edit.value + lines[edit.end - start :]
+            drop = "\t" * depth
+            lines = "".join(line.removeprefix(drop) for line in lines.splitlines(keepends=True))
+            bodies[token] = place(lines, (*seen, token))
+        return bodies[token]
+
+    def place(value: str, seen: tuple[str, ...] = ()) -> str:
+        for token in moves:
+            while token in value:
+                at = value.index(token)
+                line = value.rfind("\n", 0, at) + 1
+                pad = value[line:at]
+                if pad.strip():
+                    raise XmiPatchError("a moved element's placeholder does not start its line")
+                moved = "".join(pad + part for part in body(token, seen).splitlines(keepends=True))
+                after = at + len(token)
+                if value[after : after + 1] == "\n":
+                    after += 1
+                else:
+                    moved = moved.removesuffix("\n")
+                value = value[:line] + moved + value[after:]
+        return value
+
+    resolved: list[Edit] = []
+    for edit in outer:
+        if any(token in edit.value for token in moves):
+            if not isinstance(edit, TextEdit):
+                raise XmiPatchError("a moved element's placeholder in a value patch")
+            edit = TextEdit(edit.start, edit.end, place(edit.value), edit.what, edit.removes, edit.owner)
+        resolved.append(edit)
+    for token in moves:
+        if token not in bodies:
+            raise XmiPatchError(f"a moved element at offset {moves[token][0]} has no place to go")
+    return resolved

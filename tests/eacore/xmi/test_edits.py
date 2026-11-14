@@ -4,7 +4,15 @@ from types import SimpleNamespace
 import pytest
 
 from eacore.xmi.document import open_xmi
-from eacore.xmi.edits import TextEdit, element_span, insert_child, merge_edits, move_element, remove_element
+from eacore.xmi.edits import (
+    TextEdit,
+    element_span,
+    insert_child,
+    merge_edits,
+    move_element,
+    remove_element,
+    resolve_moves,
+)
 from eacore.backends import XmiPatchError
 from eacore.xmi.scan import scan_tags
 
@@ -158,3 +166,30 @@ def test_removed_parent_swallows_its_children_collapse():
     text, doc = _tree()
     edits = [remove_element(doc, 2, "x"), remove_element(doc, 3, "y"), remove_element(doc, 1, "a")]
     assert apply(text, edits) == "<r>\n\t<b/>\n</r>\n"
+
+
+def test_resolve_moves_carries_the_edits_inside_the_moved_element():
+    """A move's copy is built from the element's lines with the edits inside them applied (a value patch and a
+    child's insert), re-indented to where its placeholder is; an insert at its boundary stays outside."""
+    text = '<a>\n\t<b>\n\t\t<c v="1"/>\n\t</b>\n\t<d>\n\t</d>\n</a>\n'
+    b_start, b_end = text.index("\t<b>"), text.index("\t<d>")
+    value = text.index('"1"') + 1
+    c_end = text.index("\t</b>")
+    d_close = text.index("\t</d>")
+    edits = [
+        TextEdit(b_start, b_end, "", "move b", True),
+        TextEdit(value, value + 1, "2", "patch"),
+        TextEdit(c_end, c_end, "\t\t<e/>\n", "insert e"),
+        TextEdit(d_close, d_close, "\t\t\x00move0\x00\n", "move b into d"),
+        TextEdit(b_end, b_end, "\t<f/>\n", "insert f after b"),
+    ]
+    resolved = resolve_moves(text, edits, {"\x00move0\x00": (b_start, b_end, 1)})
+    out = apply(text, resolved)
+    assert out == '<a>\n\t<f/>\n\t<d>\n\t\t<b>\n\t\t\t<c v="2"/>\n\t\t\t<e/>\n\t\t</b>\n\t</d>\n</a>\n'
+
+
+def test_resolve_moves_refuses_an_unplaced_move():
+    text = "<a>\n\t<b/>\n</a>\n"
+    start, end = text.index("\t<b/>"), text.index("</a>")
+    with pytest.raises(XmiPatchError, match="no place"):
+        resolve_moves(text, [TextEdit(start, end, "", "move b", True)], {"\x00move0\x00": (start, end, 1)})

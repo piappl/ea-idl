@@ -30,9 +30,10 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # .qea NULL; EA's exporter always writes properties/@changeability="changeable", which reads as 0
     # (S2-R4). EA's own import of it stores 0 too (baseline-diff: const None -> 0)
     ("t_attribute", "attr_const", "column"): "EA export default",
-    # the .qea has NULL for two attributes typed EAJava_int and '0' for two with no UML type; the XMI
-    # cannot tell them from the other rows, and EA's import swaps them (baseline-diff: classifier
-    # None -> '0' and '0' -> None)
+    # the .qea has NULL for two attributes typed EAJava_int; the XMI cannot tell them from the other
+    # rows, and EA's import stores '0' (baseline-diff: classifier None -> '0'). The two with no UML type
+    # read as '0', as the .qea has them and as EA's API stores a new enumeration literal (probe 4), though
+    # EA's own import of the export stores None for them (baseline-diff: '0' -> None)
     ("t_attribute", "attr_classifier", "column"): "EA baseline loss",
     # t_connector: the XMI carries the rest (stage 2 task 4). Each key below covers only the rows
     # test_connector_column_gaps_as_measured pins.
@@ -311,7 +312,7 @@ def test_object_and_package_column_gaps_as_measured(gaps, fixture):
 
 #: Rows behind each t_attribute column gap; core and model export the same attributes. The probe's
 #: three new attributes have no gap (its const one is changeability="frozen", Const 1).
-_NAFV4_ATTRIBUTE_GAPS = {("t_attribute", "attr_classifier"): 4, ("t_attribute", "attr_const"): 37}
+_NAFV4_ATTRIBUTE_GAPS = {("t_attribute", "attr_classifier"): 2, ("t_attribute", "attr_const"): 37}
 ATTRIBUTE_COLUMN_GAPS = {
     "nafv4-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
     "nafv4-model.xmi": _NAFV4_ATTRIBUTE_GAPS,

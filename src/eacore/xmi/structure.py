@@ -11,9 +11,11 @@ a table without one is refused. The planner keeps the copies that are no records
   APP ``thecustomprofile:P__N`` applies the PROFILE stereotype ``P::N`` (its ``__EAStereoName``).
 
 Tags (F5-F10), stereotypes (F11-F15), attributes with their new primitive types (F16-F19) and connectors with
-their reconnects (F23-F26) are planned here; a stereotype's ``t_xref`` rows and Stereotype column are planned
-per owner once every change is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a table besides its
-handler (the Stereotype column of elements, attributes and connectors).
+their reconnects (F23-F26) are planned here, elements and packages with their moves (F20-F22, F27-F29) in
+``structure_elements``; a stereotype's ``t_xref`` rows and Stereotype column are planned per owner once every change
+is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a table besides its handler (the Stereotype column
+of elements, attributes and connectors). The children of an element or package inserted in the same change set are
+built into its new fragments (``plan_context.NewElement``), which are built once every change is seen.
 
 New children of one parent are inserted together (EA order is not kept: ruling R1, appended). New ids continue
 the file's counters (ruling R2): ``EAID_LI`` literal numbers and each kind's ``ea_localid``.
@@ -23,15 +25,15 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any
 
 from eacore.changes import ChangeSet, Update
 from eacore.embedded import Stereotype, StereoFormatError, parse_stereotypes
 from eacore.records import Key, Record, RecordSet, Ref, key_str
-from eacore.xmi.codec import decode_attr, encode_attr, note_to_xmi
+from eacore.xmi.codec import encode_attr, note_to_xmi
 from eacore.xmi.document import XmiDocument
-from eacore.xmi.edits import TextEdit, XmiPatchError, insert_child, remove_element
+from eacore.xmi.edits import XmiPatchError
 from eacore.xmi.fragments import (
     annotated_element,
     app,
@@ -40,7 +42,6 @@ from eacore.xmi.fragments import (
     ext_tag,
     links_entry,
     primitive,
-    profile_stereotype,
     uml_association,
     uml_attribute,
     uml_dependency,
@@ -49,10 +50,21 @@ from eacore.xmi.fragments import (
     xrefs_value,
 )
 from eacore.xmi.index import XmiIndex, xmi_id
+from eacore.xmi.plan_context import (
+    CUSTOM,
+    Context,
+    Field,
+    Handler,
+    NewElement,
+    Place,
+    Refused,
+    StructurePlan,
+    Updater,
+)
+from eacore.xmi.structure_elements import ELEMENTS
 
-Field = tuple[str, Key, str]
+__all__ = ["CUSTOM", "Context", "Field", "HANDLERS", "Refused", "StructurePlan", "UPDATERS", "plan_structure"]
 
-CUSTOM = "thecustomprofile"
 _MEMO = "<memo>"
 
 #: tables whose inserts and deletes EA was observed writing (ruling R7); those without a handler yet are
@@ -70,276 +82,6 @@ OBSERVED_INSERTS = frozenset(
     }
 )
 OBSERVED_DELETES = OBSERVED_INSERTS
-
-
-@dataclass
-class StructurePlan:
-    edits: list[TextEdit] = field(default_factory=list)
-    refusals: list[str] = field(default_factory=list)
-    #: update columns the planner wrote itself: the value path skips them
-    handled: set[Field] = field(default_factory=set)
-    #: columns of inserted records the export cannot hold, with a value the planner accepted unwritten (EA's
-    #: default): the re-read is not expected to give them back
-    unheld: set[Field] = field(default_factory=set)
-
-
-class Refused(Exception):
-    """A record's change cannot be written: the message is the reason."""
-
-
-class Updater(Protocol):
-    def update(self, ctx: Context, update: Update, record: Record) -> None:
-        """Plan the update if EA writes it structurally (adding its columns to ``ctx.handled``); otherwise do
-        nothing and leave it to the value path."""
-
-
-class Handler(Updater, Protocol):
-    def insert(self, ctx: Context, record: Record) -> None: ...
-    def delete(self, ctx: Context, record: Record) -> None: ...
-
-
-class Context:
-    """The document, its index and the change set, and the edits planned so far."""
-
-    def __init__(
-        self, doc: XmiDocument, index: XmiIndex, records: RecordSet, changes: ChangeSet, encoding: str
-    ) -> None:
-        self.doc = doc
-        self.index = index
-        self.records = records
-        self.changes = changes
-        self.encoding = encoding
-        self.edits: list[TextEdit] = []
-        self.handled: set[Field] = set()
-        #: the records this change set inserts, by (table, key)
-        self.inserted = {(i.record.table, i.record.key): i.record for i in changes.inserts}
-        self.deleted = {(d.table, d.key) for d in changes.deletes}
-        self._children: dict[int, list[int]] = {}
-        for tag in doc.tags:
-            if tag.parent is not None:
-                self._children.setdefault(tag.parent, []).append(tag.index)
-        #: fragments to insert, by (parent tag index, sibling to insert after, element to wrap them in), in
-        #: planning order
-        self._inserts: dict[tuple[int, int | None, str | None], list[tuple[str, str]]] = {}
-        self._removed: set[int] = set()
-        #: APPs of thecustomprofile added and removed, by (NAME, metaclass), and the PROFILE stereotype's kind
-        self._apps_added: Counter[tuple[str, str]] = Counter()
-        self._apps_removed: Counter[tuple[str, str]] = Counter()
-        self._profile_tag: dict[tuple[str, str], bool] = {}
-        #: owners (by GUID) whose stereotypes or t_xref rows change, with the changes that touch them
-        self.stereotype_owners: dict[str, list[str]] = {}
-        #: the APP prefix the file writes each qualified profile's stereotypes under (``_Stereotypes.prefixes``)
-        self.stereotype_prefixes: dict[str, str | None] | None = None
-        #: the last ``EAID_LI`` literal number and ``ea_localid`` (by kind) used, the file's or ours (R2)
-        self._literal = index.max_literal
-        self._localids = dict(index.max_localid)
-        #: primitive type names this plan adds an ``EAJava_<name>`` for (F17)
-        self.new_primitives: set[str] = set()
-        #: EXT ``attributes`` lists an attribute is removed from (``_Attributes.finish``)
-        self.attribute_lists: set[int] = set()
-        #: EXT ``links`` lists an entry is removed from (``_Connectors.finish``)
-        self.link_lists: set[int] = set()
-        #: connectors whose reconnect is planned (``_Connectors.update``, once per connector)
-        self.reconnected: set[Key] = set()
-        #: columns of inserted records the export cannot hold (``StructurePlan.unheld``)
-        self.unheld: set[Field] = set()
-
-    # reading the document
-
-    def get(self, index: int, name: str) -> str | None:
-        span = self.doc.tags[index].attrs.get(name)
-        return None if span is None else decode_attr(self.doc.text[span.start : span.end])
-
-    def kids(self, index: int, name: str | None = None) -> list[int]:
-        return [i for i in self._children.get(index, []) if name is None or self.doc.tags[i].name == name]
-
-    def child(self, index: int, name: str) -> int | None:
-        found = self.kids(index, name)
-        return found[0] if len(found) == 1 else None
-
-    def apps(self, owner_id: str, prefix: str | None = None, name: str | None = None) -> list[int]:
-        """The APPs on ``owner_id`` (optionally of ``prefix`` and NAME ``name``) not removed by this plan."""
-        found = []
-        for i in self.index.apps.get(owner_id, []):
-            got_prefix, _, got_name = self.doc.tags[i].name.partition(":")
-            if i in self._removed or (prefix is not None and got_prefix != prefix):
-                continue
-            if name is None or got_name == name:
-                found.append(i)
-        return found
-
-    def profile_name(self, app_index: int) -> str:
-        """The PROFILE stereotype an APP applies: its ``__EAStereoName`` (``IDL::idlTypedef`` for
-        ``thecustomprofile:IDL__idlTypedef``), else its own name."""
-        name = self.get(app_index, "__EAStereoName")
-        return name if name else self.doc.tags[app_index].name.partition(":")[2]
-
-    def changes_of(self, table: str, key: Key) -> dict[str, tuple[Any, Any]]:
-        """Every column change of one record in the change set, however many updates carry them."""
-        found: dict[str, tuple[Any, Any]] = {}
-        for update in self.changes.updates:
-            if update.table == table and update.key == key:
-                found.update(update.changes)
-        return found
-
-    def meta(self, app_index: int) -> str:
-        bases = [n for n in self.doc.tags[app_index].attrs if n.startswith("base_")]
-        if len(bases) != 1:
-            raise Refused(f"<{self.doc.tags[app_index].name}> has {len(bases)} base_ attributes")
-        return bases[0][len("base_") :]
-
-    # planning
-
-    def add_child(
-        self, parent: int, fragment: str, what: str, *, after: int | None = None, wrap: str | None = None
-    ) -> None:
-        """Insert ``fragment`` as the last child of ``parent`` (or right after its child ``after``); fragments
-        given with ``wrap`` go together into one new ``<wrap>`` element there."""
-        self._inserts.setdefault((parent, after, wrap), []).append((fragment, what))
-
-    def inserts_into(self, parent: int) -> bool:
-        return any(key[0] == parent for key in self._inserts)
-
-    def is_removed(self, index: int) -> bool:
-        return index in self._removed
-
-    def next_literals(self, count: int) -> list[int]:
-        """``count`` new ``EAID_LI`` numbers, after the file's largest (R2)."""
-        numbers = list(range(self._literal + 1, self._literal + 1 + count))
-        self._literal += count
-        return numbers
-
-    def next_localid(self, kind: str) -> int:
-        """A new ``ea_localid`` of ``kind`` (``attribute``, ``element`` …), after the file's largest (R2)."""
-        self._localids[kind] = self._localids.get(kind, 0) + 1
-        return self._localids[kind]
-
-    def remove(self, index: int, what: str) -> None:
-        if index in self._removed:
-            return
-        self._removed.add(index)
-        self.edits.append(remove_element(self.doc, index, what))
-
-    def set_attr(self, index: int, name: str, value: str | None, what: str, *, after: tuple[str, ...] = ()) -> None:
-        """Set attribute ``name`` of an element to ``value`` in place, or take it out (``value`` empty). A new one
-        goes right after the last of ``after`` (the attributes EA writes before it) that is present, else first."""
-        tag, text = self.doc.tags[index], self.doc.text
-        span = tag.attrs.get(name)
-        if span is None:
-            if value:
-                present = [tag.attrs[a].end + 1 for a in after if a in tag.attrs]
-                at = max(present) if present else tag.start + 1 + len(tag.name)
-                self.edits.append(TextEdit(at, at, f' {name}="{encode_attr(value, self.encoding)}"', what))
-            return
-        if value:
-            escaped = encode_attr(value, self.encoding)
-            if text[span.start - 1] == "'":
-                escaped = escaped.replace("'", "&apos;")
-            self.edits.append(TextEdit(span.start, span.end, escaped, what))
-            return
-        head = re.search(rf"\s+{re.escape(name)}\s*=\s*[\"']\Z", text[tag.start : span.start])
-        if head is None:
-            raise Refused(f"<{tag.name} {name}> cannot be taken out")
-        self.edits.append(TextEdit(tag.start + head.start(), span.end + 1, "", what))
-
-    def move(self, index: int, parent: int, values: dict[tuple[int, str], str], what: str) -> None:
-        """Cut the element and insert it as the last child of ``parent`` (R3), its lines re-indented, with the
-        attribute values ``values`` ((element in it, attribute) -> value) changed in the moved text."""
-        tag, text = self.doc.tags[index], self.doc.text
-        changes = []
-        for (inner, name), value in values.items():
-            span = self.doc.tags[inner].attrs.get(name)
-            if span is None:
-                raise Refused(f"<{self.doc.tags[inner].name}> has no {name} to change")
-            changes.append((span.start, span.end, encode_attr(value, self.encoding)))
-        body, cursor = [], tag.start
-        for start, end, value in sorted(changes):
-            body += [text[cursor:start], value]
-            cursor = end
-        body.append(text[cursor : tag.close_end])
-        drop = "\t" * tag.depth
-        fragment = "\n".join(line.removeprefix(drop) for line in "".join(body).split("\n"))
-        self.remove(index, what)
-        self.add_child(parent, fragment, what)
-
-    def replace(self, index: int, fragment: str, what: str) -> None:
-        """Replace a one-line, self-closing element with ``fragment`` (one line)."""
-        tag = self.doc.tags[index]
-        if not tag.self_closing or "\n" in fragment:
-            raise Refused(f"<{tag.name}> is not one self-closing element to rewrite")
-        self.edits.append(TextEdit(tag.start, tag.close_end, fragment, what))
-
-    def add_app(
-        self,
-        name: str,
-        meta: str,
-        owner_id: str,
-        attrs: dict[str, str],
-        *,
-        tag: bool,
-        what: str,
-        stereotype: str | None = None,
-    ) -> None:
-        """A thecustomprofile APP ``<thecustomprofile:name …/>``, with the PROFILE stereotype it applies
-        (``stereotype``, by default ``name``) if none is in use for that stereotype and ``meta``."""
-        self.add_child(self.index.uml_model, app(CUSTOM, name, meta, owner_id, attrs, encoding=self.encoding), what)
-        key = (stereotype or name, meta)
-        self._apps_added[key] += 1
-        self._profile_tag.setdefault(key, tag)
-
-    def remove_app(self, index: int, what: str) -> None:
-        if index in self._removed:
-            return  # already removed (and counted), e.g. with its owner and again for its tag
-        prefix = self.doc.tags[index].name.partition(":")[0]
-        meta = self.meta(index)
-        self.remove(index, what)
-        if prefix == CUSTOM:
-            self._apps_removed[self.profile_name(index), meta] += 1
-
-    def finish(self) -> list[str]:
-        """PROFILE upkeep and the batched inserts; the reasons they cannot be placed."""
-        reasons: list[str] = []
-        in_use = Counter()
-        for indexes in self.index.apps.values():
-            for i in indexes:
-                if self.doc.tags[i].name.partition(":")[0] == CUSTOM:
-                    try:
-                        in_use[self.profile_name(i), self.meta(i)] += 1
-                    except Refused:
-                        continue
-        for key in sorted(set(self._apps_added) | set(self._apps_removed)):
-            name, meta = key
-            left = in_use[key] - self._apps_removed[key] + self._apps_added[key]
-            pair = self.index.profile_stereotypes.get(name)
-            what = f"thecustomprofile stereotype {name} on {meta}"
-            if pair is not None:
-                extension = self.get(pair[1], "xmi:id")
-                if extension != f"{meta}_{name}":
-                    if self._apps_added[key]:
-                        reasons.append(
-                            f"{what}: the profile has {name} as {extension}; a second one for {meta} is not evidenced"
-                        )
-                    continue
-            if left > 0 and pair is None and self._apps_added[key]:
-                if self.index.custom_profile < 0:
-                    reasons.append(f"{what}: this export embeds no thecustomprofile profile to hold it")
-                    continue
-                fragment = profile_stereotype(name, meta, tag=self._profile_tag[key], encoding=self.encoding)
-                self.add_child(self.index.custom_profile, fragment, what)
-            elif left <= 0 and pair is not None:
-                self.remove(pair[0], what)
-                self.remove(pair[1], what)
-        for (parent, after, wrap), entries in self._inserts.items():
-            what = "; ".join(w for _, w in entries)
-            fragment = "\n".join(f for f, _ in entries)
-            if wrap is not None:
-                body = "\n".join("\t" + line for line in fragment.split("\n"))
-                fragment = f"<{wrap}>\n{body}\n</{wrap}>"
-            try:
-                self.edits.append(insert_child(self.doc, parent, fragment, what, after=after))
-            except XmiPatchError as exc:
-                reasons.append(str(exc))
-        return reasons
 
 
 # Tags
@@ -377,14 +119,15 @@ class _Tags:
         if not isinstance(ref, Ref) or ref.table != owner_table:
             raise Refused(f"{column} {ref!r} is no {owner_table} Ref")
         if (owner_table, ref.key) in ctx.inserted:
-            # its EXT tag is built inside the new attribute or connector (``_Attributes``, ``_Connectors``); only
-            # its APP is planned here
+            # its EXT tag is built inside the new element, attribute or connector (``structure_elements``,
+            # ``_Attributes``, ``_Connectors``); only its APP is planned here
             if owner_table == "t_attribute":
                 return _Owner(-1, -1, xmi_id(ref.key), "Property", "attribute")
             if owner_table == "t_connector":
                 kind = ctx.inserted[owner_table, ref.key].values.get("attr_connector_type") or "connector"
                 return _Owner(-1, -1, xmi_id(ref.key), "Association" if kind == "Association" else None, kind)
-            raise Refused(f"its owner {owner_table} {key_str(ref.key)} is inserted in the same change set")
+            package = ctx.inserted[owner_table, ref.key].values.get("attr_object_type") == "Package"
+            return _Owner(-1, -1, xmi_id(ref.key, package=package), "Package" if package else "Class", "element")
         record = ctx.records.get(owner_table, ref.key)
         if record is None:
             raise Refused(f"its owner {owner_table} {key_str(ref.key)} is not in this export")
@@ -583,9 +326,7 @@ class _Stereotypes:
     # collecting
 
     def touch(self, ctx: Context, guid: Any, what: str) -> None:
-        if not isinstance(guid, str) or not guid:
-            raise Refused(f"attr_client {guid!r} names no owner")
-        ctx.stereotype_owners.setdefault(guid, []).append(what)
+        ctx.touch_stereotypes(guid, what)
 
     def insert(self, ctx: Context, record: Record) -> None:
         self.touch(ctx, record.values.get("attr_client"), f"insert t_xref {key_str(record.key)}")
@@ -664,7 +405,10 @@ class _Stereotypes:
                 if table == "t_connector":
                     kind = ctx.inserted[table, guid].values.get("attr_connector_type") or "connector"
                     return _StereoOwner(table, guid, -1, xmi_id(guid), _CONNECTOR_META.get(kind), kind)
-                raise Refused(f"its owner {table} {guid} is inserted in the same change set")
+                # a new element's or package's xrefs are built with it (``structure_elements``)
+                kind = ctx.inserted[table, guid].values.get("attr_object_type") or "element"
+                app_id = xmi_id(guid, package=kind == "Package")
+                return _StereoOwner(table, guid, -1, app_id, _ELEMENT_META.get(kind), kind)
         for table in ("t_object", "t_attribute", "t_connector"):
             record = ctx.records.get(table, guid)
             if record is None:
@@ -860,18 +604,23 @@ class _Attributes:
     """Attributes (F16-F19): the UML ``ownedAttribute`` in the class and the EXT ``attribute`` in its
     ``attributes``, with the attribute's new tags and ``t_xref`` rows built inside it (their APPs are the tag and
     stereotype handlers'). EA writes no empty ``<attributes/>``: a class without attributes has none, so the first
-    new one inserts it right after ``extendedProperties``, and removing every attribute removes it. A primitive
+    new one inserts it right after ``extendedProperties``, and removing every attribute removes it; a class created
+    in the same change set gets its attributes built into its new fragments. A primitive
     type name with no ``EAJava_<name>`` gets one, once (F17); none is ever removed. A deleted attribute takes its
     APPs with it; its tags and ``t_xref`` rows must be deleted in the same change set. Type and classifier
     agreement is ``reader.refusal``'s (the backend applies it to new attributes)."""
 
-    def class_of(self, ctx: Context, values: dict[str, Any]) -> tuple[int, int]:
-        """The UML and EXT element of the attribute's class."""
+    def class_of(self, ctx: Context, values: dict[str, Any]) -> tuple[int, int] | NewElement:
+        """The UML and EXT element of the attribute's class, or the class inserted in the same change set (the
+        attribute is built into its fragments)."""
         ref = values.get("attr_object_id")
         if not isinstance(ref, Ref) or ref.table != "t_object":
             raise Refused(f"attr_object_id {ref!r} is no t_object Ref")
-        if ("t_object", ref.key) in ctx.inserted:
-            raise Refused(f"its class t_object {key_str(ref.key)} is inserted in the same change set")
+        new = ctx.new_element(ref.key)
+        if new is not None:
+            if new.is_package:
+                raise Refused(f"its class t_object {key_str(ref.key)} is a package")
+            return new
         if ctx.records.get("t_object", ref.key) is None:
             raise Refused(f"its class t_object {key_str(ref.key)} is not in this export")
         own = xmi_id(ref.key)
@@ -883,15 +632,17 @@ class _Attributes:
     def type_ref(self, ctx: Context, values: dict[str, Any], what: str) -> str | None:
         """The UML ``type/@xmi:idref``: the classifier's element id, or ``EAJava_<type>`` for a primitive
         (classifier ``'0'``), added if the file has none; None for an untyped attribute (an enumeration
-        literal, F18)."""
+        literal, F18: no type, classifier ``'0'``)."""
         type_, classifier = values.get("attr_type") or None, values.get("attr_classifier")
         if isinstance(classifier, Ref):
             own = xmi_id(classifier.key)
             if classifier.table != "t_object" or own not in ctx.index.uml:
                 raise Refused(f"attr_classifier {classifier!r} has no UML element in this export to type it with")
             return own
-        if classifier is None and type_ is None:
+        if type_ is None and classifier == "0":
             return None
+        if type_ is None and classifier is None:
+            raise Refused("an untyped attribute's attr_classifier is '0' (EA stores and the export reads it so)")
         if classifier != "0" or type_ is None:
             raise Refused(
                 f"attr_type {type_!r} with attr_classifier {classifier!r}: EA types an attribute by an element Ref, "
@@ -915,7 +666,7 @@ class _Attributes:
         values = record.values
         if values.get("attr_ea_guid") != record.key:
             raise Refused(f"attr_ea_guid {values.get('attr_ea_guid')!r} is not its key")
-        uml, ext = self.class_of(ctx, values)
+        holder = self.class_of(ctx, values)
         if values.get("attr_lowerbound") is None or values.get("attr_upperbound") is None:
             raise Refused("EA writes both bounds of an attribute: attr_lowerbound and attr_upperbound are needed")
         type_ref = self.type_ref(ctx, values, what)
@@ -939,6 +690,11 @@ class _Attributes:
             )
         except ValueError as exc:
             raise Refused(str(exc)) from exc
+        if isinstance(holder, NewElement):
+            holder.uml.append(uml_fragment)
+            holder.attributes.append(ext_fragment)
+            return
+        uml, ext = holder
         ctx.add_child(uml, uml_fragment, what)
         attributes = ctx.kids(ext, _ATTRIBUTE_LIST)
         if len(attributes) > 1:
@@ -1028,6 +784,7 @@ class _End:
     ext: int  # its EXT element
     uml: int  # its UML element (-1: none)
     localid: int
+    new: NewElement | None = None  # an element inserted in the same change set (ext and uml -1)
 
 
 class _Connectors:
@@ -1045,8 +802,8 @@ class _Connectors:
     entry to the new end's element, moves the UML fragment where the new end puts it (R3: the association with its
     target's package, a navigable end with its class, a generalization with its source, a dependency with its
     source's package) and removes its diagram links from diagrams that do not show both new ends (F4); a link that
-    stays names the new end's diagram object (its DUID) as its SOID/EOID. Ends created in the same change set are
-    refused (elements are not yet written)."""
+    stays names the new end's diagram object (its DUID) as its SOID/EOID. An end created in the same change set gets
+    its ``links`` entry, and holds its generalization or navigable end, inside its new fragments."""
 
     # the ends
 
@@ -1054,8 +811,11 @@ class _Connectors:
         ref = values.get(column)
         if not isinstance(ref, Ref) or ref.table != "t_object":
             raise Refused(f"its {side} {column} {ref!r} is no t_object Ref")
-        if ("t_object", ref.key) in ctx.inserted:
-            raise Refused(f"its {side} t_object {key_str(ref.key)} is inserted in the same change set")
+        new = ctx.new_element(ref.key)
+        if new is not None:
+            if new.is_package:
+                raise Refused(f"a connector end on a package ({key_str(ref.key)}) is not evidenced")
+            return _End(new.record, xmi_id(ref.key), -1, -1, new.localid, new)
         record = ctx.records.get("t_object", ref.key)
         if record is None:
             raise Refused(f"its {side} t_object {key_str(ref.key)} is not in this export")
@@ -1069,14 +829,19 @@ class _Connectors:
             raise Refused(f"its {side} t_object {key_str(ref.key)} has no EXT element with an ea_localid")
         return _End(record, own, ext, ctx.index.uml.get(own, -1), int(localid))
 
-    def holder(self, ctx: Context, end: _End, what: str) -> int:
+    def holder(self, ctx: Context, end: _End, what: str) -> Place:
         """The end's UML class, to hold a generalization or a navigable association end."""
+        if end.new is not None:
+            return end.new
         if end.uml < 0 or ctx.doc.tags[end.uml].name != "packagedElement":
             raise Refused(f"{what}: {end.own} has no UML packagedElement to hold it")
         return end.uml
 
-    def package(self, ctx: Context, end: _End, what: str) -> int:
-        """The UML package of the end's element, to hold an association or a dependency."""
+    def package(self, ctx: Context, end: _End, what: str) -> Place:
+        """The UML package of the end's element, to hold an association or a dependency: a new or moved element's
+        package as this change set leaves it."""
+        if end.new is not None or "attr_package_id" in ctx.changes_of("t_object", end.record.key):
+            return ctx.package_uml(ctx.element_package(end.record), f"{what}: {end.own}'s package")
         package = ctx.index.uml.get(ctx.index.uml_package_of.get(end.own, ""), -1)
         if package < 0:
             raise Refused(f"{what}: {end.own} is in no UML package to hold it")
@@ -1093,6 +858,9 @@ class _Connectors:
         return note, (target if note is source else source)
 
     def add_link(self, ctx: Context, end: _End, entry: str, what: str) -> None:
+        if end.new is not None:
+            end.new.links.append(entry)
+            return
         lists = ctx.kids(end.ext, "links")
         if len(lists) > 1:
             raise Refused(f"{end.own}'s EXT element has {len(lists)} <links>")
@@ -1165,12 +933,12 @@ class _Connectors:
             association = uml_association(values, ends, encoding=ctx.encoding)
             if values.get("attr_destisnavigable"):
                 end = uml_navigable_end(values, ends["dst"], encoding=ctx.encoding)
-                ctx.add_child(self.holder(ctx, source, what), end, what)
-            ctx.add_child(package, association, what)
+                ctx.add_uml(self.holder(ctx, source, what), end, what)
+            ctx.add_uml(package, association, what)
         elif kind == "Generalization":
-            ctx.add_child(self.holder(ctx, source, what), uml_generalization(values, encoding=ctx.encoding), what)
+            ctx.add_uml(self.holder(ctx, source, what), uml_generalization(values, encoding=ctx.encoding), what)
         elif kind == "Dependency":
-            ctx.add_child(self.package(ctx, source, what), uml_dependency(values, encoding=ctx.encoding), what)
+            ctx.add_uml(self.package(ctx, source, what), uml_dependency(values, encoding=ctx.encoding), what)
         else:
             note, _ = self.note(ctx, source, target)
             note_ref = Ref("t_object", note.record.key)
@@ -1302,7 +1070,7 @@ class _Connectors:
         uml = self.uml_fragments(ctx, record, kind, own)[0]
         # (element, attribute) -> new value, and element -> its new parent
         values: dict[tuple[int, str], str] = {}
-        moves: dict[int, int] = {}
+        moves: dict[int, Place] = {}
         if kind == "Association":
             for column, _, side, _ in _ENDS:
                 end = ctx.index.uml.get(f"EAID_{side}{own[7:]}")
@@ -1414,6 +1182,8 @@ HANDLERS: dict[str, Handler] = {
     "t_xref": _STEREO,
     "t_attribute": _Attributes(),
     "t_connector": _Connectors(),
+    "t_object": ELEMENTS,
+    "t_package": ELEMENTS,
 }
 #: updaters of a table besides its handler: the owners' Stereotype column
 UPDATERS: dict[str, tuple[Updater, ...]] = {
@@ -1476,4 +1246,4 @@ def plan_structure(
         if finish is not None:
             refusals += finish(ctx)
     refusals += ctx.finish()
-    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld)
+    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves)

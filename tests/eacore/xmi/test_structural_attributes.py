@@ -21,6 +21,7 @@ from eacore.changes import ChangeSet, Delete, Insert, Update
 from eacore.records import Record, Ref
 from eacore.xmi.document import open_xmi
 from eacore.xmi.index import index_document
+from eacore.xmi.reader import read_records
 
 DATA = Path(__file__).parents[2] / "data"
 BEFORE = DATA / "nafv4-probe4-before.xmi"
@@ -325,11 +326,19 @@ def test_new_attribute_with_tag(src, tmp_path):
     assert reread.get("t_attributetag", tag).values == {c: v for c, v in values.items() if v is not None}
 
 
-def test_attribute_of_inserted_class_refused(src):
+def test_attribute_of_inserted_class_is_built_inside_it(src, tmp_path):
+    """An attribute of a class created in the same change set goes into the new class's fragments (Task 7)."""
     new_class, new = "{11111111-2222-4333-8444-555555555555}", "{66666666-7777-4888-9999-AAAAAAAAAAAA}"
-    cls = Record("t_object", new_class, {"attr_ea_guid": new_class, "attr_object_type": "Class", "attr_name": "N"})
-    reasons = _refused(src, ChangeSet(inserts=[Insert(cls), _attribute(new, new_class, "n", "int", "0", 0)]))
-    assert any(f"t_attribute {new}" in r and "inserted in the same change set" in r for r in reasons), reasons
+    fresh = read_records(open_xmi(AFTER))[0].get("t_object", "{32E9D5EA-185B-43ec-9465-F08A6C63E14B}").values
+    cls = Record("t_object", new_class, {**fresh, "attr_ea_guid": new_class, "attr_name": "N"})
+    out, reread = _apply(
+        src, tmp_path, lambda r: ChangeSet(inserts=[_attribute(new, new_class, "n", "int", "0", 0), Insert(cls)])
+    )
+    uml = _element(out, _eaid(new_class), tag="packagedElement")
+    assert _element(out, _eaid(new), tag="ownedAttribute") in uml
+    ext = _element(out, _eaid(new_class), attr="xmi:idref", tag="element")
+    assert _element(out, _eaid(new), attr="xmi:idref", tag="attribute") in ext
+    assert reread.get("t_attribute", new).values["attr_object_id"] == Ref("t_object", new_class)
 
 
 def test_new_attribute_with_stereotype(src, tmp_path):

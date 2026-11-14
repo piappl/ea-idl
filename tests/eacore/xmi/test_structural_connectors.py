@@ -5,9 +5,9 @@ of the source class), a generalization a UML child of the source, a dependency a
 package and a NoteLink an ``annotatedElement`` of the note's ``ownedComment``; each also has an EXT ``connector`` and
 a ``links`` entry in both end elements. A deleted connector loses all of them and its diagram links (R4); a
 reconnected one changes its end's UML type, EXT end and ``links`` entry, and loses the diagram links whose new end is
-not on the diagram (F4). EA's after export made its connectors from the new class Fresh, which cannot be created
-before elements are (Task 7): its fragments are compared with Fresh's id, name and localid replaced by an existing
-class's. The change sets are built by hand from EA's own records (eacore tests do not import eaedit).
+not on the diagram (F4). EA's after export made its connectors from the new class Fresh: their fragments are
+compared with Fresh's id, name and localid replaced by an existing class's (``test_structural_elements`` creates
+Fresh with them). The change sets are built by hand from EA's own records (eacore tests do not import eaedit).
 """
 
 import re
@@ -364,12 +364,17 @@ def test_unsupported_connector_kind_refused(src, ea_after):
     assert f"cannot insert t_connector {USES} into XMI" in reason and "Realisation" in reason, reason
 
 
-def test_connector_to_inserted_element_refused(src, ea_after):
-    """A connector whose end is created in the same change set waits for elements (Task 7)."""
-    fresh = Insert(Record("t_object", FRESH, {"attr_ea_guid": FRESH, "attr_object_type": "Class", "attr_name": "F"}))
-    insert = _as_new(ea_after, LINKS)
-    reasons = _refused(src, ChangeSet(inserts=[fresh, insert]))
-    assert any(f"t_connector {LINKS}" in r and "inserted in the same change set" in r for r in reasons), reasons
+def test_connector_to_inserted_element_is_built_into_it(src, tmp_path, ea_after):
+    """A connector whose source is created in the same change set: its ``links`` entry and generalization are built
+    into the new element's fragments (Task 7; ``test_structural_elements`` compares EA's whole Fresh)."""
+    fresh = Insert(ea_after.get("t_object", FRESH))
+    out, reread = _apply(src, tmp_path, ChangeSet(inserts=[_as_new(ea_after, GENERALIZATION), fresh]))
+    fresh_ext = _element(out, _eaid(FRESH), attr="xmi:idref", tag="element")
+    assert _elements(out, _eaid(GENERALIZATION), tag="Generalization")[0] in fresh_ext
+    assert _element(out, _eaid(GENERALIZATION), tag="generalization") in _element(
+        out, _eaid(FRESH), tag="packagedElement"
+    )
+    assert reread.get("t_connector", GENERALIZATION).values == ea_after.get("t_connector", GENERALIZATION).values
 
 
 MID = "{06207E99-C2A1-4789-B474-745918A41194}"  # class in probe without connectors: no <links>
