@@ -137,14 +137,10 @@ def test_preview_names_unwritable_changes(xmi):
         ("t_object", ALPHA, ["attr_modifieddate", "attr_stereotype"])
     ]
     reasons = session.preview().unwritable
-    # every insert and the update are named, each once
-    assert len(reasons) == 3
-    assert sum("cannot insert t_stereotypes" in r and "not observed in EA" in r for r in reasons) == 1
-    xref = changes.inserts[1].record.key
-    assert sum(f"cannot insert t_xref {xref}" in r and "stage 4" in r for r in reasons) == 1
-    assert sum(f"t_object {ALPHA} attr_stereotype" in r and "not editable" in r for r in reasons) == 1
+    # the t_xref row and the Stereotype column are written (stage 4); EA keeps no t_stereotypes row in XMI
+    assert reasons == ["cannot insert t_stereotypes (Fresh, Class) into XMI: not observed in EA"]
     before = xmi.read_bytes()
-    with pytest.raises(XmiPatchError, match="stage 4"):
+    with pytest.raises(XmiPatchError, match="not observed in EA"):
         session.commit()
     assert xmi.read_bytes() == before
 
@@ -168,7 +164,7 @@ def test_unverified_gate_named_with_structural_changes(unverified):
     session = _open(unverified)
     session.add_stereotype(ALPHA, "Fresh")
     reasons = session.preview().unwritable
-    assert any("stage 4" in r for r in reasons)
+    assert any("not observed in EA" in r for r in reasons)
     assert any("not verified" in r for r in reasons)
 
 
@@ -286,3 +282,29 @@ def test_set_and_delete_tags_commit_on_xmi(tmp_path):
     text = path.read_text(encoding="cp1252")
     assert '<thecustomprofile:newTag base_Class="EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2" newTag="x"/>' in text
     assert "thecustomprofile:Bplain" not in text and 'xmi:id="Bplain"' not in text
+
+
+def test_stereotypes_commit_on_xmi(tmp_path):
+    """Stage 4 stereotypes through a Session: an MDG stereotype added to a class and to a package (with the tags the
+    catalogue gives them), one of two removed, and a tag on a connector whose export has no valued connector tag
+    (``columns`` lists the reader's columns, not only those the export carries)."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    identifier = "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"
+    session = _open(path)
+    session.add_stereotype(ZETA, "NAFv4-Core::DataElement")
+    session.add_stereotype(PROBE, "NAFv4-Core::DataModel")
+    session.remove_stereotype(identifier, "idlTypedef")
+    session.set_tag(OWNS, "connTag", "c")
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    assert records.get("t_object", ZETA).values["attr_stereotype"] == "DataElement"
+    assert records.get("t_object", PROBE).values["attr_stereotype"] == "DataModel"
+    text = path.read_text(encoding="cp1252")
+    assert '<NAFv4-Core:DataElement base_Class="EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"/>' in text
+    assert '<NAFv4-Core:DataModel base_Package="EAPK_6C2D8279_3CBE_4ff4_9E5E_211D1FE8EF25"/>' in text
+    assert 'IDL__idlTypedef base_Class="EAID_EC587696_C9DF_4034_A8AC_17DB9476DDA3"' not in text
+    assert (
+        '<thecustomprofile:connTag base_Association="EAID_E3F34CDC_6714_48d4_A59B_6458D41189BC" connTag="c"/>' in text
+    )

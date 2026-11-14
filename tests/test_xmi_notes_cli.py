@@ -451,6 +451,7 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
         with pytest.raises(XmiPatchError) as raised:
             write_back(m, None, allow_unverified=False)
     message = str(raised.value)
-    assert f"t_object {TIME} attr_stereotype: column is not editable in XMI" in message
+    # a Stereotype column without its Stereotypes t_xref row (EA keeps them equal)
+    assert f"update t_object {TIME} attr_stereotype: attr_stereotype 'Fresh'" in message and "must agree" in message
     assert f"t_object {TIME} attr_author: column is not editable in XMI" in message
     assert xmi.read_bytes() == before

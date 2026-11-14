@@ -8,7 +8,7 @@ from eacore.records import Ref, TextRefs, key_str
 from eacore.xmi.codec import decode_attr
 from eacore.xmi.document import UnsupportedXmiError, open_xmi
 from eacore.xmi.forms import FORMS
-from eacore.xmi.reader import EDITABLE, Location, read_records
+from eacore.xmi.reader import EDITABLE, PLANNED, READ_COLUMNS, Location, read_records
 
 DATA = Path(__file__).parents[2] / "data"
 FIXTURE = DATA / "nafv4-core.xmi"
@@ -284,7 +284,8 @@ def test_every_editable_value_is_located(name):
         rs, source = read_records(doc)
     for table, columns in EDITABLE.items():
         for record in rs.records(table):
-            for column in columns:
+            # the structural planner writes these with their copies: not located
+            for column in columns - PLANNED.get(table, frozenset()):
                 locations = source.get((table, record.key, column))
                 if (table, record.key, column) in source.refused:
                     assert not locations
@@ -305,6 +306,18 @@ def test_every_editable_value_is_located(name):
                         assert loc.attr not in tag.attrs
                         assert FORMS[loc.form].read(None) in (None, "")
                         assert record.values.get(column) in (None, "")
+
+
+@pytest.mark.parametrize(
+    "name", ["nafv4-core.xmi", "nafv4-probe-core.xmi", "nafv4-model.xmi", "nafv4-probe4-before.xmi"]
+)
+def test_read_columns_lists_every_column_read(name):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rs, _ = read_records(open_xmi(DATA / name))
+    for table in rs.tables():
+        for record in rs.records(table):
+            assert set(record.values) <= READ_COLUMNS[table], (table, set(record.values) - READ_COLUMNS[table])
 
 
 def test_note_element_has_both_copies(doc, read):

@@ -327,3 +327,18 @@ def test_text_edits_apply_alongside_value_patches(src, tmp_path):
     text = open_xmi(out).text
     assert text.count("<!-- edit -->\n\t<xmi:Documentation") == 1
     assert "ISO 8601 timestamp" in text
+
+
+def test_columns_lists_what_the_reader_can_give():
+    """A column no record of this export carries is listed too: probe 4's connector tags are all valueless."""
+    backend = XmiBackend.for_file(DATA / "nafv4-probe4-before.xmi")
+    present = set().union(*(r.values for r in backend.load().records("t_connectortag")))
+    assert "attr_value" not in present
+    columns = backend.columns("t_connectortag")
+    assert set(columns) == {"attr_ea_guid", "attr_elementid", "attr_property", "attr_value", "attr_notes"}
+    # the export's own columns first, in first-seen order
+    assert columns[: len(present)] == list(
+        dict.fromkeys(c for r in backend.load().records("t_connectortag") for c in r.values)
+    )
+    with pytest.raises(ValueError, match="no t_nosuch records"):
+        backend.columns("t_nosuch")

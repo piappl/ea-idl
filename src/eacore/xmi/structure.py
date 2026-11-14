@@ -7,23 +7,30 @@ a table without one is refused. The planner keeps the copies that are no records
 
 - profile applications (APPs) ``<prefix:NAME base_Meta="owner" …/>`` after the packages in ``uml:Model``;
 - thecustomprofile's ``uml:Stereotype`` + ``uml:Extension`` pair (PROFILE) for each NAME and metaclass in use:
-  added with the first APP of that NAME and metaclass, removed with the last (F6, F7).
+  added with the first APP of that NAME and metaclass, removed with the last (F6, F7). A qualified stereotype's
+  APP ``thecustomprofile:P__N`` applies the PROFILE stereotype ``P::N`` (its ``__EAStereoName``).
+
+Tags (F5-F10) and stereotypes (F11-F15) are planned here; a stereotype's ``t_xref`` rows and Stereotype column
+are planned per owner once every change is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a
+table besides its handler (the Stereotype column of elements, attributes and connectors).
 
 New children of one parent are inserted together (EA order is not kept: ruling R1, appended).
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from eacore.changes import ChangeSet, Update
+from eacore.embedded import Stereotype, StereoFormatError, parse_stereotypes
 from eacore.records import Key, Record, RecordSet, Ref, key_str
-from eacore.xmi.codec import decode_attr, note_to_xmi
+from eacore.xmi.codec import decode_attr, encode_attr, note_to_xmi
 from eacore.xmi.document import XmiDocument
 from eacore.xmi.edits import TextEdit, XmiPatchError, insert_child, remove_element
-from eacore.xmi.fragments import app, ext_tag, profile_stereotype
+from eacore.xmi.fragments import app, ext_tag, profile_stereotype, xrefs_value
 from eacore.xmi.index import XmiIndex, xmi_id
 
 Field = tuple[str, Key, str]
@@ -60,12 +67,15 @@ class Refused(Exception):
     """A record's change cannot be written: the message is the reason."""
 
 
-class Handler(Protocol):
-    def insert(self, ctx: Context, record: Record) -> None: ...
-    def delete(self, ctx: Context, record: Record) -> None: ...
+class Updater(Protocol):
     def update(self, ctx: Context, update: Update, record: Record) -> None:
         """Plan the update if EA writes it structurally (adding its columns to ``ctx.handled``); otherwise do
         nothing and leave it to the value path."""
+
+
+class Handler(Updater, Protocol):
+    def insert(self, ctx: Context, record: Record) -> None: ...
+    def delete(self, ctx: Context, record: Record) -> None: ...
 
 
 class Context:
@@ -94,6 +104,10 @@ class Context:
         self._apps_added: Counter[tuple[str, str]] = Counter()
         self._apps_removed: Counter[tuple[str, str]] = Counter()
         self._profile_tag: dict[tuple[str, str], bool] = {}
+        #: owners (by GUID) whose stereotypes or t_xref rows change, with the changes that touch them
+        self.stereotype_owners: dict[str, list[str]] = {}
+        #: the APP prefix the file writes each qualified profile's stereotypes under (``_Stereotypes.prefixes``)
+        self.stereotype_prefixes: dict[str, str | None] | None = None
 
     # reading the document
 
@@ -119,6 +133,20 @@ class Context:
                 found.append(i)
         return found
 
+    def profile_name(self, app_index: int) -> str:
+        """The PROFILE stereotype an APP applies: its ``__EAStereoName`` (``IDL::idlTypedef`` for
+        ``thecustomprofile:IDL__idlTypedef``), else its own name."""
+        name = self.get(app_index, "__EAStereoName")
+        return name if name else self.doc.tags[app_index].name.partition(":")[2]
+
+    def changes_of(self, table: str, key: Key) -> dict[str, tuple[Any, Any]]:
+        """Every column change of one record in the change set, however many updates carry them."""
+        found: dict[str, tuple[Any, Any]] = {}
+        for update in self.changes.updates:
+            if update.table == table and update.key == key:
+                found.update(update.changes)
+        return found
+
     def meta(self, app_index: int) -> str:
         bases = [n for n in self.doc.tags[app_index].attrs if n.startswith("base_")]
         if len(bases) != 1:
@@ -136,6 +164,28 @@ class Context:
         self._removed.add(index)
         self.edits.append(remove_element(self.doc, index, what))
 
+    def set_attr(self, index: int, name: str, value: str | None, what: str, *, after: tuple[str, ...] = ()) -> None:
+        """Set attribute ``name`` of an element to ``value`` in place, or take it out (``value`` empty). A new one
+        goes right after the last of ``after`` (the attributes EA writes before it) that is present, else first."""
+        tag, text = self.doc.tags[index], self.doc.text
+        span = tag.attrs.get(name)
+        if span is None:
+            if value:
+                present = [tag.attrs[a].end + 1 for a in after if a in tag.attrs]
+                at = max(present) if present else tag.start + 1 + len(tag.name)
+                self.edits.append(TextEdit(at, at, f' {name}="{encode_attr(value, self.encoding)}"', what))
+            return
+        if value:
+            escaped = encode_attr(value, self.encoding)
+            if text[span.start - 1] == "'":
+                escaped = escaped.replace("'", "&apos;")
+            self.edits.append(TextEdit(span.start, span.end, escaped, what))
+            return
+        head = re.search(rf"\s+{re.escape(name)}\s*=\s*[\"']\Z", text[tag.start : span.start])
+        if head is None:
+            raise Refused(f"<{tag.name} {name}> cannot be taken out")
+        self.edits.append(TextEdit(tag.start + head.start(), span.end + 1, "", what))
+
     def replace(self, index: int, fragment: str, what: str) -> None:
         """Replace a one-line, self-closing element with ``fragment`` (one line)."""
         tag = self.doc.tags[index]
@@ -143,18 +193,30 @@ class Context:
             raise Refused(f"<{tag.name}> is not one self-closing element to rewrite")
         self.edits.append(TextEdit(tag.start, tag.close_end, fragment, what))
 
-    def add_app(self, name: str, meta: str, owner_id: str, attrs: dict[str, str], *, tag: bool, what: str) -> None:
-        """A thecustomprofile APP, with its PROFILE stereotype if none is in use for ``name`` and ``meta``."""
+    def add_app(
+        self,
+        name: str,
+        meta: str,
+        owner_id: str,
+        attrs: dict[str, str],
+        *,
+        tag: bool,
+        what: str,
+        stereotype: str | None = None,
+    ) -> None:
+        """A thecustomprofile APP ``<thecustomprofile:name …/>``, with the PROFILE stereotype it applies
+        (``stereotype``, by default ``name``) if none is in use for that stereotype and ``meta``."""
         self.add_child(self.index.uml_model, app(CUSTOM, name, meta, owner_id, attrs, encoding=self.encoding), what)
-        self._apps_added[name, meta] += 1
-        self._profile_tag.setdefault((name, meta), tag)
+        key = (stereotype or name, meta)
+        self._apps_added[key] += 1
+        self._profile_tag.setdefault(key, tag)
 
     def remove_app(self, index: int, what: str) -> None:
-        prefix, _, name = self.doc.tags[index].name.partition(":")
+        prefix = self.doc.tags[index].name.partition(":")[0]
         meta = self.meta(index)
         self.remove(index, what)
         if prefix == CUSTOM:
-            self._apps_removed[name, meta] += 1
+            self._apps_removed[self.profile_name(index), meta] += 1
 
     def finish(self) -> list[str]:
         """PROFILE upkeep and the batched inserts; the reasons they cannot be placed."""
@@ -162,10 +224,9 @@ class Context:
         in_use = Counter()
         for indexes in self.index.apps.values():
             for i in indexes:
-                prefix, _, name = self.doc.tags[i].name.partition(":")
-                if prefix == CUSTOM:
+                if self.doc.tags[i].name.partition(":")[0] == CUSTOM:
                     try:
-                        in_use[name, self.meta(i)] += 1
+                        in_use[self.profile_name(i), self.meta(i)] += 1
                     except Refused:
                         continue
         for key in sorted(set(self._apps_added) | set(self._apps_removed)):
@@ -379,8 +440,333 @@ class _Tags:
         ctx.handled.update((record.table, record.key, c) for c in columns)
 
 
+# Stereotypes
+
+#: an APP's element name: ``thecustomprofile:<this>`` must be an XML name
+_XML_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]*\Z")
+#: EXT ``properties`` attributes EA writes before ``stereotype``: an element's (and package's), a connector's
+_ELEMENT_BEFORE = ("documentation", "isSpecification", "sType", "nType", "genlinks", "alias", "scope")
+_CONNECTOR_BEFORE = ("ea_type",)
+#: EXT ``labels`` attributes before ``mb`` (EA writes them in name order)
+_LABELS_BEFORE = ("lb", "lt")
+#: an element's APP base by object type, and a connector's by connector type (others are not evidenced)
+_ELEMENT_META = {"Class": "Class", "Package": "Package"}
+_CONNECTOR_META = {"Association": "Association", "Abstraction": "Abstraction"}
+_STEREOTYPES = "Stereotypes"
+
+
+@dataclass(frozen=True)
+class _StereoOwner:
+    table: str
+    key: Key
+    ext: int  # its EXT element, attribute or connector
+    app_id: str  # the id its APPs name it by
+    meta: str | None  # its APP base; None where EA's is not evidenced
+    kind: str  # for reasons: the owner's type
+
+
+@dataclass(frozen=True)
+class _Spec:
+    """Which APP applies a stereotype: ``<prefix:name …/>``, with ``__EAStereoName=stereotype`` for a qualified
+    stereotype whose profile EA did not load (R5)."""
+
+    prefix: str
+    name: str
+    stereotype: str | None = None
+
+
+def _label(stereotype: str | None) -> str | None:
+    return f"\u00ab{stereotype}\u00bb" if stereotype else None
+
+
+class _Stereotypes:
+    """Stereotypes (F11-F15): the owner's Stereotype column, its ``t_xref`` rows and the APPs (R5).
+
+    A ``t_xref`` row's insert, update or delete rewrites its owner's whole ``xrefs/@value`` (``xrefs_value``; no
+    row left is ``<xrefs/>``). A new ``Stereotypes`` row goes before the others (F13). The APPs follow the
+    owner's ``Stereotypes`` list: one per stereotype, added and removed with it. A change of the Stereotype column
+    rewrites the EXT ``properties/@stereotype`` (an attribute's ``stereotype/@stereotype``); an association's
+    also its display label ``labels/@mb`` and, when the change set stores it (eaedit's Btm_Mid_Label), its
+    ``extendedProperties/@conditional``. EA keeps the column equal to the list's first stereotype; a change set
+    that leaves them apart is refused. Owners are planned once all changes are seen (``finish``)."""
+
+    # collecting
+
+    def touch(self, ctx: Context, guid: Any, what: str) -> None:
+        if not isinstance(guid, str) or not guid:
+            raise Refused(f"attr_client {guid!r} names no owner")
+        ctx.stereotype_owners.setdefault(guid, []).append(what)
+
+    def insert(self, ctx: Context, record: Record) -> None:
+        self.touch(ctx, record.values.get("attr_client"), f"insert t_xref {key_str(record.key)}")
+
+    def delete(self, ctx: Context, record: Record) -> None:
+        self.touch(ctx, record.values.get("attr_client"), f"delete t_xref {key_str(record.key)}")
+
+    def update(self, ctx: Context, update: Update, record: Record) -> None:
+        if update.table != "t_xref":
+            self.update_owner(ctx, update, record)
+            return
+        what = f"update t_xref {key_str(record.key)}"
+        if "attr_xrefid" in update.changes:
+            raise Refused("attr_xrefid is its key")
+        self.touch(ctx, record.values.get("attr_client"), what)
+        if "attr_client" in update.changes:
+            self.touch(ctx, update.changes["attr_client"][1], what)
+        ctx.handled.update((record.table, record.key, c) for c in update.changes)
+
+    def update_owner(self, ctx: Context, update: Update, record: Record) -> None:
+        """The EXT copies of a changed Stereotype column."""
+        if "attr_stereotype" not in update.changes:
+            return
+        table, key = record.table, record.key
+        what = f"update {table} {key_str(key)} attr_stereotype"
+        changes = ctx.changes_of(table, key)
+        old, new = record.values.get("attr_stereotype") or None, changes["attr_stereotype"][1] or None
+        owner = self.owner(ctx, key)
+        if table == "t_attribute":
+            holder = ctx.child(owner.ext, "stereotype")
+        else:
+            holder = ctx.child(owner.ext, "properties")
+        if holder is None:
+            raise Refused(f"its EXT copy has no single <{'stereotype' if table == 't_attribute' else 'properties'}>")
+        if (ctx.get(holder, "stereotype") or None) != old:
+            raise Refused(f"the file has stereotype {ctx.get(holder, 'stereotype')!r}, the change expects {old!r}")
+        after = _CONNECTOR_BEFORE if table == "t_connector" else _ELEMENT_BEFORE
+        if table == "t_connector":
+            if owner.kind != "Association":
+                raise Refused(f"EA's copies of a stereotype on a {owner.kind} connector are not evidenced")
+            labels = ctx.child(owner.ext, "labels")
+            if labels is None:
+                raise Refused("its EXT connector has no single <labels>")
+            if ctx.get(labels, "mb") != _label(old):
+                raise Refused(f"its label mb {ctx.get(labels, 'mb')!r} is not its stereotype's {_label(old)!r}")
+            ctx.set_attr(labels, "mb", _label(new), what, after=_LABELS_BEFORE)
+            if "attr_btm_mid_label" in changes:
+                self.stored_label(ctx, owner, record, changes["attr_btm_mid_label"][1], new)
+        ctx.set_attr(holder, "stereotype", new, what, after=() if table == "t_attribute" else after)
+        ctx.handled.add((table, key, "attr_stereotype"))
+        self.touch(ctx, key, what)
+
+    def stored_label(self, ctx: Context, owner: _StereoOwner, record: Record, value: Any, stereotype: Any) -> None:
+        """eaedit's Btm_Mid_Label for the new stereotype, as ``extendedProperties/@conditional`` (the fixture's
+        other union association); any other label is the value path's to refuse."""
+        if (value or None) != _label(stereotype):
+            return
+        extended = ctx.child(owner.ext, "extendedProperties")
+        if extended is None:
+            raise Refused("its EXT connector has no single <extendedProperties>")
+        current = ctx.get(extended, "conditional")
+        if (current or None) != (record.values.get("attr_btm_mid_label") or None):
+            raise Refused(f"the file has conditional {current!r}, the change expects its old Btm_Mid_Label")
+        what = f"update t_connector {key_str(record.key)} attr_btm_mid_label"
+        ctx.set_attr(extended, "conditional", value or None, what)
+        ctx.handled.add(("t_connector", record.key, "attr_btm_mid_label"))
+
+    # planning, once every change is seen
+
+    def owner(self, ctx: Context, guid: str) -> _StereoOwner:
+        for table in ("t_object", "t_attribute", "t_connector"):
+            if (table, guid) in ctx.inserted:
+                raise Refused(f"its owner {table} {guid} is inserted in the same change set")
+        for table in ("t_object", "t_attribute", "t_connector"):
+            record = ctx.records.get(table, guid)
+            if record is None:
+                continue
+            if table == "t_object":
+                kind = record.values.get("attr_object_type") or "element"
+                app_id = xmi_id(guid, package=kind == "Package")
+                ext, meta = ctx.index.ext_elements.get(app_id), _ELEMENT_META.get(kind)
+            elif table == "t_attribute":
+                kind, app_id = "attribute", xmi_id(guid)
+                ext, meta = ctx.index.ext_attributes.get(app_id), "Property"
+            else:
+                kind, app_id = record.values.get("attr_connector_type") or "connector", xmi_id(guid)
+                ext, meta = ctx.index.ext_connectors.get(app_id), _CONNECTOR_META.get(kind)
+            if ext is None:
+                raise Refused(f"its owner {table} {guid} has no EXT copy in this export")
+            return _StereoOwner(table, guid, ext, app_id, meta, kind)
+        raise Refused(f"its owner {guid} is not in this export")
+
+    def finish(self, ctx: Context) -> list[str]:
+        if not ctx.stereotype_owners:
+            return []
+        old_rows: dict[str, list[dict[str, Any]]] = {}
+        new_rows: dict[str, list[dict[str, Any]]] = {}
+        first: dict[str, list[dict[str, Any]]] = {}  # new Stereotypes rows go first (F13)
+        updates: dict[Key, dict[str, Any]] = {}
+        for update in ctx.changes.updates:
+            if update.table == "t_xref":
+                updates.setdefault(update.key, {}).update({c: new for c, (_, new) in update.changes.items()})
+        for record in ctx.records.records("t_xref"):
+            values = record.values
+            old_rows.setdefault(values.get("attr_client"), []).append(values)
+            if ("t_xref", record.key) in ctx.deleted:
+                continue
+            values = {**values, **updates.get(record.key, {})}
+            new_rows.setdefault(values.get("attr_client"), []).append(values)
+        for insert in ctx.changes.inserts:
+            values = insert.record.values
+            if insert.record.table == "t_xref":
+                rows = first if values.get("attr_name") == _STEREOTYPES else new_rows
+                rows.setdefault(values.get("attr_client"), []).append(values)
+        reasons = []
+        for guid, whats in ctx.stereotype_owners.items():
+            rows = first.get(guid, []) + new_rows.get(guid, [])
+            try:
+                self.plan_owner(ctx, guid, old_rows.get(guid, []), rows)
+            except Refused as exc:
+                reasons.append(f"{'; '.join(dict.fromkeys(whats))}: {exc}")
+        return reasons
+
+    def plan_owner(self, ctx: Context, guid: str, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+        if any((table, guid) in ctx.deleted for table in ("t_object", "t_attribute", "t_connector")):
+            return  # its whole fragment goes, with its xrefs and APPs
+        owner = self.owner(ctx, guid)
+        what = f"stereotypes of {owner.table} {key_str(guid)}"
+        xrefs = ctx.child(owner.ext, "xrefs")
+        if xrefs is None or set(ctx.doc.tags[xrefs].attrs) - {"value"}:
+            raise Refused("its EXT copy has no single <xrefs> with only a value")
+        if new != old:
+            if (ctx.get(xrefs, "value") or "") != xrefs_value(old):
+                raise Refused("its xrefs value does not rebuild from its t_xref records")
+            text = xrefs_value(new)
+            fragment = f'<xrefs value="{encode_attr(text, ctx.encoding)}"/>' if text else "<xrefs/>"
+            ctx.replace(xrefs, fragment, what)
+        record = ctx.records.get(owner.table, guid)
+        column = ctx.changes_of(owner.table, guid).get("attr_stereotype")
+        stereotype = (column[1] if column else record.values.get("attr_stereotype")) or None
+        before, after = self.entries(old), self.entries(new)
+        primary = after[0].name if after else None
+        if stereotype != primary:
+            raise Refused(
+                f"attr_stereotype {stereotype!r} and the first entry of its Stereotypes list {primary!r} must agree "
+                "(EA keeps them equal)"
+            )
+        removed = [e for e in before if (e.name, e.fqname) not in {(a.name, a.fqname) for a in after}]
+        added = [e for e in after if (e.name, e.fqname) not in {(b.name, b.fqname) for b in before}]
+        if not (removed or added):
+            return
+        if owner.meta is None:
+            raise Refused(f"EA's profile application of a stereotype on a {owner.kind} is not evidenced")
+        for spec in dict.fromkeys(self.spec(ctx, e, add=False) for e in removed):
+            found = self.find(ctx, owner, spec)
+            if len(found) != 1:
+                raise Refused(f"{len(found)} profile applications <{spec.prefix}:{spec.name}> on it, expected 1")
+            if spec.prefix == CUSTOM:
+                ctx.remove_app(found[0], what)
+            else:
+                ctx.remove(found[0], what)
+        for spec in dict.fromkeys(self.spec(ctx, e, add=True) for e in added):
+            if self.find(ctx, owner, spec):
+                raise Refused(f"it already has a profile application <{spec.prefix}:{spec.name}>")
+            if spec.prefix == CUSTOM:
+                attrs = {"__EAStereoName": spec.stereotype} if spec.stereotype else {}
+                ctx.add_app(
+                    spec.name, owner.meta, owner.app_id, attrs, tag=False, what=what, stereotype=spec.stereotype
+                )
+            else:
+                fragment = app(spec.prefix, spec.name, owner.meta, owner.app_id, {}, encoding=ctx.encoding)
+                ctx.add_child(ctx.index.uml_model, fragment, what)
+
+    @staticmethod
+    def entries(rows: list[dict[str, Any]]) -> list[Stereotype]:
+        lists = [r for r in rows if r.get("attr_name") == _STEREOTYPES]
+        if len(lists) > 1:
+            raise Refused(f"{len(lists)} Stereotypes t_xref rows: EA keeps one")
+        try:
+            return parse_stereotypes(lists[0].get("attr_description")) if lists else []
+        except StereoFormatError as exc:
+            raise Refused(str(exc)) from exc
+
+    def find(self, ctx: Context, owner: _StereoOwner, spec: _Spec) -> list[int]:
+        """The owner's APPs of ``spec`` that apply a stereotype (no tag value on them)."""
+        found = []
+        for i in ctx.apps(owner.app_id, spec.prefix, spec.name):
+            attrs = set(ctx.doc.tags[i].attrs) - {f"base_{owner.meta}", "__EAStereoName"}
+            if not attrs and ctx.get(i, "__EAStereoName") == spec.stereotype:
+                found.append(i)
+        return found
+
+    def spec(self, ctx: Context, entry: Stereotype, *, add: bool) -> _Spec:
+        """R5. A qualified stereotype's prefix is the one the file already writes that profile's stereotypes
+        under (``SysML1.4::optional`` is ``SysML:optional``), else ``P`` when ``xmlns:P`` is declared, else none:
+        then thecustomprofile's ``P__N`` with ``__EAStereoName``. A new one of a declared prefix needs that
+        profile embedded with that stereotype."""
+        if not entry.fqname or "::" not in entry.fqname:
+            if not _XML_NAME.match(entry.name):
+                raise Refused(f"stereotype {entry.name!r} is no XML name for its profile application")
+            return _Spec(CUSTOM, entry.name)
+        profile, _, name = entry.fqname.rpartition("::")
+        known = self.prefixes(ctx)
+        if profile in known:
+            prefix = known[profile]
+            if prefix is None:
+                raise Refused(f"the file writes profile {profile}'s stereotypes under more than one prefix")
+        else:
+            prefix = profile if profile in ctx.index.declared_prefixes else CUSTOM
+        if prefix == CUSTOM:
+            local = f"{profile}__{name}"
+            if not _XML_NAME.match(local):
+                raise Refused(f"stereotype {entry.fqname!r} is no XML name for its profile application")
+            return _Spec(CUSTOM, local, entry.fqname)
+        if add:
+            if prefix not in ctx.index.declared_prefixes:
+                raise Refused(f"prefix {prefix} is not declared in this export")
+            if prefix not in ctx.index.embedded_profiles:
+                raise Refused(f"profile {prefix} is not embedded in this export: {entry.fqname} cannot be applied")
+            if name not in ctx.index.embedded_profiles[prefix]:
+                raise Refused(f"profile {prefix} in this export has no stereotype {name}")
+        return _Spec(prefix, name)
+
+    def prefixes(self, ctx: Context) -> dict[str, str | None]:
+        """The APP prefix the file writes each qualified profile's stereotypes under (None: more than one)."""
+        if ctx.stereotype_prefixes is not None:
+            return ctx.stereotype_prefixes
+        found: dict[str, str | None] = {}
+        for record in ctx.records.records("t_xref"):
+            if record.values.get("attr_name") != _STEREOTYPES:
+                continue
+            try:
+                entries = parse_stereotypes(record.values.get("attr_description"))
+            except StereoFormatError:
+                continue
+            guid = record.values.get("attr_client") or ""
+            names = {
+                ctx.doc.tags[i].name
+                for own in (xmi_id(guid), xmi_id(guid, package=True))
+                for i in ctx.index.apps.get(own, [])
+            }
+            for entry in entries:
+                if not entry.fqname or "::" not in entry.fqname:
+                    continue
+                profile, _, name = entry.fqname.rpartition("::")
+                if f"{CUSTOM}:{profile}__{name}" in names:
+                    prefix = CUSTOM
+                else:
+                    others = {n.partition(":")[0] for n in names if n.partition(":")[2] == name} - {CUSTOM}
+                    if len(others) != 1:
+                        continue
+                    prefix = others.pop()
+                found[profile] = prefix if found.get(profile, prefix) == prefix else None
+        ctx.stereotype_prefixes = found
+        return found
+
+
 _TAGS = _Tags()
-HANDLERS: dict[str, Handler] = {"t_objectproperties": _TAGS, "t_attributetag": _TAGS, "t_connectortag": _TAGS}
+_STEREO = _Stereotypes()
+HANDLERS: dict[str, Handler] = {
+    "t_objectproperties": _TAGS,
+    "t_attributetag": _TAGS,
+    "t_connectortag": _TAGS,
+    "t_xref": _STEREO,
+}
+#: updaters of a table besides its handler: the owners' Stereotype column
+UPDATERS: dict[str, tuple[Updater, ...]] = {
+    "t_object": (_STEREO,),
+    "t_attribute": (_STEREO,),
+    "t_connector": (_STEREO,),
+}
 
 
 def _unsupported(verb: str, table: str, key: Key, observed: frozenset[str]) -> str:
@@ -423,10 +809,17 @@ def plan_structure(
             continue
         attempt(what, lambda: handler.delete(ctx, old))
     for update in changes.updates:
-        handler = HANDLERS.get(update.table)
         old = records.get(update.table, update.key)
-        if handler is None or old is None:
+        if old is None:
             continue
-        attempt(f"{update.table} {key_str(update.key)}", lambda: handler.update(ctx, update, old))
+        handler = HANDLERS.get(update.table)
+        updaters = ([handler] if handler is not None else []) + list(UPDATERS.get(update.table, ()))
+        for updater in updaters:
+            attempt(f"{update.table} {key_str(update.key)}", lambda: updater.update(ctx, update, old))
+    finishers = {id(h): h for h in [*HANDLERS.values(), *(u for us in UPDATERS.values() for u in us)]}
+    for finisher in finishers.values():
+        finish = getattr(finisher, "finish", None)
+        if finish is not None:
+            refusals += finish(ctx)
     refusals += ctx.finish()
     return StructurePlan(ctx.edits, refusals, ctx.handled)

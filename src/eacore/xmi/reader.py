@@ -120,6 +120,10 @@ each with the ``forms`` form its attribute holds:
   effective value and switching Value to or from ``<memo>`` add, remove or move the copy: the
   structural planner (``eacore.xmi.structure``) writes those.
 
+The Stereotype column of elements, attributes and connectors and the ``t_xref`` columns are ``EDITABLE``
+but not located (``PLANNED``): the structural planner rewrites them with the copies EA keeps (the owner's
+whole ``xrefs/@value``, its profile applications, a connector's label).
+
 Refused columns are in ``SourceMap.refused`` with the reason, not in the map.
 """
 
@@ -139,7 +143,7 @@ from eacore.xmi.forms import FORMS
 
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
-    "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate"}),
+    "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate", "attr_stereotype"}),
     "t_package": frozenset({"attr_name", "attr_notes", "attr_modifieddate"}),
     "t_attribute": frozenset(
         {
@@ -150,11 +154,13 @@ EDITABLE: dict[str, frozenset[str]] = {
             "attr_upperbound",
             "attr_type",
             "attr_classifier",
+            "attr_stereotype",
         }
     ),
     "t_connector": frozenset(
         {
             "attr_name",
+            "attr_stereotype",
             "attr_notes",
             "attr_sourcerole",
             "attr_destrole",
@@ -165,6 +171,71 @@ EDITABLE: dict[str, frozenset[str]] = {
     "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
     "t_attributetag": frozenset({"attr_value", "attr_notes"}),
     "t_connectortag": frozenset({"attr_value", "attr_notes"}),
+    # an owner's xrefs/@value, rewritten whole by the structural planner (``eacore.xmi.structure``)
+    "t_xref": frozenset(
+        {
+            "attr_name",
+            "attr_type",
+            "attr_visibility",
+            "attr_partition",
+            "attr_description",
+            "attr_client",
+            "attr_supplier",
+        }
+    ),
+}
+
+#: ``EDITABLE`` columns the structural planner writes with the copies EA keeps of them (``eacore.xmi.structure``):
+#: they are not located in the ``SourceMap``
+PLANNED: dict[str, frozenset[str]] = {
+    "t_object": frozenset({"attr_stereotype"}),
+    "t_attribute": frozenset({"attr_stereotype"}),
+    "t_connector": frozenset({"attr_stereotype"}),
+    "t_xref": EDITABLE["t_xref"],
+}
+
+
+def _columns(names: str) -> frozenset[str]:
+    return frozenset(f"attr_{name}" for name in names.split())
+
+
+#: Every column the reader can give each table's records (a record leaves out those its file has no value for).
+#: ``XmiBackend.columns`` lists them, so a new record may carry a column no record of the export has yet.
+READ_COLUMNS: dict[str, frozenset[str]] = {
+    "t_attribute": _columns(
+        "allowduplicates classifier const containment default derived ea_guid iscollection isordered isstatic "
+        "length lowerbound name notes object_id pos precision scale scope stereotype style styleex type "
+        "upperbound"
+    ),
+    "t_attributetag": _columns("ea_guid elementid notes property value"),
+    "t_connector": _columns(
+        "btm_mid_label connector_type destaccess destcard destchangeable destcontainment destisaggregate "
+        "destisnavigable destisordered destqualifier destrole destrolenote deststyle destts direction ea_guid "
+        "end_object_id headstyle isleaf isroot linecolor linestyle name notes pdata1 pdata2 pdata3 pdata4 "
+        "pdata5 ptendx ptendy ptstartx ptstarty routestyle seqno sourceaccess sourcecard sourcechangeable "
+        "sourcecontainment sourceisaggregate sourceisnavigable sourceisordered sourcerole sourcestyle "
+        "sourcets start_object_id stateflags stereotype styleex subtype top_end_label virtualinheritance"
+    ),
+    "t_connectortag": _columns("ea_guid elementid notes property value"),
+    "t_object": _columns(
+        "abstract alias author backcolor bordercolor borderstyle borderwidth complexity createddate ea_guid "
+        "fontcolor genlinks gentype isactive isleaf isroot isspec modifieddate name note ntype object_type "
+        "package_id parentid pdata1 pdata2 pdata3 pdata4 phase scope status stereotype styleex tagged tpos "
+        "version"
+    ),
+    "t_objectconstraint": _columns("constraint constrainttype notes object_id status weight"),
+    "t_objectproperties": _columns("ea_guid notes object_id property value"),
+    "t_objectrequires": _columns("difficulty lastupdate notes object_id priority reqtype requirement stability status"),
+    "t_operation": _columns(
+        "abstract concurrency const ea_guid isquery isstatic name notes object_id pos pure returnarray scope "
+        "synchronized type"
+    ),
+    "t_operationparams": _columns("classifier const ea_guid kind name operationid pos type"),
+    "t_package": _columns(
+        "batchload batchsave createddate ea_guid iscontrolled lastloaddate lastsavedate logxml modifieddate "
+        "name notes packageflags parent_id protected tpos usedtd version"
+    ),
+    "t_xref": _columns("client description name partition supplier type visibility xrefid"),
 }
 #: tag tables whose non-empty effective value EA copies into a profile application in uml:Model (an
 #: attribute tag's copy is optional: ``_OPTIONAL_COPY``)

@@ -131,5 +131,5 @@ def test_mcp_commit_of_unwritable_change_is_a_plain_error(xmi, tmp_path):
     assert is_error, text
     assert text.startswith("error: "), text
     assert "XmiPatchError" not in text
-    assert "stage 4" in text
+    assert "not observed in EA" in text
     assert xmi.read_bytes() == before

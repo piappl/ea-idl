@@ -29,7 +29,7 @@ from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
-from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records, refusal
+from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, read_records, refusal
 from eacore.xmi.structure import StructurePlan, plan_structure
 
 _BOM = "﻿"
@@ -129,11 +129,14 @@ class XmiBackend:
         return self._records
 
     def columns(self, table: str) -> list[str]:
-        """Columns the export gives ``table``'s records, in first-seen order (``SqlBackend.columns``' counterpart:
-        an export has no schema, only the values it carries). ``ValueError`` if it has no record of ``table``."""
+        """Columns ``table``'s records can have (``SqlBackend.columns``' counterpart: an export has no schema): those
+        its records carry, in first-seen order, then the others the reader can give the table
+        (``reader.READ_COLUMNS``), so a new record may set a column no record of this export has. ``ValueError`` if
+        the reader gives no such table and the export has no record of it."""
         found: dict[str, None] = {}
         for record in self.load().records(table):
             found.update(dict.fromkeys(record.values))
+        found.update(dict.fromkeys(sorted(READ_COLUMNS.get(table, frozenset()) - found.keys())))
         if not found:
             raise ValueError(f"{self.path}: no {table} records in this export")
         return list(found)
