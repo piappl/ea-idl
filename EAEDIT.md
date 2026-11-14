@@ -363,13 +363,16 @@ as a repository. Queries and previews work as on a `.qea`; `commit()` writes the
 place, through `eacore`'s XMI backend. It replaces only the changed values and re-reads the result before it
 replaces the file, so a write that would not read back exactly as intended leaves the file untouched.
 
-Only property edits can be written (see [XMI.md](./XMI.md#what-is-written)): names and aliases of elements,
+Property and structural edits can be written (see [XMI.md](./XMI.md#what-is-written)): names and aliases of elements,
 packages and attributes; element, attribute and connector notes and Note text; attribute types, classifiers and
 multiplicities; connector roles and multiplicities; values and notes of existing tagged values; and the modified
 dates the operations stamp. In operation terms: `update_element` (name, alias, notes), `update_package` (name, notes),
 `update_attribute` (name, alias, notes, type, lower, upper), `set_classifier` on an attribute, `set_tag` on an
-existing, non-empty tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Adding or removing anything
-(elements, attributes, connectors, tags, stereotypes, diagrams) is structural and refused.
+tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Structural operations are written too:
+`create_element`, `create_package`, `add_attribute`, `connect`, `set_tag` and `delete_tag`, `add_stereotype` and
+`remove_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. Kinds
+EA was not observed writing, and anything that touches diagrams, are refused (the list is in XMI.md); `preview()` names
+each.
 
 `preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`):
 one reason per added or removed record and per column that cannot be written, and the exporter gate; when all of

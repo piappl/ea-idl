@@ -448,3 +448,114 @@ def test_delete_and_move_elements_and_packages_commit_on_xmi(tmp_path):
     text = path.read_text(encoding="cp1252")
     assert "EAID_FE6E7731_F42B_46db_AFFC_CBDD49D38C53" not in text
     assert "DoomedClass" not in text
+
+
+def _walk_create_element(session):
+    session.create_element(PROBE, "Walked", guid=FRESH)
+
+
+def _walk_add_attribute(session):
+    session.add_attribute(ZETA, "walked_attr", type="int", guid=IN_FRESH)
+
+
+def _walk_connect(session):
+    session.connect(ZETA, ALPHA, type="Association", name="walks", guid=FRESH)
+
+
+def _walk_set_tag(session):
+    session.set_tag(ZETA, "walkTag", "x")
+
+
+def _walk_delete_tag(session):
+    session.delete_tag(ALPHA, "Bplain")
+
+
+def _walk_add_stereotype(session):
+    session.add_stereotype(ZETA, "NAFv4-Core::DataElement")
+
+
+def _walk_remove_stereotype(session):
+    session.remove_stereotype("{EC587696-C9DF-4034-A8AC-17DB9476DDA3}", "idlTypedef")
+
+
+def _walk_move_element(session):
+    session.move_element("{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}", DATA_PKG)
+
+
+def _walk_move_package(session):
+    session.move_package("{921CAE5B-D59B-462f-96A2-56441F73D83B}", DATA_PKG)
+
+
+def _walk_reconnect(session):
+    session.reconnect("{8A0299CF-0289-42f6-984A-BCD72B6581B9}", target="{C80FCE8A-8284-4170-8861-36ECC06D8915}")
+
+
+def _walk_delete_element(session):
+    session.delete_element("{FE6E7731-F42B-46db-AFFC-CBDD49D38C53}")
+
+
+def _walk_delete_package(session):
+    session.delete_package("{786F91D1-915C-4c33-B799-0EFD78C1E04E}", recursive=True)
+
+
+def _walk_delete_attribute(session):
+    session.delete_attribute("{84F30D97-157E-44a5-A3BB-5996D97693A6}")
+
+
+def _walk_delete_connector(session):
+    session.delete_connector("{73C21C82-3D34-46f5-A7E4-4130E050BE84}")
+
+
+_WALK = [
+    _walk_create_element,
+    _walk_add_attribute,
+    _walk_connect,
+    _walk_set_tag,
+    _walk_delete_tag,
+    _walk_add_stereotype,
+    _walk_remove_stereotype,
+    _walk_move_element,
+    _walk_move_package,
+    _walk_reconnect,
+    _walk_delete_element,
+    _walk_delete_package,
+    _walk_delete_attribute,
+    _walk_delete_connector,
+]
+
+
+def test_every_structural_op_commits_on_xmi(tmp_path):
+    """Each structural operation, alone on a fresh copy of the probe 4 export, commits; the file re-opens, and its
+    records differ from the original by what the session staged. (``link_note`` is not here: it needs the note on
+    a diagram, and diagrams are not read from XMI yet, so a Session refuses it.)"""
+    before = DATA / "nafv4-probe4-before.xmi"
+    for n, walk in enumerate(_WALK):
+        path = tmp_path / f"walk{n}.xmi"
+        shutil.copyfile(before, path)
+        session = _open(path)
+        walk(session)
+        staged = session.changes()
+        assert not staged.is_empty(), walk.__name__
+        assert session.preview().unwritable == [], walk.__name__
+        session.commit()
+        assert path.read_bytes() != before.read_bytes(), walk.__name__
+        reopened = _open(path)
+        assert reopened.backend.load() is not None
+        delta = diff(session.original, XmiBackend(path).load())
+        assert delta.is_empty(), (walk.__name__, delta)
+        again = diff(XmiBackend(before).load(), XmiBackend(path).load())
+        assert len(again.inserts) == len(staged.inserts), walk.__name__
+        assert len(again.deletes) == len(staged.deletes), walk.__name__
+
+
+def test_preview_names_refused_structural_change(tmp_path):
+    """An Activity element is not a kind EA was observed writing (R7): preview names it, and commit writes nothing."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    session = _open(path)
+    session.create_element(PROBE, "Act", type="Activity")
+    unwritable = session.preview().unwritable
+    assert len(unwritable) == 1 and "Activity" in unwritable[0] and "not observed in EA" in unwritable[0], unwritable
+    with pytest.raises(XmiPatchError, match="not observed in EA"):
+        session.commit()
+    assert path.read_bytes() == (DATA / "nafv4-probe4-before.xmi").read_bytes()

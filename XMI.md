@@ -75,8 +75,10 @@ What EA's XMI does not hold at all, so it is missing or a default value in the t
   exports a real date only);
 - EA's own `LastImportFileDate` package tag.
 
-What EA itself loses when it exports and re-imports a model, so it can't be read back either: a few attribute
-classifiers that EA swaps between "none" and `0`, the target role's display label, the sequence-message label
+An attribute with no type has the classifier `0` here, as in the `.qea` (the reader maps the file's missing
+classifier to `0`).
+
+What EA itself loses when it exports and re-imports a model, so it can't be read back either: the target role's display label, the sequence-message label
 geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea` has `0`, and the hidden "diagram properties"
 record of each diagram. EA's exporter also writes a default where the `.qea` holds nothing: an attribute's "const"
 flag (`0`), an element's text position (`tpos`, `0`), a style for interaction fragments, `isModel=1` for the root
@@ -120,7 +122,7 @@ naming the record, column and value; the rest of the model is still read.
 
 `import-notes` writes element, attribute and connector notes (package, class, attribute, connector and Note-object
 notes as `export-notes` lists them). A connector note is the connector's `documentation/@value`; EA leaves the
-attribute out for an empty note, and it is added when a note becomes non-empty. `eacore`'s XMI backend writes these notes and the properties listed below. Anything else
+attribute out for an empty note, and it is added when a note becomes non-empty. `eacore`'s XMI backend writes these notes, the properties and the structural edits listed below. Anything else
 in the file is left byte-for-byte as EA wrote it: a write replaces only the changed values, at every copy EA keeps of
 them, using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output: the
 file must read back with exactly the intended changes, or nothing is written.
@@ -149,9 +151,6 @@ edit was made in EA and the model exported again:
 
 Refused, with nothing written:
 
-- adding or removing records (a new tag, element, …): structural, stage 4;
-- setting a tag value that was empty, or clearing one, on an element or connector tag, or changing a value to or from
-  `<memo>`: EA adds or removes the profile application and a stereotype in the embedded profile (stage 4);
 - a tag with a value whose profile application is missing or ambiguous: EA would rewrite a copy that cannot be placed;
 - emptying a name, alias or date: EA leaves an empty value out, so the attribute would have to be removed;
 - renaming an element that is not a UML `packagedElement` (a Note, a Part), the export's root package or a connector
@@ -162,9 +161,8 @@ Refused, with nothing written:
 - a classifier that is not a type element in this export (a class, data type, enumeration, interface, …);
 - a multiplicity of a connector end whose UML end has no `lowerValue`/`upperValue`, or a multiplicity, type or
   classifier of an attribute without UML `lowerValue`/`upperValue`/`type` or EA's `bounds`/`properties`: EA would
-  insert elements (stage 4);
-- an attribute type and classifier that would not agree (see above), and a primitive type with no `EAJava_<Type>`
-  element in the file: EA adds that element (stage 4);
+  insert elements (an edit of a value, unlike an insert of the whole attribute, does not place them);
+- an attribute type and classifier that would not agree (see above);
 - the role or multiplicity of a connector other than an association, a first role on an end that has none (how EA
   labels it is not observed), and clearing a role.
 
@@ -179,6 +177,52 @@ Written, but not yet checked against EA's import of the result (EA was not obser
 
 Not rewritten, as EA leaves them too: an attribute's `properties/@type` naming a renamed class, diagrams, `t_xref`,
 and the profile application on a notes-only edit of a tag whose value is not `<memo>`.
+
+### Structural edits the XMI backend can write
+
+Adding, removing and moving whole things is written as text edits that insert, cut or move whole XML elements; the
+rest of the file stays byte for byte. New things copy EA's own text for the same kind of object (ids, the profile
+application, the `links` entries, the extension element), as EA 16.1 wrote it when the same edit was made in EA and
+the model exported again. A new thing and its children in one commit (a class with its attributes, tags, stereotypes
+and connectors) are built together.
+
+| Kind | Insert / delete | Notes |
+|------|-----------------|-------|
+| tag (element, attribute, connector) | add, delete | an empty tag given a value, a value cleared, and a switch to or from `<memo>` as well: the profile application and the stereotype of the `thecustomprofile` profile are added or removed |
+| stereotype on a class, package, attribute or connector | add, remove | from a profile embedded in the export, or the export's custom profile. On an association the label `«name»` is written too |
+| attribute | add, delete, reorder | a new primitive type adds its `EAJava_<Type>` element |
+| connector: Association, Generalization, Dependency, NoteLink | add, delete, reconnect an end | an association lives in its target's package |
+| element: Class, Enumeration, Package | create, delete, move | |
+| package | create, delete (recursive: contents, tags and connectors go too), move | |
+
+Refused, with nothing written, naming the record and the reason:
+
+- a kind EA was not observed writing: an element of another type (Activity, ...), an operation, a constraint, creating a Requirement
+  (the status EA mirrors cannot be derived); `cannot insert ... into XMI: not observed in EA`;
+- a stereotype from an MDG profile the export does not embed (`profile P is not embedded in this export`); a
+  stereotype on an Enumeration or a Requirement;
+- a connector's navigable source end, aggregate ends, and connector types other than the four above;
+- deleting an element that has operations, constraints or requirements;
+- deleting or moving an element or package that owns diagrams, and creating a Note: diagrams are read in stage 5;
+- deleting a Note or a Part without its owner (they go with their owner);
+- moving into a package with no name.
+
+Written with a warning, not into the file: stereotype definitions (`t_stereotypes` rows). A package export holds none;
+the stereotype applied to the element is written.
+
+Known difference from EA: deleting an element clears the references to it as `eaedit` does on a `.qea`: a Part's
+property type and the suppliers in `t_xref`. EA keeps them.
+
+Written, but not yet confirmed by EA's import of the result:
+
+- where new things go: they are appended to their container, where EA sorts them on export;
+- an attribute reorder;
+- `link_note` on an existing note (the NoteLink is written, but a `Session` cannot stage `link_note` on an XMI yet:
+  it needs the note on a diagram);
+- a package move leaves the extension entries of its contents in place;
+- associations and dependencies that move with a moved end;
+- reconnecting a connector that a kept diagram shows (its diagram link is rewritten);
+- a navigable end with a multiplicity.
 
 ### Confirmed against EA 16.1
 

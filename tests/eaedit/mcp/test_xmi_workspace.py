@@ -134,3 +134,34 @@ def test_mcp_commit_of_unwritable_change_is_a_plain_error(xmi, tmp_path):
     assert "XmiPatchError" not in text
     assert "not observed in EA" in text
     assert xmi.read_bytes() == before
+
+
+def test_mcp_structural_edit_on_xmi(tmp_path):
+    """One create plus commit through the tool layer writes a new class into the XMI."""
+    import asyncio
+
+    pytest.importorskip("mcp")
+    from mcp.client import Client
+
+    from eaedit.mcp.server import build_server
+
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(Path(XMI).parent / "nafv4-probe4-before.xmi", path)
+    workspace = Workspace(Config(path, out_dir=tmp_path / "out"))
+    guid = "{32E9D5EA-185B-43ec-9465-F08A6C63E14B}"
+
+    async def go():
+        out = []
+        async with Client(build_server(workspace)) as client:
+            for name, args in [
+                ("open_session", {"policy": "off"}),
+                ("edit", {"op": "create_element", "args": {"package": PROBE, "name": "Fresh", "guid": guid}}),
+                ("commit", {}),
+            ]:
+                result = await client.call_tool(name, args)
+                out.append((result.is_error, "\n".join(c.text for c in result.content)))
+        return out
+
+    results = asyncio.run(go())
+    assert not any(error for error, _ in results), results
+    assert XmiBackend(path).load().get("t_object", guid).values["attr_name"] == "Fresh"
