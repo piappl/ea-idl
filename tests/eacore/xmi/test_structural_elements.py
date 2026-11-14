@@ -468,11 +468,73 @@ def test_delete_package_keeping_its_contents_refused(src):
     assert any(f"t_object {DOOMED_CLASS}" in r for r in reasons), reasons
 
 
-def test_create_then_delete_is_no_change(src, tmp_path):
-    """eaedit's diff cancels an element created and deleted in one session: the change set is empty, and writing it
-    leaves the file byte for byte."""
-    out, _ = _apply(src, tmp_path, ChangeSet())
-    assert out.read_bytes() == BEFORE.read_bytes()
+NODE = "{C0F3176B-313D-41e8-A244-109CDAF87EEB}"  # class in recursion owning three Parts
+NOTE = "{145A428A-6EBC-4dc8-80B3-3CF43A35FAE8}"  # Note in package data
+
+
+def _cascade(ea, objects):
+    """What eaedit's cascade deletes with ``objects`` (and the elements nested under them): their attributes, tags,
+    ``t_xref`` rows and connectors, with the connectors' tags."""
+    objects = set(objects)
+    objects |= {
+        r.key for r in ea.records("t_object") if r.values.get("attr_parentid") in {Ref("t_object", k) for k in objects}
+    }
+    refs = {Ref("t_object", k) for k in objects}
+    deletes = [Delete("t_object", k) for k in objects]
+    attributes = [r.key for r in ea.records("t_attribute") if r.values.get("attr_object_id") in refs]
+    connectors = [
+        r.key
+        for r in ea.records("t_connector")
+        if refs & {r.values.get("attr_start_object_id"), r.values.get("attr_end_object_id")}
+    ]
+    deletes += [Delete("t_attribute", k) for k in attributes] + [Delete("t_connector", k) for k in connectors]
+    owners = refs | {Ref("t_attribute", k) for k in attributes} | {Ref("t_connector", k) for k in connectors}
+    for table, column in (
+        ("t_objectproperties", "attr_object_id"),
+        ("t_attributetag", "attr_elementid"),
+        ("t_connectortag", "attr_elementid"),
+    ):
+        deletes += [Delete(table, r.key) for r in ea.records(table) if r.values.get(column) in owners]
+    guids = objects | set(attributes) | set(connectors)
+    deletes += [Delete("t_xref", r.key) for r in ea.records("t_xref") if r.values.get("attr_client") in guids]
+    return deletes
+
+
+def test_part_deleted_with_its_owner(src, tmp_path, ea_before):
+    """R7: Node with its Parts (nested through attr_parentid): their EXT elements and Node's whole UML class go."""
+    deletes = _cascade(ea_before, [NODE])
+    assert Delete("t_object", PART) in deletes
+    out, reread = _apply(src, tmp_path, ChangeSet(deletes=deletes))
+    assert _ext(out, PART) is None and _element(out, _eaid(PART)) is None
+    assert reread.get("t_object", NODE) is None and reread.get("t_object", PART) is None
+
+
+def test_part_deleted_alone_refused(src, ea_before):
+    """A Part alone would leave its owner's UML class without its ``ownedAttribute``: EA was not seen doing that."""
+    reasons = _refused(src, ChangeSet(deletes=_cascade(ea_before, [PART])))
+    assert any(f"t_object {PART}" in r and f"without its owner t_object {NODE}" in r for r in reasons), reasons
+    assert all("not observed in EA" in r for r in reasons if f"t_object {PART}" in r), reasons
+
+
+def test_note_deleted_alone_refused(src, ea_before):
+    """A Note is deleted only with its package (R7, decision 7); alone it is refused naming it and its package."""
+    reasons = _refused(src, ChangeSet(deletes=_cascade(ea_before, [NOTE])))
+    assert reasons == [
+        f"cannot delete t_object {NOTE} from XMI: deleting a Note without its package t_package {DATA_PKG} is not "
+        "observed in EA"
+    ]
+
+
+def test_note_deleted_with_its_package_passes_that_check(src, ea_before):
+    """With its package deleted the Note's own check passes (no fixture package holding a Note can be deleted: each
+    holds diagrams, stage 5, which refuses the package itself)."""
+    objects = [
+        r.key for r in ea_before.records("t_object") if r.values.get("attr_package_id") == Ref("t_package", DATA_PKG)
+    ]
+    deletes = [Delete("t_package", DATA_PKG), *_cascade(ea_before, [DATA_PKG, *objects])]
+    reasons = _refused(src, ChangeSet(deletes=deletes))
+    assert any("holds 1 diagram(s)" in r or "diagram(s)" in r for r in reasons), reasons
+    assert not any("without its package" in r for r in reasons), reasons
 
 
 def test_unsupported_element_kind_refused(src, ea_after):

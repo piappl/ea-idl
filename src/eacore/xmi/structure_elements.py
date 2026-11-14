@@ -37,7 +37,8 @@ _DELETABLE = frozenset({*_UML_KINDS, "Package", "Note", "Part"})
 _STEREOTYPES = "Stereotypes"
 #: R8 relaxation: ``t_object`` columns EA's XMI has no place for, with the one value a new row may hold there: the
 #: value EA itself stored for its own new elements (probe4-after.qea: Fresh and InFresh (Class), FreshEnum
-#: (Enumeration), fresh_pkg (Package); REQ-1 (Requirement), made by EA through its API for probe 3) where its export
+#: (Enumeration), fresh_pkg (Package); REQ-1 (Requirement), made by EA through its API for probe 3 -- a deviation
+#: from deciding on probe 4's new rows only, as probe 4 created no Requirement) where its export
 #: of them (nafv4-probe4-after.xmi) gives nothing back. The planner accepts them unwritten (``StructurePlan.unheld``)
 #: and the re-read is not expected to give them; any other value is refused naming the column.
 _UNHELD_OBJECT: dict[str | None, dict[str, Any]] = {
@@ -230,6 +231,7 @@ class _Elements:
         kind = _kind(record)
         if kind not in _DELETABLE:
             raise Refused(f"deleting a t_object of type {kind} is not observed in EA")
+        self.check_with_owner(ctx, record)
         package = kind == "Package"
         if package and ("t_package", key) not in ctx.deleted:
             raise Refused("its t_package row must be deleted with it: they are one EXT element")
@@ -252,6 +254,24 @@ class _Elements:
                 parent = ctx.doc.tags[i].parent
                 if parent is not None:
                     ctx.diagram_lists.add(parent)
+
+    @staticmethod
+    def check_with_owner(ctx: Context, record: Record) -> None:
+        """R7: a Part or a Note is deleted only with its owner (the Part's owning element, the Note's package);
+        EA was not seen removing one alone (a Part's ``ownedAttribute`` from a kept class, a lone ``ownedComment``)."""
+        kind = _kind(record)
+        if kind == "Part":
+            owner = record.values.get("attr_parentid")
+            if not isinstance(owner, Ref) or ("t_object", owner.key) not in ctx.deleted:
+                raise Refused(
+                    f"deleting a Part without its owner t_object {key_str(owner.key) if isinstance(owner, Ref) else owner}"
+                    " is not observed in EA"
+                )
+        elif kind == "Note":
+            package = record.values.get("attr_package_id")
+            if not isinstance(package, Ref) or ("t_package", package.key) not in ctx.deleted:
+                name = key_str(package.key) if isinstance(package, Ref) else package
+                raise Refused(f"deleting a Note without its package t_package {name} is not observed in EA")
 
     @staticmethod
     def kept(ctx: Context, record: Record) -> list[str]:
@@ -336,7 +356,11 @@ class _Elements:
         if model is None or extended is None:
             raise Refused("it has no EXT element with a model and extendedProperties in this export")
         values = {(model, "package"): xmi_id(ctx.package_key(ref, "its new package"), package=True)}
-        values[extended, "package_name"] = ctx.package_name(ref, "its new package") or ""
+        name = ctx.package_name(ref, "its new package")
+        if not name:
+            # EA writes package_name for every element; no export shows an empty one
+            raise Refused("its new package has no name to write as its package_name (an empty one is not evidenced)")
+        values[extended, "package_name"] = name
         ctx.handled.add(("t_object", key, "attr_package_id"))
         if package:
             parent = ctx.changes_of("t_package", key).get("attr_parent_id")
