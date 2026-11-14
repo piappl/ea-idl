@@ -157,7 +157,8 @@ Refused, with nothing written:
   other than an association, and a package's alias: not observed in EA yet;
 - an edit where a copy EA rewrites is missing (e.g. a connector end without `model/@name`);
 - an attribute bound that is not a whole number (or `*` for the upper bound), or a connector multiplicity that is not
-  `n`, `n..m` or `n..*` (a bare `*` too): its UML bounds cannot be derived;
+  `n`, `n..m` or `n..*` (a bare `*` too): its UML bounds cannot be derived; a lower bound above the upper one;
+- a classifier that is not a type element in this export (a class, data type, enumeration, interface, …);
 - a multiplicity of a connector end whose UML end has no `lowerValue`/`upperValue`, or a multiplicity, type or
   classifier of an attribute without UML `lowerValue`/`upperValue`/`type` or EA's `bounds`/`properties`: EA would
   insert elements (stage 4);

@@ -123,7 +123,7 @@ from __future__ import annotations
 
 import re
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -168,6 +168,27 @@ _PROFILED_TAGS = frozenset({"t_objectproperties", "t_connectortag"})
 _MEMO = "<memo>"
 
 _EA_ID_PREFIXES = ("EAID_", "EAPK_")
+#: UML ``packagedElement`` types that can type an attribute (not relationships, packages or notes)
+_TYPES = frozenset(
+    f"uml:{name}"
+    for name in (
+        "Class",
+        "Interface",
+        "DataType",
+        "Enumeration",
+        "PrimitiveType",
+        "Signal",
+        "Component",
+        "Actor",
+        "UseCase",
+        "Artifact",
+        "Node",
+        "Device",
+        "ExecutionEnvironment",
+        "Collaboration",
+        "InformationItem",
+    )
+)
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
 _AGGREGATION = {"none": 0, "shared": 1, "composite": 2}
 _SCOPES = {"public": "Public", "private": "Private", "protected": "Protected", "package": "Package"}
@@ -225,12 +246,16 @@ class Location:
 
     ``present=False`` means the attribute is absent (EA's empty note) and must be inserted on write.
     ``form`` names the ``eacore.xmi.forms`` form that maps the attribute text to the column value.
+    ``mirror`` declares that the value here follows another column written at the same attribute in
+    another form (the target role label read as Top_End_Label); a column at an attribute it does not
+    mirror must read back unchanged when the attribute is written.
     """
 
     tag_index: int
     attr: str
     present: bool
     form: str = "note"
+    mirror: bool = False
 
 
 Field = tuple[str, Key, str]
@@ -513,7 +538,7 @@ class _Reader:
         self.source.classifiers = {
             ea_guid(xmi_id): self.get(c, "name")
             for xmi_id, (c, _) in self.packaged.items()
-            if xmi_id and xmi_id.startswith("EAID_")
+            if xmi_id and xmi_id.startswith("EAID_") and self.get(c, "xmi:type") in _TYPES
         }
         # a connector end's UML Property (an ownedEnd, or a navigable end's ownedAttribute), which EA
         # ids EAID_src…/EAID_dst…
@@ -1072,7 +1097,8 @@ class _Reader:
         as written, and as bounds in the UML end's ``lowerValue`` and ``upperValue``. The target role
         label is read as ``attr_top_end_label`` too, so it is located as that column's mirror."""
         if labels is not None:
-            self.locate(("t_connector", key, "attr_top_end_label"), [self.at(labels, "rt", "text")])
+            label = self.at(labels, "rt", "text")
+            self.locate(("t_connector", key, "attr_top_end_label"), [replace(label, mirror=True)])
         xmi_id = self.get(connector, "xmi:idref")
         for prefix, end, side, role_label, card_label in (
             ("attr_source", source, "src", "lt", "lb"),
@@ -1217,6 +1243,10 @@ def refusal(
     application copy. Setting or clearing it makes EA add or remove that application and a profile
     stereotype, and switching Value to or from ``<memo>`` moves the copy: structural, stage 4 (R1).
     """
+    if table == "t_attribute" and {"attr_lowerbound", "attr_upperbound"} & changes.keys():
+        reason = _bounds_refusal(values, changes)
+        if reason is not None:
+            return reason
     if table == "t_attribute" and {"attr_type", "attr_classifier"} & changes.keys():
         return _type_refusal(values, changes, source or SourceMap())
     if table not in _PROFILED_TAGS or not {"attr_value", "attr_notes"} & changes.keys():
@@ -1235,12 +1265,25 @@ def refusal(
     return None
 
 
+def _bounds_refusal(values: dict[str, Any], changes: dict[str, tuple[Any, Any]]) -> str | None:
+    """An attribute's lower bound may not exceed its upper (``*`` is unbounded); a bound that is no
+    number is left to its form to refuse."""
+    lower = changes["attr_lowerbound"][1] if "attr_lowerbound" in changes else values.get("attr_lowerbound")
+    upper = changes["attr_upperbound"][1] if "attr_upperbound" in changes else values.get("attr_upperbound")
+    if str(lower).isdigit() and str(upper).isdigit() and int(lower) > int(upper):
+        return f"lower bound {lower!r} above upper bound {upper!r}"
+    return None
+
+
 def _type_refusal(values: dict[str, Any], changes: dict[str, tuple[Any, Any]], source: SourceMap) -> str | None:
     type_ = changes["attr_type"][1] if "attr_type" in changes else values.get("attr_type")
     classifier = changes["attr_classifier"][1] if "attr_classifier" in changes else values.get("attr_classifier")
     if isinstance(classifier, Ref):
         if classifier.table != "t_object" or classifier.key not in source.classifiers:
-            return f"attr_classifier {classifier!r} is no element of the file to type the attribute with"
+            return (
+                f"attr_classifier {classifier!r} is not in this export as an element that can type an attribute "
+                "(a class, data type, enumeration, interface, …)"
+            )
         name = source.classifiers[classifier.key]
         if name != type_:
             return f"attr_type {type_!r} and attr_classifier (the element {name!r}) must agree: change them together"

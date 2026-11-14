@@ -124,6 +124,8 @@ def _card(card: Any) -> tuple[str, str]:
             f"{card!r} is not a multiplicity of the form n, n..m or n..* (its UML bounds are derived from it)"
         )
     lower, upper = match.groups()
+    if upper is not None and upper != _STAR and int(upper) < int(lower):
+        raise ValueError(f"{card!r}: its upper bound is below its lower bound")
     return lower, upper or lower
 
 

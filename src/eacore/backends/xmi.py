@@ -149,6 +149,7 @@ class XmiBackend:
         # 3. Old values at every location, then the patches. Columns that share an attribute compose.
         patches: list[_Patch] = []
         final: dict[Slot, str] = {}
+        written_forms: dict[Slot, set[str]] = {}  # the forms each patched attribute was written in
         intended: dict[Field, Any] = {}
         pending: dict[Slot, list[tuple[str, str, Location, Any, Field]]] = {}
         seen: set[Field] = set()
@@ -216,25 +217,46 @@ class XmiBackend:
             patch = self._patch(doc, entries[0][2], text, entries[0][1])
             if patch is not None:
                 final[slot] = text or ""
+                written_forms[slot] = set(written)
                 patches.append(patch)
                 for field, got in results:
                     intended[field] = got
-        # a column not changed itself but located at a patched attribute (a mirror, or a column that
-        # shares it) may read differently there now; if so, it must read so at every one of its
-        # locations, with one value
+        # a column not changed itself but located at a patched attribute must read there as before,
+        # unless it is a mirror of a written column: located in the same form as one written there (a
+        # package's two name rows, its two note rows), or at a location the reader declares a mirror
+        # (``Location.mirror``). A mirror that changes must be written at every one of its locations,
+        # with one value.
         for field, locations in self._source.items():
             if field in intended:
                 continue
             hits = [loc for loc in locations if (loc.tag_index, loc.attr) in final]
             try:
-                moved = [(loc, FORMS[loc.form].read(final[loc.tag_index, loc.attr])) for loc in hits]
-                if all(_same_value(value, self._current(doc, loc)) for loc, value in moved):
-                    continue
+                moved = [
+                    (loc, value)
+                    for loc in hits
+                    if not _same_value(
+                        value := FORMS[loc.form].read(final[loc.tag_index, loc.attr]), self._current(doc, loc)
+                    )
+                ]
             except ValueError as exc:
                 raise XmiPatchError(f"{_what(*field)}: {exc}") from exc
+            if not moved:
+                continue
+            for loc, _ in moved:
+                if not (loc.mirror or loc.form in written_forms[loc.tag_index, loc.attr]):
+                    raise XmiPatchError(
+                        f"{_what(*field)}: would change at <{doc.tags[loc.tag_index].name} {loc.attr}>, "
+                        "which the changes write, but is not a mirror of what they change"
+                    )
             values = [value for loc, value in moved if FORMS[loc.form].matches is None]
-            if len(hits) != len(locations) or not values or any(not _same_value(v, values[0]) for v in values):
+            if len(moved) != len(locations) or not values or any(not _same_value(v, values[0]) for v in values):
                 raise XmiPatchError(f"{_what(*field)}: the changes write only some of its copies, or different values")
+            try:
+                derived = all(_holds(loc.form, value, values[0]) for loc, value in moved)
+            except ValueError as exc:
+                raise XmiPatchError(f"{_what(*field)}: {exc}") from exc
+            if not derived:
+                raise XmiPatchError(f"{_what(*field)}: its copies would not agree on {values[0]!r}")
             intended[field] = values[0]
 
         # 4. Patch back to front, 5. encode.

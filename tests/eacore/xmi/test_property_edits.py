@@ -8,6 +8,7 @@ attribute EA rewrote for that edit must have been changed. Attributes are matche
 below it and the attribute name, since offsets differ between the files.
 """
 
+import dataclasses
 import shutil
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from eacore.changes import ChangeSet, Insert, Update
 from eacore.records import Record, Ref
 from eacore.xmi.codec import decode_attr
 from eacore.xmi.document import open_xmi
+from eacore.xmi.forms import FORMS
 from eacore.xmi.reader import ea_guid
 
 DATA = Path(__file__).parents[2] / "data"
@@ -417,3 +419,47 @@ def test_first_role_refused(src, tmp_path):
     """The source end has no role: EA's label for a new role (its visibility sign) is not evidenced."""
     with pytest.raises(XmiPatchError, match="label"):
         _apply(src, tmp_path, ("t_connector", VALUES, "attr_sourcerole", "origin"))
+
+
+def test_collateral_change_to_a_column_sharing_the_attribute_refused(src, tmp_path, monkeypatch):
+    """A column that shares a patched attribute but is no declared mirror must read back unchanged:
+    a form that damages it (here tag_value clobbering the notes half) is refused, not taken as intended."""
+    original = FORMS["tag_value"]
+    monkeypatch.setitem(
+        FORMS, "tag_value", dataclasses.replace(original, write=lambda new, text: f"{new}#NOTES#CLOBBERED")
+    )
+    with pytest.raises(XmiPatchError, match="attr_notes"):
+        _apply(src, tmp_path, ("t_objectproperties", WITH_NOTES, "attr_value", "v2"))
+    assert not (tmp_path / "out.xmi").exists()
+
+
+@pytest.mark.parametrize("card", ["3..1", "2..0"])
+def test_card_with_upper_below_lower_refused(src, tmp_path, card):
+    with pytest.raises(XmiPatchError, match="lower"):
+        _apply(src, tmp_path, ("t_connector", OWNS, "attr_destcard", card))
+
+
+def test_attribute_lower_above_upper_refused(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="lower"):
+        _apply(src, tmp_path, ("t_attribute", LAST, "attr_lowerbound", "5"))
+    with pytest.raises(XmiPatchError, match="lower"):
+        _apply(src, tmp_path, ("t_attribute", LAST, "attr_upperbound", "0"))
+    # both together are fine, as is any lower under *
+    _apply(src, tmp_path, ("t_attribute", LAST, "attr_lowerbound", "5"), ("t_attribute", LAST, "attr_upperbound", "*"))
+
+
+def test_classifier_outside_the_export_refused(src, tmp_path):
+    outside = Ref("t_object", "{00000000-0000-0000-0000-000000000000}")
+    with pytest.raises(XmiPatchError, match="not in this export"):
+        _apply(src, tmp_path, ("t_attribute", SECOND, "attr_classifier", outside))
+
+
+def test_classifier_that_is_an_association_refused(src, tmp_path):
+    owns = Ref("t_object", ea_guid(OWNS))
+    with pytest.raises(XmiPatchError, match="not in this export"):
+        _apply(
+            src,
+            tmp_path,
+            ("t_attribute", SECOND, "attr_type", "owns"),
+            ("t_attribute", SECOND, "attr_classifier", owns),
+        )
