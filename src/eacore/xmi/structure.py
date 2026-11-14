@@ -875,6 +875,8 @@ class _Attributes:
         if values.get("attr_lowerbound") is None or values.get("attr_upperbound") is None:
             raise Refused("EA writes both bounds of an attribute: attr_lowerbound and attr_upperbound are needed")
         type_ref = self.type_ref(ctx, values, what)
+        # its Stereotype column must agree with its Stereotypes row, and that row gets its APP (``_Stereotypes``)
+        _STEREO.touch(ctx, record.key, what)
         me = Ref("t_attribute", record.key)
         tags = [i.record for i in ctx.changes.inserts if i.record.table == "t_attributetag"]
         tags = [t for t in tags if t.values.get("attr_elementid") == me]

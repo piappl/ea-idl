@@ -356,3 +356,17 @@ def test_new_attribute_with_stereotype(src, tmp_path):
     )
     assert reread.get("t_attribute", new).values["attr_stereotype"] == "optional"
     assert reread.get("t_xref", xref).values["attr_description"] == optional
+
+
+def test_new_attribute_stereotype_without_its_row_refused(src):
+    """EA keeps the Stereotype column equal to the first entry of the Stereotypes row, for a new attribute too."""
+    new = "{11111111-2222-4333-8444-555555555555}"
+    reasons = _refused(src, ChangeSet(inserts=[_attribute(new, ZETA, "n", "int", "0", 0, attr_stereotype="optional")]))
+    assert any(new in r and "must agree" in r for r in reasons), reasons
+
+
+def test_new_untyped_attribute_bounds_refused(src):
+    new = "{11111111-2222-4333-8444-555555555555}"
+    row = _attribute(new, ZETA, "n", None, None, 0, attr_lowerbound="2", attr_upperbound="1")
+    reasons = _refused(src, ChangeSet(inserts=[row]))
+    assert any(new in r and "lower bound '2' above upper bound '1'" in r for r in reasons), reasons

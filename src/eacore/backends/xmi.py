@@ -238,12 +238,15 @@ class XmiBackend:
             reason = refusal(table, record.values, record_changes, self._source, classifiers)
             if reason is not None:
                 reasons.append(f"{table} {key_str(key)}: {reason}")
-        # a new attribute's type and classifier agree as an edited one's must (its new primitive is planned)
+        # a new attribute's bounds, type and classifier are judged as an edited one's (its new primitive is
+        # planned; an untyped one, classifier None, is the planner's to judge)
         for insert in changes.inserts:
             record = insert.record
-            if record.table != "t_attribute" or record.values.get("attr_classifier") is None:
+            if record.table != "t_attribute":
                 continue
             new = {column: (None, value) for column, value in record.values.items()}
+            if record.values.get("attr_classifier") is None:
+                new = {c: v for c, v in new.items() if c not in ("attr_type", "attr_classifier")}
             reason = refusal(record.table, {}, new, self._source, classifiers, new_primitive=True)
             if reason is not None:
                 reasons.append(f"cannot insert t_attribute {key_str(record.key)} into XMI: {reason}")
