@@ -311,3 +311,19 @@ def test_write_keeps_file_mode(src, tmp_path):
     assert existing.stat().st_mode & 0o777 == 0o604  # an existing dest keeps its own
     backend.apply(_note("t_object", TIME, "ISO timestamp", "in place"))
     assert src.stat().st_mode & 0o777 == 0o640
+
+
+def test_text_edits_apply_alongside_value_patches(src, tmp_path):
+    """A text edit is written in the same pass as a value patch; verification still passes."""
+    from eacore.xmi.document import open_xmi
+    from eacore.xmi.edits import TextEdit
+
+    doc = open_xmi(src)
+    start = doc.text.index("<xmi:Documentation")
+    marker = TextEdit(start, start, "<!-- edit -->\n\t", "marker")
+    out = XmiBackend.for_file(src).apply(
+        _note("t_object", TIME, "ISO timestamp", "ISO 8601 timestamp"), tmp_path / "out.xmi", edits=[marker]
+    )
+    text = open_xmi(out).text
+    assert text.count("<!-- edit -->\n\t<xmi:Documentation") == 1
+    assert "ISO 8601 timestamp" in text

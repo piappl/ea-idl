@@ -34,3 +34,28 @@ def test_matches_elementtree_order():
     assert [t.name.rsplit(":", 1)[-1] for t in tags] == expected
     xmi_version = next(t for t in tags if t.name == "xmi:XMI").attrs["xmi:version"]
     assert text[xmi_version.start : xmi_version.end] == "2.1"
+
+
+def test_close_end_and_parent():
+    path = Path(__file__).parents[2] / "data" / "nafv4-probe4-after.xmi"
+    text = path.read_bytes().decode("windows-1252")
+    tags = scan_tags(text)
+    zeta = next(
+        t
+        for t in tags
+        if t.name == "element" and t.attrs.get("name") and text[t.attrs["name"].start :].startswith('Zeta"')
+    )
+    tags_tag = next(t for t in tags if t.parent == zeta.index and t.name == "tags")
+    assert text[tags_tag.close_end - len("</tags>") : tags_tag.close_end] == "</tags>"
+    assert text[tags_tag.start : tags_tag.end] == "<tags>"
+    assert tags_tag.depth == zeta.depth + 1
+    assert tags[0].parent is None and tags[0].depth == 0
+
+
+def test_close_end_of_empty_element_and_nesting():
+    text = '<a><b x="1"/><c><d/></c></a>'
+    a, b, c, d = scan_tags(text)
+    assert text[b.start : b.close_end] == '<b x="1"/>'
+    assert text[c.start : c.close_end] == "<c><d/></c>"
+    assert text[a.start : a.close_end] == text
+    assert (b.parent, d.parent, d.depth) == (0, 2, 2)

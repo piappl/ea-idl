@@ -14,6 +14,7 @@ import os
 import stat
 import tempfile
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import Key, RecordSet, key_str
 from eacore.xmi.codec import decode_attr, encode_attr
+from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records, refusal
@@ -52,10 +54,6 @@ def _holds(form: str, read: Any, value: Any, *, exact: bool = False) -> bool:
     if matches is not None:
         return matches(read, value)
     return read == value if exact else _same_value(read, value)
-
-
-class XmiPatchError(RuntimeError):
-    """A change set cannot be written safely to the XMI file; nothing was written."""
 
 
 @dataclass(frozen=True)
@@ -128,8 +126,18 @@ class XmiBackend:
         else the first reason the patches cannot be placed (empty: it would write them). Nothing is written."""
         return self._plan(changes, allow_unverified)[0]
 
-    def apply(self, changes: ChangeSet, dest: Path | None = None, *, allow_unverified: bool = False) -> Path:
-        """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path."""
+    def apply(
+        self,
+        changes: ChangeSet,
+        dest: Path | None = None,
+        *,
+        allow_unverified: bool = False,
+        edits: Sequence[TextEdit] = (),
+    ) -> Path:
+        """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path.
+
+        ``edits`` are whole-element text edits planned against this file's document; they are merged with the
+        value patches and applied in the same pass."""
         reasons, plan = self._plan(changes, allow_unverified)
         if reasons:
             raise XmiPatchError("; ".join(reasons))
@@ -142,10 +150,7 @@ class XmiBackend:
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
 
         # 4. Patch back to front, 5. encode.
-        patches.sort(key=lambda p: p.start)
-        for before, after in zip(patches, patches[1:], strict=False):
-            if after.start < before.end or after.start == before.start:
-                raise XmiPatchError(f"overlapping patches at offset {after.start}")
+        patches = merge_edits([*patches, *edits])
         text = doc.text
         for patch in reversed(patches):
             text = text[: patch.start] + patch.value + text[patch.end :]
@@ -383,7 +388,7 @@ class XmiBackend:
         self,
         doc: XmiDocument,
         records: RecordSet,
-        patches: list[_Patch],
+        patches: Sequence[_Patch | TextEdit],
         intended: dict[Field, Any],
         tmp: Path,
         bom: bool,

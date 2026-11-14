@@ -1,0 +1,119 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from eacore.xmi.document import open_xmi
+from eacore.xmi.edits import TextEdit, element_span, insert_child, merge_edits, move_element, remove_element
+from eacore.backends import XmiPatchError
+from eacore.xmi.scan import scan_tags
+
+DATA = Path(__file__).parents[2] / "data"
+BEFORE = DATA / "nafv4-probe4-before.xmi"
+AFTER = DATA / "nafv4-probe4-after.xmi"
+
+
+def apply(text: str, edits: list) -> str:
+    for e in reversed(merge_edits(edits)):
+        text = text[: e.start] + e.value + text[e.end :]
+    return text
+
+
+def _tag(doc, name, parent_idref=None, **attrs):
+    """First tag called ``name`` with the given attributes (decoded values), under the element with that idref."""
+    for t in doc.tags:
+        if t.name != name:
+            continue
+        if any(doc.text[t.attrs[a].start : t.attrs[a].end] != v for a, v in attrs.items() if a in t.attrs) or any(
+            a not in t.attrs for a in attrs
+        ):
+            continue
+        if parent_idref is not None:
+            p = doc.tags[t.parent]
+            if parent_idref not in doc.text[p.start : p.end]:
+                continue
+        return t
+    raise LookupError(name)
+
+
+def test_remove_only_child_collapses_parent():
+    doc = open_xmi(BEFORE)
+    conn = _tag(doc, "connector", **{"xmi:idref": "EAID_F610F724_B54B_493b_B763_ED4BD6079B71"})
+    tags = next(t for t in doc.tags if t.parent == conn.index and t.name == "tags")
+    tag = next(t for t in doc.tags if t.parent == tags.index)
+    edit = remove_element(doc, tag.index, "drop URI")
+    out = apply(doc.text, [edit])
+    after = open_xmi(AFTER).text
+    marker = '<xrefs value="$XREFPROP=$XID={58B0C455-6FDE-4243-AC6D-F2D78B2318D8}'
+    got, want = out.index(marker), after.index(marker)
+    tail = "\t\t\t\t<tags/>\n\t\t\t</connector>\n"
+    assert out[got:].split("\n", 1)[1].startswith(tail) and after[want:].split("\n", 1)[1].startswith(tail)
+
+
+def test_remove_one_of_many_removes_its_lines():
+    doc = open_xmi(AFTER)
+    zeta = _tag(doc, "element", **{"xmi:idref": "EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"})
+    tags = next(t for t in doc.tags if t.parent == zeta.index and t.name == "tags")
+    first = next(t for t in doc.tags if t.parent == tags.index)
+    start, end = element_span(doc, first.index)
+    assert doc.text[start:end].startswith("\t\t\t\t\t<tag ") and doc.text[start:end].endswith("/>\n")
+    assert remove_element(doc, first.index, "x") == TextEdit(start, end, "", "x", True)
+
+
+def test_insert_child_opens_empty_parent():
+    doc = open_xmi(BEFORE)
+    attr = _tag(doc, "attribute", **{"xmi:idref": "EAID_0B8380EF_9ABB_4ba6_B657_27D39107F602"})
+    tags = next(t for t in doc.tags if t.parent == attr.index and t.name == "tags")
+    edit = insert_child(
+        doc,
+        tags.index,
+        '<tag xmi:id="EAID_D5E1E7C4_B585_47a2_809B_4311DA78C82E" name="newAttrTag" value="1"/>',
+        "add tag",
+    )
+    out = apply(doc.text, [edit])
+    after = open_xmi(AFTER).text
+    ea = "<tags>\n" + after[after.index('\t\t\t\t\t\t\t<tag xmi:id="EAID_D5E1E7C4') :].split("</tags>")[0] + "</tags>"
+    at = after.index(ea)
+    assert out[tags.start : tags.start + len(ea)] == ea
+    assert after[at - 1] == "\t" and out[tags.start - 1] == "\t"
+    assert ea.endswith("\t\t\t\t\t\t</tags>")
+
+
+def test_insert_child_last_and_after_sibling():
+    text = "<r>\n\t<a>\n\t\t<x/>\n\t\t<y/>\n\t</a>\n</r>\n"
+    doc = SimpleNamespace(text=text, tags=scan_tags(text))
+    last = insert_child(doc, 1, "<z>\n\t<w/>\n</z>", "z")
+    assert apply(text, [last]) == "<r>\n\t<a>\n\t\t<x/>\n\t\t<y/>\n\t\t<z>\n\t\t\t<w/>\n\t\t</z>\n\t</a>\n</r>\n"
+    mid = insert_child(doc, 1, "<z/>", "z", after=2)
+    assert apply(text, [mid]) == "<r>\n\t<a>\n\t\t<x/>\n\t\t<z/>\n\t\t<y/>\n\t</a>\n</r>\n"
+    moved = move_element(doc, 3, 0, "m")
+    assert apply(text, moved) == "<r>\n\t<a>\n\t\t<x/>\n\t</a>\n\t<y/>\n</r>\n"
+    with pytest.raises(XmiPatchError):
+        move_element(doc, 1, 2, "bad")
+
+
+def test_nested_removals_merge():
+    outer = TextEdit(10, 50, "", "outer", True)
+    inner = TextEdit(20, 30, "", "inner", True)
+    patch = TextEdit(25, 26, "x", "inside")
+    other = TextEdit(60, 70, "", "other", True)
+    assert merge_edits([other, inner, patch, outer]) == [outer, other]
+
+
+def test_partial_overlap_raises():
+    with pytest.raises(XmiPatchError):
+        merge_edits([TextEdit(10, 30, "", "a", True), TextEdit(20, 40, "", "b", True)])
+
+
+def test_boundary_inserts_are_kept():
+    removal = TextEdit(10, 50, "", "r", True)
+    start = TextEdit(10, 10, "s", "s")
+    end = TextEdit(50, 50, "e", "e")
+    inside = TextEdit(30, 30, "i", "i")
+    assert merge_edits([end, removal, inside, start]) == [start, removal, end]
+    assert apply("." * 60, [end, removal, start]) == "." * 10 + "s" + "e" + "." * 10
+
+
+def test_inserts_at_same_offset_keep_order():
+    merged = merge_edits([TextEdit(5, 5, "A", "a"), TextEdit(5, 5, "B", "b"), TextEdit(5, 5, "C", "c")])
+    assert len(merged) == 1 and merged[0].value == "ABC" and merged[0].start == merged[0].end == 5
