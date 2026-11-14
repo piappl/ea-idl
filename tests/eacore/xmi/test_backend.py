@@ -163,8 +163,8 @@ def test_non_encodable_char_roundtrip(src, tmp_path):
 
 def test_refuses_unmapped_column(src, tmp_path):
     backend = XmiBackend.for_file(src)
-    changes = ChangeSet(updates=[Update("t_object", TIME, {"attr_name": ("Time", "Timestamp")})])
-    with pytest.raises(XmiPatchError, match=r"t_object.*B7F3CB58.*attr_name"):
+    changes = ChangeSet(updates=[Update("t_object", TIME, {"attr_stereotype": ("idlTypedef", "x")})])
+    with pytest.raises(XmiPatchError, match=r"t_object.*B7F3CB58.*attr_stereotype"):
         backend.apply(changes, tmp_path / "out.xmi")
     assert not (tmp_path / "out.xmi").exists()
 

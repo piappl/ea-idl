@@ -5,8 +5,9 @@ import pytest
 
 from eacore.backends.sql import load_file
 from eacore.records import Ref, TextRefs, key_str
-from eacore.xmi.codec import decode_attr, note_from_xmi
+from eacore.xmi.codec import decode_attr
 from eacore.xmi.document import UnsupportedXmiError, open_xmi
+from eacore.xmi.forms import FORMS
 from eacore.xmi.reader import EDITABLE, Location, read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -275,22 +276,31 @@ def test_core_parent_is_dangling_ref(read):
     assert rs.resolve(parent) is None
 
 
-def test_every_editable_value_is_located(doc, read):
-    rs, source = read
+@pytest.mark.parametrize("name", ["nafv4-core.xmi", "nafv4-probe-core.xmi", "nafv4-model.xmi"])
+def test_every_editable_value_is_located(name):
+    doc = open_xmi(DATA / name)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rs, source = read_records(doc)
     for table, columns in EDITABLE.items():
         for record in rs.records(table):
             for column in columns:
                 locations = source.get((table, record.key, column))
+                if (table, record.key, column) in source.refused:
+                    assert not locations
+                    continue
                 assert locations, (table, record.key, column)
                 for loc in locations:
                     assert isinstance(loc, Location)
                     tag = doc.tags[loc.tag_index]
                     if loc.present:
                         span = tag.attrs[loc.attr]
-                        assert note_from_xmi(decode_attr(doc.text[span.start : span.end])) == record.values[column]
+                        text = decode_attr(doc.text[span.start : span.end])
+                        assert FORMS[loc.form].read(text) == record.values.get(column), (table, record.key, column)
                     else:
                         assert loc.attr not in tag.attrs
-                        assert record.values[column] is None
+                        assert FORMS[loc.form].read(None) in (None, "")
+                        assert record.values.get(column) in (None, "")
 
 
 def test_note_element_has_both_copies(doc, read):
@@ -949,11 +959,12 @@ def test_probe_connector_end_columns(probe_read, probe_qea):
     assert probe_qea.get("t_connector", OWNS).values["attr_sourcerolenote"] is None
 
 
-def test_connector_notes_are_not_editable(probe_read):
-    """Connector notes are read as notes but are not in the SourceMap or EDITABLE (stage 3)."""
+def test_connector_notes_are_editable(probe_read):
+    """Connector notes are written at EXT ``connector/documentation/@value`` only (probe 3)."""
     _, source = probe_read
-    assert "t_connector" not in EDITABLE
-    assert not [key for key in source if key[0] == "t_connector"]
+    assert "attr_notes" in EDITABLE["t_connector"]
+    [loc] = source[("t_connector", OWNS, "attr_notes")]
+    assert (open_xmi(PROBE).tags[loc.tag_index].name, loc.attr, loc.form) == ("documentation", "value", "note")
 
 
 @pytest.mark.parametrize("multiplicity", [b"*", b"0..*", b"1", b"2..5", b"n"])
@@ -1076,7 +1087,7 @@ def test_operation_constraint_requirement_notes_are_not_editable(probe_read):
     """Their notes are read as notes but are not in the SourceMap or EDITABLE (stage 3)."""
     _, source = probe_read
     tables = {"t_operation", "t_operationparams", "t_objectconstraint", "t_objectrequires"}
-    assert set(EDITABLE) == {"t_object", "t_attribute"}
+    assert not tables & set(EDITABLE)
     assert not [key for key in source if key[0] in tables]
 
 

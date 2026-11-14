@@ -1,7 +1,8 @@
-"""XMI backend: read an EA XMI 2.1 export into records and patch note values in place.
+"""XMI backend: read an EA XMI 2.1 export into records and patch ``EDITABLE`` values in place.
 
-The file is never regenerated. A write replaces only the value spans of the notes it changes (or
-inserts the attribute where EA left an empty note out), so every other byte stays as EA wrote it.
+The file is never regenerated. A write replaces only the value spans of every copy EA keeps of the
+values it changes (or inserts the attribute where EA left an empty value out), so every other byte
+stays as EA wrote it. Adding or removing records or elements is structural and refused (stage 4).
 Each write is checked before it lands: the output is re-read, its records must differ from the
 original by exactly the intended changes, and its bytes outside the patched spans must equal the
 original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
@@ -23,9 +24,10 @@ from eacore.records import Key, RecordSet, key_str
 from eacore.xmi.codec import decode_attr, encode_attr
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
-from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records
+from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records, refusal
 
 _BOM = "﻿"
+_UNWRITTEN = object()
 
 Field = tuple[str, Key, str]
 #: an attribute of a tag in the document: (tag index, attribute name)
@@ -72,7 +74,7 @@ class XmiBackend:
             raise FileNotFoundError(self.path)
         self._doc: XmiDocument | None = None
         self._records: RecordSet | None = None
-        self._source: SourceMap = {}
+        self._source: SourceMap = SourceMap()
 
     @classmethod
     def for_file(cls, path: str | Path) -> XmiBackend:
@@ -100,15 +102,24 @@ class XmiBackend:
         records = self.load()
         dest = self.path if dest is None else Path(dest)
 
-        # 1. Only updates of editable columns.
+        # 1. Only updates of editable columns, and none that is structural in the file.
         for insert in changes.inserts:
-            raise XmiPatchError(f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI")
+            raise XmiPatchError(
+                f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
+            )
         for delete in changes.deletes:
-            raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI")
+            raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)")
         for update in changes.updates:
             for column in update.changes:
                 if column not in EDITABLE.get(update.table, frozenset()):
                     raise XmiPatchError(f"{_what(update.table, update.key, column)}: column is not editable in XMI")
+                reason = self._source.refused.get((update.table, update.key, column))
+                if reason is not None:
+                    raise XmiPatchError(f"{_what(update.table, update.key, column)}: cannot be written: {reason}")
+            record = records.get(update.table, update.key)
+            reason = None if record is None else refusal(update.table, record.values, update.changes)
+            if reason is not None:
+                raise XmiPatchError(f"{update.table} {key_str(update.key)}: {reason}")
 
         # 2. Exporter gate.
         if doc.info.status == "unknown" and not allow_unverified:
@@ -186,13 +197,18 @@ class XmiBackend:
                 for field, form, got in results:
                     intended[field] = got
                     slot_values[slot, form] = got
-        # a column in the file at a patched attribute, not changed itself, mirrors a changed column of the same form
+        # a column in the file at a patched attribute, not changed itself, mirrors a changed column of the
+        # same form; it must be written at every one of its locations, with one value
         for field, locations in self._source.items():
-            if field not in intended:
-                for loc in locations:
-                    if ((loc.tag_index, loc.attr), loc.form) in slot_values:
-                        intended[field] = slot_values[(loc.tag_index, loc.attr), loc.form]
-                        break
+            if field in intended:
+                continue
+            hits = [slot_values.get(((loc.tag_index, loc.attr), loc.form), _UNWRITTEN) for loc in locations]
+            written_values = [hit for hit in hits if hit is not _UNWRITTEN]
+            if not written_values:
+                continue
+            if len(written_values) != len(hits) or any(not _same_value(v, written_values[0]) for v in written_values):
+                raise XmiPatchError(f"{_what(*field)}: the changes write only some of its copies, or different values")
+            intended[field] = written_values[0]
 
         # 4. Patch back to front, 5. encode.
         patches.sort(key=lambda p: p.start)
@@ -225,7 +241,7 @@ class XmiBackend:
             tmp.unlink(missing_ok=True)
             raise
         if dest.resolve() == self.path.resolve():
-            self._doc, self._records, self._source = None, None, {}
+            self._doc, self._records, self._source = None, None, SourceMap()
         return dest
 
     @staticmethod

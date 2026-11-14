@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from eacore.backends import XmiBackend, XmiPatchError
+from eacore.backends import xmi as xmi_backend
 from eacore.changes import ChangeSet, Update
 from eacore.xmi import reader
 from eacore.xmi.codec import encode_attr
@@ -25,8 +26,10 @@ def probe(tmp_path):
 
 @pytest.fixture
 def tag_forms(monkeypatch):
-    """Tag value, notes and name are not editable yet: make them so for the test."""
+    """Make tag value, notes and name editable, and leave out the profile copy rules (ruling R1), so the
+    tests see the forms alone."""
     monkeypatch.setitem(reader.EDITABLE, TABLE, frozenset({"attr_value", "attr_notes", "attr_property"}))
+    monkeypatch.setattr(xmi_backend, "refusal", lambda *args: None)
 
 
 def _locate(backend, key, columns):

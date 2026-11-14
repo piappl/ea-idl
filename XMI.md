@@ -125,6 +125,36 @@ difference nothing is written.
 
 Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
 
+### Properties the XMI backend can write
+
+`eacore`'s XMI backend (`XmiBackend.apply`) also writes these columns, at every copy EA 16.1 rewrote when the same
+edit was made in EA and the model exported again:
+
+| Column | Copies written |
+|--------|----------------|
+| element name (class, package, Requirement: a UML `packagedElement`) | UML `packagedElement/@name`; EA's `element/@name`; `source`/`target` `model/@name` of every connector end on the element; for a package, `extendedProperties/@package_name` of every element in it (not the package's own: that names its parent). A package's object row and package row share these copies |
+| element alias | `properties/@alias` |
+| modified date | `project/@modified`; a package's `t_package` date is `times/@modified`. EA stamps the date on a rename or alias edit; the change set has to set it too |
+| attribute name | UML `ownedAttribute/@name`; EA's `attribute/@name` |
+| attribute alias | `style/@value` (inserted into an empty `<style/>`) |
+| association name | UML `packagedElement/@name`; EA's `connector/@name`; `labels/@mt` |
+| connector notes | `documentation/@value` |
+| tag value and notes (element, attribute and connector tags) | `tag/@value` (`value#NOTES#notes`, the other half kept) or an attribute tag's `@notes`; for element and connector tags, the profile application `<profile:NAME base_Class="…" NAME="…"/>` holding the effective value (Value, or Notes when Value is `<memo>`) |
+
+Refused, with nothing written:
+
+- adding or removing records (a new tag, element, …): structural, stage 4;
+- setting a tag value that was empty, or clearing one, on an element or connector tag, or changing a value to or from
+  `<memo>`: EA adds or removes the profile application and a stereotype in the embedded profile (stage 4);
+- a tag with a value whose profile application is missing or ambiguous: EA would rewrite a copy that cannot be placed;
+- emptying a name, alias or date: EA leaves an empty value out, so the attribute would have to be removed;
+- renaming an element that is not a UML `packagedElement` (a Note, a Part), the export's root package or a connector
+  other than an association, and a package's alias: not observed in EA yet;
+- an edit where a copy EA rewrites is missing (e.g. a connector end without `model/@name`).
+
+Not rewritten, as EA leaves them too: an attribute's `properties/@type` naming a renamed class, diagrams, `t_xref`,
+and the profile application on a notes-only edit of a tag whose value is not `<memo>`.
+
 ### Confirmed against EA 16.1
 
 An edited export of `core` from `tests/data/nafv4.qea` was imported into EA 16.1 (build 1628) with

@@ -105,7 +105,7 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
 def write_back(m: MaterialisedXmi, dest: Path | None, *, allow_unverified: bool) -> ChangeSet:
     """Patch what changed in ``m.qea_path`` into the XMI (``dest=None``: in place); return the changes.
 
-    Only note columns (``EDITABLE``) can be written; anything else raises ``XmiPatchError`` and
+    Only ``EDITABLE`` columns can be written; anything else raises ``XmiPatchError`` and
     nothing is written. An empty change set writes nothing.
     """
     changes = diff(m.before, load_file(m.qea_path))

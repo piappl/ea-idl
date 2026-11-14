@@ -58,8 +58,8 @@ naming the file instead.
   (``source``/``dest``) ``access``, ``role``, ``containment``, ``isaggregate``, ``isordered``,
   ``changeable``, ``isnavigable``, ``style``, ``ts`` (``role/@targetScope``), ``card``
   (``type/@multiplicity``, as written), ``qualifier`` (``constraints/@qualifier``) and ``rolenote``
-  (``documentation/@value``); ``attr_notes`` from the connector's ``documentation/@value`` (a note, but
-  not in ``EDITABLE`` or the ``SourceMap``); ``attr_name``;
+  (``documentation/@value``); ``attr_notes`` from the connector's ``documentation/@value`` (a note);
+  ``attr_name``;
   from ``appearance`` head and line style, line colour, seqno and route style (``linemode``); from
   ``modifiers`` isRoot and isLeaf; ``attr_btm_mid_label`` (``extendedProperties/@conditional``),
   ``attr_top_end_label`` (``labels/@rt``); and from ``extendedProperties`` virtualInheritance,
@@ -95,6 +95,28 @@ and is located with ``present=False``.
 
 A package's ``t_package.attr_notes`` mirrors its ``t_object.attr_note`` and is located at the same
 places. It is located so a writer can tell which records a patch touches; it is not ``EDITABLE``.
+
+The other ``EDITABLE`` columns are located at every copy EA 16.1 rewrote for the same edit (probe 3),
+each with the ``forms`` form its attribute holds:
+
+- an element's name: UML ``packagedElement/@name``, EXT ``element/@name``, the ``model/@name`` of
+  every connector end on it and, for a package, the ``extendedProperties/@package_name`` of every
+  element whose ``model/@package`` it is. A package's t_object and t_package names are mirrors at
+  the same places. An element that is not a UML ``packagedElement`` (Note, Part) and the export's
+  root package are refused, as is a name a missing copy (an end without ``model/@name``) would leave stale;
+- ``t_object``: alias at ``properties/@alias`` (not a package's), modified date at
+  ``project/@modified``; ``t_package``: modified date at ``times/@modified``;
+- ``t_attribute``: name at UML ``ownedAttribute/@name`` and EXT ``attribute/@name``, alias at
+  ``style/@value``;
+- ``t_connector``: an association's name at UML ``packagedElement/@name``, EXT ``connector/@name``
+  and ``labels/@mt`` (other connector types refused); notes at ``documentation/@value``;
+- tags: Value and Notes in ``tag/@value`` (or an attribute tag's ``@notes``), and for element and
+  connector tags the profile application ``<profile:NAME base_X="OWNER" NAME="…"/>`` in ``uml:Model``
+  that holds the non-empty effective value (Value, or Notes when Value is ``<memo>``). A copy that is
+  missing or ambiguous refuses that column; ``refusal`` refuses the changes EA makes structurally
+  (setting or clearing the effective value, Value to or from ``<memo>``: stage 4).
+
+Refused columns are in ``SourceMap.refused`` with the reason, not in the map.
 """
 
 from __future__ import annotations
@@ -109,13 +131,22 @@ from eacore.records import Key, Record, RecordSet, Ref, TextRefs, key_str
 from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, XmiDocument
-from eacore.xmi.forms import TAG_NOTES
+from eacore.xmi.forms import FORMS
 
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
-    "t_object": frozenset({"attr_note"}),
-    "t_attribute": frozenset({"attr_notes"}),
+    "t_object": frozenset({"attr_note", "attr_name", "attr_alias", "attr_modifieddate"}),
+    "t_package": frozenset({"attr_name", "attr_modifieddate"}),
+    "t_attribute": frozenset({"attr_notes", "attr_name", "attr_style"}),
+    "t_connector": frozenset({"attr_name", "attr_notes"}),
+    "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
+    "t_attributetag": frozenset({"attr_value", "attr_notes"}),
+    "t_connectortag": frozenset({"attr_value", "attr_notes"}),
 }
+#: tag tables whose non-empty effective value EA copies into a profile application in uml:Model
+_PROFILED_TAGS = frozenset({"t_objectproperties", "t_connectortag"})
+#: a tag value standing for "the value is in the notes"
+_MEMO = "<memo>"
 
 _EA_ID_PREFIXES = ("EAID_", "EAPK_")
 #: ``type/@aggregation`` of a connector end to ``t_connector.*IsAggregate``
@@ -156,7 +187,6 @@ _PACKAGE_FLAGS = {
     "attr_batchload": "batchload",
 }
 _RELATED_LINK = re.compile(r"(EAID_[0-9A-Za-z_]+)")
-_TAG_NOTES = TAG_NOTES
 _XREF = re.compile(r"\$XREFPROP=(.*?)\$ENDXREF;", re.S)
 _XREF_FIELDS = {
     "XID": "attr_xrefid",
@@ -184,7 +214,19 @@ class Location:
     form: str = "note"
 
 
-SourceMap = dict[tuple[str, Key, str], list[Location]]
+Field = tuple[str, Key, str]
+
+
+class SourceMap(dict[Field, list[Location]]):
+    """Locations of each located value, by (table, key, column).
+
+    ``refused`` maps a value that cannot be written to the reason: a copy EA rewrites that could not
+    be placed in the file, or a kind of record whose copies the probes have not evidenced.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.refused: dict[Field, str] = {}
 
 
 def ea_guid(xmi_id: str) -> str:
@@ -203,7 +245,15 @@ class _Reader:
         self.doc = doc
         self.index = {id(element): i for i, element in enumerate(doc.elements)}
         self.rs = RecordSet(EA_TABLEMAP)
-        self.source: SourceMap = {}
+        self.source = SourceMap()
+        #: profile applications holding a tag value, by (owner xmi:id, tag name)
+        self.profile: dict[tuple[str | None, str], list[ET.Element]] = {}
+        #: copies of an element's name EA rewrites outside the element, by its xmi:id: connector ends'
+        #: ``model/@name``, and for a package its elements' ``extendedProperties/@package_name``; None
+        #: where the copy's attribute is missing
+        self.name_copies: dict[str | None, list[Location | None]] = {}
+        #: the name columns of an element (a package's t_object and t_package rows), by xmi:id
+        self.name_fields: dict[str, list[Field]] = {}
         #: UML packagedElement by xmi:id, with its parent element (filled by ``read``)
         self.packaged: dict[str | None, tuple[ET.Element, ET.Element]] = {}
         #: UML ownedAttribute by xmi:id (filled by ``read``)
@@ -223,6 +273,26 @@ class _Reader:
         value = self.get(element, name)
         location = Location(self.index[id(element)], name, value is not None)
         return (None if value is None else note_from_xmi(value)), [location]
+
+    def at(self, element: ET.Element, name: str, form: str) -> Location:
+        """Location of attribute ``name`` of ``element`` (present or not), read in ``form``."""
+        index = self.index[id(element)]
+        return Location(index, name, name in self.doc.tags[index].attrs, form)
+
+    def locate(self, field: Field, locations: list[Location]) -> None:
+        self.source[field] = list(locations)
+
+    def refuse(self, field: Field, reason: str) -> None:
+        self.source.pop(field, None)
+        self.source.refused[field] = reason
+
+    def locate_in(self, field: Field, owner: ET.Element | None, child: str, name: str, form: str) -> None:
+        """Locate ``field`` at ``owner``'s ``child/@name``; refuse it if there is no such element."""
+        element = self.child(owner, child) if owner is not None else None
+        if element is None:
+            self.refuse(field, f"no <{child}> element to hold it")
+        else:
+            self.locate(field, [self.at(element, name, form)])
 
     def child(self, element: ET.Element, name: str) -> ET.Element | None:
         return next((c for c in element if _local(c) == name), None)
@@ -314,10 +384,18 @@ class _Reader:
 
     def read_tags(self, owner: ET.Element, table: str, column: str, owner_ref: Ref) -> None:
         """Tagged values in ``owner``'s ``tags`` element as ``table`` rows owned by ``owner_ref``."""
-        for tag in self.children(self.child(owner, "tags"), "tag"):
+        tags = self.children(self.child(owner, "tags"), "tag")
+        names = [self.get(tag, "name") for tag in tags]
+        for tag, name in zip(tags, names, strict=True):
             key = ea_guid(self.get(tag, "xmi:id"))
-            values: dict[str, Any] = {"attr_ea_guid": key, column: owner_ref, "attr_property": self.get(tag, "name")}
-            values.update(_tag_value(self.get(tag, "value")))
+            values: dict[str, Any] = {"attr_ea_guid": key, column: owner_ref, "attr_property": name}
+            text = self.get(tag, "value")
+            for column_, form in (("attr_value", "tag_value"), ("attr_notes", "tag_notes")):
+                value = FORMS[form].read(text)
+                if value is not None:
+                    values[column_] = value
+            value_field, notes_field = (table, key, "attr_value"), (table, key, "attr_notes")
+            self.locate(value_field, [self.at(tag, "value", "tag_value")])
             notes = self.get(tag, "notes")
             if notes is not None:
                 # an attribute tag's notes are an attribute of their own, not after #NOTES#
@@ -327,9 +405,38 @@ class _Reader:
                         stacklevel=2,
                     )
                     del values["attr_notes"]
+                    self.refuse(notes_field, "notes both in @notes and after #NOTES#")
                 else:
                     values["attr_notes"] = note_from_xmi(notes)
+                    self.locate(notes_field, [self.at(tag, "notes", "note")])
+            elif "attr_notes" in values or table == "t_objectproperties":
+                # an element tag's new notes go after #NOTES# (probe 3: aplain)
+                self.locate(notes_field, [self.at(tag, "value", "tag_notes")])
+            elif table == "t_attributetag":
+                # an attribute tag's notes are @notes (probe 3: unit)
+                self.locate(notes_field, [self.at(tag, "notes", "note")])
+            else:
+                self.refuse(notes_field, f"where EA writes the first notes of a {table} row is not evidenced")
+            if table in _PROFILED_TAGS:
+                self.locate_profile_copy(owner, table, key, values, names.count(name))
             self.add(table, key, values)
+
+    def locate_profile_copy(self, owner: ET.Element, table: str, key: Key, values: dict[str, Any], same: int) -> None:
+        """Add the profile application ``<profile:NAME base_X="OWNER" NAME="…"/>`` to the
+        locations of the column it copies: the tag's effective value, Value or, when Value is
+        ``<memo>``, Notes. A non-empty effective value whose copy is missing or ambiguous (``same``
+        tags of this name on the owner) refuses that column."""
+        name = values["attr_property"]
+        memo = values.get("attr_value") == _MEMO
+        column, form = ("attr_notes", "note") if memo else ("attr_value", "text")
+        field = (table, key, column)
+        if not values.get(column) or field in self.source.refused:
+            return  # empty: no copy, and setting it is refused at write time (stage 4)
+        copies = self.profile.get((self.get(owner, "xmi:idref"), name), [])
+        if len(copies) != 1 or same != 1:
+            self.refuse(field, f"its profile application copy <{name} base_…> cannot be placed in the file")
+            return
+        self.source[field].append(self.at(copies[0], name, form))
 
     def read(self) -> tuple[RecordSet, SourceMap]:
         try:
@@ -366,10 +473,29 @@ class _Reader:
             for c in parent
             if _local(c) == "packagedElement"
         }
+        # a tag's value is copied into a profile application at the end of uml:Model:
+        # <profile:NAME base_X="OWNER" NAME="…"/>
+        model = self.child(root, "Model")
+        for application in [] if model is None else model:
+            attrs = self.doc.tags[self.index[id(application)]].attrs
+            name = _local(application)
+            if name in attrs:
+                for attr in attrs:
+                    if attr.startswith("base_"):
+                        self.profile.setdefault((self.get(application, attr), name), []).append(application)
         for element in self.children(self.child(extension, "elements"), "element"):
             self.read_element(element, comments)
         for connector in self.children(self.child(extension, "connectors"), "connector"):
             self.read_connector(connector)
+        for xmi_id, fields in self.name_fields.items():
+            copies = self.name_copies.get(xmi_id, [])
+            for field in fields:
+                if field in self.source.refused:
+                    continue
+                if None in copies:
+                    self.refuse(field, "a copy EA rewrites (a connector end's or an element's package name) is missing")
+                else:
+                    self.source[field].extend(copies)  # type: ignore[arg-type]
         return self.rs, self.source
 
     def read_element(self, element: ET.Element, comments: dict[str | None, ET.Element]) -> None:
@@ -386,7 +512,15 @@ class _Reader:
         if object_type == "Note" and xmi_id in comments:
             locations.append(self.note(comments[xmi_id], "body")[1][0])
         owner = self.get(model, "owner") if model is not None else None
-        parent = self.ref("t_package", self.get(model, "package") if model is not None else None)
+        package_id = self.get(model, "package") if model is not None else None
+        parent = self.ref("t_package", package_id)
+        if package_id:
+            # EA rewrites an element's package_name when its package is renamed (probe 3)
+            extended = self.child(element, "extendedProperties")
+            has = extended is not None and self.get(extended, "package_name") is not None
+            self.name_copies.setdefault(package_id, []).append(
+                self.at(extended, "package_name", "text") if has else None  # type: ignore[arg-type]
+            )
         values = {
             "attr_ea_guid": key,
             "attr_name": self.get(element, "name"),
@@ -419,8 +553,17 @@ class _Reader:
             )
             # a package's ea_localid is its Package_ID; the file has no Object_ID for it
             self.add("t_object", key, values, "attr_note", locations)
+            fields = [("t_object", key, "attr_name"), ("t_package", key, "attr_name")]
+            # not mirrors: the two rows' dates differ in the fixtures; EA stamps both on an edit (probe 3)
+            self.locate_in(("t_object", key, "attr_modifieddate"), element, "project", "modified", "date")
+            self.locate_in(("t_package", key, "attr_modifieddate"), element, "times", "modified", "date")
+            self.refuse(("t_object", key, "attr_alias"), "a package's alias is not evidenced")
         else:
             self.add("t_object", key, values, "attr_note", locations, rid=self.local_id(element))
+            fields = [("t_object", key, "attr_name")]
+            self.locate_in(("t_object", key, "attr_modifieddate"), element, "project", "modified", "date")
+            self.locate_in(("t_object", key, "attr_alias"), element, "properties", "alias", "text")
+        self.locate_name(element, xmi_id, object_type, fields)
         self.read_xrefs(element)
         self.read_tags(element, "t_objectproperties", "attr_object_id", Ref("t_object", key))
         for attribute in self.children(self.child(element, "attributes"), "attribute"):
@@ -431,6 +574,22 @@ class _Reader:
             self.read_constraint(constraint, key)
         for requirement in self.children(self.child(element, "requirements"), "requirement"):
             self.read_requirement(requirement, key)
+
+    def locate_name(self, element: ET.Element, xmi_id: str, object_type: str | None, fields: list[Field]) -> None:
+        """An element's name: its UML ``packagedElement/@name`` and EXT ``element/@name``; the copies
+        outside it are added once the whole file is read. Elements of another UML form (a Note's
+        ``ownedComment``, a Part's ``ownedAttribute``) are refused: probe 3 renamed a class and a package."""
+        uml = self.packaged.get(xmi_id, (None, None))[0]
+        if uml is None or self.get(uml, "name") is None or self.get(element, "name") is None:
+            for field in fields:
+                self.refuse(
+                    field,
+                    f"renaming a {object_type or 'element'} that is not a named UML packagedElement is not evidenced",
+                )
+            return
+        for field in fields:
+            self.locate(field, [self.at(uml, "name", "text"), self.at(element, "name", "text")])
+        self.name_fields[xmi_id] = fields
 
     def read_root_package(self, element: ET.Element, xmi_id: str) -> None:
         """The export's root package: a ``t_package`` row only. Its name is in the UML tree, where a
@@ -452,6 +611,8 @@ class _Reader:
         }
         values.update(self.package_columns(element, key))
         self.add("t_package", key, values)
+        self.locate_in(("t_package", key, "attr_modifieddate"), element, "times", "modified", "date")
+        self.refuse(("t_package", key, "attr_name"), "renaming the export's root package is not evidenced")
 
     def object_columns(self, element: ET.Element, key: Key) -> dict[str, Any]:
         """``t_object`` columns of EA's project, code, style, properties, extendedProperties and model
@@ -556,6 +717,14 @@ class _Reader:
         }
         values.update(self.attribute_columns(attribute))
         self.add("t_attribute", key, values, "attr_notes", locations, rid=self.local_id(attribute))
+        uml = self.owned_attributes.get(self.get(attribute, "xmi:idref"))
+        name_field = ("t_attribute", key, "attr_name")
+        if uml is None or self.get(uml, "name") is None or values["attr_name"] is None:
+            self.refuse(name_field, "the attribute has no named UML ownedAttribute")
+        else:
+            self.locate(name_field, [self.at(uml, "name", "text"), self.at(attribute, "name", "text")])
+        # the alias; EA inserts @value into an empty <style/> (probe 3)
+        self.locate_in(("t_attribute", key, "attr_style"), attribute, "style", "value", "text")
         self.read_xrefs(attribute)
         self.read_tags(attribute, "t_attributetag", "attr_elementid", Ref("t_attribute", key))
 
@@ -783,6 +952,25 @@ class _Reader:
             values[prefix + "isordered"] = self.flag(end, "modifiers", "isOrdered")
         values.update(self.connector_columns(connector, key, source, target))
         self.add("t_connector", key, values, rid=self.local_id(connector))
+        self.locate_in(("t_connector", key, "attr_notes"), connector, "documentation", "value", "note")
+        xmi_id = self.get(connector, "xmi:idref")
+        uml = self.packaged.get(xmi_id, (None, None))[0]
+        labels = self.child(connector, "labels")
+        name_field = ("t_connector", key, "attr_name")
+        if values["attr_connector_type"] != "Association" or uml is None or labels is None:
+            self.refuse(name_field, f"naming a {values['attr_connector_type']} connector is not evidenced")
+        else:
+            # probe 3: UML Association, EXT connector and its middle label
+            names = [self.at(uml, "name", "text"), self.at(connector, "name", "text"), self.at(labels, "mt", "text")]
+            self.locate(name_field, names)
+        for end in (source, target):
+            # a connector end names its element: EA rewrites it on a rename (probe 3: Store, 10 ends)
+            model = self.child(end, "model") if end is not None else None
+            if end is not None and model is not None:
+                has = self.get(model, "name") is not None
+                self.name_copies.setdefault(self.get(end, "xmi:idref"), []).append(
+                    self.at(model, "name", "text") if has else None
+                )
         self.read_xrefs(connector)
         self.read_tags(connector, "t_connectortag", "attr_elementid", Ref("t_connector", key))
 
@@ -816,7 +1004,6 @@ class _Reader:
             "attr_virtualinheritance": extended_value("virtualInheritance"),
             "attr_stateflags": extended_value("stateflags"),
             "attr_styleex": self.attr(connector, "style", "value"),
-            # a note, but not editable: not in EDITABLE or the SourceMap (stage 3)
             "attr_notes": self._note_value(connector),
         }
         for n in range(1, 6):
@@ -882,18 +1069,27 @@ def _classifier(idref: str | None, primitive: str | None) -> Ref | str | None:
     return Ref("t_object", ea_guid(idref)) if idref.startswith("EAID_") else primitive
 
 
-def _tag_value(value: str | None) -> dict[str, str]:
-    """``tag/@value`` to ``attr_value`` and ``attr_notes``: EA writes ``value#NOTES#notes``. Only the
-    first marker separates; an empty value before it is NULL, as is an absent attribute."""
-    if value is None:
-        return {}
-    if _TAG_NOTES not in value:
-        return {"attr_value": value}
-    text, notes = value.split(_TAG_NOTES, 1)
-    columns = {"attr_notes": note_from_xmi(notes)}
-    if text:
-        columns["attr_value"] = text
-    return columns
+def refusal(table: str, values: dict[str, Any], changes: dict[str, tuple[Any, Any]]) -> str | None:
+    """Why ``changes`` to the record with ``values`` cannot be patched in place, or None.
+
+    A tag's non-empty effective value (Value, or Notes when Value is ``<memo>``) has a profile
+    application copy. Setting or clearing it makes EA add or remove that application and a profile
+    stereotype, and switching Value to or from ``<memo>`` moves the copy: structural, stage 4 (R1).
+    """
+    if table not in _PROFILED_TAGS or not {"attr_value", "attr_notes"} & changes.keys():
+        return None
+
+    def effective(value: Any, notes: Any) -> Any:
+        return notes if value == _MEMO else value
+
+    old_value, old_notes = values.get("attr_value"), values.get("attr_notes")
+    new_value = changes["attr_value"][1] if "attr_value" in changes else old_value
+    new_notes = changes["attr_notes"][1] if "attr_notes" in changes else old_notes
+    if (old_value == _MEMO) != (new_value == _MEMO):
+        return f"changing a tag value to or from {_MEMO} moves its profile application copy (stage 4)"
+    if bool(effective(old_value, old_notes)) != bool(effective(new_value, new_notes)):
+        return "setting or clearing a tag's value adds or removes its profile application (stage 4)"
+    return None
 
 
 def read_records(doc: XmiDocument) -> tuple[RecordSet, SourceMap]:

@@ -78,7 +78,12 @@ def _read_int(text: str | None) -> int | None:
 
 
 def _write_text(new: Any, text: str | None) -> str | None:
-    return None if new is None else str(new)
+    """EA leaves an empty value out, so emptying a written one would need the attribute removed."""
+    if new is None or new == "":
+        if text is None:
+            return None
+        raise ValueError("the attribute would have to be removed")
+    return str(new)
 
 
 FORMS: dict[str, Form] = {
