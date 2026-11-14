@@ -46,11 +46,22 @@ def _read_tag_value(text: str | None) -> str | None:
     return (value or None) if notes is not None else value
 
 
+def _tag_text(value: str, notes: str | None, text: str | None) -> str | None:
+    """The attribute text for ``value`` and ``notes``; None if the attribute is absent and stays so.
+    No value and no notes would need the attribute removed, which is not supported."""
+    joined = _join_tag(value, notes)
+    if joined:
+        return joined
+    if text is None:
+        return None
+    raise ValueError("the attribute would have to be removed")
+
+
 def _write_tag_value(new: Any, text: str | None) -> str | None:
     value = new or ""
     if TAG_NOTES in value:
         raise ValueError(f"a tag value cannot contain {TAG_NOTES!r}")
-    return _join_tag(value, _split_tag(text)[1])
+    return _tag_text(value, _split_tag(text)[1], text)
 
 
 def _read_tag_notes(text: str | None) -> str | None:
@@ -59,7 +70,7 @@ def _read_tag_notes(text: str | None) -> str | None:
 
 
 def _write_tag_notes(new: Any, text: str | None) -> str | None:
-    return _join_tag(_split_tag(text)[0], note_to_xmi(new) if new else None)
+    return _tag_text(_split_tag(text)[0], note_to_xmi(new) if new else None, text)
 
 
 def _read_int(text: str | None) -> int | None:

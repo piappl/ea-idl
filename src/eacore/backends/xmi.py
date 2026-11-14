@@ -32,6 +32,14 @@ Field = tuple[str, Key, str]
 Slot = tuple[int, str]
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    """Equal up to None and "" being alike and the newline normalisation of notes (a bare ``\\n`` re-reads as ``\\r\\n``)."""
+    a, b = ("" if a is None else a), ("" if b is None else b)
+    if isinstance(a, str) and isinstance(b, str):
+        return a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+    return a == b
+
+
 class XmiPatchError(RuntimeError):
     """A change set cannot be written safely to the XMI file; nothing was written."""
 
@@ -113,8 +121,10 @@ class XmiBackend:
 
         # 3. Old values at every location, then the patches. Columns that share an attribute compose.
         patches: list[_Patch] = []
-        final: dict[Slot, str | None] = {}
-        pending: dict[Slot, list[tuple[str, str, Location, Any]]] = {}
+        final: dict[Slot, str] = {}
+        intended: dict[Field, Any] = {}
+        slot_values: dict[tuple[Slot, str], Any] = {}
+        pending: dict[Slot, list[tuple[str, str, Location, Any, Field]]] = {}
         seen: set[Field] = set()
         for update in changes.updates:
             if records.get(update.table, update.key) is None:
@@ -125,7 +135,10 @@ class XmiBackend:
                 if not locations:
                     raise XmiPatchError(f"{what}: value not located in {self.path}")
                 for loc in locations:
-                    current = self._current(doc, loc)
+                    try:
+                        current = self._current(doc, loc)
+                    except ValueError as exc:
+                        raise XmiPatchError(f"{what}: unreadable value in {self.path}: {exc}") from exc
                     same = current == old or (not loc.present and current is None and old in (None, ""))
                     if not same:
                         raise XmiPatchError(
@@ -138,21 +151,48 @@ class XmiBackend:
                     raise XmiPatchError(f"{what}: location changed twice")
                 seen.add((update.table, update.key, column))
                 for loc in locations:
-                    pending.setdefault((loc.tag_index, loc.attr), []).append((column, what, loc, new))
+                    pending.setdefault((loc.tag_index, loc.attr), []).append(
+                        (column, what, loc, new, (update.table, update.key, column))
+                    )
         for slot, entries in pending.items():
             tag = doc.tags[slot[0]]
             span = tag.attrs.get(slot[1])
             text = None if span is None else decode_attr(doc.text[span.start : span.end])
-            for column, what, loc, new in sorted(entries, key=lambda e: e[0]):
+            slot_values_of: dict[str, Any] = {}
+            written: dict[str, tuple[Field, Any]] = {}  # form -> (field, new) already written to this slot
+            results: list[tuple[Field, str, Any]] = []
+            for column, what, loc, new, field in sorted(entries, key=lambda e: e[0]):
+                if loc.form in written:
+                    first, first_new = written[loc.form]
+                    if first != field and not _same_value(first_new, new):
+                        raise XmiPatchError(f"{what}: {_what(*first)} writes a different value to the same attribute")
+                    results.append((field, loc.form, slot_values_of[loc.form]))
+                    continue
                 try:
                     text = FORMS[loc.form].write(new, text)
+                    got = FORMS[loc.form].read(text)
                 except ValueError as exc:
                     raise XmiPatchError(f"{what}: {exc}") from exc
+                if not _same_value(got, new):
+                    raise XmiPatchError(f"{what}: {new!r} would read back as {got!r}")
+                written[loc.form] = (field, new)
+                slot_values_of[loc.form] = got
+                results.append((field, loc.form, got))
             loc = entries[0][2]
             patch = self._patch(doc, loc, text, entries[0][1])
             if patch is not None:
                 final[slot] = text or ""
                 patches.append(patch)
+                for field, form, got in results:
+                    intended[field] = got
+                    slot_values[slot, form] = got
+        # a column in the file at a patched attribute, not changed itself, mirrors a changed column of the same form
+        for field, locations in self._source.items():
+            if field not in intended:
+                for loc in locations:
+                    if ((loc.tag_index, loc.attr), loc.form) in slot_values:
+                        intended[field] = slot_values[(loc.tag_index, loc.attr), loc.form]
+                        break
 
         # 4. Patch back to front, 5. encode.
         patches.sort(key=lambda p: p.start)
@@ -177,7 +217,7 @@ class XmiBackend:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            self._verify(doc, records, patches, final, tmp, bom)
+            self._verify(doc, records, patches, intended, tmp, bom)
             # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
             os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
             os.replace(tmp, dest)
@@ -218,7 +258,7 @@ class XmiBackend:
         doc: XmiDocument,
         records: RecordSet,
         patches: list[_Patch],
-        final: dict[Slot, str | None],
+        intended: dict[Field, Any],
         tmp: Path,
         bom: bool,
     ) -> None:
@@ -254,18 +294,11 @@ class XmiBackend:
             reread, _ = read_records(open_xmi(tmp))
         except UnsupportedXmiError as exc:
             raise fail(f"output does not re-read: {exc}") from exc
-        expected: set[tuple[str, Key, str, Any]] = set()
-        for (table, key, column), locations in self._source.items():
-            hit = [
-                FORMS[loc.form].read(final[loc.tag_index, loc.attr])
-                for loc in locations
-                if (loc.tag_index, loc.attr) in final
-            ]
-            if not hit:
-                continue
-            new = hit[0]
-            if records.get(table, key).values.get(column) != new:
-                expected.add((table, key, column, new))
+        expected = {
+            (table, key, column, new)
+            for (table, key, column), new in intended.items()
+            if records.get(table, key).values.get(column) != new
+        }
         got = diff(records, reread)
         if got.inserts or got.deletes:
             raise fail(f"{len(got.inserts)} records added and {len(got.deletes)} removed")

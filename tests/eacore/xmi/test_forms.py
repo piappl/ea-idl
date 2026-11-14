@@ -154,3 +154,65 @@ def test_tag_forms_read():
     assert FORMS["tag_value"].read("v") == "v"
     assert FORMS["tag_notes"].read("v") is None
     assert FORMS["tag_notes"].read("v#NOTES#a\nb") == "a\r\nb"
+
+
+def test_clearing_notes_that_leave_nothing_refused(tag_forms, probe, tmp_path):
+    """Value None with notes only: removing the notes would leave no value at all."""
+    path = tmp_path / "in.xmi"
+    path.write_bytes(probe.read_bytes().replace(b'value="v1#NOTES#', b'value="#NOTES#', 1))
+    backend = _backend(path, VALUE | NOTES)
+    changes = _change(attr_notes=("tag notes\r\nsecond line", None))
+    with pytest.raises(XmiPatchError, match="removed"):
+        backend.apply(changes, tmp_path / "out.xmi")
+    assert not (tmp_path / "out.xmi").exists()
+
+
+def test_clearing_value_that_leaves_nothing_refused(tag_forms, probe, tmp_path):
+    backend = XmiBackend.for_file(probe)
+    plain = ea_guid("EAID_0627F263_A2A1_4072_9D6C_A347DF902C37")
+    _locate(backend, plain, VALUE)
+    with pytest.raises(XmiPatchError, match="removed"):
+        backend.apply(ChangeSet(updates=[Update(TABLE, plain, {"attr_value": ("lower", None)})]), tmp_path / "out.xmi")
+
+
+def test_clearing_value_keeps_notes(tag_forms, probe, tmp_path):
+    backend = _backend(probe, VALUE)
+    out = backend.apply(_change(attr_value=("v1", None)), tmp_path / "out.xmi")
+    assert 'value="#NOTES#tag notes&#xA;second line"' in _attr(out, "withNotes")
+
+
+@pytest.fixture
+def package_mirror(monkeypatch):
+    monkeypatch.setitem(reader.EDITABLE, "t_package", frozenset({"attr_notes"}))
+    common = "{95EEDE19-19A9-42ee-B347-7AD668A14E26}"
+    return common
+
+
+def _package_changes(common, package_note):
+    return ChangeSet(
+        updates=[
+            Update("t_object", common, {"attr_note": (None, "Common types")}),
+            Update("t_package", common, {"attr_notes": (None, package_note)}),
+        ]
+    )
+
+
+def test_mirror_columns_with_the_same_value_both_changed(package_mirror, tmp_path):
+    path = tmp_path / "in.xmi"
+    shutil.copyfile(DATA / "nafv4-core.xmi", path)
+    out = XmiBackend.for_file(path).apply(_package_changes(package_mirror, "Common types"), tmp_path / "out.xmi")
+    assert b"Common types" in out.read_bytes()
+
+
+def test_mirror_columns_with_different_values_refused(package_mirror, tmp_path):
+    path = tmp_path / "in.xmi"
+    shutil.copyfile(DATA / "nafv4-core.xmi", path)
+    with pytest.raises(XmiPatchError, match="different value"):
+        XmiBackend.for_file(path).apply(_package_changes(package_mirror, "Other"), tmp_path / "out.xmi")
+
+
+def test_malformed_int_is_a_patch_error(tag_forms, probe, tmp_path):
+    backend = XmiBackend.for_file(probe)
+    _locate(backend, WITH_NOTES, {"attr_property": ("name", "int")})
+    with pytest.raises(XmiPatchError, match="unreadable"):
+        backend.apply(_change(attr_property=("withNotes", "x")), tmp_path / "out.xmi")
