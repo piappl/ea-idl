@@ -36,6 +36,9 @@ class TextEdit:
     value: str
     what: str
     removes: bool = False  # takes an element out: edits inside its span are moot
+    # for a child's removal: (parent's ">", parent's end, first child line, parent's end-tag line), so that
+    # merge_edits can collapse a parent left with no children to EA's empty form, or open it again for inserts
+    owner: tuple[int, int, int, int] | None = None
 
 
 def _is_removal(edit: Edit) -> bool:
@@ -66,16 +69,22 @@ def _children(doc: XmiDocument, index: int) -> list[int]:
 
 
 def remove_element(doc: XmiDocument, index: int, what: str) -> TextEdit:
-    """Remove the element's lines. An only child leaves its parent in EA's empty form, ``<tags/>``."""
+    """Remove the element's lines. An only child leaves its parent in EA's empty form, ``<tags/>``
+    (``merge_edits`` opens it again if something is inserted into the same parent)."""
     tag = doc.tags[index]
     if tag.parent is None:
         raise XmiPatchError(f"{what}: cannot remove the root element")
     parent = doc.tags[tag.parent]
-    if _children(doc, tag.parent) == [index]:
-        # "<tags a='1'>...</tags>" -> "<tags a='1'/>"
-        return TextEdit(parent.end - 1, parent.close_end, "/>", what, True)
     start, end = element_span(doc, index)
-    return TextEdit(start, end, "", what, True)
+    owner = None
+    close = doc.text.rfind("</", parent.end, parent.close_end)
+    line = doc.text.rfind("\n", 0, close) + 1
+    if doc.text[parent.end : parent.end + 1] == "\n" and not doc.text[line:close].strip():
+        owner = (parent.end - 1, parent.close_end, parent.end + 1, line)
+    if owner is not None and _children(doc, tag.parent) == [index]:
+        # "<tags a='1'>...</tags>" -> "<tags a='1'/>"
+        return TextEdit(parent.end - 1, parent.close_end, "/>", what, True, owner)
+    return TextEdit(start, end, "", what, True, owner)
 
 
 def _indent(fragment: str, depth: int) -> str:
@@ -126,10 +135,37 @@ def move_element(
     lines = doc.text[start:end].splitlines(keepends=True)
     drop = "\t" * tag.depth
     fragment = "".join(line.removeprefix(drop) if line.startswith(drop) else line for line in lines)
-    removal = TextEdit(start, end, "", what, True)
-    if tag.parent is not None and _children(doc, tag.parent) == [index]:
-        removal = remove_element(doc, index, what)
-    return [removal, insert_child(doc, new_parent, fragment, what, after=after)]
+    return [remove_element(doc, index, what), insert_child(doc, new_parent, fragment, what, after=after)]
+
+
+def _resolve_collapses(edits: Sequence[E]) -> list[E]:
+    """Settle each parent whose children are removed: with nothing inserted among them it ends as ``<tags/>``
+    (several removals together covering all its children collapse it too); with an insert, the collapse is undone
+    so the parent is left open with the new children only."""
+    inserts = [e.start for e in edits if e.start == e.end]
+    out: list[E] = []
+    groups: dict[tuple[int, int, int, int], list[TextEdit]] = {}
+    for edit in edits:
+        owner = edit.owner if isinstance(edit, TextEdit) else None
+        if owner is None:
+            out.append(edit)
+            continue
+        open_ = any(owner[2] <= at <= owner[3] for at in inserts)
+        if edit.value == "/>":  # an only child's collapse
+            out.append(TextEdit(owner[2], owner[3], "", edit.what, True, owner) if open_ else edit)  # type: ignore[arg-type]
+        else:
+            groups.setdefault(owner, []).append(edit)
+    for owner, removals in groups.items():
+        reach = owner[2]
+        for r in sorted(removals, key=lambda r: r.start):
+            if r.start <= reach:
+                reach = max(reach, r.end)
+        if reach >= owner[3] and not any(owner[2] <= at <= owner[3] for at in inserts):
+            what = "; ".join(r.what for r in removals)
+            out.append(TextEdit(owner[0], owner[1], "/>", what, True, owner))  # type: ignore[arg-type]
+        else:
+            out.extend(removals)  # type: ignore[arg-type]
+    return out
 
 
 def merge_edits(edits: Sequence[E]) -> list[E]:
@@ -138,7 +174,7 @@ def merge_edits(edits: Sequence[E]) -> list[E]:
     Edits inside a removed span are dropped (an insert exactly at its start or end is kept); inserts at one
     offset are concatenated in the order given; any other overlap raises ``XmiPatchError``.
     """
-    ordered = sorted(edits, key=lambda e: (e.start, 0 if e.start == e.end else 1, -e.end))
+    ordered = sorted(_resolve_collapses(edits), key=lambda e: (e.start, 0 if e.start == e.end else 1, -e.end))
     kept: list[E] = []
     cover: E | None = None  # the kept replacement or removal reaching furthest
     for edit in ordered:

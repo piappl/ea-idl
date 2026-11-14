@@ -57,7 +57,8 @@ def test_remove_one_of_many_removes_its_lines():
     first = next(t for t in doc.tags if t.parent == tags.index)
     start, end = element_span(doc, first.index)
     assert doc.text[start:end].startswith("\t\t\t\t\t<tag ") and doc.text[start:end].endswith("/>\n")
-    assert remove_element(doc, first.index, "x") == TextEdit(start, end, "", "x", True)
+    edit = remove_element(doc, first.index, "x")
+    assert (edit.start, edit.end, edit.value) == (start, end, "")
 
 
 def test_insert_child_opens_empty_parent():
@@ -117,3 +118,43 @@ def test_boundary_inserts_are_kept():
 def test_inserts_at_same_offset_keep_order():
     merged = merge_edits([TextEdit(5, 5, "A", "a"), TextEdit(5, 5, "B", "b"), TextEdit(5, 5, "C", "c")])
     assert len(merged) == 1 and merged[0].value == "ABC" and merged[0].start == merged[0].end == 5
+
+
+def _tree():
+    text = "<r>\n\t<a>\n\t\t<x/>\n\t\t<y/>\n\t</a>\n\t<b/>\n</r>\n"
+    return text, SimpleNamespace(text=text, tags=scan_tags(text))
+
+
+def test_remove_only_child_then_insert_into_same_parent_opens_parent():
+    text = "<r>\n\t<a>\n\t\t<x/>\n\t</a>\n</r>\n"
+    doc = SimpleNamespace(text=text, tags=scan_tags(text))
+    edits = [remove_element(doc, 2, "rm"), insert_child(doc, 1, '<n v="1"/>', "add")]
+    assert apply(text, edits) == '<r>\n\t<a>\n\t\t<n v="1"/>\n\t</a>\n</r>\n'
+    assert apply(text, edits[::-1]) == apply(text, edits)
+
+
+def test_move_only_child_to_its_own_parent_is_a_noop():
+    text = "<r>\n\t<a>\n\t\t<x/>\n\t</a>\n</r>\n"
+    doc = SimpleNamespace(text=text, tags=scan_tags(text))
+    assert apply(text, move_element(doc, 2, 1, "mv")) == text
+
+
+def test_removing_all_children_one_by_one_ends_empty():
+    text, doc = _tree()
+    out = apply(text, [remove_element(doc, 2, "x"), remove_element(doc, 3, "y")])
+    assert out == "<r>\n\t<a/>\n\t<b/>\n</r>\n"
+    # one of two removed, and an insert beside the other, leave the parent open
+    kept = apply(text, [remove_element(doc, 2, "x")])
+    assert kept == "<r>\n\t<a>\n\t\t<y/>\n\t</a>\n\t<b/>\n</r>\n"
+
+
+def test_removing_all_children_and_inserting_keeps_only_new():
+    text, doc = _tree()
+    edits = [remove_element(doc, 2, "x"), remove_element(doc, 3, "y"), insert_child(doc, 1, "<n/>", "n", after=2)]
+    assert apply(text, edits) == "<r>\n\t<a>\n\t\t<n/>\n\t</a>\n\t<b/>\n</r>\n"
+
+
+def test_removed_parent_swallows_its_children_collapse():
+    text, doc = _tree()
+    edits = [remove_element(doc, 2, "x"), remove_element(doc, 3, "y"), remove_element(doc, 1, "a")]
+    assert apply(text, edits) == "<r>\n\t<b/>\n</r>\n"
