@@ -42,12 +42,12 @@ from eacore.xmi.fragments import (
     ext_tag,
     links_entry,
     primitive,
+    top_end_label,
     uml_association,
     uml_attribute,
     uml_dependency,
     uml_generalization,
     uml_navigable_end,
-    top_end_label,
     xrefs_value,
 )
 from eacore.xmi.index import XmiIndex, xmi_id
@@ -892,7 +892,7 @@ class _Connectors:
         ctx.unheld.update(("t_connector", record.key, c) for c in _UNHELD if c in values)
         if values.get("attr_top_end_label") is None and top_end_label(values) is not None:
             # EA labels a new association's target end with its role, which re-reads as attr_top_end_label
-            ctx.unheld.add(("t_connector", record.key, "attr_top_end_label"))
+            ctx.derived[("t_connector", record.key, "attr_top_end_label")] = top_end_label(values)
         source = self.end(ctx, values, "attr_start_object_id", "source")
         target = self.end(ctx, values, "attr_end_object_id", "target")
         if ctx.index.connectors < 0:
@@ -1267,4 +1267,4 @@ def plan_structure(
         if finish is not None:
             refusals += finish(ctx)
     refusals += ctx.finish()
-    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves, not_written(changes))
+    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves, ctx.derived)

@@ -40,8 +40,9 @@ class StructurePlan:
     #: moved elements: the placeholder their copy was inserted as -> (start, end, depth) of the element's lines in
     #: the original text (``edits.resolve_moves`` builds the copy once every edit inside it is known)
     moves: dict[str, tuple[int, int, int]] = field(default_factory=dict)
-    #: inserts accepted but not written, as warnings naming each (``structure.not_written``)
-    not_written: list[str] = field(default_factory=list)
+    #: columns of inserted records whose value in the export EA derives from other columns, with the value the
+    #: re-read must give (a new association's target role label, read back as attr_top_end_label)
+    derived: dict[Field, Any] = field(default_factory=dict)
 
 
 class Refused(Exception):
@@ -132,6 +133,8 @@ class Context:
         self.reconnected: set[Key] = set()
         #: columns of inserted records the export cannot hold (``StructurePlan.unheld``)
         self.unheld: set[Field] = set()
+        #: columns of inserted records the export holds as EA derives them (``StructurePlan.derived``)
+        self.derived: dict[Field, Any] = {}
         #: elements and packages inserted in this change set, by key (``new_element``)
         self.new_elements: dict[Key, NewElement] = {}
         #: the t_object keys whose insert was planned, in change set order (``structure_elements``)

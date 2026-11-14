@@ -51,6 +51,7 @@ LAST = "{031D90C7-5FAB-45c1-8CB7-061234790BB3}"  # attribute zz_last_name_first 
 OWNS = "{E3F34CDC-6714-48d4-A59B-6458D41189BC}"  # connector owns, Alpha -> Zeta
 IMPLEMENTS = "{F610F724-B54B-493b-B763-ED4BD6079B71}"  # an Implements connector with tag URI
 NODE_SELF = "{73C21C82-3D34-46f5-A7E4-4130E050BE84}"  # Node -> Node
+NODE_OTHER = "{358C4C60-E39D-444c-A5AA-C65C1B2ECC71}"  # Node -> Children, deleted with Children
 NODE_IDENTIFIER = "{8A0299CF-0289-42f6-984A-BCD72B6581B9}"  # Node -> Identifier, reconnected to Name
 
 # EA's GUIDs of what the probe created
@@ -75,6 +76,7 @@ NOT_REPLAYED = {
 }
 
 AUTHOR = "tester"  # not EA's user, whoever runs the test
+EA_AUTHOR = "mmacias"  # the author of EA's new elements in nafv4-probe4-after.xmi
 
 TAG_TABLES = {
     "t_objectproperties": "attr_object_id",
@@ -196,8 +198,14 @@ def differences(path: Path) -> dict[tuple, tuple[Any, Any]]:
     return found
 
 
-def _known(reason: str, identities: list[tuple], columns: str) -> dict[tuple, str]:
-    return {(identity, column): reason for identity in identities for column in columns.split()}
+#: a record only eaedit's result has, or only EA's export (column ``*``)
+OURS_ONLY = ("present", None)
+EA_ONLY = (None, "present")
+
+
+def _known(reason: str, identities: list[tuple], values: dict[str, tuple[Any, Any]]) -> dict[tuple, tuple]:
+    """KNOWN entries: each identity differs in each column of ``values`` as (eaedit's value, EA's value)."""
+    return {(i, column): (reason, *pair) for i in identities for column, pair in values.items()}
 
 
 def _tags(owner: str, names: str) -> list[tuple]:
@@ -206,70 +214,122 @@ def _tags(owner: str, names: str) -> list[tuple]:
 
 NEW_ATTRIBUTES = [("t_attribute", g) for g in (ADDED_INT, ADDED_CLASS, ADDED_NEW_PRIM, LIT_A)]
 NEW_CLASSES = [("t_object", g) for g in (FRESH, IN_FRESH)]
-_CONNECTOR_ENDS = (
-    "sourcechangeable sourcecontainment sourcestyle sourcets destchangeable destcontainment deststyle destts"
+NEW_CONNECTORS = [("t_connector", g) for g in (LINKS, GENERALIZATION, USES)]
+NEW_OBJECTS = [*NEW_CLASSES, ("t_object", FRESH_ENUM), ("t_object", FRESH_PKG)]
+PART_CHILDREN = "{04468E7C-0837-4f18-926C-CDE648A3912B}"
+PART_OTHER_CHILDREN = "{E0978C47-CD85-479b-87B5-55693D91EB09}"
+_GUI_DEFAULTS = (
+    "eaedit's connect writes the end defaults of EA's GUI-made connectors (nafv4.qea); EA's API leaves them unset"
 )
-_CONNECTOR_DEFAULTS = " ".join(f"attr_{c}" for c in [*_CONNECTOR_ENDS.split(), "destisnavigable", "pdata5"])
+_PLAIN_STYLE = "Union=0;Derived=0;AllowDuplicates=0;"
 
-#: (identity, column) -> why eaedit's result differs from EA's export there. Column ``*``: a record only one side has.
-#: Every entry comes from eaedit's ops (shared with ``.qea``), not from the XMI writer: the writer's re-read check
-#: proves each of these columns reads back as eaedit's change set has it.
-KNOWN: dict[tuple, str] = {
+#: (identity, column) -> (why eaedit's result differs from EA's export there, eaedit's value, EA's value). Column
+#: ``*``: a record only one side has (``OURS_ONLY``, ``EA_ONLY``). Every entry comes from eaedit's ops (shared with
+#: ``.qea``), not from the XMI writer: the writer's re-read check proves each column reads back as eaedit's change
+#: set has it.
+KNOWN: dict[tuple, tuple[str, Any, Any]] = {
     # attributes
     **_known(
         "eaedit's add_attribute leaves Const, Derived, Length, Precision and Scale NULL; EA's API sets 0",
         NEW_ATTRIBUTES,
-        "attr_const attr_derived attr_length attr_precision attr_scale",
+        {
+            "attr_const": (None, 0),
+            "attr_derived": (None, "0"),
+            "attr_length": (None, 0),
+            "attr_precision": (None, 0),
+            "attr_scale": (None, 0),
+        },
     ),
-    **_known("eaedit's add_attribute writes StyleEx 'volatile=0;'; EA's API none", NEW_ATTRIBUTES, "attr_styleex"),
+    **_known(
+        "eaedit's add_attribute writes StyleEx 'volatile=0;'; EA's API none",
+        NEW_ATTRIBUTES,
+        {"attr_styleex": ("volatile=0;", None)},
+    ),
     **_known(
         "EA's API adds a CustomProperties (isID) t_xref row to a new attribute; eaedit's add_attribute adds none",
         [("t_xref", g, "CustomProperties", "attribute property") for _, g in NEW_ATTRIBUTES],
-        "*",
+        {"*": EA_ONLY},
     ),
     # connectors
     **_known(
-        "eaedit's connect writes the end defaults of EA's GUI-made connectors (nafv4.qea); EA's API leaves them unset",
-        [("t_connector", g) for g in (LINKS, GENERALIZATION, USES)],
-        _CONNECTOR_DEFAULTS,
+        _GUI_DEFAULTS,
+        NEW_CONNECTORS,
+        {
+            "attr_sourcechangeable": ("none", None),
+            "attr_destchangeable": ("none", None),
+            "attr_sourcecontainment": ("Unspecified", None),
+            "attr_destcontainment": ("Unspecified", None),
+            "attr_sourcets": ("instance", None),
+            "attr_destts": ("instance", None),
+            "attr_destisnavigable": (1, 0),
+            "attr_pdata5": ("SX=0;SY=0;EX=0;EY=0;", None),
+        },
+    ),
+    **_known(
+        _GUI_DEFAULTS,
+        [("t_connector", LINKS)],
+        {
+            "attr_sourcestyle": (_PLAIN_STYLE + "Owned=0;Navigable=Non-Navigable;", "Navigable=Unspecified;Owned=0;"),
+            "attr_deststyle": (_PLAIN_STYLE + "Owned=0;Navigable=Navigable;", "Navigable=Unspecified;Owned=0;"),
+        },
+    ),
+    **_known(
+        _GUI_DEFAULTS,
+        [("t_connector", GENERALIZATION)],
+        {
+            "attr_sourcestyle": (_PLAIN_STYLE, "Navigable=Non-Navigable;"),
+            "attr_deststyle": (_PLAIN_STYLE, "Navigable=Navigable;"),
+        },
+    ),
+    **_known(
+        _GUI_DEFAULTS,
+        [("t_connector", USES)],
+        {
+            "attr_sourcestyle": (_PLAIN_STYLE, "Navigable=Non-Navigable;Owned=0;"),
+            "attr_deststyle": (_PLAIN_STYLE, "Navigable=Navigable;Owned=0;"),
+        },
     ),
     **_known(
         "eaedit's connect writes isRoot, isLeaf and VirtualInheritance 0 on a generalization and a dependency; "
         "EA's API none",
-        [("t_connector", g) for g in (GENERALIZATION, USES)],
-        "attr_isroot attr_isleaf attr_virtualinheritance",
+        [("t_connector", GENERALIZATION), ("t_connector", USES)],
+        {"attr_isroot": (0, None), "attr_isleaf": (0, None), "attr_virtualinheritance": ("0", None)},
     ),
     **_known(
         "eaedit's association is directed (Source -> Destination); EA's API makes it Unspecified",
         [("t_connector", LINKS)],
-        "attr_direction",
+        {"attr_direction": ("Source -> Destination", "Unspecified")},
     ),
     **_known(
         "eaedit's add_stereotype also stores a connector's «stereotype» label in Btm_Mid_Label; EA does not",
         [("t_connector", OWNS)],
-        "attr_btm_mid_label",
+        {"attr_btm_mid_label": ("«union»", None)},
     ),
     # elements and packages
     **_known(
         "the author is eaedit's session author, not EA's user",
-        [*NEW_CLASSES, ("t_object", FRESH_ENUM), ("t_object", FRESH_PKG)],
-        "attr_author",
+        NEW_OBJECTS,
+        {"attr_author": (AUTHOR, EA_AUTHOR)},
     ),
     **_known(
         "eaedit's create_element and create_package leave TPos NULL; EA's API sets 0",
-        [*NEW_CLASSES, ("t_object", FRESH_ENUM), ("t_object", FRESH_PKG), ("t_package", FRESH_PKG)],
-        "attr_tpos",
+        [*NEW_OBJECTS, ("t_package", FRESH_PKG)],
+        {"attr_tpos": (None, 0)},
     ),
-    **_known("eaedit's class BorderWidth is 1 (EA's GUI default); EA's API writes -1", NEW_CLASSES, "attr_borderwidth"),
+    **_known(
+        "eaedit's class BorderWidth is 1 (EA's GUI default); EA's API writes -1",
+        NEW_CLASSES,
+        {"attr_borderwidth": (1, -1)},
+    ),
     **_known(
         "eaedit's create_package writes Version 1.0 on both rows; EA's API none",
         [("t_object", FRESH_PKG), ("t_package", FRESH_PKG)],
-        "attr_version",
+        {"attr_version": ("1.0", None)},
     ),
     **_known(
         "eaedit's create_package leaves BatchSave and BatchLoad NULL; EA's API sets 0",
         [("t_package", FRESH_PKG)],
-        "attr_batchsave attr_batchload",
+        {"attr_batchsave": (None, 0), "attr_batchload": (None, 0)},
     ),
     # stereotypes and their tags
     **_known(
@@ -280,40 +340,55 @@ KNOWN: dict[tuple, str] = {
             "callableElement documentation exclusive_maximum implementationRef max_items min_items minimum "
             "operationRefs pattern_ecma262",
         ),
-        "*",
+        {"*": OURS_ONLY},
     ),
     **_known(
         "the inferred catalogue has no value lists: eaedit's new catalogue tag has no 'Values: …' notes, EA's MDG has",
-        [("t_objectproperties", ZETA, "isEncapsulated"), ("t_objectproperties", PROBE, "kind")],
-        "attr_notes",
+        [("t_objectproperties", ZETA, "isEncapsulated")],
+        {"attr_notes": (None, "Values: true,false\r\n")},
+    ),
+    **_known(
+        "the inferred catalogue has no value lists: eaedit's new catalogue tag has no 'Values: …' notes, EA's MDG has",
+        [("t_objectproperties", PROBE, "kind")],
+        {"attr_notes": (None, "Values: Conceptual,Logical,Physical\r\n")},
     ),
     **_known(
         "EA names its project's t_stereotypes row of a profile-less stereotype (GUID=…); the export has no such "
         "row for eaedit to name",
-        [
-            ("t_xref", LAST, "Stereotypes", "attribute property"),
-            ("t_xref", OWNS, "Stereotypes", "connector property"),
-        ],
-        "attr_description",
+        [("t_xref", LAST, "Stereotypes", "attribute property")],
+        {
+            "attr_description": (
+                "@STEREO;Name=optional;@ENDSTEREO;",
+                "@STEREO;Name=optional;GUID={FC7F4CC1-68E8-4f97-9D0E-028A80E683D6};@ENDSTEREO;",
+            )
+        },
+    ),
+    **_known(
+        "EA names its project's t_stereotypes row of a profile-less stereotype (GUID=…); the export has no such "
+        "row for eaedit to name",
+        [("t_xref", OWNS, "Stereotypes", "connector property")],
+        {
+            "attr_description": (
+                "@STEREO;Name=union;@ENDSTEREO;",
+                "@STEREO;Name=union;GUID={D97D5739-0B4A-4e62-B86D-C87FD97C4F73};@ENDSTEREO;",
+            )
+        },
     ),
     # R6: references to deleted records
     **_known(
         "R6: eaedit clears a Part's PDATA1 naming the deleted Children; EA keeps it",
-        [("t_object", "{E0978C47-CD85-479b-87B5-55693D91EB09}")],  # Part other_children
-        "attr_pdata1",
+        [("t_object", PART_OTHER_CHILDREN)],
+        {"attr_pdata1": (None, CHILDREN)},
     ),
     **_known(
-        "R6: eaedit clears a CustomProperties t_xref's Supplier naming a deleted record; EA keeps it",
-        [
-            (
-                "t_xref",
-                "{04468E7C-0837-4f18-926C-CDE648A3912B}",
-                "CustomProperties",
-                "element property",
-            ),  # Part children
-            ("t_xref", "{E0978C47-CD85-479b-87B5-55693D91EB09}", "CustomProperties", "element property"),
-        ],
-        "attr_supplier",
+        "R6: eaedit clears a CustomProperties t_xref's Supplier naming a deleted connector; EA keeps it",
+        [("t_xref", PART_CHILDREN, "CustomProperties", "element property")],
+        {"attr_supplier": ("<none>", NODE_SELF)},
+    ),
+    **_known(
+        "R6: eaedit clears a CustomProperties t_xref's Supplier naming a deleted connector; EA keeps it",
+        [("t_xref", PART_OTHER_CHILDREN, "CustomProperties", "element property")],
+        {"attr_supplier": ("<none>", NODE_OTHER)},
     ),
 }
 
@@ -328,9 +403,7 @@ def replayed(tmp_path):
 
 def test_probe4_replay_matches_ea(replayed):
     found = differences(replayed)
-    not_replayed = {k for k in found if k[1] == "*" and k[0] in NOT_REPLAYED}
-    assert not_replayed == {((t, k), "*") for t, k in NOT_REPLAYED}
-    unexplained = {k: v for k, v in found.items() if k not in not_replayed and k not in KNOWN}
-    assert unexplained == {}
-    stale = [k for k in KNOWN if k not in found]
-    assert stale == []
+    expected = {((t, k), "*"): EA_ONLY for t, k in NOT_REPLAYED}
+    expected.update({k: (ours, ea) for k, (_, ours, ea) in KNOWN.items()})
+    # every difference is expected, with the values it is expected to have, and every expected one occurs
+    assert found == expected

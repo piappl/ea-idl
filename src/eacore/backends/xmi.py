@@ -18,6 +18,7 @@ import tempfile
 import warnings
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,8 @@ class _Plan:
     deletes: set[tuple[str, Key]]
     #: columns of inserted records the export cannot hold, whose (default) values the planner accepted unwritten
     unheld: frozenset[Field] = frozenset()
+    #: columns of inserted records EA derives in the export, with the value they must read back as
+    derived: dict[Field, Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -286,7 +289,7 @@ class XmiBackend:
                     intended[(update.table, update.key, column)] = new
         inserts = [insert.record for insert in changes.inserts if insert.record.table not in NOT_WRITTEN]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
-        return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld))
+        return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))
 
     def _patches(
         self, doc: XmiDocument, records: RecordSet, changes: ChangeSet, handled: AbstractSet[Field] = frozenset()
@@ -493,6 +496,7 @@ class XmiBackend:
             for column, value in record.values.items():
                 if (table, key, column) in plan.unheld:
                     continue
+                value = plan.derived.get((table, key, column), value)
                 if not _same_value(value, back.get(column)):
                     raise fail(f"{_what(table, key, column)} reads back as {back.get(column)!r}, not {value!r}")
         # updates as intended
