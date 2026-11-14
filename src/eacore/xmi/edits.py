@@ -42,7 +42,19 @@ class TextEdit:
 
 
 def _is_removal(edit: Edit) -> bool:
-    return getattr(edit, "removes", False) or (edit.value == "" and edit.end > edit.start)
+    """An element taken out (``TextEdit.removes``). An edit that merely empties a span (a value patch, an attribute
+    taken out) is no removal: an edit inside it overlaps it."""
+    return getattr(edit, "removes", False)
+
+
+def _name(edit: Edit) -> str:
+    """What an edit writes, for an overlap's reason: a ``TextEdit``'s ``what``, a value patch's column."""
+    what = getattr(edit, "what", None)
+    return f"{what} [{edit.start}:{edit.end}]" if what else f"an edit at [{edit.start}:{edit.end}]"
+
+
+def _overlap(at: int, first: Edit, second: Edit) -> XmiPatchError:
+    return XmiPatchError(f"overlapping patches at offset {at}: {_name(first)} and {_name(second)}")
 
 
 def element_span(doc: XmiDocument, index: int) -> tuple[int, int]:
@@ -184,15 +196,15 @@ def merge_edits(edits: Sequence[E]) -> list[E]:
                 if cover.start < edit.start < cover.end:
                     if _is_removal(cover):
                         continue
-                    raise XmiPatchError(f"overlapping patches at offset {edit.start}")
+                    raise _overlap(edit.start, cover, edit)
             elif edit.start < cover.end:
                 if _is_removal(cover) and edit.end <= cover.end:
                     continue
-                raise XmiPatchError(f"overlapping patches at offset {edit.start}")
+                raise _overlap(edit.start, cover, edit)
         if insert and kept and kept[-1].start == kept[-1].end == edit.start:
             prev = kept[-1]
             if not (isinstance(prev, TextEdit) and isinstance(edit, TextEdit)):
-                raise XmiPatchError(f"overlapping patches at offset {edit.start}")
+                raise _overlap(edit.start, prev, edit)
             kept[-1] = TextEdit(prev.start, prev.end, prev.value + edit.value, f"{prev.what}; {edit.what}")  # type: ignore[assignment]
             continue
         kept.append(edit)

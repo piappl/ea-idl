@@ -12,6 +12,8 @@ from eacore import backends
 from eacore.backends import SqlBackend, XmiBackend, XmiPatchError
 from eacore.diff import diff
 from eacore.records import Ref
+from eacore.xmi.document import open_xmi
+from eacore.xmi.index import index_document
 from eaedit import Session
 from eaedit.cli import cli
 
@@ -148,7 +150,9 @@ def test_preview_warns_stereotype_definition_not_written(xmi):
             "an XMI package export holds no project-level stereotype definitions",
         )
     ]
-    session.commit()
+    # commit warns of it too, as of a provisional exporter
+    with pytest.warns(UserWarning, match=r"t_stereotypes \(Fresh, Class\) is not written"):
+        session.commit()
     reloaded = XmiBackend(xmi).load()
     assert reloaded.get("t_object", ALPHA).values["attr_stereotype"] == "Fresh"
     assert list(reloaded.records("t_stereotypes")) == []
@@ -564,3 +568,152 @@ def test_preview_names_refused_structural_change(tmp_path):
     with pytest.raises(XmiPatchError, match="not observed in EA"):
         session.commit()
     assert path.read_bytes() == (DATA / "nafv4-probe4-before.xmi").read_bytes()
+
+
+MID = "{06207E99-C2A1-4789-B474-745918A41194}"  # class Mid in probe
+MOVER = "{921CAE5B-D59B-462f-96A2-56441F73D83B}"  # package mover in probe, holding Moved
+MOVED = "{252E59A4-B6FF-46e5-92AD-CCF2C5692FA5}"
+NAME_CLASS = "{C80FCE8A-8284-4170-8861-36ECC06D8915}"  # class Name in package types
+STORE = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"  # class Store in package data
+
+
+def _probe4(tmp_path, name="model.xmi"):
+    path = tmp_path / name
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    return path
+
+
+def _commit(session, path):
+    """Commit and check the file re-reads as the session's baseline; the UML package each id sits in after it."""
+    assert session.preview().unwritable == []
+    session.commit()
+    assert diff(session.original, XmiBackend(path).load()).is_empty()
+    return index_document(open_xmi(path))
+
+
+def _eaid(guid, package=False):
+    return ("EAPK_" if package else "EAID_") + guid.strip("{}").replace("-", "_")
+
+
+def test_association_follows_its_moved_target_when_its_source_is_reconnected(tmp_path):
+    """An association sits in its target's package: Zeta moved to data with owns reconnected from Alpha to Mid in
+    one commit, owns goes to data with Zeta."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    session.move_element(ZETA, DATA_PKG)
+    session.reconnect(OWNS, source=MID)
+    index = _commit(session, path)
+    assert index.uml_package_of[_eaid(OWNS)] == _eaid(DATA_PKG, package=True)
+
+
+def test_dependency_follows_its_moved_source_when_its_target_is_reconnected(tmp_path):
+    """A dependency sits in its source's package: Alpha moved to data with its dependency reconnected to Mid, the
+    dependency goes to data with Alpha. Then reconnecting both its ends (to Store in data and Name in types)
+    retypes them and keeps it in Store's package."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    dependency = session.connect(ALPHA, ZETA, type="Dependency", name="dep").guid
+    _commit(session, path)
+    session = _open(path)
+    session.move_element(ALPHA, DATA_PKG)
+    session.reconnect(dependency, target=MID)
+    index = _commit(session, path)
+    assert index.uml_package_of[_eaid(dependency)] == _eaid(DATA_PKG, package=True)
+    session = _open(path)
+    session.reconnect(dependency, source=STORE, target=NAME_CLASS)
+    index = _commit(session, path)
+    assert index.uml_package_of[_eaid(dependency)] == index.uml_package_of[_eaid(STORE)]
+    values = XmiBackend(path).load().get("t_connector", dependency).values
+    assert values["attr_start_object_id"] == Ref("t_object", STORE)
+    assert values["attr_end_object_id"] == Ref("t_object", NAME_CLASS)
+    text = path.read_text(encoding="cp1252")
+    assert f'supplier="{_eaid(NAME_CLASS)}" client="{_eaid(STORE)}"' in text
+
+
+def _package_name(path, guid):
+    doc = open_xmi(path)
+    index = index_document(doc)
+    extended = [t for t in doc.tags if t.parent == index.ext_elements[_eaid(guid)] and t.name == "extendedProperties"]
+    span = extended[0].attrs["package_name"]
+    return doc.text[span.start : span.end]
+
+
+def test_rename_package_and_move_element_out_of_it(tmp_path):
+    """probe renamed and Zeta moved out of it in one commit: the move writes Zeta's package_name (data), the rename
+    every other element's in probe."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    session.update_package(PROBE, name="probe2")
+    session.move_element(ZETA, DATA_PKG)
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_package", PROBE).values["attr_name"] == "probe2"
+    assert records.get("t_object", ZETA).values["attr_package_id"] == Ref("t_package", DATA_PKG)
+    assert _package_name(path, ZETA) == "data"
+    assert _package_name(path, ALPHA) == "probe2"
+
+
+def test_rename_package_and_move_element_into_it(tmp_path):
+    """data renamed and Zeta moved into it in one commit: Zeta's package_name is data's new name."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    session.update_package(DATA_PKG, name="data2")
+    session.move_element(ZETA, DATA_PKG)
+    _commit(session, path)
+    assert _package_name(path, ZETA) == "data2"
+    assert _package_name(path, STORE) == "data2"
+
+
+def test_delete_package_after_moving_its_contents_out(tmp_path):
+    """Moved taken out of mover, then mover deleted: mover's contents are judged as the change set leaves them."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    session.move_element(MOVED, PROBE)
+    session.delete_package(MOVER)
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_package", MOVER) is None
+    assert records.get("t_object", MOVED).values["attr_package_id"] == Ref("t_package", PROBE)
+
+
+def test_delete_element_after_reconnecting_its_connector_away(tmp_path):
+    """owns reconnected from Zeta to Mid, then Zeta deleted: owns no longer links Zeta and stays."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    session.reconnect(OWNS, target=MID)
+    session.delete_element(ZETA)
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_object", ZETA) is None
+    assert records.get("t_connector", OWNS).values["attr_end_object_id"] == Ref("t_object", MID)
+
+
+def test_new_association_with_tag_and_stereotype_in_one_commit(tmp_path):
+    path = _probe4(tmp_path)
+    session = _open(path)
+    connector = session.connect(ALPHA, ZETA, type="Association", name="tagged").guid
+    session.set_tag(connector, "ct", "v")
+    session.add_stereotype(connector, "union")
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_connector", connector).values["attr_stereotype"] == "union"
+    tags = [t.values for t in records.records("t_connectortag") if t.values["attr_elementid"].key == connector]
+    assert [(t["attr_property"], t["attr_value"]) for t in tags] == [("ct", "v")]
+    text = path.read_text(encoding="cp1252")
+    assert f'<thecustomprofile:ct base_Association="{_eaid(connector)}" ct="v"/>' in text
+    assert f'<thecustomprofile:union base_Association="{_eaid(connector)}"/>' in text
+
+
+def test_valued_tag_on_new_enumeration_refused(tmp_path):
+    """No export shows the profile application of a tag on an Enumeration: a valued one is refused naming it; a
+    valueless one (no profile application) is written."""
+    path = _probe4(tmp_path)
+    session = _open(path)
+    enum = session.create_element(PROBE, "E", type="Enumeration").guid
+    session.set_tag(enum, "valued", "v")
+    (reason,) = session.preview().unwritable
+    assert f"Enumeration t_object {enum}" in reason and "not evidenced" in reason
+    session = _open(path)
+    enum = session.create_element(PROBE, "E", type="Enumeration").guid
+    session.set_tag(enum, "valueless", "")
+    _commit(session, path)

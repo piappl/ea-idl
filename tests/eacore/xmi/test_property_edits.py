@@ -346,8 +346,8 @@ def test_type_class_to_primitive_round_trip(src, tmp_path):
     assert (tmp_path / "out.xmi").read_bytes() == BEFORE.read_bytes()
 
 
-def test_type_to_missing_primitive_refused_names_stage_4(src, tmp_path):
-    with pytest.raises(XmiPatchError, match="stage 4"):
+def test_type_to_missing_primitive_refused(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="added only for a new attribute"):
         _apply(src, tmp_path, ("t_attribute", LAST, "attr_type", "wstring"))
     assert not (tmp_path / "out.xmi").exists()
 

@@ -5,8 +5,9 @@ values it changes (or inserts the attribute where EA left an empty value out), s
 stays as EA wrote it. Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
 text edits, for the tables it has a handler for; the rest are refused.
 Each write is checked before it lands: the output is re-read, its records must differ from the
-original by exactly the intended changes (updates, inserts and deletes), and its bytes outside the
-patched spans must equal the original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
+original by exactly the intended changes (updates, inserts and deletes), its bytes outside the
+patched spans must equal the original's, and it may leave no reference between copies dangling that resolved
+before (``eacore.xmi.references``). Otherwise nothing is written and ``XmiPatchError`` is raised.
 A t_stereotypes insert is accepted and not written (``not_written``): an export holds no stereotype definitions.
 """
 
@@ -31,6 +32,7 @@ from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits, resolve_moves
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
+from eacore.xmi.references import check_references, scan_references
 from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, read_records, refusal
 from eacore.xmi.structure import NOT_WRITTEN, StructurePlan, not_written, plan_structure
 
@@ -85,6 +87,8 @@ class _Patch:
     end: int
     value: str
     location: Location
+    #: the column it writes, for reasons
+    what: str = ""
 
 
 def _what(table: str, key: Key, column: str) -> str:
@@ -172,7 +176,8 @@ class XmiBackend:
         """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path.
 
         ``edits`` are whole-element text edits planned against this file's document; they are merged with the
-        value patches and applied in the same pass."""
+        value patches and applied in the same pass. Warns (``UserWarning``) of a provisional exporter and of each
+        insert accepted but not written (``not_written``)."""
         reasons, plan = self._plan(changes, allow_unverified)
         if reasons:
             raise XmiPatchError("; ".join(reasons))
@@ -182,6 +187,8 @@ class XmiBackend:
         dest = self.path if dest is None else Path(dest)
         if doc.info.status == "provisional":
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
+        for reason in not_written(changes):
+            warnings.warn(f"WARNING: {reason}", UserWarning, stacklevel=2)
 
         # 4. Patch back to front, 5. encode.
         patches = merge_edits([*plan.edits, *edits])
@@ -278,7 +285,7 @@ class XmiBackend:
         if reasons:
             return reasons, None
         try:
-            patches, intended = self._patches(doc, records, changes, structure.handled)
+            patches, intended = self._patches(doc, records, changes, structure.handled, structure.owned)
             edits = merge_edits(resolve_moves(doc.text, [*patches, *structure.edits], structure.moves))
         except XmiPatchError as exc:
             return [str(exc)], None
@@ -292,9 +299,15 @@ class XmiBackend:
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))
 
     def _patches(
-        self, doc: XmiDocument, records: RecordSet, changes: ChangeSet, handled: AbstractSet[Field] = frozenset()
+        self,
+        doc: XmiDocument,
+        records: RecordSet,
+        changes: ChangeSet,
+        handled: AbstractSet[Field] = frozenset(),
+        owned: AbstractSet[Slot] = frozenset(),
     ) -> tuple[list[_Patch], dict[Field, Any]]:
-        """3. Old values at every location, then the patches. Columns that share an attribute compose."""
+        """3. Old values at every location, then the patches. Columns that share an attribute compose. A slot the
+        planner owns (``StructurePlan.owned``: a moved element's ``package_name``) gets no copy from here."""
         patches: list[_Patch] = []
         final: dict[Slot, str] = {}
         written_forms: dict[Slot, set[str]] = {}  # the forms each patched attribute was written in
@@ -332,6 +345,8 @@ class XmiBackend:
                     raise XmiPatchError(f"{what}: location changed twice")
                 seen.add((update.table, update.key, column))
                 for loc in locations:
+                    if (loc.tag_index, loc.attr) in owned:
+                        continue
                     pending.setdefault((loc.tag_index, loc.attr), []).append(
                         (column, what, loc, new, (update.table, update.key, column))
                     )
@@ -427,14 +442,14 @@ class XmiBackend:
             span = tag.attrs[loc.attr]
             if doc.text[span.start - 1] == "'":
                 escaped = escaped.replace("'", "&apos;")
-            return _Patch(span.start, span.end, escaped, loc)
+            return _Patch(span.start, span.end, escaped, loc, what)
         if not text:
             return None  # an empty value stays absent, as EA writes it
         if loc.attr in tag.attrs:
             raise XmiPatchError(f"{what}: <{tag.name} {loc.attr}> unexpectedly present")
         # F6: append as the last attribute, i.e. just before EA's '/>' or '>'
         at = max((span.end + 1 for span in tag.attrs.values()), default=tag.start + 1 + len(tag.name))
-        return _Patch(at, at, f' {loc.attr}="{escaped}"', loc)
+        return _Patch(at, at, f' {loc.attr}="{escaped}"', loc, what)
 
     def _verify(
         self,
@@ -474,9 +489,15 @@ class XmiBackend:
 
         # Records differ by exactly the intended changes.
         try:
-            reread, _ = read_records(open_xmi(tmp))
+            out = open_xmi(tmp)
+            reread, _ = read_records(out)
         except UnsupportedXmiError as exc:
             raise fail(f"output does not re-read: {exc}") from exc
+        # References the records do not show (APP bases, links entries, diagram objects, UML idrefs) still resolve,
+        # and thecustomprofile's pairs follow its APPs.
+        broken = check_references(scan_references(doc), scan_references(out))
+        if broken:
+            raise fail("; ".join(broken))
         got = diff(records, reread)
         # deletes by key
         removed = {(d.table, d.key) for d in got.deletes}
@@ -484,19 +505,20 @@ class XmiBackend:
             unexpected = sorted(f"{t} {key_str(k)}" for t, k in removed - plan.deletes)
             missing = sorted(f"{t} {key_str(k)}" for t, k in plan.deletes - removed)
             raise fail(f"records removed unexpectedly {unexpected}, not removed {missing}")
-        # inserts: every column of the intended record reads back (a column the re-read lacks is None)
         added = {(i.record.table, i.record.key): i.record for i in got.inserts}
         wanted = {(r.table, r.key): r for r in plan.inserts}
         if added.keys() != wanted.keys():
             unexpected = sorted(f"{t} {key_str(k)}" for t, k in added.keys() - wanted.keys())
             missing = sorted(f"{t} {key_str(k)}" for t, k in wanted.keys() - added.keys())
             raise fail(f"records added unexpectedly {unexpected}, not added {missing}")
+        # inserts: every column of the intended record reads back, and the re-read has no value the intended record
+        # lacks (a column either lacks is None)
         for (table, key), record in wanted.items():
             back = added[table, key].values
-            for column, value in record.values.items():
+            for column in dict.fromkeys([*record.values, *back]):
                 if (table, key, column) in plan.unheld:
                     continue
-                value = plan.derived.get((table, key, column), value)
+                value = plan.derived.get((table, key, column), record.values.get(column))
                 if not _same_value(value, back.get(column)):
                     raise fail(f"{_what(table, key, column)} reads back as {back.get(column)!r}, not {value!r}")
         # updates as intended

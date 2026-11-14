@@ -371,14 +371,16 @@ dates the operations stamp. In operation terms: `update_element` (name, alias, n
 tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Structural operations are written too:
 `create_element`, `create_package`, `add_attribute`, `connect`, `set_tag` and `delete_tag`, `add_stereotype` and
 `remove_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. Kinds
-EA was not observed writing, and anything that touches diagrams, are refused (the list is in XMI.md); `preview()` names
-each.
+EA was not observed writing, and diagram operations (creating and editing diagrams, placing elements, notes on
+diagrams), are refused (the list is in XMI.md); `preview()` names each. Deletes and reconnects do edit the diagram
+objects they leave dangling, as EA does.
 
 `preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`):
 one reason per added or removed record and per column that cannot be written, and the exporter gate; when all of
 those pass, the first reason a value cannot be placed in the file. `commit()` then raises `XmiPatchError` and writes
 nothing. An EA15 export (provisional exporter) is written, with a `provisional-exporter` warning in
-`Preview.warnings`. After a commit the session's baseline is the file as re-read, so the columns EA derives from an
+`Preview.warnings`; a stereotype definition an export cannot hold gets an `xmi-not-written` warning there. `commit()`
+warns of both as a Python `UserWarning`. After a commit the session's baseline is the file as re-read, so the columns EA derives from an
 edit (a connector end's label from its role) are current for the next commit. A file from an exporter eaedit has not verified (see [XMI.md](./XMI.md#exporter-gate)) is written only with
 `Session.open(..., allow_unverified=True)` or `--allow-unverified` on `eaedit preview`/`eaedit apply`.
 

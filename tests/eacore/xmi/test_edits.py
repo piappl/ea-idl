@@ -114,6 +114,19 @@ def test_partial_overlap_raises():
         merge_edits([TextEdit(10, 30, "", "a", True), TextEdit(20, 40, "", "b", True)])
 
 
+def test_edit_inside_an_emptied_value_overlaps():
+    """Only an element's removal makes the edits inside it moot: a value patch that empties its span is no removal,
+    so an edit inside it is an overlap, named by both edits, not silently dropped."""
+    emptied = TextEdit(10, 30, "", "emptied value")
+    with pytest.raises(XmiPatchError, match=r"emptied value \[10:30\] and inside \[20:21\]"):
+        merge_edits([emptied, TextEdit(20, 21, "x", "inside")])
+    with pytest.raises(XmiPatchError, match=r"emptied value .* and insert"):
+        merge_edits([emptied, TextEdit(20, 20, "x", "insert")])
+    value_patch = SimpleNamespace(start=10, end=30, value="")  # a value patch has no ``removes``
+    with pytest.raises(XmiPatchError, match=r"an edit at \[10:30\] and inside"):
+        merge_edits([value_patch, TextEdit(20, 21, "x", "inside")])
+
+
 def test_boundary_inserts_are_kept():
     removal = TextEdit(10, 50, "", "r", True)
     start = TextEdit(10, 10, "s", "s")

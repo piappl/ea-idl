@@ -215,15 +215,16 @@ class _Elements:
             if ("t_object", key) not in ctx.deleted:
                 raise Refused("its t_object Package row must be deleted with it: they are one EXT element")
             me = Ref("t_package", key)
+            # its contents as this change set leaves them: an element moved out is no longer in it
             kept = [
                 f"t_object {key_str(r.key)}"
                 for r in ctx.records.records("t_object")
-                if r.values.get("attr_package_id") == me and ("t_object", r.key) not in ctx.deleted
+                if ctx.after(r, "attr_package_id") == me and ("t_object", r.key) not in ctx.deleted
             ]
             kept += [
                 f"t_package {key_str(r.key)}"
                 for r in ctx.records.records("t_package")
-                if r.values.get("attr_parent_id") == me and ("t_package", r.key) not in ctx.deleted
+                if ctx.after(r, "attr_parent_id") == me and ("t_package", r.key) not in ctx.deleted
             ]
             if kept:
                 raise Refused(f"its contents {', '.join(kept)} must be deleted with it")
@@ -275,24 +276,25 @@ class _Elements:
 
     @staticmethod
     def kept(ctx: Context, record: Record) -> list[str]:
-        """The records held by or linked to the element that the change set keeps."""
+        """The records held by or linked to the element that the change set keeps, as it leaves them (a connector
+        reconnected away from it is not linked to it any more)."""
         me = Ref("t_object", record.key)
         found = []
         for table, column in _OWNED:
             found += [
                 f"{table} {key_str(r.key)}"
                 for r in ctx.records.records(table)
-                if r.values.get(column) == me and (table, r.key) not in ctx.deleted
+                if ctx.after(r, column) == me and (table, r.key) not in ctx.deleted
             ]
         found += [
             f"t_xref {key_str(r.key)}"
             for r in ctx.records.records("t_xref")
-            if r.values.get("attr_client") == record.key and ("t_xref", r.key) not in ctx.deleted
+            if ctx.after(r, "attr_client") == record.key and ("t_xref", r.key) not in ctx.deleted
         ]
         found += [
             f"t_connector {key_str(r.key)}"
             for r in ctx.records.records("t_connector")
-            if me in (r.values.get("attr_start_object_id"), r.values.get("attr_end_object_id"))
+            if me in (ctx.after(r, "attr_start_object_id"), ctx.after(r, "attr_end_object_id"))
             and ("t_connector", r.key) not in ctx.deleted
         ]
         return found
@@ -408,12 +410,13 @@ class _Elements:
         if moved is None or moved[1] != ref or holder is None or node is None:
             raise Refused("a nested element moves only with its owner, inside whose UML element it is")
         for (index, name), value in values.items():
-            ctx.set_attr(index, name, value, what)
+            ctx.own_attr(index, name, value, what)
 
     @staticmethod
     def move_connectors(ctx: Context, record: Record, place: Any, what: str) -> None:
         """An association sits in its target's package and a dependency in its source's (F23, F24): they move with
-        that end (R3). A connector reconnected or deleted in the same change set is left to the connector handler."""
+        that end (R3). A connector reconnected or deleted in the same change set is left to the connector handler (a
+        reconnect places its fragment by that end, moved or not)."""
         me = Ref("t_object", record.key)
         for connector in ctx.records.records("t_connector"):
             values, key = connector.values, connector.key

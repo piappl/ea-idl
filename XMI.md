@@ -125,7 +125,10 @@ notes as `export-notes` lists them). A connector note is the connector's `docume
 attribute out for an empty note, and it is added when a note becomes non-empty. `eacore`'s XMI backend writes these notes, the properties and the structural edits listed below. Anything else
 in the file is left byte-for-byte as EA wrote it: a write replaces only the changed values, at every copy EA keeps of
 them, using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output: the
-file must read back with exactly the intended changes, or nothing is written.
+file must read back with exactly the intended changes, and every reference between copies that the records do not
+show (a profile application's owner, a `links` entry's ends, a diagram object's subject, a UML type, general,
+supplier, client or annotated element) must still resolve unless it did not before, with the `thecustomprofile`
+stereotypes in step with their profile applications; or nothing is written.
 
 Relations leaving the exported package (e.g. a generalization to a class outside it) are ignored when reading.
 
@@ -188,11 +191,11 @@ and connectors) are built together.
 
 | Kind | Insert / delete | Notes |
 |------|-----------------|-------|
-| tag (element, attribute, Association) | add, delete | an empty tag given a value, a value cleared, and a switch to or from `<memo>` as well: the profile application and the stereotype of the `thecustomprofile` profile are added or removed |
+| tag | add, delete | a tag with a value on a class, package, Requirement, attribute or Association; a tag without a value on any element, attribute or connector (it has no profile application). An empty tag given a value, a value cleared, and a switch to or from `<memo>` as well: the profile application and the stereotype of the `thecustomprofile` profile are added or removed |
 | stereotype on a class, package, attribute or Association | add, remove | from a profile embedded in the export, or the export's custom profile. On an association the label `«name»` is written too |
 | attribute | add, delete, reorder | a new primitive type adds its `EAJava_<Type>` element |
 | connector: Association, Generalization, Dependency, NoteLink | add, delete, reconnect an end | an association lives in its target's package |
-| element: Class, Enumeration, Package | create, delete, move | |
+| element: Class, Enumeration, Requirement, Package | create, delete, move | a Note or a Part is deleted with its owner (a Note with its package, a Part with the element that owns it) |
 | package | create, delete (recursive: contents, tags and connectors go too), move | |
 
 Refused, with nothing written, naming the record and the reason:
@@ -201,18 +204,21 @@ Refused, with nothing written, naming the record and the reason:
   Note (`cannot insert ... into XMI: not observed in EA`; eaedit creates notes only on a diagram, which a Session on
   XMI cannot do yet); a Requirement created through eaedit, which leaves its PDATA1 empty while EA mirrors the status
   there (the change is refused naming the column);
-- a tag or stereotype on a connector other than an Association (a Generalization, Dependency or NoteLink; the
-  profile application of a Dependency is not evidenced either);
+- a tag with a value on an Enumeration, a Note, a Part or a connector other than an Association (its profile
+  application is not evidenced; a tag without a value has none and is written);
+- a stereotype on a connector other than an Association (a Generalization, Dependency or NoteLink; the profile
+  application of a Dependency is not evidenced either);
 - a stereotype from an MDG profile the export does not embed (`profile P is not embedded in this export`); a
   stereotype on an Enumeration or a Requirement;
 - a connector's navigable source end, aggregate ends, and connector types other than the four above;
 - deleting an element that has operations, constraints or requirements;
-- deleting or moving an element or package that owns diagrams, (diagrams are read in stage 5);
+- deleting or moving an element or package that owns diagrams (diagrams are read in stage 5);
 - deleting a Note or a Part without its owner (they go with their owner);
 - moving into a package with no name.
 
 Written with a warning, not into the file: stereotype definitions (`t_stereotypes` rows). A package export holds none;
-the stereotype applied to the element is written.
+the stereotype applied to the element is written. `preview` lists the warning (`xmi-not-written`) and `commit` warns
+of it too (a Python `UserWarning`, as for a provisional exporter).
 
 Known difference from EA: deleting an element clears the references to it as `eaedit` does on a `.qea`: a Part's
 property type and the suppliers in `t_xref`. EA keeps them.

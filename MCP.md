@@ -59,7 +59,8 @@ by the OS path separator (`:` on Linux), except `EAEDIT_MCP_FOCUS`, which uses `
 reads as for a `.qea`. A commit writes the XMI in place: property edits (names, aliases, tags, notes, attribute
 types and multiplicities, connector ends, dates) and structural ones (creating, deleting and moving elements, packages,
 attributes and connectors, adding and removing tags and stereotypes), as far as eacore can place them exactly; kinds
-EA was not observed writing and anything on diagrams are refused. `preview` lists every staged change
+EA was not observed writing and diagram operations (creating and editing diagrams, placing elements, notes on
+diagrams) are refused; deletes and reconnects edit the diagram objects they affect. `preview` lists every staged change
 that cannot be written under an `Unwritable` heading, and `commit` refuses until they are undone. A provisional EA15
 exporter adds a `provisional-exporter` warning. On a file from an exporter eacore has not verified, edits can still
 be staged and previewed, and `preview` lists the exporter gate under `Unwritable`; only `commit` refuses, unless

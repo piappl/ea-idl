@@ -43,6 +43,9 @@ class StructurePlan:
     #: columns of inserted records whose value in the export EA derives from other columns, with the value the
     #: re-read must give (a new association's target role label, read back as attr_top_end_label)
     derived: dict[Field, Any] = field(default_factory=dict)
+    #: attribute slots (tag index, attribute) the planner writes as this change set leaves them (a moved element's
+    #: ``model/@package`` and ``package_name``): the value path writes no copy there (a renamed package's name)
+    owned: set[tuple[int, str]] = field(default_factory=set)
 
 
 class Refused(Exception):
@@ -104,6 +107,9 @@ class Context:
         #: the records this change set inserts, by (table, key)
         self.inserted = {(i.record.table, i.record.key): i.record for i in changes.inserts}
         self.deleted = {(d.table, d.key) for d in changes.deletes}
+        self._changes_by: dict[tuple[str, Key], dict[str, tuple[Any, Any]]] = {}
+        for update in changes.updates:
+            self._changes_by.setdefault((update.table, update.key), {}).update(update.changes)
         self._children: dict[int, list[int]] = {}
         for tag in doc.tags:
             if tag.parent is not None:
@@ -145,6 +151,8 @@ class Context:
         self.diagram_lists: set[int] = set()
         #: moved elements' placeholders (``StructurePlan.moves``)
         self.moves: dict[str, tuple[int, int, int]] = {}
+        #: slots written as the change set leaves them (``StructurePlan.owned``, ``own_attr``)
+        self.owned: set[tuple[int, str]] = set()
 
     # reading the document
 
@@ -178,11 +186,12 @@ class Context:
 
     def changes_of(self, table: str, key: Key) -> dict[str, tuple[Any, Any]]:
         """Every column change of one record in the change set, however many updates carry them."""
-        found: dict[str, tuple[Any, Any]] = {}
-        for update in self.changes.updates:
-            if update.table == table and update.key == key:
-                found.update(update.changes)
-        return found
+        return dict(self._changes_by.get((table, key), {}))
+
+    def after(self, record: Record, column: str) -> Any:
+        """A record's column as this change set leaves it."""
+        change = self._changes_by.get((record.table, record.key), {}).get(column)
+        return change[1] if change else record.values.get(column)
 
     def meta(self, app_index: int) -> str:
         bases = [n for n in self.doc.tags[app_index].attrs if n.startswith("base_")]
@@ -205,8 +214,7 @@ class Context:
 
     def element_package(self, record: Record) -> Any:
         """The package Ref of an element as this change set leaves it."""
-        change = self.changes_of("t_object", record.key).get("attr_package_id")
-        return change[1] if change else record.values.get("attr_package_id")
+        return self.after(record, "attr_package_id")
 
     def package_key(self, ref: Any, what: str) -> Key:
         if not isinstance(ref, Ref) or ref.table != "t_package":
@@ -306,14 +314,20 @@ class Context:
             raise Refused(f"<{tag.name} {name}> cannot be taken out")
         self.edits.append(TextEdit(tag.start + head.start(), span.end + 1, "", what))
 
+    def own_attr(self, index: int, name: str, value: str, what: str) -> None:
+        """Set an attribute to the value this change set leaves it at, which the value path then leaves alone
+        (``StructurePlan.owned``): a moved element's ``package_name`` is its new package's name, renamed or not."""
+        if name not in self.doc.tags[index].attrs:
+            raise Refused(f"<{self.doc.tags[index].name}> has no {name} to change")
+        self.owned.add((index, name))
+        self.set_attr(index, name, value, what)
+
     def cut(self, index: int, values: dict[tuple[int, str], str], what: str) -> str:
         """Take the element out to re-insert it elsewhere (R3), with the attribute values ``values`` ((element in it,
         attribute) -> value) changed; return the placeholder to insert it as. Its copy is built once every edit is
         known, so the value patches and edits planned inside it go with it (``edits.resolve_moves``)."""
         for (inner, name), value in values.items():
-            if name not in self.doc.tags[inner].attrs:
-                raise Refused(f"<{self.doc.tags[inner].name}> has no {name} to change")
-            self.set_attr(inner, name, value, what)
+            self.own_attr(inner, name, value, what)
         try:
             start, end = element_span(self.doc, index)
         except XmiPatchError as exc:

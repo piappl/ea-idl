@@ -96,6 +96,11 @@ def _effective(values: dict[str, Any]) -> str | None:
     return values.get("attr_value") or None
 
 
+#: a valued tag's APP base by the owning element's object type: its UML metaclass, as the exports show it (a
+#: Requirement is a ``uml:Class``); a valued tag on any other kind (an Enumeration, a Note, a Part) is refused
+_TAG_META = {"Class": "Class", "Package": "Package", "Requirement": "Class"}
+
+
 @dataclass(frozen=True)
 class _Owner:
     ext: int  # the EXT element, attribute or connector (-1: a new attribute, built whole)
@@ -127,15 +132,17 @@ class _Tags:
             if owner_table == "t_connector":
                 kind = ctx.inserted[owner_table, ref.key].values.get("attr_connector_type") or "connector"
                 return _Owner(-1, -1, xmi_id(ref.key), "Association" if kind == "Association" else None, kind)
-            package = ctx.inserted[owner_table, ref.key].values.get("attr_object_type") == "Package"
-            return _Owner(-1, -1, xmi_id(ref.key, package=package), "Package" if package else "Class", "element")
+            kind = ctx.inserted[owner_table, ref.key].values.get("attr_object_type") or "element"
+            app_id = xmi_id(ref.key, package=kind == "Package")
+            return _Owner(-1, -1, app_id, _TAG_META.get(kind), f"{kind} t_object {key_str(ref.key)}")
         record = ctx.records.get(owner_table, ref.key)
         if record is None:
             raise Refused(f"its owner {owner_table} {key_str(ref.key)} is not in this export")
         if owner_table == "t_object":
-            package = record.values.get("attr_object_type") == "Package"
-            own = xmi_id(ref.key, package=package)
-            ext, meta, kind = ctx.index.ext_elements.get(own), ("Package" if package else "Class"), "element"
+            object_type = record.values.get("attr_object_type") or "element"
+            own = xmi_id(ref.key, package=object_type == "Package")
+            ext, meta = ctx.index.ext_elements.get(own), _TAG_META.get(object_type)
+            kind = f"{object_type} t_object {key_str(ref.key)}"
         elif owner_table == "t_attribute":
             own = xmi_id(ref.key)
             ext, meta, kind = ctx.index.ext_attributes.get(own), "Property", "attribute"
@@ -187,8 +194,11 @@ class _Tags:
         ]
 
     def add_copy(self, ctx: Context, owner: _Owner, name: str, effective: str, what: str) -> None:
+        """A valued tag's APP: its base follows the owner's UML metaclass, where an export shows it (``_TAG_META``,
+        ``base_Property`` for an attribute, ``base_Association``); any other owner is refused. A valueless tag has
+        no APP and is written on any owner."""
         if owner.meta is None:
-            raise Refused(f"EA's profile application of a tag on a {owner.kind} is not evidenced")
+            raise Refused(f"EA's profile application of a valued tag on its owner {owner.kind} is not evidenced")
         foreign = self.foreign(ctx, owner, name)
         if foreign:
             raise Refused(f"{name} is a property of {foreign[0]} on its owner: EA's copy is not evidenced")
@@ -843,7 +853,8 @@ class _Connectors:
         package as this change set leaves it."""
         if end.new is not None or "attr_package_id" in ctx.changes_of("t_object", end.record.key):
             return ctx.package_uml(ctx.element_package(end.record), f"{what}: {end.own}'s package")
-        package = ctx.index.uml.get(ctx.index.uml_package_of.get(end.own, ""), -1)
+        owner = ctx.index.uml_package_of.get(end.own)
+        package = ctx.index.uml.get(owner, -1) if owner else -1
         if package < 0:
             raise Refused(f"{what}: {end.own} is in no UML package to hold it")
         return package
@@ -1088,7 +1099,7 @@ class _Connectors:
                     other = "attr_end_object_id" if column == "attr_start_object_id" else "attr_start_object_id"
                     if other in changed:
                         moves[end] = self.holder(ctx, ends[other], what)
-            if "attr_end_object_id" in changed:
+            if self.placed_by(ctx, target, "attr_end_object_id", changed):
                 package = self.package(ctx, target, what)
                 if package != ctx.doc.tags[uml].parent:
                     moves[uml] = package
@@ -1102,6 +1113,7 @@ class _Connectors:
                 values[uml, "supplier"] = target.own
             if "attr_start_object_id" in changed:
                 values[uml, "client"] = source.own
+            if self.placed_by(ctx, source, "attr_start_object_id", changed):
                 package = self.package(ctx, source, what)
                 if package != ctx.doc.tags[uml].parent:
                     moves[uml] = package
@@ -1116,6 +1128,13 @@ class _Connectors:
                 del values[k]
         for (index, name), value in values.items():
             ctx.set_attr(index, name, value, what)
+
+    @staticmethod
+    def placed_by(ctx: Context, end: _End, column: str, changed: set[str]) -> bool:
+        """Whether the end that places the connector's UML fragment (an association's target, a dependency's source)
+        puts it somewhere new: that end changed, or its element moves package in this change set (R3). A
+        reconnected connector is placed here, not by ``structure_elements``' move."""
+        return column in changed or "attr_package_id" in ctx.changes_of("t_object", end.record.key)
 
     @staticmethod
     def within(ctx: Context, index: int, ancestor: int) -> bool:
@@ -1267,4 +1286,4 @@ def plan_structure(
         if finish is not None:
             refusals += finish(ctx)
     refusals += ctx.finish()
-    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves, ctx.derived)
+    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves, ctx.derived, ctx.owned)

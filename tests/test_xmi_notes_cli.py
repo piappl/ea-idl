@@ -432,6 +432,9 @@ def test_export_notes_from_xmi_with_duplicate_requirement(tmp_path):
     assert _by_guid(from_duplicate) == _by_guid(from_plain)
 
 
+ACTIVITY = "{0A0A0A0A-0000-4000-8000-00000000AC71}"
+
+
 def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
     """write_back refuses with the XMI backend's own reasons, all of them, as eaedit's preview lists them."""
     import sqlite3
@@ -447,10 +450,17 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
         con = sqlite3.connect(m.qea_path)
         with con:
             con.execute("UPDATE t_object SET Stereotype = 'Fresh', Author = 'someone' WHERE ea_guid = ?", (TIME,))
+            # a structural change of a kind EA was not observed writing
+            con.execute(
+                "INSERT INTO t_object (Object_Type, Name, Package_ID, ea_guid) "
+                "SELECT 'Activity', 'Act', Package_ID, ? FROM t_object WHERE ea_guid = ?",
+                (ACTIVITY, TIME),
+            )
         con.close()
         with pytest.raises(XmiPatchError) as raised:
             write_back(m, None, allow_unverified=False)
     message = str(raised.value)
+    assert f"cannot insert t_object {ACTIVITY} into XMI" in message and "Activity is not observed in EA" in message
     # a Stereotype column without its Stereotypes t_xref row (EA keeps them equal)
     assert f"update t_object {TIME} attr_stereotype: attr_stereotype 'Fresh'" in message and "must agree" in message
     assert f"t_object {TIME} attr_author: column is not editable in XMI" in message

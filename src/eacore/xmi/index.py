@@ -125,8 +125,9 @@ def _index_uml(d: _Doc, idx: XmiIndex) -> None:
         if tag.parent == idx.uml_model and tag.name != "packagedElement":
             # a profile application: <prefix:Name base_X="owner" …/>
             for name in tag.attrs:
-                if name.startswith("base_"):
-                    idx.apps.setdefault(d.get(tag, name) or "", []).append(i)
+                owner = d.get(tag, name) if name.startswith("base_") else None
+                if owner:
+                    idx.apps.setdefault(owner, []).append(i)
             continue
         own = d.get(tag, "xmi:id")
         if tag.name == "packagedElement" and d.get(tag, "xmi:type") == "uml:Package" and own:
@@ -145,20 +146,22 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
     doc = d.doc
     idx.elements = d.first(extension, "elements")
     for element in d.kids(idx.elements, "element"):
-        idx.ext_elements[d.get(doc.tags[element], "xmi:idref") or ""] = element
+        _put(idx.ext_elements, d.get(doc.tags[element], "xmi:idref"), element)
         model = d.first(element, "model")
         if model >= 0:
             _count_localid(d, idx, model, d.get(doc.tags[model], "ea_eleType"))
         for attribute in d.kids(d.first(element, "attributes"), "attribute"):
-            idx.ext_attributes[d.get(doc.tags[attribute], "xmi:idref") or ""] = attribute
+            _put(idx.ext_attributes, d.get(doc.tags[attribute], "xmi:idref"), attribute)
             _count_localid(d, idx, d.first(attribute, "model"), "attribute")
         for operation in d.kids(d.first(element, "operations"), "operation"):
             _count_localid(d, idx, d.first(operation, "model"), "operation")
         for link in d.kids(d.first(element, "links")):
-            idx.links.setdefault(d.get(doc.tags[link], "xmi:id") or "", []).append(link)
+            own = d.get(doc.tags[link], "xmi:id")
+            if own:
+                idx.links.setdefault(own, []).append(link)
     idx.connectors = d.first(extension, "connectors")
     for connector in d.kids(idx.connectors, "connector"):
-        idx.ext_connectors[d.get(doc.tags[connector], "xmi:idref") or ""] = connector
+        _put(idx.ext_connectors, d.get(doc.tags[connector], "xmi:idref"), connector)
         _count_localid(d, idx, d.first(connector, "model"), "connector")
     idx.primitivetypes = d.first(extension, "primitivetypes")
     if idx.primitivetypes >= 0:
@@ -176,8 +179,10 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
         for i in d.kids(profile, "packagedElement"):
             tag = doc.tags[i]
             if d.get(tag, "xmi:type") == "uml:Stereotype":
-                names.add(d.get(tag, "name") or "")
-                stereotypes[d.get(tag, "xmi:id") or ""] = i
+                name = d.get(tag, "name")
+                if name:
+                    names.add(name)
+                _put(stereotypes, d.get(tag, "xmi:id"), i)
         if prefix != _CUSTOM_PROFILE:
             continue
         idx.custom_profile = profile
@@ -199,6 +204,12 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
             subject = d.get(doc.tags[element], "subject")
             if subject:
                 idx.diagram_objects.setdefault(subject, []).append(element)
+
+
+def _put(found: dict[str, int], own: str | None, index: int) -> None:
+    """Index an entry by its id; an entry without one is not indexed (nothing can name it)."""
+    if own:
+        found[own] = index
 
 
 def _count_localid(d: _Doc, idx: XmiIndex, model: int, kind: str | None) -> None:

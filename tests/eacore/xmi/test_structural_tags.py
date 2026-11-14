@@ -317,3 +317,52 @@ def test_insert_column_the_writer_drops_fails_verification(src, tmp_path, monkey
     with pytest.raises(XmiPatchError, match=rf"t_objectproperties {NEW_TAG} attr_value"):
         backend.apply(ChangeSet(inserts=[_tag("t_objectproperties", NEW_TAG, ZETA, "newTag", "x")]), tmp_path / "o.xmi")
     assert not (tmp_path / "o.xmi").exists()
+
+
+PART = "{04468E7C-0837-4f18-926C-CDE648A3912B}"  # Part children of Recursion
+NOTE = "{5FFA3B49-DD5B-4519-B4F7-AD9BB3670BBE}"  # Note in message
+REQ = "{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}"  # Requirement REQ-1
+
+
+@pytest.mark.parametrize(("owner", "kind"), [(PART, "Part"), (NOTE, "Note")])
+def test_valued_tag_on_unevidenced_element_kind_refused(src, owner, kind):
+    """A valued tag's APP base follows its owner's UML metaclass; no export shows one on a Part or a Note, so it
+    is refused naming the owner rather than guessed as base_Class."""
+    backend = XmiBackend.for_file(src)
+    (reason,) = backend.check(ChangeSet(inserts=[_tag("t_objectproperties", NEW_TAG, owner, "t", "v")]))
+    assert f"t_objectproperties {NEW_TAG}" in reason
+    assert f"{kind} t_object {owner}" in reason and "not evidenced" in reason
+
+
+def test_valueless_tag_on_note_written(src, tmp_path):
+    """A valueless tag has no APP: it is written on any owner, as its EXT tag only."""
+    out, reread = _apply(
+        src, tmp_path, lambda r: ChangeSet(inserts=[_tag("t_objectproperties", NEW_TAG, NOTE, "t", "")])
+    )
+    assert reread.get("t_objectproperties", NEW_TAG).values["attr_property"] == "t"
+    assert "thecustomprofile:t " not in out.read_text(encoding="cp1252")
+
+
+def test_valued_tag_on_requirement_is_base_class(src, tmp_path):
+    """A Requirement is a uml:Class: its tag's APP is base_Class."""
+    out, reread = _apply(
+        src, tmp_path, lambda r: ChangeSet(inserts=[_tag("t_objectproperties", NEW_TAG, REQ, "t", "v")])
+    )
+    assert reread.get("t_objectproperties", NEW_TAG).values["attr_value"] == "v"
+    assert f'<thecustomprofile:t base_Class="{_eaid(REQ)}" t="v"/>' in out.read_text(encoding="cp1252")
+
+
+def test_insert_column_the_writer_adds_fails_verification(src, tmp_path, monkeypatch):
+    """The insert check is two-sided: a column the re-read gives that the intended record lacks fails, naming it."""
+    original = structure.ext_tag
+
+    def add_notes(table, values, *, encoding):
+        return original(table, {**values, "attr_notes": "not asked for"}, encoding=encoding)
+
+    monkeypatch.setattr(structure, "ext_tag", add_notes)
+    backend = XmiBackend.for_file(src)
+    insert = _tag("t_objectproperties", NEW_TAG, ZETA, "newTag", "x")
+    del insert.record.values["attr_notes"]  # the intended record has no notes column at all
+    with pytest.raises(XmiPatchError, match=rf"t_objectproperties {NEW_TAG} attr_notes reads back as 'not asked for'"):
+        backend.apply(ChangeSet(inserts=[insert]), tmp_path / "o.xmi")
+    assert not (tmp_path / "o.xmi").exists()

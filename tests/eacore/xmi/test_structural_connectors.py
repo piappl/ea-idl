@@ -431,3 +431,33 @@ def test_column_the_export_cannot_hold_refused_unless_default(src, tmp_path, ea_
     bold = _as_new(ea_after, LINKS, attr_start_object_id=Ref("t_object", ZETA), attr_isbold=1)
     (reason,) = _refused(src, ChangeSet(inserts=[bold]))
     assert "attr_isbold" in reason and "only 0" in reason, reason
+
+
+def test_end_in_no_uml_package_refused(ea_after):
+    """A dependency goes in its source's UML package: a source in none is refused, not looked up under ''."""
+    from eacore.xmi.structure import plan_structure
+
+    doc = open_xmi(BEFORE)
+    index = index_document(doc)
+    index.uml[""] = index.uml[index.uml_package_of.pop(_eaid(ZETA))]  # an id-less package must not be found
+    records = read_records(doc)[0]
+    uses = _as_new(ea_after, USES, attr_start_object_id=Ref("t_object", ZETA))
+    plan = plan_structure(doc, index, records, ChangeSet(inserts=[uses]), doc.encoding)
+    assert any(f"{_eaid(ZETA)} is in no UML package" in r for r in plan.refusals), plan.refusals
+
+
+def test_index_skips_entries_without_ids():
+    """An EXT element, connector or links entry without an id is not indexed under ''."""
+    text = BEFORE.read_text(encoding="cp1252")
+    zeta, owns = _eaid(ZETA), _eaid(OWNS)
+    text = text.replace(f'<element xmi:idref="{zeta}"', "<element", 1)
+    text = text.replace(f'<connector xmi:idref="{owns}"', "<connector", 1)
+    text = text.replace(f'<Association xmi:id="{owns}"', "<Association", 1)
+    from types import SimpleNamespace
+
+    from eacore.xmi.scan import scan_tags
+
+    index = index_document(SimpleNamespace(text=text, tags=scan_tags(text)))
+    assert "" not in index.ext_elements and "" not in index.ext_connectors and "" not in index.links
+    assert zeta not in index.ext_elements and owns not in index.ext_connectors
+    assert len(index.links[owns]) == 1

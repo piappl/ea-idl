@@ -1404,7 +1404,10 @@ def _type_refusal(
             )
         if new_primitive:
             return None
-        return f"no PrimitiveType EAJava_{type_} in the file to type the attribute with (adding one is stage 4)"
+        return (
+            f"no PrimitiveType EAJava_{type_} in the file to type the attribute with "
+            "(a new one is added only for a new attribute)"
+        )
     return f"attr_classifier {classifier!r} is neither an element Ref nor '0'"
 
 
