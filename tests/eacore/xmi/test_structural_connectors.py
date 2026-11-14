@@ -170,6 +170,16 @@ def test_add_association_like_ea(src, tmp_path, ea_after):
     assert reread.get("t_connector", LINKS).values == insert.record.values
 
 
+def test_add_association_labels_target_role(src, tmp_path, ea_after):
+    """eaedit's new association has no Top_End_Label (nor has EA's own in its repository): EA's export labels the
+    target end with its role, ``rt="+dst"``, which re-reads as attr_top_end_label. Written the same; accepted."""
+    insert = _as_new(ea_after, LINKS, attr_start_object_id=Ref("t_object", ZETA), attr_top_end_label=None)
+    out, reread = _apply(src, tmp_path, ChangeSet(inserts=[insert]))
+    ext = _element(out, _eaid(LINKS), attr="xmi:idref", tag="connector")
+    assert '<labels lb="1" lt="+src" mt="links" rb="0..*" rt="+dst"/>' in ext
+    assert reread.get("t_connector", LINKS).values["attr_top_end_label"] == "+dst"
+
+
 def test_add_navigable_association(src, tmp_path, ea_before):
     """eaedit's default association has a navigable target: EA writes that end as an ``ownedAttribute`` of the
     source class, as for Node -> Identifier "id" (``uml_association`` checks the builders byte for byte)."""

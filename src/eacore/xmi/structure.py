@@ -47,6 +47,7 @@ from eacore.xmi.fragments import (
     uml_dependency,
     uml_generalization,
     uml_navigable_end,
+    top_end_label,
     xrefs_value,
 )
 from eacore.xmi.index import XmiIndex, xmi_id
@@ -889,6 +890,9 @@ class _Connectors:
         if unheld:
             raise Refused(f"EA's XMI holds no {', '.join(unheld)} of a {kind}: only 0 can be written")
         ctx.unheld.update(("t_connector", record.key, c) for c in _UNHELD if c in values)
+        if values.get("attr_top_end_label") is None and top_end_label(values) is not None:
+            # EA labels a new association's target end with its role, which re-reads as attr_top_end_label
+            ctx.unheld.add(("t_connector", record.key, "attr_top_end_label"))
         source = self.end(ctx, values, "attr_start_object_id", "source")
         target = self.end(ctx, values, "attr_end_object_id", "target")
         if ctx.index.connectors < 0:
@@ -1193,6 +1197,21 @@ UPDATERS: dict[str, tuple[Updater, ...]] = {
 }
 
 
+#: tables whose inserts are accepted and not written, with the reason: a package export holds no project-level
+#: t_stereotypes rows (EA's own export has none), so the stereotype definition eaedit adds for a profile-less
+#: stereotype has no place; the applied stereotype is written (its t_xref row and Stereotype column)
+NOT_WRITTEN = {"t_stereotypes": "an XMI package export holds no project-level stereotype definitions"}
+
+
+def not_written(changes: ChangeSet) -> list[str]:
+    """A warning per insert of ``changes`` that is accepted but not written to an XMI export (``NOT_WRITTEN``)."""
+    return [
+        f"{i.record.table} {key_str(i.record.key)} is not written: {NOT_WRITTEN[i.record.table]}"
+        for i in changes.inserts
+        if i.record.table in NOT_WRITTEN
+    ]
+
+
 def _unsupported(verb: str, table: str, key: Key, observed: frozenset[str]) -> str:
     into = "into" if verb == "insert" else "from"
     if table in observed:
@@ -1216,6 +1235,8 @@ def plan_structure(
 
     for insert in changes.inserts:
         record = insert.record
+        if record.table in NOT_WRITTEN:
+            continue
         handler = HANDLERS.get(record.table)
         if handler is None:
             refusals.append(_unsupported("insert", record.table, record.key, OBSERVED_INSERTS))
@@ -1246,4 +1267,4 @@ def plan_structure(
         if finish is not None:
             refusals += finish(ctx)
     refusals += ctx.finish()
-    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves)
+    return StructurePlan(ctx.edits, refusals, ctx.handled, ctx.unheld, ctx.moves, not_written(changes))

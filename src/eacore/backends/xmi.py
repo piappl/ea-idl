@@ -7,6 +7,7 @@ text edits, for the tables it has a handler for; the rest are refused.
 Each write is checked before it lands: the output is re-read, its records must differ from the
 original by exactly the intended changes (updates, inserts and deletes), and its bytes outside the
 patched spans must equal the original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
+A t_stereotypes insert is accepted and not written (``not_written``): an export holds no stereotype definitions.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, 
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
 from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, read_records, refusal
-from eacore.xmi.structure import StructurePlan, plan_structure
+from eacore.xmi.structure import NOT_WRITTEN, StructurePlan, not_written, plan_structure
 
 _BOM = "﻿"
 
@@ -151,6 +152,11 @@ class XmiBackend:
         """Why ``apply`` would refuse ``changes``: every structural or non-editable change and the exporter gate,
         else the first reason the patches cannot be placed (empty: it would write them). Nothing is written."""
         return self._plan(changes, allow_unverified)[0]
+
+    def not_written(self, changes: ChangeSet) -> list[str]:
+        """Warnings for the inserts of ``changes`` that ``apply`` accepts but does not write (a t_stereotypes row:
+        a package export holds none). The re-read after a write is not expected to give them back."""
+        return not_written(changes)
 
     def apply(
         self,
@@ -278,7 +284,7 @@ class XmiBackend:
             for column, (_, new) in update.changes.items():
                 if (update.table, update.key, column) in structure.handled:
                     intended[(update.table, update.key, column)] = new
-        inserts = [insert.record for insert in changes.inserts]
+        inserts = [insert.record for insert in changes.inserts if insert.record.table not in NOT_WRITTEN]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld))
 

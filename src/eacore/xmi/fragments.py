@@ -536,6 +536,13 @@ def _role_label(access: Any, role: Any) -> str | None:
     return None if role is None else _SIGNS.get(access, "") + str(role)
 
 
+def top_end_label(values: Values) -> str | None:
+    """A connector's ``labels/@rt``: its attr_top_end_label, else (EA's export of its own new association) the
+    target role with its visibility sign. The reader reads it back as attr_top_end_label."""
+    label = values.get("attr_top_end_label")
+    return label if label is not None else _role_label(values.get("attr_destaccess"), values.get("attr_destrole"))
+
+
 def _connector_end(name: str, values: Values, prefix: str, element: Values, localid: int, encoding: str) -> str:
     aggregate = values.get(prefix + "isaggregate")
     children = [
@@ -600,7 +607,7 @@ def ext_connector(
     """A connector's EXT ``connector``. ``source_values`` and ``target_values`` are its end elements'
     t_object values (each end names its element's type and name), ``end_localids`` their ``ea_localid``s.
     ``linewidth`` is no t_connector column; EA wrote 0. The ``labels`` are derived: the roles with their
-    visibility sign, the multiplicities, the name, the stereotype as «name», and attr_top_end_label as ``rt``.
+    visibility sign, the multiplicities, the name, the stereotype as «name», and ``top_end_label`` as ``rt``.
 
     not written: attr_diagramid, a sequence message's attr_ptstartx/y and attr_ptendx/y (no supported kind
     has them)."""
@@ -612,7 +619,7 @@ def ext_connector(
         ("mb", None if stereotype is None else f"«{stereotype}»"),
         ("mt", values.get("attr_name")),
         ("rb", values.get("attr_destcard")),
-        ("rt", values.get("attr_top_end_label")),
+        ("rt", top_end_label(values)),
     ]
     modifiers = [("isRoot", _flag(values.get("attr_isroot"))), ("isLeaf", _flag(values.get("attr_isleaf")))]
     extended = [

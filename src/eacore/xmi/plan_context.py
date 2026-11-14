@@ -40,6 +40,8 @@ class StructurePlan:
     #: moved elements: the placeholder their copy was inserted as -> (start, end, depth) of the element's lines in
     #: the original text (``edits.resolve_moves`` builds the copy once every edit inside it is known)
     moves: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+    #: inserts accepted but not written, as warnings naming each (``structure.not_written``)
+    not_written: list[str] = field(default_factory=list)
 
 
 class Refused(Exception):

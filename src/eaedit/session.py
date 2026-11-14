@@ -492,7 +492,7 @@ class Session:
             changes,
             render_text(changes, self.original, self.working),
             self._new_issues(),
-            [*self.warnings, *self._backend_warnings()],
+            [*self.warnings, *self._backend_warnings(changes)],
             touched,
             list(outside),
             diagrams,
@@ -505,13 +505,17 @@ class Session:
         """Why ``commit`` would not write ``changes`` to the model file (an XMI export only)."""
         return self.backend.check(changes) if isinstance(self.backend, XmiBackend) else []
 
-    def _backend_warnings(self) -> list[EditWarning]:
-        """What the model file's backend warns about before a write: an EA15 (provisional) XMI exporter."""
-        if isinstance(self.backend, XmiBackend) and self.backend.info.status == "provisional":
-            return [
-                EditWarning("provisional-exporter", provisional_warning(self.backend.info).removeprefix("WARNING: "))
-            ]
-        return []
+    def _backend_warnings(self, changes: ChangeSet) -> list[EditWarning]:
+        """What the model file's backend warns about before a write: an EA15 (provisional) XMI exporter, and the
+        changes an XMI export accepts but does not write (a stereotype definition row)."""
+        if not isinstance(self.backend, XmiBackend):
+            return []
+        found = [EditWarning("xmi-not-written", reason) for reason in self.backend.not_written(changes)]
+        if self.backend.info.status == "provisional":
+            found.insert(
+                0, EditWarning("provisional-exporter", provisional_warning(self.backend.info).removeprefix("WARNING: "))
+            )
+        return found
 
     def commit(self) -> ChangeSet:
         changes = self.changes()

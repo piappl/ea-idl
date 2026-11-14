@@ -128,7 +128,10 @@ def test_every_stage3_op_commits_on_xmi(xmi):
     assert not diff(original, reopened).inserts and not diff(original, reopened).deletes
 
 
-def test_preview_names_unwritable_changes(xmi):
+def test_preview_warns_stereotype_definition_not_written(xmi):
+    """A profile-less stereotype new to the model gets a t_stereotypes row from eaedit (as EA adds one to its
+    project). A package export holds no such rows (EA's own has none): the row is accepted and not written, preview
+    warns naming it, and the applied stereotype (its t_xref row and Stereotype column) is written."""
     session = _open(xmi)
     session.add_stereotype(ALPHA, "Fresh")
     changes = session.changes()
@@ -136,13 +139,20 @@ def test_preview_names_unwritable_changes(xmi):
     assert [(u.table, u.key, sorted(u.changes)) for u in changes.updates] == [
         ("t_object", ALPHA, ["attr_modifieddate", "attr_stereotype"])
     ]
-    reasons = session.preview().unwritable
-    # the t_xref row and the Stereotype column are written (stage 4); EA keeps no t_stereotypes row in XMI
-    assert reasons == ["cannot insert t_stereotypes (Fresh, Class) into XMI: not observed in EA"]
-    before = xmi.read_bytes()
-    with pytest.raises(XmiPatchError, match="not observed in EA"):
-        session.commit()
-    assert xmi.read_bytes() == before
+    preview = session.preview()
+    assert preview.unwritable == []
+    assert [(w.code, w.message) for w in preview.warnings if w.code == "xmi-not-written"] == [
+        (
+            "xmi-not-written",
+            "t_stereotypes (Fresh, Class) is not written: "
+            "an XMI package export holds no project-level stereotype definitions",
+        )
+    ]
+    session.commit()
+    reloaded = XmiBackend(xmi).load()
+    assert reloaded.get("t_object", ALPHA).values["attr_stereotype"] == "Fresh"
+    assert list(reloaded.records("t_stereotypes")) == []
+    assert diff(session.original, reloaded).is_empty()
 
 
 def test_qea_preview_has_no_unwritable(nafv4_path, qea_copy):
@@ -162,7 +172,7 @@ def unverified(xmi):
 
 def test_unverified_gate_named_with_structural_changes(unverified):
     session = _open(unverified)
-    session.add_stereotype(ALPHA, "Fresh")
+    session.create_element(PROBE, "Act", type="Activity")
     reasons = session.preview().unwritable
     assert any("not observed in EA" in r for r in reasons)
     assert any("not verified" in r for r in reasons)

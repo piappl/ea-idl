@@ -16,6 +16,7 @@ from eaedit.mcp.workspace import Config, Workspace
 XMI = Path(__file__).resolve().parents[2] / "data" / "nafv4-probe-core.xmi"
 FIXED = datetime(2026, 11, 14, 9, 30, 0)
 ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
+PROBE = "{6C2D8279-3CBE-4ff4-9E5E-211D1FE8EF25}"  # package probe
 MESSAGE = "{308FD88F-3514-4a20-942B-5CF2F35B042F}"  # struct core::message::Message (no attribute is typed by it)
 
 
@@ -61,10 +62,10 @@ def test_idl_diff_on_xmi(xmi, config):
 
 def test_preview_reports_unwritable(xmi):
     session = Session.open(xmi, policy="off", clock=lambda: FIXED)
-    session.add_stereotype(ALPHA, "Fresh")
+    session.create_element(PROBE, "Act", type="Activity")
     text = change_report(session, title="Preview")
     assert "## Unwritable" in text
-    assert "cannot insert stereotype definition (Fresh, Class) into XMI" in text
+    assert "into XMI: a element of type Activity is not observed in EA" in text
     session.backend.close()
 
 
@@ -119,7 +120,7 @@ def test_mcp_commit_of_unwritable_change_is_a_plain_error(xmi, tmp_path):
         async with Client(build_server(workspace)) as client:
             for name, args in [
                 ("open_session", {"policy": "off"}),
-                ("edit", {"op": "add_stereotype", "args": {"target": ALPHA, "name": "Fresh"}}),
+                ("edit", {"op": "create_element", "args": {"package": PROBE, "name": "Act", "type": "Activity"}}),
                 ("commit", {}),
             ]:
                 result = await client.call_tool(name, args)
