@@ -223,3 +223,18 @@ def test_cli_apply_needs_allow_unverified(unverified, tmp_path):
     done = runner.invoke(cli, ["apply", "--allow-unverified", str(unverified), str(changes)])
     assert done.exit_code == 0, done.output
     assert XmiBackend(unverified).load().get("t_object", ALPHA).values["attr_name"] == "Alpha2"
+
+
+def test_update_attribute_alias_xmi(xmi):
+    session = _open(xmi)
+    original = session.original
+    session.update_attribute(LAST, alias="RA")
+    assert session.preview().unwritable == []
+    session.commit()
+    text = xmi.read_text(encoding="windows-1252")
+    start = text.index(LAST)
+    assert 'value="RA"' in text[start : start + 4000]
+    result = diff(original, _open(xmi).original)
+    changed = {(u.table, u.key, c): new for u in result.updates for c, (_, new) in u.changes.items()}
+    assert changed == {("t_attribute", LAST, "attr_style"): "RA"}
+    assert not result.inserts and not result.deletes

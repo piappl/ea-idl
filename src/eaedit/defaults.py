@@ -426,6 +426,8 @@ FIELDS: dict[str, dict[str, str]] = {
     "t_package": {"name": "attr_name", "notes": "attr_notes", "version": "attr_version"},
     "t_attribute": {
         "name": "attr_name",
+        # EA keeps an attribute's alias in Style (Attribute.Alias).
+        "alias": "attr_style",
         "notes": "attr_notes",
         "type": "attr_type",
         "default": "attr_default",

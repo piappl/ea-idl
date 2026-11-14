@@ -177,3 +177,19 @@ def test_set_classifier_on_attribute_and_other_kind(nafv4_path, qea_copy):
     assert session.working.get("t_attribute", attr).values["attr_classifier"] == "0"
     result = session.set_classifier(target=MESSAGE, classifier=MESSAGE)
     assert [w.code for w in result.warnings] == ["unverified-kind"]
+
+
+def test_update_attribute_alias_qea(nafv4_path, qea_copy):
+    path = qea_copy(nafv4_path)
+    session = _open(path)
+    guid = _attrs(session.working, MESSAGE)[0].key
+    session.update_attribute(guid, alias="X")
+    session.commit()
+    assert load_file(path).get("t_attribute", guid).values["attr_style"] == "X"
+
+
+def test_get_attribute_shows_alias(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    guid = _attrs(session.working, MESSAGE)[0].key
+    session.update_attribute(guid, alias="X")
+    assert session.get(guid)["alias"] == "X"
