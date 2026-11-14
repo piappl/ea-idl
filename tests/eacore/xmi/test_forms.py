@@ -170,12 +170,15 @@ def test_clearing_notes_that_leave_nothing_refused(tag_forms, probe, tmp_path):
     assert not (tmp_path / "out.xmi").exists()
 
 
-def test_clearing_value_that_leaves_nothing_refused(tag_forms, probe, tmp_path):
+def test_clearing_value_that_leaves_nothing_is_structural(probe, tmp_path):
+    """Clearing aplain's only value removes its profile copy: the structural planner rewrites the tag without
+    ``value``, as EA does (probe 4, F7), instead of the form refusing to remove the attribute."""
     backend = XmiBackend.for_file(probe)
     plain = ea_guid("EAID_0627F263_A2A1_4072_9D6C_A347DF902C37")
-    _locate(backend, plain, VALUE)
-    with pytest.raises(XmiPatchError, match="removed"):
-        backend.apply(ChangeSet(updates=[Update(TABLE, plain, {"attr_value": ("lower", None)})]), tmp_path / "out.xmi")
+    out = backend.apply(
+        ChangeSet(updates=[Update(TABLE, plain, {"attr_value": ("lower", None)})]), tmp_path / "out.xmi"
+    )
+    assert 'name="aplain" modelElement=' in out.read_text(encoding="cp1252")
 
 
 def test_clearing_value_keeps_notes(tag_forms, probe, tmp_path):

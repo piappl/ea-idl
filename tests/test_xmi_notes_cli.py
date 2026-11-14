@@ -447,13 +447,10 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
         con = sqlite3.connect(m.qea_path)
         with con:
             con.execute("UPDATE t_object SET Stereotype = 'Fresh', Author = 'someone' WHERE ea_guid = ?", (TIME,))
-            (tag,) = con.execute("SELECT PropertyID FROM t_objectproperties LIMIT 1").fetchone()
-            con.execute("DELETE FROM t_objectproperties WHERE PropertyID = ?", (tag,))
         con.close()
         with pytest.raises(XmiPatchError) as raised:
             write_back(m, None, allow_unverified=False)
     message = str(raised.value)
-    assert "cannot delete t_objectproperties" in message and "(structural: stage 4)" in message
     assert f"t_object {TIME} attr_stereotype: column is not editable in XMI" in message
     assert f"t_object {TIME} attr_author: column is not editable in XMI" in message
     assert xmi.read_bytes() == before

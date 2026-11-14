@@ -2,10 +2,11 @@
 
 The file is never regenerated. A write replaces only the value spans of every copy EA keeps of the
 values it changes (or inserts the attribute where EA left an empty value out), so every other byte
-stays as EA wrote it. Adding or removing records or elements is structural and refused (stage 4).
+stays as EA wrote it. Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
+text edits, for the tables it has a handler for; the rest are refused.
 Each write is checked before it lands: the output is re-read, its records must differ from the
-original by exactly the intended changes, and its bytes outside the patched spans must equal the
-original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
+original by exactly the intended changes (updates, inserts and deletes), and its bytes outside the
+patched spans must equal the original's. Otherwise nothing is written and ``XmiPatchError`` is raised.
 """
 
 from __future__ import annotations
@@ -15,18 +16,21 @@ import stat
 import tempfile
 import warnings
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from eacore.changes import ChangeSet
 from eacore.diff import diff
-from eacore.records import Key, RecordSet, key_str
+from eacore.records import Key, Record, RecordSet, key_str
 from eacore.xmi.codec import decode_attr, encode_attr
 from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
+from eacore.xmi.index import XmiIndex, index_document
 from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records, refusal
+from eacore.xmi.structure import StructurePlan, plan_structure
 
 _BOM = "﻿"
 
@@ -54,6 +58,17 @@ def _holds(form: str, read: Any, value: Any, *, exact: bool = False) -> bool:
     if matches is not None:
         return matches(read, value)
     return read == value if exact else _same_value(read, value)
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """What ``apply`` writes: the merged patches and edits, the update values they write (by field), and the
+    records the change set inserts and the keys it deletes."""
+
+    edits: list[_Patch | TextEdit]
+    intended: dict[Field, Any]
+    inserts: list[Record]
+    deletes: set[tuple[str, Key]]
 
 
 @dataclass(frozen=True)
@@ -85,6 +100,7 @@ class XmiBackend:
         #: write files from an exporter that is not verified (``apply`` may also allow it per call)
         self.allow_unverified = allow_unverified
         self._doc: XmiDocument | None = None
+        self._index: XmiIndex | None = None
         self._records: RecordSet | None = None
         self._source: SourceMap = SourceMap()
 
@@ -100,6 +116,11 @@ class XmiBackend:
             self._doc = open_xmi(self.path)
             self._records, self._source = read_records(self._doc)
         return self._doc
+
+    def _document_index(self) -> XmiIndex:
+        if self._index is None:
+            self._index = index_document(self._open())
+        return self._index
 
     def load(self) -> RecordSet:
         """Records of the file in ``.qea`` form (cached until an in-place write)."""
@@ -142,7 +163,6 @@ class XmiBackend:
         if reasons:
             raise XmiPatchError("; ".join(reasons))
         assert plan is not None
-        patches, intended = plan
         doc = self._open()
         records = self.load()
         dest = self.path if dest is None else Path(dest)
@@ -150,7 +170,7 @@ class XmiBackend:
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
 
         # 4. Patch back to front, 5. encode.
-        patches = merge_edits([*patches, *edits])
+        patches = merge_edits([*plan.edits, *edits])
         text = doc.text
         for patch in reversed(patches):
             text = text[: patch.start] + patch.value + text[patch.end :]
@@ -169,7 +189,7 @@ class XmiBackend:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            self._verify(doc, records, patches, intended, tmp, bom)
+            self._verify(doc, records, patches, plan, tmp, bom)
             # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
             os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
             os.replace(tmp, dest)
@@ -177,25 +197,21 @@ class XmiBackend:
             tmp.unlink(missing_ok=True)
             raise
         if dest.resolve() == self.path.resolve():
-            self._doc, self._records, self._source = None, None, SourceMap()
+            self._doc, self._index, self._records, self._source = None, None, None, SourceMap()
         return dest
 
-    def _structural(self, changes: ChangeSet, records: RecordSet) -> list[str]:
-        """1. Only updates of editable columns, and none that is structural in the file: every refusal, one per
-        insert, delete, non-editable or refused column, and record whose changes together cannot be written."""
-        reasons = [
-            f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
-            for insert in changes.inserts
-        ]
-        reasons += [
-            f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)"
-            for delete in changes.deletes
-        ]
+    def _structural(self, changes: ChangeSet, records: RecordSet, structure: StructurePlan) -> list[str]:
+        """1. Inserts and deletes the planner can place, and updates of editable columns: every refusal, one per
+        refused insert or delete, non-editable or refused column, and record whose changes together cannot be
+        written."""
+        reasons = list(structure.refusals)
         by_record: dict[tuple[str, Key], dict[str, tuple[Any, Any]]] = {}
         refused_columns: set[tuple[str, Key]] = set()
         for update in changes.updates:
             for column in update.changes:
                 what = _what(update.table, update.key, column)
+                if (update.table, update.key, column) in structure.handled:
+                    continue
                 if column not in EDITABLE.get(update.table, frozenset()):
                     reasons.append(f"{what}: column is not editable in XMI")
                     refused_columns.add((update.table, update.key))
@@ -221,13 +237,12 @@ class XmiBackend:
                 reasons.append(f"{table} {key_str(key)}: {reason}")
         return reasons
 
-    def _plan(
-        self, changes: ChangeSet, allow_unverified: bool
-    ) -> tuple[list[str], tuple[list[_Patch], dict[Field, Any]] | None]:
-        """Steps 1-3 of ``apply``: the reasons it would refuse, else the patches and the values they write."""
+    def _plan(self, changes: ChangeSet, allow_unverified: bool) -> tuple[list[str], _Plan | None]:
+        """Steps 1-3 of ``apply``: the reasons it would refuse, else what it writes."""
         doc = self._open()
         records = self.load()
-        reasons = self._structural(changes, records)
+        structure = plan_structure(doc, self._document_index(), records, changes, doc.encoding)
+        reasons = self._structural(changes, records, structure)
         # 2. Exporter gate.
         if doc.info.status == "unknown" and not (allow_unverified or self.allow_unverified):
             reasons.append(
@@ -237,12 +252,21 @@ class XmiBackend:
         if reasons:
             return reasons, None
         try:
-            return [], self._patches(doc, records, changes)
+            patches, intended = self._patches(doc, records, changes, structure.handled)
+            edits = merge_edits([*patches, *structure.edits])
         except XmiPatchError as exc:
             return [str(exc)], None
+        # the columns the planner wrote read back as the change set has them
+        for update in changes.updates:
+            for column, (_, new) in update.changes.items():
+                if (update.table, update.key, column) in structure.handled:
+                    intended[(update.table, update.key, column)] = new
+        inserts = [insert.record for insert in changes.inserts]
+        deletes = {(delete.table, delete.key) for delete in changes.deletes}
+        return [], _Plan(edits, intended, inserts, deletes)
 
     def _patches(
-        self, doc: XmiDocument, records: RecordSet, changes: ChangeSet
+        self, doc: XmiDocument, records: RecordSet, changes: ChangeSet, handled: AbstractSet[Field] = frozenset()
     ) -> tuple[list[_Patch], dict[Field, Any]]:
         """3. Old values at every location, then the patches. Columns that share an attribute compose."""
         patches: list[_Patch] = []
@@ -255,6 +279,8 @@ class XmiBackend:
             if records.get(update.table, update.key) is None:
                 raise XmiPatchError(f"{update.table} {key_str(update.key)}: no such record in {self.path}")
             for column, (old, new) in update.changes.items():
+                if (update.table, update.key, column) in handled:
+                    continue
                 what = _what(update.table, update.key, column)
                 locations = self._source.get((update.table, update.key, column))
                 if not locations:
@@ -389,7 +415,7 @@ class XmiBackend:
         doc: XmiDocument,
         records: RecordSet,
         patches: Sequence[_Patch | TextEdit],
-        intended: dict[Field, Any],
+        plan: _Plan,
         tmp: Path,
         bom: bool,
     ) -> None:
@@ -425,16 +451,34 @@ class XmiBackend:
             reread, _ = read_records(open_xmi(tmp))
         except UnsupportedXmiError as exc:
             raise fail(f"output does not re-read: {exc}") from exc
-        expected = {
-            (table, key, column, new)
-            for (table, key, column), new in intended.items()
-            if records.get(table, key).values.get(column) != new
-        }
         got = diff(records, reread)
-        if got.inserts or got.deletes:
-            raise fail(f"{len(got.inserts)} records added and {len(got.deletes)} removed")
-        actual = {(u.table, u.key, c, new) for u in got.updates for c, (_, new) in u.changes.items()}
-        if actual != expected:
-            unexpected = sorted(f"{_what(t, k, c)} = {v!r}" for t, k, c, v in actual - expected)
-            missing = sorted(f"{_what(t, k, c)} = {v!r}" for t, k, c, v in expected - actual)
+        # deletes by key
+        removed = {(d.table, d.key) for d in got.deletes}
+        if removed != plan.deletes:
+            unexpected = sorted(f"{t} {key_str(k)}" for t, k in removed - plan.deletes)
+            missing = sorted(f"{t} {key_str(k)}" for t, k in plan.deletes - removed)
+            raise fail(f"records removed unexpectedly {unexpected}, not removed {missing}")
+        # inserts: every column of the intended record reads back (a column the re-read lacks is None)
+        added = {(i.record.table, i.record.key): i.record for i in got.inserts}
+        wanted = {(r.table, r.key): r for r in plan.inserts}
+        if added.keys() != wanted.keys():
+            unexpected = sorted(f"{t} {key_str(k)}" for t, k in added.keys() - wanted.keys())
+            missing = sorted(f"{t} {key_str(k)}" for t, k in wanted.keys() - added.keys())
+            raise fail(f"records added unexpectedly {unexpected}, not added {missing}")
+        for (table, key), record in wanted.items():
+            back = added[table, key].values
+            for column, value in record.values.items():
+                if not _same_value(value, back.get(column)):
+                    raise fail(f"{_what(table, key, column)} reads back as {back.get(column)!r}, not {value!r}")
+        # updates as intended
+        expected = {
+            (table, key, column): new
+            for (table, key, column), new in plan.intended.items()
+            if not _same_value(records.get(table, key).values.get(column), new)
+        }
+        actual = {(u.table, u.key, c): new for u in got.updates for c, (_, new) in u.changes.items()}
+        wrong = {f for f in actual.keys() & expected.keys() if not _same_value(actual[f], expected[f])}
+        if actual.keys() != expected.keys() or wrong:
+            unexpected = sorted(f"{_what(*f)} = {actual[f]!r}" for f in (actual.keys() - expected.keys()) | wrong)
+            missing = sorted(f"{_what(*f)} = {expected[f]!r}" for f in (expected.keys() - actual.keys()) | wrong)
             raise fail(f"unexpected changes {unexpected}, missing changes {missing}")

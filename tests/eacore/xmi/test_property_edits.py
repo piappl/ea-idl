@@ -196,21 +196,19 @@ def test_tag_edits(src, tmp_path, ea):
     assert len(ours) == 4
 
 
-def test_tag_set_from_empty_is_stage_4(src, tmp_path):
-    """EA inserts a PROFILE application and a profile stereotype for it (ruling R1)."""
-    with pytest.raises(XmiPatchError, match="stage 4"):
-        _apply(src, tmp_path, ("t_objectproperties", EMPTY_VALUE, "attr_value", "now set"))
-    assert not (tmp_path / "out.xmi").exists()
-
-
-def test_tag_cleared_is_stage_4(src, tmp_path):
-    with pytest.raises(XmiPatchError, match="stage 4"):
-        _apply(src, tmp_path, ("t_objectproperties", WITH_NOTES, "attr_value", None))
-
-
-def test_tag_value_to_memo_is_stage_4(src, tmp_path):
-    with pytest.raises(XmiPatchError, match="stage 4"):
-        _apply(src, tmp_path, ("t_objectproperties", WITH_NOTES, "attr_value", "<memo>"))
+@pytest.mark.parametrize(
+    "tag, column, value",
+    [(EMPTY_VALUE, "attr_value", "now set"), (WITH_NOTES, "attr_value", None), (WITH_NOTES, "attr_value", "<memo>")],
+    ids=["set", "cleared", "to-memo"],
+)
+def test_tag_structural_value_edits_are_planned(src, tmp_path, tag, column, value):
+    """Clearing a tag or switching it to ``<memo>`` moves its profile copy: the structural planner writes it
+    (``test_structural_tags`` compares it with EA's)."""
+    backend = XmiBackend.for_file(src)
+    old = backend.load().get("t_objectproperties", ea_guid(tag)).values.get(column)
+    update = Update("t_objectproperties", ea_guid(tag), {column: (old, value)})
+    backend.apply(ChangeSet(updates=[update]), tmp_path / "out.xmi")
+    assert _records(tmp_path / "out.xmi").get("t_objectproperties", ea_guid(tag)).values.get(column) == value
 
 
 def test_memo_tag_notes_follow_into_profile_copy(src, tmp_path):
@@ -273,13 +271,13 @@ def test_clearing_a_name_refused(src, tmp_path):
         _apply(src, tmp_path, ("t_object", ALPHA, "attr_name", None))
 
 
-def test_new_tag_refused_names_stage_4(src, tmp_path):
+def test_new_tag_is_planned(src, tmp_path):
     backend = XmiBackend.for_file(src)
     record = backend.load().get("t_objectproperties", ea_guid(WITH_NOTES))
-    values = dict(record.values, attr_ea_guid="{NEW}", attr_property="fresh")
-    insert = Insert(Record("t_objectproperties", "{NEW}", values))
-    with pytest.raises(XmiPatchError, match="stage 4"):
-        backend.apply(ChangeSet(inserts=[insert]), tmp_path / "out.xmi")
+    values = dict(record.values, attr_ea_guid="{0F0F0F0F-0000-4000-8000-000000000001}", attr_property="fresh")
+    insert = Insert(Record("t_objectproperties", values["attr_ea_guid"], values))
+    backend.apply(ChangeSet(inserts=[insert]), tmp_path / "out.xmi")
+    assert _records(tmp_path / "out.xmi").get("t_objectproperties", values["attr_ea_guid"]).values == values
 
 
 def _records(path):

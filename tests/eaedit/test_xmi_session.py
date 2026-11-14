@@ -139,7 +139,7 @@ def test_preview_names_unwritable_changes(xmi):
     reasons = session.preview().unwritable
     # every insert and the update are named, each once
     assert len(reasons) == 3
-    assert sum("cannot insert t_stereotypes" in r and "stage 4" in r for r in reasons) == 1
+    assert sum("cannot insert t_stereotypes" in r and "not observed in EA" in r for r in reasons) == 1
     xref = changes.inserts[1].record.key
     assert sum(f"cannot insert t_xref {xref}" in r and "stage 4" in r for r in reasons) == 1
     assert sum(f"t_object {ALPHA} attr_stereotype" in r and "not editable" in r for r in reasons) == 1
@@ -261,3 +261,28 @@ def test_rename_class_and_retype_attribute_to_it(xmi):
     assert 'xmi:idref="EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2"' in text[start : start + 3000]
     result = diff(original, reopened)
     assert not result.inserts and not result.deletes
+
+
+def test_set_and_delete_tags_commit_on_xmi(tmp_path):
+    """Stage 4 tags through a Session: a new element tag and attribute tag (EA's GUIDs from probe 4), a deleted
+    tag and a cleared one commit, and the file re-opens with them."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-probe4-before.xmi", path)
+    new_tag, new_attr_tag = "{C012AE52-011B-4a29-B9FE-93B7AEDE48A3}", "{D5E1E7C4-B585-47a2-809B-4311DA78C82E}"
+    session = _open(path)
+    session.queue_guids([new_tag])
+    session.set_tag(ZETA, "newTag", "x")
+    session.queue_guids([new_attr_tag])
+    session.set_tag(SECOND, "newAttrTag", "1")
+    session.delete_tag(ALPHA, "Bplain")
+    session.set_tag(ALPHA, "aplain", None)
+    assert session.preview().unwritable == []
+    session.commit()
+    records = XmiBackend(path).load()
+    assert records.get("t_objectproperties", new_tag).values["attr_value"] == "x"
+    assert records.get("t_attributetag", new_attr_tag).values["attr_elementid"] == Ref("t_attribute", SECOND)
+    assert records.get("t_objectproperties", "{C93BFB97-9DA4-4d48-9D9D-B15154930D5D}") is None
+    assert records.get("t_objectproperties", "{0627F263-A2A1-4072-9D6C-A347DF902C37}").values.get("attr_value") is None
+    text = path.read_text(encoding="cp1252")
+    assert '<thecustomprofile:newTag base_Class="EAID_2DD717E3_F3B0_46dd_BED5_79FA3C8F30D2" newTag="x"/>' in text
+    assert "thecustomprofile:Bplain" not in text and 'xmi:id="Bplain"' not in text

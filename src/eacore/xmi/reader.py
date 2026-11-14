@@ -112,11 +112,13 @@ each with the ``forms`` form its attribute holds:
   ``style/@value``;
 - ``t_connector``: an association's name at UML ``packagedElement/@name``, EXT ``connector/@name``
   and ``labels/@mt`` (other connector types refused); notes at ``documentation/@value``;
-- tags: Value and Notes in ``tag/@value`` (or an attribute tag's ``@notes``), and for element and
-  connector tags the profile application ``<profile:NAME base_X="OWNER" NAME="…"/>`` in ``uml:Model``
-  that holds the non-empty effective value (Value, or Notes when Value is ``<memo>``). A copy that is
-  missing or ambiguous refuses that column; ``refusal`` refuses the changes EA makes structurally
-  (setting or clearing the effective value, Value to or from ``<memo>``: stage 4).
+- tags: Value and Notes in ``tag/@value`` (or an attribute tag's ``@notes``), and the profile
+  application ``<profile:NAME base_X="OWNER" NAME="…"/>`` in ``uml:Model`` that holds the non-empty
+  effective value (Value, or Notes when Value is ``<memo>``). For element and connector tags a copy
+  that is missing or ambiguous refuses that column; an attribute tag may have none (its value can sit
+  in another profile's application, as SysML's ``unit``), and then has no copy. Setting or clearing the
+  effective value and switching Value to or from ``<memo>`` add, remove or move the copy: the
+  structural planner (``eacore.xmi.structure``) writes those.
 
 Refused columns are in ``SourceMap.refused`` with the reason, not in the map.
 """
@@ -164,8 +166,10 @@ EDITABLE: dict[str, frozenset[str]] = {
     "t_attributetag": frozenset({"attr_value", "attr_notes"}),
     "t_connectortag": frozenset({"attr_value", "attr_notes"}),
 }
-#: tag tables whose non-empty effective value EA copies into a profile application in uml:Model
-_PROFILED_TAGS = frozenset({"t_objectproperties", "t_connectortag"})
+#: tag tables whose non-empty effective value EA copies into a profile application in uml:Model (an
+#: attribute tag's copy is optional: ``_OPTIONAL_COPY``)
+_PROFILED_TAGS = frozenset({"t_objectproperties", "t_connectortag", "t_attributetag"})
+_OPTIONAL_COPY = frozenset({"t_attributetag"})
 #: a tag value standing for "the value is in the notes"
 _MEMO = "<memo>"
 
@@ -489,8 +493,10 @@ class _Reader:
         column, form = ("attr_notes", "note") if memo else ("attr_value", "text")
         field = (table, key, column)
         if not values.get(column) or field in self.source.refused:
-            return  # empty: no copy, and setting it is refused at write time (stage 4)
+            return  # empty: no copy (the structural planner adds one when it is set)
         copies = self.profile.get((self.get(owner, "xmi:idref"), name), [])
+        if not copies and table in _OPTIONAL_COPY:
+            return
         if len(copies) != 1 or same != 1:
             self.refuse(field, f"its profile application copy <{name} base_…> cannot be placed in the file")
             return
@@ -1247,9 +1253,8 @@ def refusal(
     a primitive with an ``EAJava_<type>`` element. Adding that element is stage 4 (R4). ``classifiers``
     gives the elements' names after the change set (default: ``source.classifiers``, as read).
 
-    A tag's non-empty effective value (Value, or Notes when Value is ``<memo>``) has a profile
-    application copy. Setting or clearing it makes EA add or remove that application and a profile
-    stereotype, and switching Value to or from ``<memo>`` moves the copy: structural, stage 4 (R1).
+    A tag's changes are not refused here: setting or clearing its effective value, or switching Value
+    to or from ``<memo>``, is planned structurally (``eacore.xmi.structure``).
     """
     if table == "t_attribute" and {"attr_lowerbound", "attr_upperbound"} & changes.keys():
         reason = _bounds_refusal(values, changes)
@@ -1258,19 +1263,6 @@ def refusal(
     if table == "t_attribute" and {"attr_type", "attr_classifier"} & changes.keys():
         source = source or SourceMap()
         return _type_refusal(values, changes, source, source.classifiers if classifiers is None else classifiers)
-    if table not in _PROFILED_TAGS or not {"attr_value", "attr_notes"} & changes.keys():
-        return None
-
-    def effective(value: Any, notes: Any) -> Any:
-        return notes if value == _MEMO else value
-
-    old_value, old_notes = values.get("attr_value"), values.get("attr_notes")
-    new_value = changes["attr_value"][1] if "attr_value" in changes else old_value
-    new_notes = changes["attr_notes"][1] if "attr_notes" in changes else old_notes
-    if (old_value == _MEMO) != (new_value == _MEMO):
-        return f"changing a tag value to or from {_MEMO} moves its profile application copy (stage 4)"
-    if bool(effective(old_value, old_notes)) != bool(effective(new_value, new_notes)):
-        return "setting or clearing a tag's value adds or removes its profile application (stage 4)"
     return None
 
 
