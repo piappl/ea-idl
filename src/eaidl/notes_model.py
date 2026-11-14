@@ -16,13 +16,14 @@ class NoteType(str, Enum):
     CLASS_LINKED = "class_linked"
     ATTRIBUTE_MAIN = "attribute_main"
     ATTRIBUTE_LINKED = "attribute_linked"
+    CONNECTOR_MAIN = "connector_main"
 
 
 class NoteMetadata(BaseModel):
     """Metadata for a single note in the export."""
 
     note_type: NoteType = Field(..., description="Type of note")
-    object_id: int = Field(..., description="ID of package/class/attribute", gt=0)
+    object_id: int = Field(..., description="ID of package/class/attribute/connector", gt=0)
     note_id: Optional[int] = Field(None, description="ID of Note object (None for main notes)", gt=0)
     namespace: List[str] = Field(..., description="Full namespace path")
     object_name: str = Field(..., min_length=1, description="Name of package/class/attribute")
@@ -37,7 +38,9 @@ class NoteMetadata(BaseModel):
     )
     path: str = Field(..., min_length=1, description="Hierarchical path for structure")
     object_guid: Optional[str] = Field(
-        None, pattern=r"^\{[A-Fa-f0-9\-]+\}$", description="GUID for attributes (attr_object_id is not unique)"
+        None,
+        pattern=r"^\{[A-Fa-f0-9\-]+\}$",
+        description="GUID of the package/class/attribute/connector the note belongs to",
     )
 
     note_guid: Optional[str] = Field(

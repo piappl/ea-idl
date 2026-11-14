@@ -303,6 +303,8 @@ Save this file when done and send it back for import.
                 DocxFormatter._add_class_note(doc, note)
             elif note.note_type in (NoteType.ATTRIBUTE_MAIN, NoteType.ATTRIBUTE_LINKED):
                 DocxFormatter._add_attribute_note(doc, note)
+            elif note.note_type == NoteType.CONNECTOR_MAIN:
+                DocxFormatter._add_connector_note(doc, note)
 
     @staticmethod
     def _add_package_note(doc: Document, note: NoteMetadata):
@@ -337,6 +339,13 @@ Save this file when done and send it back for import.
             heading_text = f"Attribute Linked Note: {note.object_name} (#{note.note_id})"
 
         doc.add_heading(heading_text, level=4)
+        DocxFormatter._add_note_metadata_table(doc, note)
+        DocxFormatter._add_note_content(doc, note)
+
+    @staticmethod
+    def _add_connector_note(doc: Document, note: NoteMetadata):
+        """Add a connector note section (under its source class)."""
+        doc.add_heading(f"Connector: {note.object_name}", level=4)
         DocxFormatter._add_note_metadata_table(doc, note)
         DocxFormatter._add_note_content(doc, note)
 

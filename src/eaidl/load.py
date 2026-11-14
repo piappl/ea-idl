@@ -390,6 +390,9 @@ class ModelParser:
                 connector_sub_type=t_connector.attr_subtype,
                 start_object_id=t_connector.attr_start_object_id,
                 end_object_id=t_connector.attr_end_object_id,
+                name=t_connector.attr_name,
+                guid=t_connector.attr_ea_guid,
+                raw_notes=t_connector.attr_notes,
                 stereotypes=stereotypes,
                 source=ModelConnectionEnd(
                     cardinality=t_connector.attr_sourcecard,
@@ -1243,6 +1246,7 @@ class ModelParser:
             model_class.namespace = parent_package.namespace
 
         self._parse_class_basic_metadata(model_class, t_object)
+        self._parse_source_connections(model_class)
         self._parse_generalization(model_class)
         self._parse_class_attributes(parent_package, model_class)
         self._parse_typedef_dependencies(model_class)
@@ -1267,6 +1271,14 @@ class ModelParser:
             )
         model_class.raw_notes = t_object.attr_note
         model_class.notes = strip_html(t_object.attr_note, special=True)
+
+    def _parse_source_connections(self, model_class: ModelClass) -> None:
+        """Keep the connectors that start at this class (their notes are exported with the class)."""
+        try:
+            model_class.connections = self.get_object_connections(model_class.object_id, mode="source")
+        except pydantic.ValidationError as e:
+            log.error("Unable to get connections %s %s", model_class.namespace, model_class.name)
+            log.exception(e)
 
     def _parse_generalization(self, model_class: ModelClass) -> None:
         """Parse generalization (inheritance) links."""

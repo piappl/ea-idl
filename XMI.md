@@ -118,8 +118,9 @@ naming the record, column and value; the rest of the model is still read.
 
 ## What is written
 
-`import-notes` writes element notes and attribute notes (package, class, attribute and Note-object notes as
-`export-notes` lists them). `eacore`'s XMI backend writes these notes and the properties listed below. Anything else
+`import-notes` writes element, attribute and connector notes (package, class, attribute, connector and Note-object
+notes as `export-notes` lists them). A connector note is the connector's `documentation/@value`; EA leaves the
+attribute out for an empty note, and it is added when a note becomes non-empty. `eacore`'s XMI backend writes these notes and the properties listed below. Anything else
 in the file is left byte-for-byte as EA wrote it: a write replaces only the changed values, at every copy EA keeps of
 them, using EA's own escaping and encoding. Every write is re-read and checked before it replaces the output: the
 file must read back with exactly the intended changes, or nothing is written.

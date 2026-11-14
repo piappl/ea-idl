@@ -109,6 +109,11 @@ class ModelConnection(LocalBaseModel):
     ] = None
     start_object_id: int
     end_object_id: int
+    #: The connector's name (EA's ``Name``), if it has one
+    name: Optional[str] = None
+    guid: Optional[EaGuid] = None
+    #: The note exactly as EA stores it; used by notes export/import
+    raw_notes: Optional[str] = None
     stereotypes: List[str] = []
     source: ModelConnectionEnd = ModelConnectionEnd()
     destination: ModelConnectionEnd = ModelConnectionEnd()
@@ -218,6 +223,8 @@ class ModelClass(LocalBaseModel):
     values_enums: List[str] = []
     #: Additional notes linked to this class via NoteLink connectors
     linked_notes: List[LinkedNote] = []
+    #: Connectors (other than NoteLinks) that start at this class
+    connections: List[ModelConnection] = []
     is_union: bool = False
     is_enum: bool = False
     is_typedef: bool = False

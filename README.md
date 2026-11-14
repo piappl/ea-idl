@@ -86,7 +86,7 @@ Every read-only command also runs on an EA XMI 2.1 export (`database_url: xmi://
 Export model notes to DOCX for non-EA users to edit, then import changes back:
 
 ```sh
-# Export all notes to DOCX (hierarchical: packages/classes/attributes)
+# Export all notes to DOCX (hierarchical: packages/classes/attributes/connectors)
 uv run eaidl export-notes --config config/sqlite.yaml --output notes.docx
 
 # Import changes (dry-run by default, use --no-dry-run to commit)
@@ -109,6 +109,11 @@ keeps EA's stored text byte for byte.
   has not changed them since the export; an old file can't tell an edit from an EA change, so such a note, and every
   edited note, is reported as a checksum mismatch instead of being written (and `--strict` stops). Export the notes
   again and redo those edits.
+- Connector notes are exported for every connector eaidl loads between two classes in the exported packages
+  (associations, generalizations, `<<union>>`/`<<values>>` links and the like; not NoteLinks), once per connector,
+  listed under its source class as `connector:<name>` (or `connector:<type> to <target> as <role>` when it has no
+  name). They are matched by the connector's GUID (`object_guid`). Notes files from before connector notes import as
+  before.
 - Two lists that follow each other directly in a note read as one markdown list. Editing an item in either writes
   them back as a single list; no text is lost, but the boundary between them is.
 

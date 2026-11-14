@@ -1,7 +1,7 @@
 """Core notes collection and import logic shared between formats."""
 
 import hashlib
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from sqlalchemy import func
 
@@ -9,6 +9,7 @@ from eaidl.config import Configuration
 from eaidl.html_utils import strip_html
 from eaidl.load import ModelParser, base
 from eaidl.model import _normalise_ea_guid, ModelAttribute, ModelClass, ModelPackage
+from eaidl.tree_utils import traverse_packages
 from eaidl.notes_markup import ea_to_markdown, markdown_checksum, merge_markdown, normalise_markdown
 from eaidl.notes_model import (
     ImportStatus,
@@ -21,6 +22,10 @@ from eaidl.notes_model import (
 )
 
 
+#: Note types whose row keeps the note in ``Notes`` (t_attribute, t_connector), not ``Note`` (t_object)
+_NOTES_COLUMN = (NoteType.ATTRIBUTE_MAIN, NoteType.CONNECTOR_MAIN)
+
+
 class NotesCollector:
     """Collects all notes from model into Pydantic-based exportable format."""
 
@@ -28,9 +33,14 @@ class NotesCollector:
         self.config = config
         self.model = model
         self.notes: List[NoteMetadata] = []
+        #: object id -> class, for every class in the exported packages
+        self.classes_in_scope: Dict[int, ModelClass] = {}
 
     def collect_all_notes(self) -> NotesExport:
         """Walk entire model tree and collect all notes."""
+        # Connector notes are exported for connectors between classes in scope
+        scope = [package for package in self.model if package.name != "ext"]
+        traverse_packages(scope, class_visitor=lambda cls, _pkg: self.classes_in_scope.setdefault(cls.object_id, cls))
         for package in self.model:
             if package.name == "ext":  # Skip generated ext package
                 continue
@@ -113,6 +123,32 @@ class NotesCollector:
         # Attribute notes
         for attr in cls.attributes:
             self._collect_attribute_notes(attr, path, cls.namespace)
+
+        # Connector notes (each connector once, under its source class)
+        self._collect_connector_notes(cls, path)
+
+    def _collect_connector_notes(self, cls: ModelClass, class_path: str):
+        """Collect the notes of the connectors from ``cls`` to a class in scope."""
+        notes = []
+        for connection in cls.connections:
+            destination = self.classes_in_scope.get(connection.end_object_id)
+            if destination is None:
+                continue
+            label = connection.name or f"{connection.connector_type} to {destination.name}"
+            if not connection.name and connection.destination.role:
+                label += f" as {connection.destination.role}"
+            notes.append((label, connection.guid or "", connection))
+        # ordered by label, then GUID: integer ids differ between a .qea and its XMI export
+        for label, _guid, connection in sorted(notes, key=lambda n: (n[0], n[1])):
+            self._add_note(
+                note_type=NoteType.CONNECTOR_MAIN,
+                object_id=connection.connector_id,
+                namespace=cls.namespace,
+                object_name=label,
+                content_html=connection.raw_notes,
+                path=f"{class_path}/connector:{label}",
+                object_guid=connection.guid,
+            )
 
     def _collect_attribute_notes(self, attr: ModelAttribute, class_path: str, parent_namespace: List[str]):
         """Collect notes from an attribute."""
@@ -289,7 +325,7 @@ class NotesImporter:
         return func.lower(func.replace(func.replace(column, "{", ""), "}", "")) == normalised
 
     def _find_row(self, note_type: NoteType, object_id, note_id, object_guid, note_guid):
-        """Find the t_object / t_attribute row a note targets.
+        """Find the t_object / t_attribute / t_connector row a note targets.
 
         Uses the GUID when the notes file has one (``note_guid`` for Note-object types,
         otherwise ``object_guid``); falls back to ids only when the GUID is absent.
@@ -302,6 +338,14 @@ class NotesImporter:
             if note_guid:
                 return session.query(TObject).filter(self._guid_matches(TObject.attr_ea_guid, note_guid)).first()
             return session.query(TObject).filter(TObject.attr_object_id == note_id).first()
+
+        if note_type == NoteType.CONNECTOR_MAIN:
+            TConnector = base.classes.t_connector
+            if object_guid:
+                return (
+                    session.query(TConnector).filter(self._guid_matches(TConnector.attr_ea_guid, object_guid)).first()
+                )
+            return session.query(TConnector).filter(TConnector.attr_connector_id == object_id).first()
 
         if note_type == NoteType.ATTRIBUTE_MAIN:
             # attr_object_id is not unique (it is the parent class id), so a GUID is required
@@ -326,7 +370,7 @@ class NotesImporter:
         row = self._find_row(note.note_type, note.object_id, note.note_id, note.object_guid, note.note_guid)
         if row is None:
             return None
-        if note.note_type == NoteType.ATTRIBUTE_MAIN:
+        if note.note_type in _NOTES_COLUMN:
             return row.attr_notes or ""
         return row.attr_note or ""
 
@@ -346,7 +390,7 @@ class NotesImporter:
         row = self._find_row(result.note_type, result.object_id, result.note_id, result.object_guid, result.note_guid)
         if row is None:
             return
-        column = "attr_notes" if result.note_type == NoteType.ATTRIBUTE_MAIN else "attr_note"
+        column = "attr_notes" if result.note_type in _NOTES_COLUMN else "attr_note"
         stored = getattr(row, column)
         updated = merge_markdown(stored or "", result.new_content)
         if updated != (stored or ""):
@@ -378,6 +422,6 @@ class NotesImporter:
 
 def _legacy_markdown(note: NoteMetadata, stored: str) -> str:
     """The markdown an eaidl before content checksums exported for ``stored``."""
-    if note.note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN, NoteType.ATTRIBUTE_MAIN):
+    if note.note_type in (NoteType.PACKAGE_MAIN, NoteType.CLASS_MAIN, *_NOTES_COLUMN):
         return strip_html(strip_html(stored, special=True)) or ""
     return strip_html(stored) or ""
