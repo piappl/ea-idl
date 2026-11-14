@@ -72,6 +72,41 @@ def column_reflect(inspector, table, column_info):
 # find_class moved to eaidl.utils.find_class_by_id for reusability
 
 
+#: Standard IDL4 annotations (IDL 4.2 §8.3 and DDS-XTypes) whose parameters are all optional, so they are
+#: valid without a value.
+IDL_MARKER_ANNOTATIONS = frozenset(
+    {
+        "optional",
+        "key",
+        "must_understand",
+        "external",
+        "nested",
+        "default_nested",
+        "final",
+        "appendable",
+        "mutable",
+        "non_serialized",
+        "autoid",
+        "hashid",
+        "topic",
+        "oneway",
+        "ami",
+        "service",
+    }
+)
+
+
+def _is_marker_annotation(config_key: str, prop_config) -> bool:
+    """True if the annotation is valid IDL without a value.
+
+    A custom (``ext::``) annotation is declared with its ``idl_types`` members, so one without members takes no
+    value. A standard annotation takes none only if IDL4 makes all its parameters optional.
+    """
+    if prop_config.idl_default:
+        return (prop_config.idl_name or config_key) in IDL_MARKER_ANNOTATIONS
+    return not prop_config.idl_types
+
+
 class ModelParser:
     #: Parsers opened inside each active ``closing_opened()`` block (innermost last).
     _tracking: List[List["ModelParser"]] = []
@@ -1321,7 +1356,22 @@ class ModelParser:
             if found:
                 config_key, prop_config = found
                 val = None
-                # a tag with no value (NULL) has no value to cast
+                if t_property.attr_value is None:
+                    # A tag with no value (NULL): a marker annotation is still meaningful, one that takes a
+                    # value would be invalid IDL without it.
+                    if not _is_marker_annotation(config_key, prop_config):
+                        log.warning(
+                            "Class %s: tag %s has no value; annotation %s takes one, left out",
+                            model_class.name,
+                            t_property.attr_property,
+                            prop_config.idl_name or config_key,
+                        )
+                        continue
+                    log.warning(
+                        "Class %s: tag %s has no value; emitted as a bare annotation",
+                        model_class.name,
+                        t_property.attr_property,
+                    )
                 for item in [] if t_property.attr_value is None else [int, float, str]:
                     val = try_cast(t_property.attr_value, item)
                     if val is not None:

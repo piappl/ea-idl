@@ -464,3 +464,52 @@ def test_tags_differing_only_in_case_are_ordered_by_exact_name(tmp_path):
         config.annotations[tag] = AnnotationType(idl_default=False)
     alpha = find_class(ModelParser(config).load(), lambda c: c.name == "Alpha")
     assert [p for p in alpha.properties if p.lower() == "ext::foo"] == ["ext::Foo", "ext::foo"]
+
+
+def _load_alpha_with_empty_value_tag(annotation):
+    """Load probe class Alpha with its NULL-valued ``emptyValue`` tag configured as ``annotation``."""
+    from pathlib import Path
+
+    from eaidl.tree_utils import find_class
+
+    config = Configuration()
+    config.database_url = f"sqlite+pysqlite:///{(Path(__file__).parent / 'data' / 'nafv4-probe.qea').as_posix()}"
+    config.root_packages = [CORE_PACKAGE_GUID]
+    config.annotations = {"emptyValue": annotation}
+    return find_class(ModelParser(config).load(), lambda c: c.name == "Alpha")
+
+
+def test_empty_valued_marker_annotation_is_emitted_bare(caplog):
+    """A tag with no value configured as a marker annotation (no ``idl_types``) is emitted bare, with a warning."""
+    from eaidl.config import AnnotationType
+
+    alpha = _load_alpha_with_empty_value_tag(AnnotationType(idl_default=False))
+    assert alpha.properties["ext::emptyValue"].value is None
+    assert any("emptyValue" in r.message and "Alpha" in r.message for r in caplog.records if r.levelname == "WARNING")
+
+
+def test_empty_valued_standard_marker_annotation_is_emitted_bare():
+    """``@optional`` takes no value, so a tag without one still emits it."""
+    from eaidl.config import AnnotationType
+
+    alpha = _load_alpha_with_empty_value_tag(AnnotationType(idl_name="optional", idl_default=True))
+    assert alpha.properties["optional"].value is None
+
+
+@pytest.mark.parametrize(
+    "annotation, key",
+    [
+        ({"idl_default": False, "idl_types": ["unsigned long value;"]}, "ext::emptyValue"),
+        ({"idl_name": "min", "idl_default": True}, "min"),
+        ({"idl_default": True}, "emptyValue"),
+    ],
+)
+def test_empty_valued_value_annotation_is_left_out(caplog, annotation, key):
+    """An annotation that takes a value is invalid IDL without one, so a tag with no value is left out,
+    with a warning naming the class and the tag."""
+    from eaidl.config import AnnotationType
+
+    alpha = _load_alpha_with_empty_value_tag(AnnotationType(**annotation))
+    assert key not in alpha.properties
+    warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+    assert any("emptyValue" in m and "Alpha" in m for m in warnings), warnings

@@ -49,6 +49,10 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
   come out in tag-name order, ignoring case (names that differ only in case in exact-name order), the same from the
   `.qea` and from XMI: that is the order EA writes tags into XMI. This was a one-time change of the IDL generated
   from a `.qea`, which used to follow the order of the tag rows.
+- **A tag with no value** (EA stores NULL, XMI writes an empty value) gives a bare annotation if the annotation takes
+  no value (`@optional`, or a custom annotation without `idl_types`); an annotation that takes a value (`@min`,
+  `@ext::max_items`, ...) is left out, since it is invalid IDL without one. Both log a warning naming the class and
+  tag.
 - **Relations leaving the export** are dropped with a warning, as for notes: a `core` export has no generalization
   or abstraction to a class outside `core`, and a Note's link to a connector outside it is removed.
 - **Integer ids** (`Object_ID`, `Package_ID`, ...) differ from the `.qea`; use GUIDs to match things up. The
