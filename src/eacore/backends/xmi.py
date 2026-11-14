@@ -20,13 +20,16 @@ from typing import Any
 from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import Key, RecordSet, key_str
-from eacore.xmi.codec import decode_attr, encode_attr, note_from_xmi, note_to_xmi
+from eacore.xmi.codec import decode_attr, encode_attr
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
+from eacore.xmi.forms import FORMS
 from eacore.xmi.reader import EDITABLE, Location, SourceMap, read_records
 
 _BOM = "﻿"
 
 Field = tuple[str, Key, str]
+#: an attribute of a tag in the document: (tag index, attribute name)
+Slot = tuple[int, str]
 
 
 class XmiPatchError(RuntimeError):
@@ -108,9 +111,11 @@ class XmiBackend:
         if doc.info.status == "provisional":
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
 
-        # 3. Old values at every location, then the patches.
+        # 3. Old values at every location, then the patches. Columns that share an attribute compose.
         patches: list[_Patch] = []
-        intended: dict[Location, Any] = {}
+        final: dict[Slot, str | None] = {}
+        pending: dict[Slot, list[tuple[str, str, Location, Any]]] = {}
+        seen: set[Field] = set()
         for update in changes.updates:
             if records.get(update.table, update.key) is None:
                 raise XmiPatchError(f"{update.table} {key_str(update.key)}: no such record in {self.path}")
@@ -129,15 +134,25 @@ class XmiBackend:
                         )
                 if old == new:
                     continue
+                if (update.table, update.key, column) in seen:
+                    raise XmiPatchError(f"{what}: location changed twice")
+                seen.add((update.table, update.key, column))
                 for loc in locations:
-                    patch = self._patch(doc, loc, new, what)
-                    if patch is None:
-                        continue
-                    if loc in intended:
-                        raise XmiPatchError(f"{what}: location changed twice")
-                    # R7: the value as the reader will give it back (bare "\n" re-reads as "\r\n")
-                    intended[loc] = note_from_xmi(note_to_xmi(new or ""))
-                    patches.append(patch)
+                    pending.setdefault((loc.tag_index, loc.attr), []).append((column, what, loc, new))
+        for slot, entries in pending.items():
+            tag = doc.tags[slot[0]]
+            span = tag.attrs.get(slot[1])
+            text = None if span is None else decode_attr(doc.text[span.start : span.end])
+            for column, what, loc, new in sorted(entries, key=lambda e: e[0]):
+                try:
+                    text = FORMS[loc.form].write(new, text)
+                except ValueError as exc:
+                    raise XmiPatchError(f"{what}: {exc}") from exc
+            loc = entries[0][2]
+            patch = self._patch(doc, loc, text, entries[0][1])
+            if patch is not None:
+                final[slot] = text or ""
+                patches.append(patch)
 
         # 4. Patch back to front, 5. encode.
         patches.sort(key=lambda p: p.start)
@@ -162,7 +177,7 @@ class XmiBackend:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            self._verify(doc, records, patches, intended, tmp, bom)
+            self._verify(doc, records, patches, final, tmp, bom)
             # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
             os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
             os.replace(tmp, dest)
@@ -174,24 +189,24 @@ class XmiBackend:
         return dest
 
     @staticmethod
-    def _current(doc: XmiDocument, loc: Location) -> str | None:
+    def _current(doc: XmiDocument, loc: Location) -> Any:
         """The value at ``loc`` in ``.qea`` form, or None if the attribute is absent."""
         span = doc.tags[loc.tag_index].attrs.get(loc.attr)
-        if span is None:
-            return None
-        return note_from_xmi(decode_attr(doc.text[span.start : span.end]))
+        text = None if span is None else decode_attr(doc.text[span.start : span.end])
+        return FORMS[loc.form].read(text)
 
     @staticmethod
-    def _patch(doc: XmiDocument, loc: Location, new: str | None, what: str) -> _Patch | None:
+    def _patch(doc: XmiDocument, loc: Location, text: str | None, what: str) -> _Patch | None:
+        """Patch that makes the attribute at ``loc`` read ``text`` (decoded); None if nothing to write."""
         tag = doc.tags[loc.tag_index]
-        escaped = encode_attr(note_to_xmi(new or ""), doc.encoding)
+        escaped = encode_attr(text or "", doc.encoding)
         if loc.present:
             span = tag.attrs[loc.attr]
             if doc.text[span.start - 1] == "'":
                 escaped = escaped.replace("'", "&apos;")
             return _Patch(span.start, span.end, escaped, loc)
-        if not new:
-            return None  # an empty note stays absent, as EA writes it
+        if not text:
+            return None  # an empty value stays absent, as EA writes it
         if loc.attr in tag.attrs:
             raise XmiPatchError(f"{what}: <{tag.name} {loc.attr}> unexpectedly present")
         # F6: append as the last attribute, i.e. just before EA's '/>' or '>'
@@ -203,7 +218,7 @@ class XmiBackend:
         doc: XmiDocument,
         records: RecordSet,
         patches: list[_Patch],
-        intended: dict[Location, Any],
+        final: dict[Slot, str | None],
         tmp: Path,
         bom: bool,
     ) -> None:
@@ -241,7 +256,11 @@ class XmiBackend:
             raise fail(f"output does not re-read: {exc}") from exc
         expected: set[tuple[str, Key, str, Any]] = set()
         for (table, key, column), locations in self._source.items():
-            hit = [intended[loc] for loc in locations if loc in intended]
+            hit = [
+                FORMS[loc.form].read(final[loc.tag_index, loc.attr])
+                for loc in locations
+                if (loc.tag_index, loc.attr) in final
+            ]
             if not hit:
                 continue
             new = hit[0]

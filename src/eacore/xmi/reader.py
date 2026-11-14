@@ -109,6 +109,7 @@ from eacore.records import Key, Record, RecordSet, Ref, TextRefs, key_str
 from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, XmiDocument
+from eacore.xmi.forms import TAG_NOTES
 
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
@@ -155,8 +156,7 @@ _PACKAGE_FLAGS = {
     "attr_batchload": "batchload",
 }
 _RELATED_LINK = re.compile(r"(EAID_[0-9A-Za-z_]+)")
-#: separates a tag's value from its notes in ``tag/@value``
-_TAG_NOTES = "#NOTES#"
+_TAG_NOTES = TAG_NOTES
 _XREF = re.compile(r"\$XREFPROP=(.*?)\$ENDXREF;", re.S)
 _XREF_FIELDS = {
     "XID": "attr_xrefid",
@@ -175,11 +175,13 @@ class Location:
     """Where a value sits: attribute ``attr`` of tag ``tag_index``.
 
     ``present=False`` means the attribute is absent (EA's empty note) and must be inserted on write.
+    ``form`` names the ``eacore.xmi.forms`` form that maps the attribute text to the column value.
     """
 
     tag_index: int
     attr: str
     present: bool
+    form: str = "note"
 
 
 SourceMap = dict[tuple[str, Key, str], list[Location]]
