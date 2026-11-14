@@ -12,6 +12,7 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from eacore.backends import XmiBackend, open_backend
 from eacore.backends.sql import SqlBackend
 from eacore.catalogue import Catalogue, CatalogueSet
 from eacore.changes import ChangeSet, Delete, Insert, Update
@@ -64,6 +65,9 @@ class Preview:
     refused_outside: list[str] = field(default_factory=list)
     #: The policy ``refused_outside`` is judged by: the session's when it refuses (package, connected), else connected.
     judged_by: str = "connected"
+    #: Why ``commit`` would not write these changes to the model file (an XMI export: ``XmiBackend.check``);
+    #: empty for a repository.
+    unwritable: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -162,7 +166,7 @@ def _one(change: Insert | Update | Delete) -> ChangeSet:
 class Session:
     # Instance attributes, declared so an operation named like one is refused (``eaedit.ops.operation``).
     path: Path
-    backend: SqlBackend
+    backend: SqlBackend | XmiBackend
     original: RecordSet
     working: RecordSet
     catalogues: CatalogueSet
@@ -175,7 +179,7 @@ class Session:
     def __init__(
         self,
         path: Path,
-        backend: SqlBackend,
+        backend: SqlBackend | XmiBackend,
         original: RecordSet,
         catalogues: CatalogueSet,
         scope: Scope,
@@ -209,14 +213,17 @@ class Session:
         author: str | None = None,
         clock: Callable[[], datetime] | None = None,
         timezone: str | None = None,
+        allow_unverified: bool = False,
     ) -> Session:
+        """Open the model at ``path``: a repository, or an EA XMI export (edited in place; ``allow_unverified``
+        lets ``commit`` write one from an exporter that is not verified)."""
         load_all()
         if clock is not None and timezone is not None:
             raise InvalidOperationError("pass either clock or timezone, not both")
         if clock is None:
             clock = _local_clock(timezone)
         path = Path(path)
-        backend = SqlBackend.for_file(path)
+        backend = open_backend(path, allow_unverified=allow_unverified)
         try:
             original = backend.load()
             original.meta["path"] = str(path)
@@ -490,6 +497,7 @@ class Session:
             diagrams,
             list(refused),
             judged_by,
+            self.backend.check(changes) if isinstance(self.backend, XmiBackend) else [],
         )
 
     def commit(self) -> ChangeSet:

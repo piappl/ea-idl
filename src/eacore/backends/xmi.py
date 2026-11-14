@@ -80,17 +80,22 @@ def provisional_warning(info: ExporterInfo) -> str:
 
 
 class XmiBackend:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, allow_unverified: bool = False) -> None:
         self.path = Path(path)
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
+        #: write files from an exporter that is not verified (``apply`` may also allow it per call)
+        self.allow_unverified = allow_unverified
         self._doc: XmiDocument | None = None
         self._records: RecordSet | None = None
         self._source: SourceMap = SourceMap()
 
     @classmethod
-    def for_file(cls, path: str | Path) -> XmiBackend:
-        return cls(path)
+    def for_file(cls, path: str | Path, *, allow_unverified: bool = False) -> XmiBackend:
+        return cls(path, allow_unverified=allow_unverified)
+
+    def close(self) -> None:
+        """Nothing to release: the file is read whole and not held open (``SqlBackend.close``'s counterpart)."""
 
     def _open(self) -> XmiDocument:
         if self._doc is None:
@@ -104,49 +109,117 @@ class XmiBackend:
         assert self._records is not None
         return self._records
 
+    def columns(self, table: str) -> list[str]:
+        """Columns the export gives ``table``'s records, in first-seen order (``SqlBackend.columns``' counterpart:
+        an export has no schema, only the values it carries). ``ValueError`` if it has no record of ``table``."""
+        found: dict[str, None] = {}
+        for record in self.load().records(table):
+            found.update(dict.fromkeys(record.values))
+        if not found:
+            raise ValueError(f"{self.path}: no {table} records in this export")
+        return list(found)
+
     @property
     def info(self) -> ExporterInfo:
         return self._open().info
 
+    def check(self, changes: ChangeSet, *, allow_unverified: bool = False) -> list[str]:
+        """Why ``apply`` would refuse ``changes``: its first refusal, as ``apply`` stops there (empty: it would
+        write them). Nothing is written."""
+        return self._plan(changes, allow_unverified)[0]
+
     def apply(self, changes: ChangeSet, dest: Path | None = None, *, allow_unverified: bool = False) -> Path:
         """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path."""
+        reasons, plan = self._plan(changes, allow_unverified)
+        if reasons:
+            raise XmiPatchError(reasons[0])
+        assert plan is not None
+        patches, intended = plan
         doc = self._open()
         records = self.load()
         dest = self.path if dest is None else Path(dest)
+        if doc.info.status == "provisional":
+            warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
 
-        # 1. Only updates of editable columns, and none that is structural in the file.
+        # 4. Patch back to front, 5. encode.
+        patches.sort(key=lambda p: p.start)
+        for before, after in zip(patches, patches[1:], strict=False):
+            if after.start < before.end or after.start == before.start:
+                raise XmiPatchError(f"overlapping patches at offset {after.start}")
+        text = doc.text
+        for patch in reversed(patches):
+            text = text[: patch.start] + patch.value + text[patch.end :]
+        bom = doc.raw.startswith(_BOM.encode("utf-8"))
+        try:
+            data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
+        except UnicodeEncodeError as exc:
+            raise XmiPatchError(f"cannot encode the patched file as {doc.encoding}: {exc}") from exc
+
+        if Path(self.path).read_bytes() != doc.raw:
+            raise XmiPatchError(f"{self.path} changed on disk since it was loaded; nothing was written")
+
+        # 5. Temp file next to dest, 6. verify, rename.
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            self._verify(doc, records, patches, intended, tmp, bom)
+            # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
+            os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        if dest.resolve() == self.path.resolve():
+            self._doc, self._records, self._source = None, None, SourceMap()
+        return dest
+
+    def _structural(self, changes: ChangeSet, records: RecordSet) -> str | None:
+        """1. Only updates of editable columns, and none that is structural in the file: the first refusal."""
         for insert in changes.inserts:
-            raise XmiPatchError(
-                f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
-            )
+            return f"cannot insert {insert.record.table} {key_str(insert.record.key)} into XMI (structural: stage 4)"
         for delete in changes.deletes:
-            raise XmiPatchError(f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)")
+            return f"cannot delete {delete.table} {key_str(delete.key)} from XMI (structural: stage 4)"
         by_record: dict[tuple[str, Key], dict[str, tuple[Any, Any]]] = {}
         for update in changes.updates:
             for column in update.changes:
                 if column not in EDITABLE.get(update.table, frozenset()):
-                    raise XmiPatchError(f"{_what(update.table, update.key, column)}: column is not editable in XMI")
+                    return f"{_what(update.table, update.key, column)}: column is not editable in XMI"
                 reason = self._source.refused.get((update.table, update.key, column))
                 if reason is not None:
-                    raise XmiPatchError(f"{_what(update.table, update.key, column)}: cannot be written: {reason}")
+                    return f"{_what(update.table, update.key, column)}: cannot be written: {reason}"
             by_record.setdefault((update.table, update.key), {}).update(update.changes)
         # a record's changes are judged together, however many updates carry them
         for (table, key), record_changes in by_record.items():
             record = records.get(table, key)
             reason = None if record is None else refusal(table, record.values, record_changes, self._source)
             if reason is not None:
-                raise XmiPatchError(f"{table} {key_str(key)}: {reason}")
+                return f"{table} {key_str(key)}: {reason}"
+        return None
 
+    def _plan(
+        self, changes: ChangeSet, allow_unverified: bool
+    ) -> tuple[list[str], tuple[list[_Patch], dict[Field, Any]] | None]:
+        """Steps 1-3 of ``apply``: the reasons it would refuse, else the patches and the values they write."""
+        doc = self._open()
+        records = self.load()
+        reason = self._structural(changes, records)
+        if reason is not None:
+            return [reason], None
         # 2. Exporter gate.
-        if doc.info.status == "unknown" and not allow_unverified:
-            raise XmiPatchError(
-                f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
-                "pass allow_unverified=True to write anyway"
-            )
-        if doc.info.status == "provisional":
-            warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
+        if doc.info.status == "unknown" and not (allow_unverified or self.allow_unverified):
+            reason = f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
+            return [reason + "pass allow_unverified=True to write anyway"], None
+        try:
+            return [], self._patches(doc, records, changes)
+        except XmiPatchError as exc:
+            return [str(exc)], None
 
-        # 3. Old values at every location, then the patches. Columns that share an attribute compose.
+    def _patches(
+        self, doc: XmiDocument, records: RecordSet, changes: ChangeSet
+    ) -> tuple[list[_Patch], dict[Field, Any]]:
+        """3. Old values at every location, then the patches. Columns that share an attribute compose."""
         patches: list[_Patch] = []
         final: dict[Slot, str] = {}
         written_forms: dict[Slot, set[str]] = {}  # the forms each patched attribute was written in
@@ -259,39 +332,7 @@ class XmiBackend:
                 raise XmiPatchError(f"{_what(*field)}: its copies would not agree on {values[0]!r}")
             intended[field] = values[0]
 
-        # 4. Patch back to front, 5. encode.
-        patches.sort(key=lambda p: p.start)
-        for before, after in zip(patches, patches[1:], strict=False):
-            if after.start < before.end or after.start == before.start:
-                raise XmiPatchError(f"overlapping patches at offset {after.start}")
-        text = doc.text
-        for patch in reversed(patches):
-            text = text[: patch.start] + patch.value + text[patch.end :]
-        bom = doc.raw.startswith(_BOM.encode("utf-8"))
-        try:
-            data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
-        except UnicodeEncodeError as exc:
-            raise XmiPatchError(f"cannot encode the patched file as {doc.encoding}: {exc}") from exc
-
-        if Path(self.path).read_bytes() != doc.raw:
-            raise XmiPatchError(f"{self.path} changed on disk since it was loaded; nothing was written")
-
-        # 5. Temp file next to dest, 6. verify, rename.
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-            self._verify(doc, records, patches, intended, tmp, bom)
-            # mkstemp creates 0600; keep dest's mode, or take the source's for a new file
-            os.chmod(tmp, stat.S_IMODE((dest if dest.exists() else self.path).stat().st_mode))
-            os.replace(tmp, dest)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-        if dest.resolve() == self.path.resolve():
-            self._doc, self._records, self._source = None, None, SourceMap()
-        return dest
+        return patches, intended
 
     @staticmethod
     def _current(doc: XmiDocument, loc: Location) -> Any:

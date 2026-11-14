@@ -353,6 +353,28 @@ records the change file's author unless you pass `author=` (`--author` on the co
   `eacore check`). Problems already in the model are ignored.
 - Under `package`/`connected`, a scope violation at commit also refuses.
 - Work on a copy while trying things out; `eaedit preview` never writes.
+- An XMI export is written in place, and only if every change can be placed exactly (see [XMI exports](#xmi-exports)).
+
+## XMI exports
+
+`Session.open` (and every `eaedit` command) also opens an EA XMI 2.1 export. The content decides, not the
+extension: a file with `<xmi:XMI` in its first 4 KiB is read as XMI (`eacore.backends.open_backend`), anything else
+as a repository. Queries and previews work as on a `.qea`; `commit()` writes the changes into the same file, in
+place, through `eacore`'s XMI backend. It replaces only the changed values and re-reads the result before it
+replaces the file, so a write that would not read back exactly as intended leaves the file untouched.
+
+Only property edits can be written (see [XMI.md](./XMI.md#what-is-written)): names and aliases of elements,
+packages and attributes; element, attribute and connector notes and Note text; attribute types, classifiers and
+multiplicities; connector roles and multiplicities; values and notes of existing tagged values; and the modified
+dates the operations stamp. In operation terms: `update_element` (name, alias, notes), `update_package` (name),
+`update_attribute` (name, notes, type, lower, upper), `set_classifier` on an attribute, `set_tag` on an existing,
+non-empty tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Adding or removing anything
+(elements, attributes, connectors, tags, stereotypes, diagrams) is structural and refused.
+
+`preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`);
+`commit()` then raises `XmiPatchError` and writes nothing. The list holds the first refusal only, as the write stops
+there. A file from an exporter eaedit has not verified (see [XMI.md](./XMI.md#exporter-gate)) is written only with
+`Session.open(..., allow_unverified=True)` or `--allow-unverified` on `eaedit preview`/`eaedit apply`.
 
 ## Acceptance checklist in EA
 

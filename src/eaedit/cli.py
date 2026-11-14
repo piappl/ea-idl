@@ -10,6 +10,7 @@ import click
 import sqlalchemy as sa
 import yaml
 
+from eacore.backends import XmiPatchError
 from eacore.backends.sql import ConcurrentModificationError, NotAnEaRepositoryError, RepositoryLockedError
 from eacore.catalogue import AmbiguousStereotype, save_yaml_all
 from eaedit.catalogue import load_catalogues
@@ -37,7 +38,7 @@ def _errors() -> Iterator[None]:
         for issue in exc.issues:
             click.echo(f"{issue.severity:7} {issue.rule:20} {issue.message}", err=True)
         raise click.ClickException(_line(exc)) from None
-    except (EaeditError, AmbiguousStereotype, RepositoryLockedError, ConcurrentModificationError) as exc:
+    except (EaeditError, AmbiguousStereotype, RepositoryLockedError, ConcurrentModificationError, XmiPatchError) as exc:
         raise click.ClickException(_line(exc)) from None
     except NotAnEaRepositoryError as exc:
         raise click.ClickException(f"{exc}: not an Enterprise Architect repository (no t_object table)") from None
@@ -107,6 +108,11 @@ def _session_options(fn):
         "--policy", type=click.Choice(POLICIES), default="connected", show_default=True, help="Scope policy."
     )(fn)
     fn = click.option("--author", help="Record this author instead of the change file's.")(fn)
+    fn = click.option(
+        "--allow-unverified",
+        is_flag=True,
+        help="Write an XMI export from an exporter eaedit has not verified (check the import in EA).",
+    )(fn)
     fn = click.option("--focus", "focus", multiple=True, help="Package (qualified name or GUID) to keep edits in.")(fn)
     fn = click.option("-c", "--catalogue", "catalogues", multiple=True, type=EXISTING, help="YAML, MDG XML or .qea.")(
         fn
@@ -129,6 +135,8 @@ def _report(session: Session, out: str | None = None, render: bool | None = None
         click.echo(f"new issue: {issue.severity} {issue.rule} {issue.message}")
     for warning in preview.warnings:
         click.echo(f"warning: {warning}")
+    for reason in preview.unwritable:
+        click.echo(f"cannot write: {reason}")
     if out and preview.diagrams:
         folder = Path(out)
         folder.mkdir(parents=True, exist_ok=True)
@@ -145,8 +153,8 @@ def _report(session: Session, out: str | None = None, render: bool | None = None
             click.echo(f"diagram: {folder / f'{name}.svg'}")
 
 
-def _replayed(model, changes, catalogues, focus, policy, author, out=None, render=None) -> Session:
-    session = Session.open(model, focus=focus, policy=policy, catalogues=catalogues)
+def _replayed(model, changes, catalogues, focus, policy, author, allow_unverified, out=None, render=None) -> Session:
+    session = Session.open(model, focus=focus, policy=policy, catalogues=catalogues, allow_unverified=allow_unverified)
     replay(session, changes, author=author)
     _report(session, out, render)
     return session
@@ -155,19 +163,19 @@ def _replayed(model, changes, catalogues, focus, policy, author, out=None, rende
 @cli.command()
 @click.option("--out", type=click.Path(file_okay=False), help="Folder for an SVG of each diagram the changes touch.")
 @_session_options
-def preview(model, changes, catalogues, focus, policy, author, out) -> None:
+def preview(model, changes, catalogues, focus, policy, author, allow_unverified, out) -> None:
     """Replay CHANGES on a working copy of MODEL and print what would change; MODEL is not written."""
     with _errors():
         # Diagrams are rendered only to be written: without --out the SVGs would be thrown away.
-        _replayed(model, changes, catalogues, focus, policy, author, out, render=bool(out))
+        _replayed(model, changes, catalogues, focus, policy, author, allow_unverified, out, render=bool(out))
 
 
 @cli.command()
 @_session_options
-def apply(model, changes, catalogues, focus, policy, author) -> None:
+def apply(model, changes, catalogues, focus, policy, author, allow_unverified) -> None:
     """Replay CHANGES on MODEL and commit them; exit status 1 if the commit is refused."""
     with _errors():
-        session = _replayed(model, changes, catalogues, focus, policy, author, render=False)
+        session = _replayed(model, changes, catalogues, focus, policy, author, allow_unverified, render=False)
         committed = session.commit()
     total = len(committed.inserts) + len(committed.updates) + len(committed.deletes)
     click.echo(f"committed {total} change(s) to {model}")

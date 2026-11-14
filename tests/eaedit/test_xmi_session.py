@@ -1,0 +1,177 @@
+"""eaedit on an EA XMI 2.1 export: the stage 3 property edits commit in place, the rest are named in preview."""
+
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from eacore import backends
+from eacore.backends import SqlBackend, XmiBackend, XmiPatchError
+from eacore.diff import diff
+from eacore.records import Ref
+from eaedit import Session
+from eaedit.cli import cli
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+XMI = DATA / "nafv4-probe-core.xmi"
+FIXED = datetime(2026, 11, 14, 9, 30, 0)
+STAMP = "2026-11-14 09:30:00"
+
+PROBE = "{6C2D8279-3CBE-4ff4-9E5E-211D1FE8EF25}"
+ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
+ZETA = "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}"
+LAST = "{031D90C7-5FAB-45c1-8CB7-061234790BB3}"  # attribute zz_last_name_first (int) of Alpha
+SECOND = "{0B8380EF-9ABB-4ba6-B657-27D39107F602}"  # attribute aa_second (double) of Alpha
+WITH_NOTES = "{CF8DDAB7-EFE1-4610-A438-24A82ADCB528}"  # tag withNotes = v1 on Alpha
+OWNS = "{E3F34CDC-6714-48d4-A59B-6458D41189BC}"  # connector owns, Alpha -> Zeta
+NOTE = "{5FFA3B49-DD5B-4519-B4F7-AD9BB3670BBE}"  # Note "Random note."
+
+
+@pytest.fixture
+def xmi(tmp_path):
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(XMI, path)
+    return path
+
+
+def _open(path, **kwargs):
+    return Session.open(path, clock=lambda: FIXED, **kwargs)
+
+
+def test_open_backend_sniffs_content(xmi, tmp_path, nafv4_path):
+    assert isinstance(backends.open_backend(xmi), XmiBackend)
+    # the content decides, not the extension
+    renamed = tmp_path / "model.qea"
+    shutil.copyfile(XMI, renamed)
+    assert isinstance(backends.open_backend(renamed), XmiBackend)
+    backend = backends.open_backend(nafv4_path)
+    try:
+        assert isinstance(backend, SqlBackend)
+    finally:
+        backend.close()
+
+
+def test_session_opens_xmi(xmi):
+    session = _open(xmi)
+    assert isinstance(session.backend, XmiBackend)
+    assert session.get(ALPHA)["name"] == "Alpha"
+    preview = session.preview()
+    assert preview.changes.is_empty()
+    assert preview.unwritable == []
+    session.backend.close()
+
+
+#: (table, key, column) -> value each op leaves, read back after the commit
+EXPECTED = {
+    ("t_object", ALPHA, "attr_name"): "Alpha2",
+    ("t_object", ALPHA, "attr_alias"): "A2",
+    ("t_attribute", LAST, "attr_name"): "renamed",
+    ("t_attribute", LAST, "attr_lowerbound"): "0",
+    ("t_attribute", LAST, "attr_upperbound"): "*",
+    ("t_attribute", LAST, "attr_type"): "double",
+    ("t_attribute", SECOND, "attr_type"): "Zeta",
+    ("t_attribute", SECOND, "attr_classifier"): Ref("t_object", ZETA),
+    ("t_objectproperties", WITH_NOTES, "attr_value"): "v2",
+    ("t_connector", OWNS, "attr_name"): "owns2",
+    ("t_connector", OWNS, "attr_notes"): "connector note 2",
+    ("t_connector", OWNS, "attr_sourcerole"): "owner2",
+    ("t_connector", OWNS, "attr_destrole"): "things",
+    ("t_connector", OWNS, "attr_sourcecard"): "1",
+    ("t_connector", OWNS, "attr_destcard"): "0..*",
+    ("t_package", PROBE, "attr_name"): "probe2",
+    ("t_object", PROBE, "attr_name"): "probe2",
+    ("t_object", NOTE, "attr_note"): "Random note, edited.",
+}
+#: columns EA derives from an edited one, which read back changed with it
+DERIVED = {("t_connector", OWNS, "attr_top_end_label"): "+things"}
+
+
+def test_every_stage3_op_commits_on_xmi(xmi):
+    session = _open(xmi)
+    original = session.original
+    session.update_element(ALPHA, name="Alpha2", alias="A2")
+    session.update_attribute(LAST, name="renamed", lower="0", upper="*", type="double")
+    session.set_classifier(SECOND, ZETA)
+    session.set_tag(ALPHA, "withNotes", "v2")
+    session.update_connector(
+        OWNS,
+        name="owns2",
+        notes="connector note 2",
+        source_role="owner2",
+        target_role="things",
+        source_card="1",
+        target_card="0..*",
+    )
+    session.update_package(PROBE, name="probe2")
+    session.set_note_text(NOTE, "Random note, edited.")
+    assert session.preview().unwritable == []
+    session.commit()
+
+    reopened = XmiBackend(xmi).load()
+    for (table, key, column), value in {**EXPECTED, **DERIVED}.items():
+        assert reopened.get(table, key).values.get(column) == value, (table, key, column)
+    changed = {(u.table, u.key, c): new for u in diff(original, reopened).updates for c, (_, new) in u.changes.items()}
+    dates = {k: v for k, v in changed.items() if k[2] == "attr_modifieddate"}
+    assert set(dates.values()) == {STAMP}
+    assert {k: v for k, v in changed.items() if k not in dates} == {**EXPECTED, **DERIVED}
+    assert not diff(original, reopened).inserts and not diff(original, reopened).deletes
+
+
+def test_preview_names_unwritable_changes(xmi):
+    session = _open(xmi)
+    session.add_stereotype(ALPHA, "Fresh")
+    reasons = session.preview().unwritable
+    assert len(reasons) == 1
+    assert "stage 4" in reasons[0]
+    before = xmi.read_bytes()
+    with pytest.raises(XmiPatchError, match="stage 4"):
+        session.commit()
+    assert xmi.read_bytes() == before
+
+
+def test_qea_preview_has_no_unwritable(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    try:
+        session.update_element("{308FD88F-3514-4a20-942B-5CF2F35B042F}", name="Message2")
+        assert session.preview().unwritable == []
+    finally:
+        session.backend.close()
+
+
+@pytest.fixture
+def unverified(xmi):
+    xmi.write_bytes(xmi.read_bytes().replace(b'exporterID="1628"', b'exporterID="9999"', 1))
+    return xmi
+
+
+def test_unverified_exporter_needs_flag(unverified):
+    session = _open(unverified)
+    session.update_element(ALPHA, name="Alpha2")
+    reasons = session.preview().unwritable
+    assert len(reasons) == 1 and "not verified" in reasons[0]
+    before = unverified.read_bytes()
+    with pytest.raises(XmiPatchError, match="allow_unverified"):
+        session.commit()
+    assert unverified.read_bytes() == before
+
+    session = _open(unverified, allow_unverified=True)
+    session.update_element(ALPHA, name="Alpha2")
+    assert session.preview().unwritable == []
+    session.commit()
+    assert XmiBackend(unverified).load().get("t_object", ALPHA).values["attr_name"] == "Alpha2"
+
+
+def test_cli_apply_needs_allow_unverified(unverified, tmp_path):
+    changes = tmp_path / "changes.yaml"
+    op = {"op": "update_element", "at": "2026-11-14 09:30:00", "args": {"el": ALPHA, "name": "Alpha2"}}
+    changes.write_text(yaml.safe_dump({"eaedit": 1, "source": "model.xmi", "author": "tester", "ops": [op]}))
+    runner = CliRunner()
+    refused = runner.invoke(cli, ["apply", str(unverified), str(changes)])
+    assert refused.exit_code == 1, refused.output
+    assert "allow_unverified" in refused.output or "--allow-unverified" in refused.output
+    done = runner.invoke(cli, ["apply", "--allow-unverified", str(unverified), str(changes)])
+    assert done.exit_code == 0, done.output
+    assert XmiBackend(unverified).load().get("t_object", ALPHA).values["attr_name"] == "Alpha2"
