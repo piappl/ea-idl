@@ -188,8 +188,8 @@ and connectors) are built together.
 
 | Kind | Insert / delete | Notes |
 |------|-----------------|-------|
-| tag (element, attribute, connector) | add, delete | an empty tag given a value, a value cleared, and a switch to or from `<memo>` as well: the profile application and the stereotype of the `thecustomprofile` profile are added or removed |
-| stereotype on a class, package, attribute or connector | add, remove | from a profile embedded in the export, or the export's custom profile. On an association the label `«name»` is written too |
+| tag (element, attribute, Association) | add, delete | an empty tag given a value, a value cleared, and a switch to or from `<memo>` as well: the profile application and the stereotype of the `thecustomprofile` profile are added or removed |
+| stereotype on a class, package, attribute or Association | add, remove | from a profile embedded in the export, or the export's custom profile. On an association the label `«name»` is written too |
 | attribute | add, delete, reorder | a new primitive type adds its `EAJava_<Type>` element |
 | connector: Association, Generalization, Dependency, NoteLink | add, delete, reconnect an end | an association lives in its target's package |
 | element: Class, Enumeration, Package | create, delete, move | |
@@ -197,13 +197,17 @@ and connectors) are built together.
 
 Refused, with nothing written, naming the record and the reason:
 
-- a kind EA was not observed writing: an element of another type (Activity, ...), an operation, a constraint, creating a Requirement
-  (the status EA mirrors cannot be derived); `cannot insert ... into XMI: not observed in EA`;
+- a kind EA was not observed writing: an element of another type (Activity, ...), an operation, a constraint, a
+  Note (`cannot insert ... into XMI: not observed in EA`; eaedit creates notes only on a diagram, which a Session on
+  XMI cannot do yet); a Requirement created through eaedit, which leaves its PDATA1 empty while EA mirrors the status
+  there (the change is refused naming the column);
+- a tag or stereotype on a connector other than an Association (a Generalization, Dependency or NoteLink; the
+  profile application of a Dependency is not evidenced either);
 - a stereotype from an MDG profile the export does not embed (`profile P is not embedded in this export`); a
   stereotype on an Enumeration or a Requirement;
 - a connector's navigable source end, aggregate ends, and connector types other than the four above;
 - deleting an element that has operations, constraints or requirements;
-- deleting or moving an element or package that owns diagrams, and creating a Note: diagrams are read in stage 5;
+- deleting or moving an element or package that owns diagrams, (diagrams are read in stage 5);
 - deleting a Note or a Part without its owner (they go with their owner);
 - moving into a package with no name.
 

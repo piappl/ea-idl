@@ -490,6 +490,10 @@ def _walk_reconnect(session):
     session.reconnect("{8A0299CF-0289-42f6-984A-BCD72B6581B9}", target="{C80FCE8A-8284-4170-8861-36ECC06D8915}")
 
 
+def _walk_move_attribute(session):
+    session.move_attribute("{031D90C7-5FAB-45c1-8CB7-061234790BB3}", 1)
+
+
 def _walk_delete_element(session):
     session.delete_element("{FE6E7731-F42B-46db-AFFC-CBDD49D38C53}")
 
@@ -517,6 +521,7 @@ _WALK = [
     _walk_move_element,
     _walk_move_package,
     _walk_reconnect,
+    _walk_move_attribute,
     _walk_delete_element,
     _walk_delete_package,
     _walk_delete_attribute,
