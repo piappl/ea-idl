@@ -373,6 +373,7 @@ EAIDL_READS = {
         "attr_tpos",
     },
     "t_attribute": {
+        "attr_classifier",
         "attr_default",
         "attr_ea_guid",
         "attr_iscollection",

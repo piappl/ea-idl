@@ -539,3 +539,118 @@ def test_classes_follow_tree_pos_not_object_id(tmp_path):
     probe = next(p for p in walk(ModelParser(config).load()) if p.name == "probe")
     names = [c.name for c in probe.classes]
     assert names.index("Mid") < names.index("Alpha")
+
+
+STORE_GUID = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"
+
+
+def _nafv4_copy(tmp_path, *statements):
+    """A tmp copy of nafv4.qea with ``statements`` (SQL, params) applied."""
+    import shutil
+    import sqlite3
+    from pathlib import Path
+
+    path = tmp_path / "nafv4.qea"
+    shutil.copyfile(Path(__file__).parent / "data" / "nafv4.qea", path)
+    db = sqlite3.connect(path)
+    with db:
+        for sql, params in statements:
+            db.execute(sql, params)
+    db.close()
+    return path
+
+
+def _config_for(path):
+    config = Configuration()
+    config.database_url = f"sqlite+pysqlite:///{path.as_posix()}"
+    config.root_packages = [CORE_PACKAGE_GUID]
+    config.reserved_words_action = "allow"
+    return config
+
+
+def _find_attribute(packages, class_name, attribute_name):
+    from eaidl.tree_utils import find_class
+
+    cls = find_class(packages, lambda c: c.name == class_name)
+    return next(a for a in cls.attributes if a.name == attribute_name)
+
+
+RENAME_STORE = ("UPDATE t_object SET Name = 'Store2' WHERE ea_guid = ?", (STORE_GUID,))
+
+
+def test_renamed_type_class_followed_through_association(tmp_path, caplog):
+    """EA leaves t_attribute.Type stale when a class is renamed; the association carries the type."""
+    path = _nafv4_copy(tmp_path, RENAME_STORE)
+    with caplog.at_level("WARNING"):
+        packages = ModelParser(_config_for(path)).load()
+    store = _find_attribute(packages, "DataMessage", "store")
+    assert store.type == "Store2"
+    assert store.connector is not None
+    assert any(
+        "'Store'" in r.message and "'Store2'" in r.message and "DataMessage" in r.message and "store" in r.message
+        for r in caplog.records
+        if r.levelname == "WARNING"
+    )
+
+
+def test_renamed_type_class_idl(tmp_path):
+    from click.testing import CliRunner
+    from eaidl.cli import run
+
+    path = _nafv4_copy(tmp_path, RENAME_STORE)
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f'database_url: "sqlite+pysqlite:///{path.as_posix()}"\n'
+        f'root_packages:\n  - "{CORE_PACKAGE_GUID}"\n'
+        'reserved_words_action: "allow"\n'
+    )
+    result = CliRunner().invoke(run, ["--config", str(config)])
+    assert result.exception is None, repr(result.exception)
+    assert result.exit_code == 0
+    assert "core::data::Store2 store;" in result.output
+    assert "Store store;" not in result.output
+
+
+def test_classifier_name_wins_over_stale_type(tmp_path, caplog):
+    """With no association to go by, the classifier element's current name wins over a stale Type."""
+    path = _nafv4_copy(
+        tmp_path,
+        ("UPDATE t_attribute SET Type = 'OldMeasurement' WHERE ID = 13", ()),  # DataMessage.body, Classifier 38
+        (
+            "DELETE FROM t_connector WHERE DestRole = 'body' AND Start_Object_ID = (SELECT Object_ID FROM t_object WHERE Name = 'DataMessage')",
+            (),
+        ),
+    )
+    config = _config_for(path)
+    config.validators_fail = []
+    config.validators_error = []
+    with caplog.at_level("WARNING"):
+        packages = ModelParser(config).load()
+    body = _find_attribute(packages, "DataMessage", "body")
+    assert body.type == "Measurement"
+    assert any(
+        "'OldMeasurement'" in r.message and "'Measurement'" in r.message
+        for r in caplog.records
+        if r.levelname == "WARNING"
+    )
+
+
+def test_ambiguous_role_with_stale_type_is_not_guessed(tmp_path):
+    """Two associations share the role and neither matches the type text: nothing is guessed."""
+    path = _nafv4_copy(
+        tmp_path,
+        RENAME_STORE,
+        (
+            "INSERT INTO t_connector (Connector_Type, Start_Object_ID, End_Object_ID, DestRole, ea_guid) "
+            "SELECT Connector_Type, Start_Object_ID, (SELECT Object_ID FROM t_object WHERE Name = 'Measurement'), "
+            "DestRole, '{00000000-0000-0000-0000-00000000A001}' FROM t_connector WHERE DestRole = 'store'",
+            (),
+        ),
+    )
+    config = _config_for(path)
+    config.validators_fail = []
+    config.validators_error = []
+    packages = ModelParser(config).load()
+    store = _find_attribute(packages, "DataMessage", "store")
+    assert store.type == "Store"
+    assert store.connector is None

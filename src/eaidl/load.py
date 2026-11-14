@@ -1048,6 +1048,7 @@ class ModelParser:
         if attribute.is_optional:
             attribute.properties["optional"] = self.create_annotation(None)
 
+        self._parse_attribute_classifier(attribute, parent_class, t_attribute)
         self._parse_attribute_association(attribute, parent_class)
 
         validation.base.run("attribute", self.config, attribute=attribute, cls=parent_class)
@@ -1100,6 +1101,7 @@ class ModelParser:
             log.error(attribute.model_dump_json(indent=4))
             return
 
+        role_matches = []
         for connection in connections:
             if connection.connector_type != "Association":
                 continue
@@ -1111,12 +1113,50 @@ class ModelParser:
                 parent_class.depends_on.append(connection.end_object_id)
 
             attribute.namespace = self.get_namespace(destination.attr_package_id)
+            role_matches.append((connection, destination))
             if destination.attr_name == attribute.type:
-                attribute.connector = connection
-                # Update is_collection if connector specifies it via cardinality
-                if connection.destination.cardinality in ["*", "0..*", "1..*"]:
-                    attribute.is_collection = True
+                self._take_attribute_connector(attribute, connection)
                 break
+        else:
+            # EA keeps t_attribute.Type when the type's class is renamed. With exactly one association carrying the
+            # role, that association decides the type; with several, nothing is guessed.
+            if len(role_matches) == 1:
+                connection, destination = role_matches[0]
+                self._warn_stale_attribute_type(attribute, parent_class, destination.attr_name, "association")
+                attribute.type = destination.attr_name
+                self._take_attribute_connector(attribute, connection)
+
+    @staticmethod
+    def _take_attribute_connector(attribute: ModelAttribute, connection: ModelConnection) -> None:
+        attribute.connector = connection
+        # Update is_collection if connector specifies it via cardinality
+        if connection.destination.cardinality in ["*", "0..*", "1..*"]:
+            attribute.is_collection = True
+
+    @staticmethod
+    def _warn_stale_attribute_type(
+        attribute: ModelAttribute, parent_class: ModelClass, new_type: str, source: str
+    ) -> None:
+        log.warning(
+            "%s.%s: attribute type text '%s' does not match its %s's target '%s'; using the %s",
+            parent_class.name,
+            attribute.name,
+            attribute.type,
+            source,
+            new_type,
+            source,
+        )
+
+    def _parse_attribute_classifier(self, attribute: ModelAttribute, parent_class: ModelClass, t_attribute) -> None:
+        """Let the classifier element's current name win over a stale t_attribute.Type (EA keeps it on rename)."""
+        classifier = t_attribute.attr_classifier
+        if classifier is None or not str(classifier).strip().isdigit() or int(classifier) == 0:
+            return
+        element = self.get_object(int(classifier))
+        if element is None or not element.attr_name or element.attr_name == attribute.type:
+            return
+        self._warn_stale_attribute_type(attribute, parent_class, element.attr_name, "classifier")
+        attribute.type = element.attr_name
 
     def get_stereotypes(self, guid: str) -> List[str]:
         stereotypes = []
