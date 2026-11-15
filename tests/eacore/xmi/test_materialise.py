@@ -328,3 +328,27 @@ def test_dangling_operation_classifier_is_zeroed(tmp_path, table, key, none):
     with pytest.warns(UserWarning):
         path = materialise(records, DATA / "empty.qea", tmp_path / "probe.qea")
     assert load_file(path).get(table, key).values["attr_classifier"] == none
+
+
+def test_diagram_object_of_an_element_outside_the_export_is_dropped_with_a_warning():
+    records = _read().copy()
+    shown = next(r for r in records.records("t_diagramobjects"))
+    records.remove("t_diagramobjects", shown.key)
+    records.add(
+        Record("t_diagramobjects", shown.key, {**shown.values, "attr_object_id": Ref("t_object", MISSING)}, shown.rid)
+    )
+    with pytest.warns(UserWarning, match="dropped 1 diagram object"):
+        out = detach(records)
+    assert out.get("t_diagramobjects", shown.key) is None
+    assert len(out.keys("t_diagramobjects")) == len(records.keys("t_diagramobjects")) - 1
+
+
+def test_diagram_link_of_a_sequence_message_is_not_materialised():
+    """EA's export writes a link for a sequence message; the .qea has no such t_diagramlinks row."""
+    records = read_records(open_xmi(DATA / "nafv4-model.xmi"))[0]
+    messages = {r.key for r in records.records("t_connector") if r.values["attr_connector_type"] == "Sequence"}
+    links = [r for r in records.records("t_diagramlinks") if r.values["attr_connectorid"].key in messages]
+    assert messages and links
+    out = detach(records)
+    assert not [r for r in out.records("t_diagramlinks") if r.values["attr_connectorid"].key in messages]
+    assert len(out.keys("t_diagramlinks")) == len(records.keys("t_diagramlinks")) - len(links)

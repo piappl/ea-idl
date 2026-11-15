@@ -132,8 +132,8 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # PDATA's ShowRec, ShowRes and FormName occur nowhere in the file (its other keys are style1's under other
     # names); PDATA is not read. A diagram made through EA's API has PDATA NULL, which matches.
     ("t_diagram", "attr_pdata", "column"): "not in XMI",
-    # swimlanes/@value is the .qea Swimlanes plus SwimlaneFont=…; and, for a diagram made through EA's API,
-    # the whole default where the .qea holds NULL; read as written
+    # swimlanes/@value is the .qea Swimlanes plus SwimlaneFont=…; (read without it: equal for all 35 diagrams EA
+    # saved) and, for a diagram made through EA's API, the whole default where the .qea holds NULL (probe5, 5)
     ("t_diagram", "attr_swimlanes", "column"): "EA export default",
     # Sequence values beyond their order: EA writes seqno renumbered 1..n (D2, R2)
     ("t_diagramobjects", "attr_sequence", "column"): "not in XMI",
@@ -210,21 +210,20 @@ def test_row_gaps_as_measured(gaps, fixture):
     assert {(g.table, g.kind): g.count for g in gaps[fixture] if g.column is None} == ROW_GAPS[fixture]
 
 
-#: Rows behind each diagram column gap, by fixture: PDATA and Swimlanes of every diagram EA saved (probe5's 5
-#: diagrams made through the API differ in Swimlanes only), measurement's two objects whose Sequence EA
+#: Rows behind each diagram column gap, by fixture: PDATA of every diagram EA saved, Swimlanes of probe5's 5
+#: diagrams made through the API (their .qea value is NULL), measurement's two objects whose Sequence EA
 #: renumbered, and probe5's two links made through the API.
 _NAFV4_DIAGRAM_COLUMNS = {
     ("t_diagram", "attr_pdata"): 8,
-    ("t_diagram", "attr_swimlanes"): 8,
     ("t_diagramobjects", "attr_sequence"): 2,
 }
 DIAGRAM_COLUMN_GAPS = {
     "nafv4-core.xmi": _NAFV4_DIAGRAM_COLUMNS,
-    "nafv4-model.xmi": {**_NAFV4_DIAGRAM_COLUMNS, ("t_diagram", "attr_pdata"): 11, ("t_diagram", "attr_swimlanes"): 11},
+    "nafv4-model.xmi": {**_NAFV4_DIAGRAM_COLUMNS, ("t_diagram", "attr_pdata"): 11},
     "nafv4-probe-core.xmi": _NAFV4_DIAGRAM_COLUMNS,
     "nafv4-probe5-before.xmi": {
         **_NAFV4_DIAGRAM_COLUMNS,
-        ("t_diagram", "attr_swimlanes"): 13,
+        ("t_diagram", "attr_swimlanes"): 5,
         ("t_diagramlinks", "attr_geometry"): 2,
     },
 }

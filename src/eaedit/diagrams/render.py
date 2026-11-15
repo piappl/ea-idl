@@ -1,4 +1,4 @@
-"""Render a session's diagrams as they will look after commit, from a temporary copy of the model file."""
+"""Render a session's diagrams as they will look after commit, from a temporary copy of the model file (an XMI export: from a temporary ``.qea`` built from its records)."""
 
 from __future__ import annotations
 
@@ -6,12 +6,16 @@ import contextlib
 import shutil
 import sqlite3
 import tempfile
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from importlib.resources import as_file, files
 from pathlib import Path
 
+from eacore.backends import XmiBackend
 from eacore.backends.sql import SqlBackend
 from eacore.catalogue import CatalogueSet
+from eacore.xmi.materialise import materialise
 from eaidl.config import NativeDiagramStyleConfig
 from eaidl.native_diagram_extractor import NativeDiagramExtractor
 from eaidl.native_diagram_svg import ea_text_width, render_svg
@@ -75,10 +79,44 @@ def _ids(path: Path) -> tuple[dict[str, int], Ids]:
     return diagrams, ids
 
 
+def _copy_model(session, tmp: Path) -> Path:
+    """A copy of the session's ``.qea`` in ``tmp`` with the staged changes applied."""
+    copy = tmp / session.path.name
+    shutil.copyfile(session.path, copy)
+    # A model EA has open may be in WAL mode: its latest pages are in the -wal file, not yet in the model.
+    for suffix in ("-wal", "-shm"):
+        side = session.path.with_name(session.path.name + suffix)
+        if side.exists():
+            shutil.copyfile(side, copy.with_name(copy.name + suffix))
+    changes = session.changes()
+    if not changes.is_empty():
+        backend = SqlBackend.for_file(copy)
+        try:
+            backend.load()
+            backend.apply(changes)
+        finally:
+            backend.close()
+    return copy
+
+
+def _materialise_working(session, tmp: Path) -> Path:
+    """The session's working records (staged changes included) written to a temporary ``.qea`` in ``tmp``.
+
+    An XMI export is not a SQLite file, so it is rendered from a ``.qea`` built from the records, as the
+    read commands do. What the export leaves out is dropped as there (the warning is not repeated here).
+    """
+    copy = tmp / f"{session.path.stem}.qea"
+    with as_file(files("eacore") / "data" / "empty.qea") as template, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        materialise(session.working, template, copy)
+    return copy
+
+
 def render_working(session, diagrams: Iterable[str] | None = None, png: bool = False) -> dict[str, RenderedDiagram]:
     """``diagrams`` (GUIDs or qualified names; all of the working copy's when None) rendered with staged changes.
 
-    The staged changes go to a temporary copy of the model file; the model itself is not touched. Each SVG carries
+    The staged changes go to a temporary copy of the model file (an XMI export is materialised into a temporary
+    ``.qea`` from the working records); the model itself is not touched. Each SVG carries
     the eaedit SVG markup, so a preview can be edited and imported back.
     """
     from eaedit.diagrams.svg import annotate  # svg.py imports this module
@@ -90,21 +128,10 @@ def render_working(session, diagrams: Iterable[str] | None = None, png: bool = F
     style = NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
     result: dict[str, RenderedDiagram] = {}
     with tempfile.TemporaryDirectory(prefix="eaedit-render-") as tmp:
-        copy = Path(tmp) / session.path.name
-        shutil.copyfile(session.path, copy)
-        # A model EA has open may be in WAL mode: its latest pages are in the -wal file, not yet in the model.
-        for suffix in ("-wal", "-shm"):
-            side = session.path.with_name(session.path.name + suffix)
-            if side.exists():
-                shutil.copyfile(side, copy.with_name(copy.name + suffix))
-        changes = session.changes()
-        if not changes.is_empty():
-            backend = SqlBackend.for_file(copy)
-            try:
-                backend.load()
-                backend.apply(changes)
-            finally:
-                backend.close()
+        if isinstance(session.backend, XmiBackend):
+            copy = _materialise_working(session, Path(tmp))
+        else:
+            copy = _copy_model(session, Path(tmp))
         numbers, ids = _ids(copy)
         extractor = None
         try:

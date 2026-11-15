@@ -27,6 +27,8 @@ _ZEROED_LINKS = {
 #: link leaving the export is removed from the text. A Note's PDATA4 (``idref1=<connector>;``) is
 #: NULL on a Note with no links (8 of the 9 Notes in nafv4.qea; eaedit's ``UNSET`` for Note PDATA4).
 _TEXT_LINKS: dict[tuple[str, str], Any] = {("t_object", "attr_pdata4"): None}
+#: Diagram rows and the column naming what they show; a row whose subject leaves the export is dropped.
+_DIAGRAM_SUBJECTS = {"t_diagramobjects": "attr_object_id", "t_diagramlinks": "attr_connectorid"}
 #: Tagged value tables and the column holding the owner; a tag whose owner leaves the export is dropped.
 _TAG_OWNERS = {
     "t_objectproperties": "attr_object_id",
@@ -66,6 +68,12 @@ def _strip_links(value: TextRefs, gone: set[Ref], unset: Any) -> TextRefs | str 
     return TextRefs(text, tuple(ref for _, ref in kept))
 
 
+def _on_message(link: Record, messages: set[str]) -> bool:
+    """Whether the diagram link ``link`` shows one of the sequence message connectors ``messages``."""
+    subject = link.values.get("attr_connectorid")
+    return isinstance(subject, Ref) and subject.key in messages
+
+
 def detach(records: RecordSet) -> RecordSet:
     """Copy of ``records`` that a ``.qea`` can hold without the records the export left out.
 
@@ -79,7 +87,10 @@ def detach(records: RecordSet) -> RecordSet:
     - A link held in text (a Note's PDATA4 ``idref1=<connector>;``) to a record outside the set or
       to a dropped connector is removed from the text; with no link left the column takes EA's
       value for none (NULL for a Note's PDATA4).
-    - One warning lists the dropped connectors, the dropped tagged values, the zeroed classifiers
+    - A diagram link of a sequence message is dropped silently: the .qea holds none.
+    - A diagram object or link whose element or connector is outside the set, or is a dropped
+      connector, is dropped.
+    - One warning lists the dropped connectors, the dropped diagram rows, the dropped tagged values, the zeroed classifiers
       and the removed links.
     - Any other reference to a missing record raises ``DanglingReferenceError``.
 
@@ -100,6 +111,19 @@ def detach(records: RecordSet) -> RecordSet:
         for record in records.records(table)
         if isinstance(owner := record.values.get(column), Ref) and gone(owner)
     }
+    shown = {
+        (table, record.key)
+        for table, column in _DIAGRAM_SUBJECTS.items()
+        for record in records.records(table)
+        if isinstance(subject := record.values.get(column), Ref) and gone(subject)
+    }
+    # EA's export writes a diagram link for a sequence message; the .qea has none (the message is shown
+    # through its connector's DiagramID), and eaidl would list it as a diagram connector
+    messages = {
+        record.key
+        for record in records.records("t_connector")
+        if record.values.get("attr_connector_type") == "Sequence"
+    }
     zeroed: list[str] = []
     unlinked: list[str] = []
     out = RecordSet(records.tablemap)
@@ -109,6 +133,8 @@ def detach(records: RecordSet) -> RecordSet:
                 (table == "t_connector" and record.key in dropped)
                 or (table == "t_xref" and record.values.get("attr_client") in dropped)
                 or (table, record.key) in tags
+                or (table, record.key) in shown
+                or (table == "t_diagramlinks" and _on_message(record, messages))
             ):
                 continue
             values = dict(record.values)
@@ -149,6 +175,11 @@ def detach(records: RecordSet) -> RecordSet:
         parts.append(
             f"dropped {len(tags)} tagged value(s) of records outside the export: "
             + ", ".join(f"{table} {key_str(key)}" for table, key in sorted(tags))
+        )
+    if shown:
+        parts.append(
+            f"dropped {len(shown)} diagram object(s) or link(s) showing records outside the export: "
+            + ", ".join(f"{table} {key_str(key)}" for table, key in sorted(shown))
         )
     if zeroed:
         parts.append(f"zeroed {len(zeroed)} reference(s) to records outside the export: {', '.join(sorted(zeroed))}")

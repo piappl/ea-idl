@@ -35,7 +35,7 @@ MESSAGES = (
     "{D0DF914E-4850-404c-98F5-D518EDDF0EFF}",
 )
 #: t_diagram columns whose .qea value the XMI cannot reproduce (see test_parity.KNOWN_GAPS)
-DIAGRAM_GAPS = {"attr_pdata", "attr_swimlanes"}
+DIAGRAM_GAPS = {"attr_pdata"}
 #: diagram fields the reader locates, by table, with their form
 LOCATED = {
     "t_diagram": {"attr_name": "text", "attr_notes": "note", "attr_author": "text", "attr_version": "text"},

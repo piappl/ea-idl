@@ -6,10 +6,10 @@
   stores a package's diagram), ``attr_tpos`` (``model/@tpos``), from ``properties`` ``attr_name``,
   ``attr_diagram_type`` (``@type``) and ``attr_notes`` (``@documentation``), from ``project`` ``attr_author``,
   ``attr_version`` and the created and modified dates, ``attr_styleex`` (``style2/@value``),
-  ``attr_swimlanes`` (``swimlanes/@value`` as written) and the ``style1`` columns (``STYLE1``).
-  PDATA is not read: its ``ShowRec``, ``ShowRes`` and ``FormName`` are nowhere in the file. Swimlanes is read as
-  written, which is not what the .qea holds: EA's export adds ``SwimlaneFont=…;``, and writes swimlanes for a
-  diagram made through its API whose .qea Swimlanes is NULL.
+  ``attr_swimlanes`` (``swimlanes/@value`` without its ``SwimlaneFont=…;``) and the ``style1`` columns (``STYLE1``).
+  PDATA is not read: its ``ShowRec``, ``ShowRes`` and ``FormName`` are nowhere in the file. EA's export adds
+  ``SwimlaneFont=…;`` to Swimlanes, which the .qea lacks, so it is cut (equal for all 35 diagrams EA saved in the
+  fixtures); a diagram made through EA's API has Swimlanes NULL in the .qea and the default in the file (a gap).
 - ``t_diagramobjects``, an ``elements/element`` with a ``seqno``: ``attr_object_id`` (``@subject``), the rectangle
   from ``@geometry`` (Top and Bottom negated, D2), ``attr_sequence`` (``@seqno``) and ``attr_objectstyle``
   (``@style``). Keyed as ``EA_TABLEMAP`` keys it: by the DUID in ObjectStyle. Its ``rid`` (Instance_ID) is the
@@ -25,6 +25,7 @@ of a package export's sequence diagram, whose message connectors are not in it (
 
 from __future__ import annotations
 
+import re
 import warnings
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -137,6 +138,14 @@ def diagram_style1(values: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+_SWIMLANE_FONT = re.compile(r"SwimlaneFont=[^;]*;")
+
+
+def _swimlanes(value: str | None) -> str | None:
+    """``swimlanes/@value`` as the .qea Swimlanes column holds it: EA's export appends ``SwimlaneFont=…;``."""
+    return _SWIMLANE_FONT.sub("", value) if value is not None else None
+
+
 def read_diagrams(reader: _Reader, extension: ET.Element) -> None:
     """Add the records of every EXT ``diagrams/diagram`` and the locations of their editable values."""
     numbers = {"t_diagramobjects": 0, "t_diagramlinks": 0}
@@ -172,7 +181,7 @@ def _read_diagram(reader: _Reader, diagram: ET.Element, numbers: dict[str, int])
         "attr_modifieddate": parsed("attr_modifieddate", reader.attr(diagram, "project", "modified"), _date),
         # an empty <style2/> is the .qea's NULL StyleEx (D1)
         "attr_styleex": reader.attr(diagram, "style2", "value"),
-        "attr_swimlanes": reader.attr(diagram, "swimlanes", "value"),
+        "attr_swimlanes": _swimlanes(reader.attr(diagram, "swimlanes", "value")),
     }
     try:
         values.update(parse_style1(reader.attr(diagram, "style1", "value")))

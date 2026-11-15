@@ -43,8 +43,25 @@ it. A read-only command never changes the XMI.
 On the test model (`tests/data/nafv4.qea`, exported as `core` and as the whole model) the IDL, package list, package
 diagram, spelling report, notes, `export-model` and HTML docs are the same as from the `.qea`, except:
 
-- **EA diagrams** are not read yet (planned): `docs` and `export-model` have no EA diagrams, and `export-diagrams`
-  finds none. The auto-generated class diagrams in `docs` are there.
+- **EA diagrams** are read (`t_diagram`, `t_diagramobjects`, `t_diagramlinks`): `docs`, `export-model` and
+  `export-diagrams` show them, and an export holds only its own packages' diagrams. These differ from the `.qea`:
+  - the order of a diagram's links. The `.qea` lists them in `Instance_ID` order, which the file does not carry, so a
+    package page or diagram page lists the same relations in another order;
+  - object `Sequence` values beyond their order: EA renumbers them 1..n on export;
+  - `Instance_ID`s, and the objects EA invents a DUID for when a diagram is made through its API (the `.qea` has no
+    `ObjectStyle` for them): matched by element, not by key;
+  - the link EA leaves out of the export when its source object is not on the diagram (one link of the
+    `measurement` diagram), and the link it writes for a generalization the `.qea` does not show on a diagram;
+  - a link made through the API has `Geometry` NULL in the `.qea`; EA writes `SX=0;SY=0;EX=0;EY=0;`;
+  - the sequence messages: EA writes a link for each, the `.qea` has none (the message is shown through its connector),
+    so none is written to the temporary `.qea`. A package export leaves out the message connectors themselves;
+  - a diagram's PDATA (`ShowRec`, `ShowRes`, `FormName`), which the file does not hold, and the hidden "diagram
+    properties" record;
+  - Swimlanes of a diagram made through the API: NULL in the `.qea`, EA's default in the file. For other diagrams the
+    value is the `.qea`'s once the `SwimlaneFont=…;` that EA's export adds is cut.
+
+  A diagram object or link that shows an element or connector outside the export is dropped with a warning when the
+  XMI is read through a temporary `.qea`. A link path is written `1:2$3:4$;` in the file and read as `1:2;3:4;`.
 - **Order of tagged values.** Annotations that come from a class's tagged values (`@min`, `@ext::max_items`, ...)
   come out in tag-name order, ignoring case (names that differ only in case in exact-name order), the same from the
   `.qea` and from XMI: that is the order EA writes tags into XMI. This was a one-time change of the IDL generated
@@ -65,7 +82,7 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
 What EA's XMI does not hold at all, so it is missing or a default value in the temporary `.qea` (none of it changes
 `eaidl`'s output on the test model):
 
-- the diagram a connector belongs to, connector end points and edges, whether a connector is bold, and whether a
+- the diagram a connector belongs to (read for a sequence message only), connector end points and edges, whether a connector is bold, and whether a
   sequence message's source end is an aggregate;
 - for packages, notes and parts: the abstract, active, root and leaf flags; for every element its effort, classifier
   and diagram id, and a class's PDATA4;
@@ -82,8 +99,7 @@ What EA itself loses when it exports and re-imports a model, so it can't be read
 geometry, a connector's `target2`, `isRoot` and `isLeaf` where the `.qea` has `0`, and the hidden "diagram properties"
 record of each diagram. EA's exporter also writes a default where the `.qea` holds nothing: an attribute's "const"
 flag (`0`), an element's text position (`tpos`, `0`), a style for interaction fragments, `isModel=1` for the root
-model package, and `Owned=0` in a connector end's style where the `.qea` style has no `Owned`. The sequence diagram
-an interaction fragment sits on comes with the EA diagrams.
+model package, and `Owned=0` in a connector end's style where the `.qea` style has no `Owned`.
 
 Not yet verified against an EA export: columns `eaidl` or eacore reads that the test models have no value for (NULL
 in the `.qea`, nothing in the XMI, or only one value), so the comparison with the `.qea` cannot tell whether they come
