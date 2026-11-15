@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!src/api/types.ts",
+      "!src/api/openapi.json",
+      "!test-results",
+      "!playwright-report",
+      "!../src/eaedit/ui/static"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": { "enabled": true }
+}

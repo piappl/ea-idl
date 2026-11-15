@@ -15,6 +15,26 @@ repos:
         args: [--fix]
       # Run the formatter.
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: web-lint
+        name: web lint
+        entry: npm --prefix web run lint
+        language: system
+        files: ^web/
+        pass_filenames: false
+      - id: web-typecheck
+        name: web typecheck
+        entry: npm --prefix web run typecheck
+        language: system
+        files: ^web/
+        pass_filenames: false
+      - id: web-bundle
+        name: web bundle up to date
+        entry: web/scripts/check-bundle.sh
+        language: system
+        files: ^web/
+        pass_filenames: false
 # Templates are white-space sensitive, just leave them as those were created.
 # EA XMI fixtures are byte-exact exports (no final newline): the XMI tests patch and compare their bytes.
-exclude: ^(src/eaidl/templates/.*|tests/data/.*\.xmi)$
+exclude: ^(src/eaidl/templates/.*|tests/data/.*\.xmi|src/eaedit/ui/static/.*)$
