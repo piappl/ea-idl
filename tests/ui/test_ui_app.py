@@ -93,3 +93,20 @@ def test_url_host_printed(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "--host", "::", "--url-host", "fd00::5"
     )
     assert "http://[fd00::5]:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--url-host", "[fd00::5]")
+
+
+def test_writes_need_the_eaedit_header(app):
+    """A cross-site form or request cannot set a custom header: every write must carry X-Eaedit: 1."""
+    c = TestClient(app)
+    c.cookies.set(app.state.cookie, "t")
+    api = "/api/models/nafv4/session"
+    assert c.get(api).status_code == 200
+    for method in ("post", "delete"):
+        r = getattr(c, method)(api)
+        assert r.status_code == 403, method
+        assert r.json() == {"detail": "missing X-Eaedit header"}
+    assert c.post(api, headers={"X-Eaedit": "0"}, json={}).status_code == 403
+    assert c.post(api, headers={"X-Eaedit": "1"}, json={}).status_code == 200
+    # the token is still checked first
+    stranger = TestClient(app, headers={"X-Eaedit": "1"})
+    assert stranger.post(api, json={}).status_code == 401

@@ -1,12 +1,25 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getSession } from "../api/client";
+import { errorMessage, getSession, resumeSession, type SessionInfo } from "../api/client";
 import { useUi } from "../state";
 
-/** The one "model changed on disk" alert, shown by the top bar. */
+export const changes = (n: number) => `${n} ${n === 1 ? "change" : "changes"}`;
+
+/**
+ * Resume the saved session, or replay a stale one onto the file as it is now: the server re-opens it and replays
+ * every change. A replay that stopped at a change that no longer applies says so.
+ */
+export async function resume(model: string): Promise<SessionInfo> {
+  const info = await resumeSession(model);
+  if (info.notice) window.alert(info.notice);
+  return info;
+}
+
+/** The one "model changed on disk" alert, shown by the top bar, with a button to replay the session's changes. */
 export function StaleAlert() {
   const model = useUi((s) => s.model);
   const stale = useUi((s) => s.stale);
+  const queryClient = useQueryClient();
   const { data: session, dataUpdatedAt } = useQuery({
     queryKey: ["session", model],
     queryFn: ({ signal }) => getSession(model as string, signal),
@@ -18,9 +31,24 @@ export function StaleAlert() {
     if (session?.stale === false) useUi.getState().setStale(false);
   }, [session?.stale, dataUpdatedAt]);
   if (!stale && !session?.stale) return null;
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      window.alert(errorMessage(e));
+    }
+    queryClient.invalidateQueries();
+  };
+  const replay = () => act(() => resume(model as string));
+  // the top bar's Discard button follows this alert: the other way on
   return (
     <span className="stale" role="alert">
       model changed on disk
+      {session?.open && (
+        <button type="button" onClick={replay}>
+          Replay my changes onto the new file
+        </button>
+      )}
     </span>
   );
 }

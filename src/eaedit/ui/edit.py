@@ -15,10 +15,9 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.background import BackgroundTask
 from sse_starlette import EventSourceResponse
 
-from eaedit.errors import EaeditError
+from eaedit.errors import EaeditError, ScopeError
 from eaedit.mcp.workspace import STALE, Workspace
 from eaedit.ops import OPERATIONS
-from eaedit.resolve import guid_of
 from eaedit.scope import POLICIES
 from eaedit.ui import changes
 from eaedit.ui.schemas import ChangeEntry, CommitOutcome, Event, OpOutcome, OpRequest, SessionInfo, SessionOpen
@@ -29,6 +28,12 @@ router = APIRouter(prefix="/api/models/{model}")
 ACTOR = "ui"
 #: Seconds between keep-alive comments on an idle event stream, so proxies do not drop it.
 PING = 15
+#: eaedit's STALE and saved-session refusals name library calls (they are written for agents); the browser names
+#: its own buttons instead.
+UI_STALE = "the model changed on disk: replay your changes onto the new file, or discard them"
+SAVED_EXISTS = "changes from an earlier session are saved: resume or discard them in the top bar"
+#: Added to a refusal for an edit outside the focus of a focused session.
+WIDEN_HINT = " — widen the focus in the top bar"
 
 T = TypeVar("T")
 
@@ -55,23 +60,45 @@ def with_workspace(request: Request, model: str, fn: Callable[[Workspace], T], w
         return fn(workspace)
 
 
-def _info(workspace: Workspace) -> SessionInfo:
+def _saved(workspace: Workspace) -> int:
+    """Operations in the working file of a session that is not open (after a restart, say); an unreadable file
+    counts as one, so the browser offers to resume (which reports the problem) or discard it."""
+    if workspace.session is not None or not workspace.working_file.is_file():
+        return 0
+    try:
+        return len(workspace.saved_ops())
+    except EaeditError:
+        return 1
+
+
+def _info(workspace: Workspace, notice: str | None = None) -> SessionInfo:
     session = workspace.session
     if session is None:
-        return SessionInfo(open=False, focus=[], policy=None, pending=0, stale=False, undoable=False)
-    focus = []
-    for ref in session.scope.focus:
-        record = session.original.resolve(ref) or session.working.resolve(ref)
-        if record is not None and guid_of(record):
-            focus.append(guid_of(record))
+        return SessionInfo(
+            open=False, focus=[], policy=None, pending=0, stale=False, undoable=False, saved=_saved(workspace)
+        )
     return SessionInfo(
         open=True,
-        focus=focus,
+        focus=Workspace.focus_guids(session),
         policy=session.scope.policy,
         pending=len(session.log),
         stale=workspace.stale(),
         undoable=bool(session.log) and session.log[-1].actor == ACTOR,
+        saved=0,
+        follow_ons=session.follow_ons,
+        notice=notice,
     )
+
+
+def _check_count(workspace: Workspace, expected: int | None) -> None:
+    """A 409 when ``expected`` (the change count the caller showed its user) is not the session's count, or the
+    saved one's when no session is open: an operation arrived meanwhile."""
+    if expected is None:
+        return
+    info = _info(workspace)
+    actual = info.pending if info.open else info.saved
+    if actual != expected:
+        raise HTTPException(409, detail=f"the session has {actual} change(s), not {expected}; reload first")
 
 
 def _session(workspace: Workspace):
@@ -92,37 +119,48 @@ def get_session(request: Request, model: str) -> SessionInfo:
 @router.post(
     "/session",
     response_model=SessionInfo,
-    responses={409: {"description": "a session is already open, or a saved one exists and resume is false"}},
+    responses={
+        409: {
+            "description": "a session is already open, or a saved one exists and resume is false; "
+            "with refocus: no session"
+        }
+    },
 )
 def open_session(request: Request, model: str, body: SessionOpen) -> SessionInfo:
+    """Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as
+    it is now. ``refocus`` gives the open session a new focus and policy, keeping its changes."""
     if body.policy is not None and body.policy not in POLICIES:
         raise HTTPException(400, detail=f"unknown policy {body.policy!r}; expected one of {', '.join(POLICIES)}")
 
     def run(workspace: Workspace) -> SessionInfo:
-        conflict = workspace.session is not None or (not body.resume and workspace.working_file.is_file())
-        try:
-            workspace.open_session(body.focus, body.policy, body.resume)
-        except EaeditError as exc:
-            raise HTTPException(409 if conflict else 400, detail=str(exc)) from None
+        if body.refocus:
+            _session(workspace)
+            try:
+                result = workspace.refocus(body.focus or [], body.policy)
+            except EaeditError as exc:
+                raise HTTPException(400, detail=str(exc)) from None
+        else:
+            saved = not body.resume and _saved(workspace) > 0
+            conflict = workspace.session is not None or saved
+            try:
+                result = workspace.open_session(body.focus, body.policy, body.resume)
+            except EaeditError as exc:
+                detail = SAVED_EXISTS if saved and workspace.session is None else str(exc)
+                raise HTTPException(409 if conflict else 400, detail=detail) from None
         request.app.state.watcher.forget(model)
         _emit(request, model, "session")
-        return _info(workspace)
+        return _info(workspace, result.message if result.resumed < result.total else None)
 
     return with_workspace(request, model, run)
 
 
 @router.delete("/session", response_model=SessionInfo)
 def discard_session(request: Request, model: str, expected_pending: int | None = None) -> SessionInfo:
-    """Throw the session away. ``expected_pending``: the change count the caller showed its user; a different
-    count (an op arrived meanwhile) is a 409 and nothing is discarded."""
+    """Throw the session away, or the saved one when none is open. ``expected_pending``: the change count the
+    caller showed its user; a different count (an op arrived meanwhile) is a 409 and nothing is discarded."""
 
     def run(workspace: Workspace) -> SessionInfo:
-        if expected_pending is not None:
-            actual = _info(workspace).pending
-            if actual != expected_pending:
-                raise HTTPException(
-                    409, detail=f"the session has {actual} change(s), not {expected_pending}; reload first"
-                )
+        _check_count(workspace, expected_pending)
         workspace.discard()
         request.app.state.watcher.forget(model)
         _emit(request, model, "discard")
@@ -131,14 +169,24 @@ def discard_session(request: Request, model: str, expected_pending: int | None =
     return with_workspace(request, model, run)
 
 
-@router.post("/session/commit", response_model=CommitOutcome, responses={409: {"description": "no session, or stale"}})
-def commit_session(request: Request, model: str) -> CommitOutcome:
+@router.post(
+    "/session/commit",
+    response_model=CommitOutcome,
+    responses={409: {"description": "no session, stale, or not the expected change count"}},
+)
+def commit_session(request: Request, model: str, expected_pending: int | None = None) -> CommitOutcome:
+    """Write the session to the model. ``expected_pending``: the change count the user confirmed; a different count
+    is a 409 and nothing is written."""
+
     def run(workspace: Workspace) -> CommitOutcome:
         _session(workspace)
+        _check_count(workspace, expected_pending)
         try:
             written = workspace.commit()
         except EaeditError as exc:
-            raise HTTPException(409 if str(exc) == STALE else 400, detail=str(exc)) from None
+            if str(exc) == STALE:
+                raise HTTPException(409, detail=UI_STALE) from None
+            raise HTTPException(400, detail=str(exc)) from None
         request.app.state.watcher.forget(model)
         _emit(request, model, "commit")
         return CommitOutcome(changed=len(written))
@@ -161,7 +209,8 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         try:
             result = workspace.run(body.op, body.args, actor=ACTOR)
         except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
-            raise HTTPException(400, detail=str(exc)) from None
+            hint = WIDEN_HINT if isinstance(exc, ScopeError) and session.scope.focus else ""
+            raise HTTPException(400, detail=str(exc) + hint) from None
         logged = session.log[-1]
         touched = changes.merge([*changes.with_neighbours(session, [result.guid, *logged.created]), *named])
         _emit(request, model, "op", touched)

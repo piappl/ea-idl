@@ -73,7 +73,7 @@ class Listener:
 
 
 def _client(base: str) -> httpx.Client:
-    return httpx.Client(base_url=base, params={"token": "t"}, timeout=30)
+    return httpx.Client(base_url=base, params={"token": "t"}, headers={"X-Eaedit": "1"}, timeout=30)
 
 
 def test_events_stream(app, model_copy):

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { widenFocus } from "./widen";
 
-type Call = { method: string; url: string; body?: unknown };
+type Call = { method: string; url: string; body?: unknown; headers?: HeadersInit };
 
 /** fetch mock: `replies` are consumed in order; each is [status, json]. */
 function mockFetch(replies: [number, unknown][]) {
@@ -11,6 +11,7 @@ function mockFetch(replies: [number, unknown][]) {
       method: init?.method ?? "GET",
       url,
       body: init?.body ? JSON.parse(init.body as string) : undefined,
+      headers: init?.headers,
     });
     const [status, body] = replies.shift() ?? [500, { detail: "unexpected call" }];
     return new Response(JSON.stringify(body), { status });
@@ -18,54 +19,46 @@ function mockFetch(replies: [number, unknown][]) {
   return calls;
 }
 
-const info = (pending: number, focus = ["{P}"]) => ({
+const info = (pending: number, focus = ["{P}"], policy = "connected") => ({
   open: true,
   focus,
-  policy: "connected",
+  policy,
   pending,
   stale: false,
   undoable: false,
+  saved: 0,
+  follow_ons: true,
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("widenFocus", () => {
-  it("refuses with changes pending and touches nothing", async () => {
-    const calls = mockFetch([[200, info(2)]]);
-    expect(await widenFocus("m")).toEqual({ kind: "pending", pending: 2 });
-    expect(calls.map((c) => c.method)).toEqual(["GET"]);
-  });
-
-  it("discards with the count it checked, then opens the whole model", async () => {
+  it("refocuses with changes pending, keeping them and the policy", async () => {
+    const wide = info(2, [], "package");
     const calls = mockFetch([
-      [200, info(0)],
-      [200, { ...info(0), open: false }],
-      [200, info(0, [])],
+      [200, info(2, ["{P}"], "package")],
+      [200, wide],
     ]);
-    expect(await widenFocus("m")).toEqual({ kind: "widened" });
-    expect(calls[1]).toMatchObject({ method: "DELETE" });
-    expect(calls[1].url).toContain("expected_pending=0");
-    expect(calls[2].body).toEqual({ focus: [], policy: "connected" });
+    expect(await widenFocus("m")).toEqual({ kind: "widened", session: wide });
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+    expect(calls[1].body).toEqual({ refocus: true, focus: [], policy: "package" });
+    expect(calls[1].headers).toMatchObject({ "X-Eaedit": "1" });
   });
 
-  it("surfaces the server's mismatch refusal and opens nothing", async () => {
-    const detail = "the session has 1 change(s), not 0; reload first";
-    const calls = mockFetch([
-      [200, info(0)],
-      [409, { detail }],
-    ]);
-    await expect(widenFocus("m")).rejects.toThrow(detail);
-    expect(calls.map((c) => c.method)).toEqual(["GET", "DELETE"]);
+  it("does nothing for a session already wide, or none", async () => {
+    let calls = mockFetch([[200, info(0, [])]]);
+    expect(await widenFocus("m")).toEqual({ kind: "noop" });
+    expect(calls).toHaveLength(1);
+    calls = mockFetch([[200, { ...info(0, []), open: false }]]);
+    expect(await widenFocus("m")).toEqual({ kind: "noop" });
+    expect(calls).toHaveLength(1);
   });
 
-  it("restores the old scope when opening the wide session fails", async () => {
-    const calls = mockFetch([
-      [200, info(0)],
-      [200, { ...info(0), open: false }],
+  it("surfaces the server's refusal", async () => {
+    mockFetch([
+      [200, info(1)],
       [400, { detail: "boom" }],
-      [200, info(0)],
     ]);
     await expect(widenFocus("m")).rejects.toThrow("boom");
-    expect(calls[3].body).toEqual({ focus: ["{P}"], policy: "connected" });
   });
 });

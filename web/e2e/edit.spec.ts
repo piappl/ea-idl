@@ -1,5 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { TOKEN } from "./constants";
+import { TOKEN, WRITE } from "./constants";
 
 const API = `/api/models/nafv4`;
 const MESSAGE_PKG = "{3522A830-8853-4c52-9908-40871435BB3B}";
@@ -35,7 +35,7 @@ const nameField = (page: Page) => page.locator(".props .ptitle input[aria-label=
 const pending = (page: Page) => page.locator(".bar .pending");
 
 async function discard(request: APIRequestContext) {
-  const r = await request.delete(`${API}/session?token=${TOKEN}`);
+  const r = await request.delete(`${API}/session?token=${TOKEN}`, { headers: WRITE });
   expect(r.ok()).toBe(true);
 }
 
@@ -64,6 +64,7 @@ test("a refused edit shows eaedit's message under the field and keeps the text",
 }) => {
   // a session focused on core::message refuses (connected policy) an edit to core::data::Store
   const r = await request.post(`${API}/session?token=${TOKEN}`, {
+    headers: WRITE,
     data: { focus: [MESSAGE_PKG], policy: "connected" },
   });
   expect(r.ok()).toBe(true);
@@ -79,6 +80,35 @@ test("a refused edit shows eaedit's message under the field and keeps the text",
   await name.press("Escape");
   await expect(name).toHaveValue("Store");
   await expect(error).toHaveCount(0);
+});
+
+test("widening the focus keeps pending changes and lets a refused edit through", async ({
+  page,
+  request,
+}) => {
+  const r = await request.post(`${API}/session?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { focus: [MESSAGE_PKG], policy: "connected" },
+  });
+  expect(r.ok()).toBe(true);
+  const op = await request.post(`${API}/ops?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { op: "update_element", args: { el: "Model::core::message::Message", alias: "e2e" } },
+  });
+  expect(op.ok()).toBe(true);
+  await openStore(page);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  const name = nameField(page);
+  await name.fill("Shop");
+  await name.press("Enter");
+  const error = page.locator(".props .ptitle .field-error");
+  await expect(error).toContainText("widen the focus in the top bar");
+  await page.locator(".bar button.chip.focus").click();
+  await expect(page.locator(".bar .chip", { hasText: "whole model" })).toBeVisible();
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await name.press("Enter");
+  await expect(row(page, "Shop", "struct")).toBeVisible();
+  await expect(pending(page)).toHaveText("● 2 pending");
 });
 
 test("add and remove a stereotype chip", async ({ page }) => {

@@ -641,6 +641,27 @@ button.chip.focus {
 .stale {
   color: var(--warn);
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bar .stale button:not(.chip):not(.legend-btn) {
+  font-weight: normal;
+}
+
+/* the right-hand status and buttons keep their width; the left-hand chips give way (ellipsis) on a narrow bar */
+.bar .pending,
+.bar .stale,
+.bar button:not(.chip) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.bar .chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .legend {

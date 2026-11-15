@@ -1,5 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { TOKEN } from "./constants";
+import { TOKEN, WRITE } from "./constants";
 
 const API = `/api/models/nafv4`;
 
@@ -35,7 +35,7 @@ const pending = (page: Page) => page.locator(".bar .pending");
 const connectors = (page: Page) => page.locator(".props h2:text-is('Connectors') + table");
 
 async function discard(request: APIRequestContext) {
-  const r = await request.delete(`${API}/session?token=${TOKEN}`);
+  const r = await request.delete(`${API}/session?token=${TOKEN}`, { headers: WRITE });
   expect(r.ok()).toBe(true);
 }
 

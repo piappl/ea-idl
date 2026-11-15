@@ -1235,6 +1235,22 @@
             "title": "Focus",
             "type": "array"
           },
+          "follow_ons": {
+            "default": true,
+            "title": "Follow Ons",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "open": {
             "title": "Open",
             "type": "boolean"
@@ -1254,6 +1270,10 @@
             ],
             "title": "Policy"
           },
+          "saved": {
+            "title": "Saved",
+            "type": "integer"
+          },
           "stale": {
             "title": "Stale",
             "type": "boolean"
@@ -1269,7 +1289,8 @@
           "policy",
           "pending",
           "stale",
-          "undoable"
+          "undoable",
+          "saved"
         ],
         "title": "SessionInfo",
         "type": "object"
@@ -1300,6 +1321,11 @@
               }
             ],
             "title": "Policy"
+          },
+          "refocus": {
+            "default": false,
+            "title": "Refocus",
+            "type": "boolean"
           },
           "resume": {
             "default": false,
@@ -2042,7 +2068,7 @@
     },
     "/api/models/{model}/session": {
       "delete": {
-        "description": "Throw the session away. ``expected_pending``: the change count the caller showed its user; a different\ncount (an op arrived meanwhile) is a 409 and nothing is discarded.",
+        "description": "Throw the session away, or the saved one when none is open. ``expected_pending``: the change count the\ncaller showed its user; a different count (an op arrived meanwhile) is a 409 and nothing is discarded.",
         "operationId": "discard_session_api_models__model__session_delete",
         "parameters": [
           {
@@ -2133,6 +2159,7 @@
         "summary": "Get Session"
       },
       "post": {
+        "description": "Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as\nit is now. ``refocus`` gives the open session a new focus and policy, keeping its changes.",
         "operationId": "open_session_api_models__model__session_post",
         "parameters": [
           {
@@ -2167,7 +2194,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "a session is already open, or a saved one exists and resume is false"
+            "description": "a session is already open, or a saved one exists and resume is false; with refocus: no session"
           },
           "422": {
             "content": {
@@ -2185,6 +2212,7 @@
     },
     "/api/models/{model}/session/commit": {
       "post": {
+        "description": "Write the session to the model. ``expected_pending``: the change count the user confirmed; a different count\nis a 409 and nothing is written.",
         "operationId": "commit_session_api_models__model__session_commit_post",
         "parameters": [
           {
@@ -2194,6 +2222,22 @@
             "schema": {
               "title": "Model",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_pending",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Pending"
             }
           }
         ],
@@ -2209,7 +2253,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "no session, or stale"
+            "description": "no session, stale, or not the expected change count"
           },
           "422": {
             "content": {

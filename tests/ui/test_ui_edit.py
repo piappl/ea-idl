@@ -4,6 +4,7 @@ import threading
 import time
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from eaedit import Session
@@ -11,11 +12,14 @@ from eaedit.mcp.models import Models
 from eaedit.mcp.workspace import READ_ONLY, STALE, Config, Workspace
 from eaedit.resolve import guid_of
 from eaedit.ui.app import create_app
+from eaedit.ui.edit import SAVED_EXISTS, UI_STALE, WIDEN_HINT
 
 API = "/api/models/nafv4"
 DATA = "Model::core::data"
 STORE = "Model::core::data::Store"
 OUTSIDE = "Model::core::common::types::Name"
+#: The header every write from the browser carries.
+WRITE = {"X-Eaedit": "1"}
 
 
 def _guid(model_copy, name, kinds=("element",)):
@@ -48,6 +52,9 @@ def test_session_closed_at_start(client):
         "pending": 0,
         "stale": False,
         "undoable": False,
+        "saved": 0,
+        "follow_ons": True,
+        "notice": None,
     }
 
 
@@ -108,7 +115,7 @@ def test_op_bug_is_500_and_rolled_back(app, model_copy, monkeypatch):
         raise RuntimeError("bug")
 
     monkeypatch.setitem(OPERATIONS, "test_broken", broken)
-    c = TestClient(app, raise_server_exceptions=False)
+    c = TestClient(app, raise_server_exceptions=False, headers=WRITE)
     c.cookies.set(app.state.cookie, "t")
     _open(c)
     r = c.post(f"{API}/ops", json={"op": "test_broken", "args": {"el": store}})
@@ -137,6 +144,7 @@ def test_edit_outside_focus_refused(client, model_copy):
     r = _rename(client, outside, "Other")
     assert r.status_code == 400
     assert "outside the focus" in r.json()["detail"]
+    assert r.json()["detail"].endswith(WIDEN_HINT)
     assert client.get(f"{API}/items/{outside}").json()["name"] == "Name"
     assert client.get(f"{API}/session").json()["pending"] == 0
 
@@ -204,7 +212,8 @@ def test_commit_stale_409(client, model_copy):
     assert client.get(f"{API}/session").json()["stale"] is True
     r = client.post(f"{API}/session/commit")
     assert r.status_code == 409
-    assert r.json() == {"detail": STALE}
+    assert r.json() == {"detail": UI_STALE}
+    assert UI_STALE != STALE  # eaedit's own text (MCP) speaks of open_session(); the UI's of its buttons
     info = client.get(f"{API}/session").json()
     assert info["open"] is True and info["pending"] == 1  # nothing lost
 
@@ -239,11 +248,11 @@ def test_saved_session_needs_resume(model_copy, client):
     _rename(client, store, "Shop")
     models = Models()  # a restarted server over the same file and working.yaml
     models.add(Config(model=model_copy), name="nafv4", default=True)
-    again = TestClient(create_app(models, "t"))
+    again = TestClient(create_app(models, "t"), headers=WRITE)
     again.cookies.set(again.app.state.cookie, "t")
     r = again.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
     assert r.status_code == 409
-    assert "saved session exists" in r.json()["detail"]
+    assert r.json()["detail"] == SAVED_EXISTS
     info = _open(again, resume=True)
     assert info["pending"] == 1 and info["undoable"] is True
 
@@ -251,7 +260,7 @@ def test_saved_session_needs_resume(model_copy, client):
 def test_read_only_model_refuses_writes(model_copy):
     models = Models()
     models.add(Config(model=model_copy, read_only=True), name="nafv4", default=True)
-    c = TestClient(create_app(models, "t"))
+    c = TestClient(create_app(models, "t"), headers=WRITE)
     c.cookies.set(c.app.state.cookie, "t")
     r = c.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
     assert r.status_code == 403 and r.json() == {"detail": READ_ONLY}
@@ -361,7 +370,7 @@ def test_diagram_object_marker(client, model_copy):
 
 def test_two_clients_converge(app, client, model_copy, monkeypatch):
     store = _guid(model_copy, STORE)
-    other = TestClient(app)
+    other = TestClient(app, headers=WRITE)
     other.cookies.set(app.state.cookie, "t")
     _open(client)
     assert _rename(client, store, "Shop").status_code == 200
@@ -416,3 +425,124 @@ def test_attribute_and_connector_ops_touch_the_elements_that_show_them(client, m
     association = client.get(f"{API}/items/{attr['guid']}").json()["refs"]["association"]
     deleted = op("delete_attribute", attr=attr["guid"])["touched"]
     assert store in deleted and target in deleted and association in deleted
+
+
+def _resume(client) -> dict:
+    """Resume with the saved focus and policy (none given), as the browser does."""
+    r = client.post(f"{API}/session", json={"resume": True})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _restart(model_copy) -> TestClient:
+    """A restarted server over the same model file and working.yaml."""
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    again = TestClient(create_app(models, "t"), headers=WRITE)
+    again.cookies.set(again.app.state.cookie, "t")
+    return again
+
+
+def _saved_session(client, model_copy, n=2) -> TestClient:
+    store = _guid(model_copy, STORE)
+    _open(client)
+    for i in range(n):
+        assert _rename(client, store, f"Shop{i}").status_code == 200
+    return _restart(model_copy)
+
+
+def test_saved_session_is_reported(client, model_copy):
+    again = _saved_session(client, model_copy)
+    info = again.get(f"{API}/session").json()
+    assert info["open"] is False and info["pending"] == 0 and info["saved"] == 2
+    r = again.post(f"{API}/ops", json={"op": "update_element", "args": {"el": _guid(model_copy, STORE)}})
+    assert r.status_code == 409 and r.json() == {"detail": "no session"}
+    r = again.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+    assert r.status_code == 409 and r.json()["detail"] == SAVED_EXISTS
+
+
+def test_resume_saved_session(client, model_copy):
+    again = _saved_session(client, model_copy)
+    info = _resume(again)  # no focus given: the saved one
+    assert info["open"] and info["pending"] == 2 and info["saved"] == 0 and info["notice"] is None
+    assert info["focus"] == [_guid(model_copy, DATA, ("package",))] and info["policy"] == "package"
+
+
+def test_discard_saved_session_without_opening_it(client, model_copy):
+    again = _saved_session(client, model_copy)
+    working = _workspace(again.app).working_file
+    r = again.delete(f"{API}/session", params={"expected_pending": 1})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the session has 2 change(s), not 1; reload first"
+    assert working.is_file()
+    r = again.delete(f"{API}/session", params={"expected_pending": 2})
+    assert r.status_code == 200, r.text
+    assert r.json()["saved"] == 0 and not working.exists()
+    assert _open(again)["pending"] == 0
+
+
+def test_resume_partial_reports_a_notice(client, model_copy):
+    again = _saved_session(client, model_copy, n=1)
+    working = _workspace(again.app).working_file
+    data = yaml.safe_load(working.read_text())
+    data["ops"].append({"op": "delete_element", "at": "2026-01-02 03:04:05", "args": {"el": "Model::nope"}})
+    working.write_text(yaml.safe_dump(data))
+    info = _resume(again)
+    assert info["pending"] == 1
+    assert "resumed 1 of 2" in info["notice"]
+
+
+def test_old_working_file_resumes_with_follow_ons_off(client, model_copy):
+    again = _saved_session(client, model_copy, n=1)
+    working = _workspace(again.app).working_file
+    data = yaml.safe_load(working.read_text())
+    del data["follow_ons"]
+    working.write_text(yaml.safe_dump(data))
+    assert _resume(again)["follow_ons"] is False
+
+
+def test_replay_onto_the_changed_file(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    other = Session.open(model_copy, focus=[], policy="off")
+    other.run("update_element", el=store, notes="changed elsewhere")
+    other.commit()
+    other.backend.close()
+    assert client.get(f"{API}/session").json()["stale"] is True
+    info = _resume(client)
+    assert info["stale"] is False and info["pending"] == 1
+    item = client.get(f"{API}/items/{store}").json()
+    assert item["name"] == "Shop" and item["notes"] == "changed elsewhere"
+    assert client.post(f"{API}/session/commit", params={"expected_pending": 1}).status_code == 200
+
+
+def test_refocus_keeps_pending_changes(client, model_copy):
+    store = _guid(model_copy, STORE)
+    outside = _guid(model_copy, OUTSIDE)
+    _open(client)
+    _rename(client, store, "Shop")
+    client.app.state.models.get("nafv4").run("update_element", {"el": store, "notes": "agent"}, actor="mcp:x")
+    assert _rename(client, outside, "Other").status_code == 400
+    info = _open(client, focus=(), policy=None, refocus=True)
+    assert info["focus"] == [] and info["policy"] == "package" and info["pending"] == 2
+    assert [c["actor"] for c in client.get(f"{API}/changes").json()] == ["ui", "mcp:x"]
+    assert _rename(client, outside, "Other").status_code == 200
+    assert client.get(f"{API}/session").json()["pending"] == 3
+
+
+def test_refocus_without_session_409(client):
+    r = client.post(f"{API}/session", json={"focus": [], "refocus": True})
+    assert r.status_code == 409 and r.json() == {"detail": "no session"}
+
+
+def test_commit_expected_pending_guard(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    r = client.post(f"{API}/session/commit", params={"expected_pending": 0})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the session has 1 change(s), not 0; reload first"
+    info = client.get(f"{API}/session").json()
+    assert info["open"] and info["pending"] == 1
+    assert client.post(f"{API}/session/commit", params={"expected_pending": 1}).status_code == 200

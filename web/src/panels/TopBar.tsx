@@ -9,7 +9,7 @@ import {
   getSession,
 } from "../api/client";
 import { useUi } from "../state";
-import { StaleAlert } from "./StaleAlert";
+import { changes, resume, StaleAlert } from "./StaleAlert";
 import { widenFocus } from "./widen";
 
 const LAYER_TIPS: Record<string, string> = {
@@ -46,16 +46,17 @@ export function TopBar() {
   const current = data?.find((m) => m.name === model);
   const file = current?.path.split(/[\\/]/).pop() ?? "";
   const pending = session?.pending ?? 0;
+  // changes saved by a session that is not open (the server restarted): resume or discard them
+  const saved = session && !session.open ? session.saved : 0;
   const refresh = () => queryClient.invalidateQueries();
   const fail = (e: unknown) => window.alert(errorMessage(e));
 
   const commit = async () => {
     if (model === null) return;
     if (pending === 0) return window.alert("Nothing to commit.");
-    const plural = pending === 1 ? "change" : "changes";
-    if (!window.confirm(`Commit ${pending} ${plural} to ${file}?`)) return;
+    if (!window.confirm(`Commit ${changes(pending)} to ${file}?`)) return;
     try {
-      await commitSession(model);
+      await commitSession(model, pending);
     } catch (e) {
       fail(e);
     }
@@ -63,7 +64,7 @@ export function TopBar() {
   };
   const discard = async () => {
     if (model === null || pending === 0) return;
-    if (!window.confirm(`Discard ${pending} ${pending === 1 ? "change" : "changes"}?`)) return;
+    if (!window.confirm(`Discard ${changes(pending)}?`)) return;
     try {
       await discardSession(model, pending);
     } catch (e) {
@@ -71,16 +72,30 @@ export function TopBar() {
     }
     refresh();
   };
-  // A session's scope is fixed when it opens, so widening re-opens it (see widenFocus).
+  // A session's scope is fixed when it opens, so widening re-opens it, replaying its changes (see widenFocus).
   const widen = async () => {
     if (model === null) return;
     try {
-      const r = await widenFocus(model);
-      if (r.kind === "pending") {
-        window.alert(
-          `Commit or discard the ${r.pending} pending change(s) before widening the focus.`,
-        );
-      }
+      await widenFocus(model);
+    } catch (e) {
+      fail(e);
+    }
+    refresh();
+  };
+  const resumeSaved = async () => {
+    if (model === null) return;
+    try {
+      await resume(model);
+    } catch (e) {
+      fail(e);
+    }
+    refresh();
+  };
+  const discardSaved = async () => {
+    if (model === null || saved === 0) return;
+    if (!window.confirm(`Discard ${changes(saved)} saved from an earlier session?`)) return;
+    try {
+      await discardSession(model, saved);
     } catch (e) {
       fail(e);
     }
@@ -117,7 +132,7 @@ export function TopBar() {
           <button
             type="button"
             className="chip focus"
-            title="Edits are limited to this package. Click to widen to the whole model."
+            title="Edits are limited to this package. Click to widen to the whole model (pending changes are kept)."
             onClick={widen}
           >
             focus: {focusItem?.name ?? "…"} · {session.policy ?? "connected"}
@@ -127,9 +142,28 @@ export function TopBar() {
             whole model
           </span>
         ))}
+      {session?.open && !session.follow_ons && (
+        <span
+          className="chip"
+          title="This session was resumed from a change file written before linked associations followed their attributes: renaming, retyping or deleting a linked attribute leaves its association as it is."
+        >
+          old change file: link follow-ons off
+        </span>
+      )}
       <span className="spacer" />
-      <StaleAlert />
       {pending > 0 && <span className="pending">● {pending} pending</span>}
+      <StaleAlert />
+      {/* when stale, the alert's Replay button sits next to Discard: the two ways on */}
+      {saved > 0 && (
+        <>
+          <button type="button" className="primary" onClick={resumeSaved}>
+            Resume {changes(saved).replace(" ", " saved ")}
+          </button>
+          <button type="button" onClick={discardSaved}>
+            Discard them
+          </button>
+        </>
+      )}
       <button type="button" onClick={discard} disabled={pending === 0}>
         Discard
       </button>

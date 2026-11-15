@@ -184,12 +184,16 @@ export interface paths {
         /** Get Session */
         get: operations["get_session_api_models__model__session_get"];
         put?: never;
-        /** Open Session */
+        /**
+         * Open Session
+         * @description Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as
+         *     it is now. ``refocus`` gives the open session a new focus and policy, keeping its changes.
+         */
         post: operations["open_session_api_models__model__session_post"];
         /**
          * Discard Session
-         * @description Throw the session away. ``expected_pending``: the change count the caller showed its user; a different
-         *     count (an op arrived meanwhile) is a 409 and nothing is discarded.
+         * @description Throw the session away, or the saved one when none is open. ``expected_pending``: the change count the
+         *     caller showed its user; a different count (an op arrived meanwhile) is a 409 and nothing is discarded.
          */
         delete: operations["discard_session_api_models__model__session_delete"];
         options?: never;
@@ -206,7 +210,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Commit Session */
+        /**
+         * Commit Session
+         * @description Write the session to the model. ``expected_pending``: the change count the user confirmed; a different count
+         *     is a 409 and nothing is written.
+         */
         post: operations["commit_session_api_models__model__session_commit_post"];
         delete?: never;
         options?: never;
@@ -613,12 +621,21 @@ export interface components {
         SessionInfo: {
             /** Focus */
             focus: string[];
+            /**
+             * Follow Ons
+             * @default true
+             */
+            follow_ons: boolean;
+            /** Notice */
+            notice?: string | null;
             /** Open */
             open: boolean;
             /** Pending */
             pending: number;
             /** Policy */
             policy: string | null;
+            /** Saved */
+            saved: number;
             /** Stale */
             stale: boolean;
             /** Undoable */
@@ -630,6 +647,11 @@ export interface components {
             focus?: string[] | null;
             /** Policy */
             policy?: string | null;
+            /**
+             * Refocus
+             * @default false
+             */
+            refocus: boolean;
             /**
              * Resume
              * @default false
@@ -1099,7 +1121,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionInfo"];
                 };
             };
-            /** @description a session is already open, or a saved one exists and resume is false */
+            /** @description a session is already open, or a saved one exists and resume is false; with refocus: no session */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1152,7 +1174,9 @@ export interface operations {
     };
     commit_session_api_models__model__session_commit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                expected_pending?: number | null;
+            };
             header?: never;
             path: {
                 model: string;
@@ -1170,7 +1194,7 @@ export interface operations {
                     "application/json": components["schemas"]["CommitOutcome"];
                 };
             };
-            /** @description no session, or stale */
+            /** @description no session, stale, or not the expected change count */
             409: {
                 headers: {
                     [name: string]: unknown;

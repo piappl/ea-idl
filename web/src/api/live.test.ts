@@ -90,14 +90,25 @@ describe("runOp", () => {
     await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow("outside focus");
     expect(calls).toHaveLength(1);
   });
-  it("surfaces a refused session open (saved session) as is", async () => {
+  it("surfaces a refused session open (saved session) as is, never discarding it", async () => {
+    const saved =
+      "changes from an earlier session are saved: resume or discard them in the top bar";
     const calls = mockFetch([
       [409, { detail: "no session" }],
-      [409, { detail: "a saved session exists" }],
+      [409, { detail: saved }],
       [409, { detail: "no session" }],
     ]);
-    await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow("a saved session exists");
-    expect(calls).toHaveLength(3);
+    await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow(saved);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "POST", "POST"]);
+  });
+  it("sends the write header on every write", async () => {
+    const seen: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      seen.push(init?.headers);
+      return new Response(JSON.stringify(outcome), { status: 200 });
+    });
+    await runOp("m", "rename", {}, "{P}");
+    expect(seen[0]).toMatchObject({ "X-Eaedit": "1" });
   });
   it("retries the op once when the open lost a race with another session", async () => {
     const calls = mockFetch([

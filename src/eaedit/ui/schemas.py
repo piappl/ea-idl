@@ -195,13 +195,23 @@ class SessionInfo(BaseModel):
     stale: bool
     #: The last operation is the browser's own (actor ``ui``), so undo may take it back.
     undoable: bool
+    #: With no session open: operations saved in the working file (a session from before a restart), which the
+    #: browser offers to resume or discard. 0 when a session is open.
+    saved: int
+    #: The session runs the attribute-link follow-on rules; false for one resumed from an older change file.
+    follow_ons: bool = True
+    #: Only in the answer to an open: a resume that stopped at a failing operation says so here.
+    notice: str | None = None
 
 
 class SessionOpen(BaseModel):
     focus: list[str] | None = None
     policy: str | None = None
-    #: Replay a session saved in ``working.yaml``; without it a saved session is a 409.
+    #: Replay a session saved in ``working.yaml``; without it a saved session is a 409. On an open session whose
+    #: model changed on disk, replay it onto the new file.
     resume: bool = False
+    #: Give the open session ``focus`` and ``policy`` (None: keep it), keeping its changes.
+    refocus: bool = False
 
 
 class OpRequest(BaseModel):

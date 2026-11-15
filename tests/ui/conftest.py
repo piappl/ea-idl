@@ -27,6 +27,6 @@ def app(model_copy):
 
 @pytest.fixture
 def client(app):
-    c = TestClient(app)
+    c = TestClient(app, headers={"X-Eaedit": "1"})
     c.cookies.set(app.state.cookie, "t")
     return c

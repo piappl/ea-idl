@@ -41,11 +41,15 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
+/** The header the server requires on every write (a page on another site cannot send it: CSRF guard). */
+export const WRITE_HEADER = { "X-Eaedit": "1" };
+
 export async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers:
+      body === undefined ? WRITE_HEADER : { ...WRITE_HEADER, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) throw await failure(res);
@@ -91,14 +95,32 @@ export const getSession = (model: string, signal?: AbortSignal) =>
 export const openSession = (model: string, focus: string[], policy = "connected") =>
   send<SessionInfo>("POST", `${m(model)}/session`, { focus, policy });
 
-/** `expectedPending`: the change count the user was shown; the server refuses (409) when it differs. */
-export const discardSession = (model: string, expectedPending?: number) =>
-  send<SessionInfo>(
-    "DELETE",
-    `${m(model)}/session${expectedPending === undefined ? "" : `?expected_pending=${expectedPending}`}`,
-  );
+/**
+ * Resume the session saved in the working file (after a server restart), with its saved focus and policy; on an
+ * open session whose model changed on disk, replay its changes onto the new file.
+ */
+export const resumeSession = (model: string) =>
+  send<SessionInfo>("POST", `${m(model)}/session`, { resume: true });
 
-export const commitSession = (model: string) =>
-  send<CommitOutcome>("POST", `${m(model)}/session/commit`);
+/** Give the open session a new focus (and policy), keeping its pending changes. */
+export const refocusSession = (model: string, focus: string[], policy?: string | null) =>
+  send<SessionInfo>("POST", `${m(model)}/session`, {
+    refocus: true,
+    focus,
+    policy: policy ?? null,
+  });
+
+const expecting = (n?: number) => (n === undefined ? "" : `?expected_pending=${n}`);
+
+/**
+ * Discard the session, or the saved one when none is open. `expectedPending`: the change count the user was
+ * shown; the server refuses (409) when it differs.
+ */
+export const discardSession = (model: string, expectedPending?: number) =>
+  send<SessionInfo>("DELETE", `${m(model)}/session${expecting(expectedPending)}`);
+
+/** `expectedPending`: the change count the user confirmed; the server refuses (409) when it differs. */
+export const commitSession = (model: string, expectedPending?: number) =>
+  send<CommitOutcome>("POST", `${m(model)}/session/commit${expecting(expectedPending)}`);
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

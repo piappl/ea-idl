@@ -21,7 +21,8 @@ export const openSession = (model: string, focus: string[], policy = "connected"
 export const getSession = (model: string): Promise<SessionInfo> => fetchSession(model);
 export const getChanges = (model: string, signal?: AbortSignal) =>
   api<ChangeEntry[]>(`${m(model)}/changes`, signal);
-export const commit = (model: string): Promise<CommitOutcome> => commitSession(model);
+export const commit = (model: string, expectedPending?: number): Promise<CommitOutcome> =>
+  commitSession(model, expectedPending);
 export const discard = (model: string, expectedPending?: number) =>
   discardSession(model, expectedPending);
 

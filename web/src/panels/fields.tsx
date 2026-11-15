@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -177,14 +177,23 @@ export function flash(message: string) {
  */
 export function useOp(focus: string) {
   const model = useUi((s) => s.model);
+  const queryClient = useQueryClient();
   return useCallback(
     async (op: string, args: Record<string, unknown>) => {
       if (model === null) throw new Error("no model");
-      const r = await runOp(model, op, args, focus);
-      if (r.warnings.length > 0) flash(r.warnings.join("; "));
-      return r;
+      try {
+        const r = await runOp(model, op, args, focus);
+        if (r.warnings.length > 0) flash(r.warnings.join("; "));
+        return r;
+      } catch (e) {
+        // a refused session open (changes saved from an earlier session): the top bar offers Resume / Discard
+        if (e instanceof ApiError && e.status === 409) {
+          queryClient.invalidateQueries({ queryKey: ["session", model] });
+        }
+        throw e;
+      }
     },
-    [model, focus],
+    [model, focus, queryClient],
   );
 }
 

@@ -1,7 +1,8 @@
 """The UI's FastAPI app: a token gate, the model registry and the static front end.
 
 The token is given once as ``/?token=...``; the app answers with a cookie (``cookie_name``: one per token, so two
-servers on one host do not overwrite each other's), which every ``/api`` call must carry. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
+servers on one host do not overwrite each other's), which every ``/api`` call must carry; a write (any method but
+GET, HEAD and OPTIONS) must also carry the header ``X-Eaedit: 1``. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
 thread-safe. ``app.state.events`` carries change events to every open browser; a task started with the app looks
 at each model file every ``app.state.stale_interval`` seconds and tells the browsers when it changed on disk.
 """
@@ -28,6 +29,9 @@ from eaedit.ops.common import stereotype_names
 from eaedit.ui.events import STALE_INTERVAL, EventBus, StaleWatcher
 
 STATIC = Path(__file__).parent / "static"
+#: The header (value ``1``) every write to ``/api`` must carry, besides the token: a CSRF guard.
+WRITE_HEADER = "X-Eaedit"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 class ModelInfo(BaseModel):
@@ -100,8 +104,12 @@ def create_app(models: Models, token: str) -> FastAPI:
     @app.middleware("http")
     async def gate(request: Request, call_next):
         via_query = _valid(request.query_params.get("token"), token)
-        if request.url.path.startswith("/api") and not (via_query or _valid(request.cookies.get(cookie), token)):
+        api = request.url.path.startswith("/api")
+        if api and not (via_query or _valid(request.cookies.get(cookie), token)):
             return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
+        if api and request.method not in SAFE_METHODS and request.headers.get(WRITE_HEADER) != "1":
+            # A page on another site cannot send a custom header without a CORS preflight, which is never granted.
+            return JSONResponse({"detail": f"missing {WRITE_HEADER} header"}, status_code=403)
         response = await call_next(request)
         if via_query:
             response.set_cookie(cookie, token, httponly=True, samesite="strict")

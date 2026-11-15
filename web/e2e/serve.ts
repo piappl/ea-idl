@@ -3,14 +3,19 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BASE_URL, PORT, TOKEN } from "./constants";
+import { PORT, TOKEN } from "./constants";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-let server: ChildProcess | undefined;
-let dir: string | undefined;
+/** A temp directory holding a copy of the test model (the original is never opened). */
+export function modelCopy(): { dir: string; model: string } {
+  const dir = mkdtempSync(join(tmpdir(), "eaedit-e2e-"));
+  const model = join(dir, "nafv4.qea");
+  copyFileSync(join(ROOT, "tests", "data", "nafv4.qea"), model);
+  return { dir, model };
+}
 
-function stop() {
+export function kill(server: ChildProcess | undefined) {
   if (server && server.exitCode === null) {
     try {
       process.kill(-(server.pid as number), "SIGKILL");
@@ -18,15 +23,14 @@ function stop() {
       server.kill("SIGKILL");
     }
   }
-  if (dir) rmSync(dir, { recursive: true, force: true });
 }
 
-async function ready(): Promise<void> {
+async function ready(server: ChildProcess, base: string): Promise<void> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (server?.exitCode != null) throw new Error(`eaedit serve exited (${server.exitCode})`);
+    if (server.exitCode != null) throw new Error(`eaedit serve exited (${server.exitCode})`);
     try {
-      const res = await fetch(`${BASE_URL}/api/models?token=${TOKEN}`, {
+      const res = await fetch(`${base}/api/models?token=${TOKEN}`, {
         signal: AbortSignal.timeout(2000),
       });
       if (res.ok) return;
@@ -39,32 +43,47 @@ async function ready(): Promise<void> {
 }
 
 /** Whether something already answers on the port (a refused or silent connection is not an answer). */
-async function answers(): Promise<boolean> {
+async function answers(base: string): Promise<boolean> {
   try {
-    await fetch(`${BASE_URL}/`, { signal: AbortSignal.timeout(2000) });
+    await fetch(`${base}/`, { signal: AbortSignal.timeout(2000) });
     return true;
   } catch {
     return false;
   }
 }
 
-/** Serve a copy of the test model (the original is never opened) and tear it down afterwards. */
-export default async function setup() {
-  if (await answers()) {
-    throw new Error(`port ${PORT} is busy: stop whatever serves it and run the tests again`);
+/** `eaedit serve model` on `port`, once it answers. */
+export async function serve(model: string, port: number): Promise<ChildProcess> {
+  const base = `http://127.0.0.1:${port}`;
+  if (await answers(base)) {
+    throw new Error(`port ${port} is busy: stop whatever serves it and run the tests again`);
   }
-  dir = mkdtempSync(join(tmpdir(), "eaedit-e2e-"));
-  const copy = join(dir, "nafv4.qea");
-  copyFileSync(join(ROOT, "tests", "data", "nafv4.qea"), copy);
-  server = spawn("uv", ["run", "eaedit", "serve", copy, "--port", String(PORT)], {
+  const server = spawn("uv", ["run", "eaedit", "serve", model, "--port", String(port)], {
     cwd: ROOT,
     detached: true,
     stdio: "inherit",
     env: { ...process.env, EAEDIT_UI_TOKEN: TOKEN },
   });
+  try {
+    await ready(server, base);
+  } catch (e) {
+    kill(server);
+    throw e;
+  }
+  return server;
+}
+
+/** Serve a copy of the test model on BASE_URL for the specs and tear it down afterwards. */
+export default async function setup() {
+  const { dir, model } = modelCopy();
+  let server: ChildProcess | undefined;
+  const stop = () => {
+    kill(server);
+    rmSync(dir, { recursive: true, force: true });
+  };
   process.on("exit", stop);
   try {
-    await ready();
+    server = await serve(model, PORT);
   } catch (e) {
     stop();
     throw e;
