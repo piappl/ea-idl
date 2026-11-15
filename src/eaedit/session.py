@@ -49,6 +49,8 @@ class LoggedOp:
     at: datetime
     #: Every GUID the operation minted with ``Session.new_guid``, in order; replay queues them again.
     created: list[str] = field(default_factory=list)
+    #: Who ran it (``"ui"``, ``"mcp:<client>"``); ``None`` when not recorded.
+    actor: str | None = None
 
 
 @dataclass
@@ -314,7 +316,7 @@ class Session:
 
     # --- running ---
 
-    def run(self, name: str, /, **kwargs) -> OpResult:
+    def run(self, name: str, /, *, actor: str | None = None, **kwargs) -> OpResult:
         if self._running is not None:
             # The queue belongs to the running operation, whose own run clears it when it ends.
             raise InvalidOperationError(f"{name!r} called while another operation is running")
@@ -341,7 +343,7 @@ class Session:
             self._guid_queue = []
         if op.created and "guid" not in args and _takes_guid(fn):
             args["guid"] = op.created[0]
-        self.log.append(LoggedOp(name, args, op.at, list(op.minted)))
+        self.log.append(LoggedOp(name, args, op.at, list(op.minted), actor))
         self._done.append(_Done(op.journal, op.warnings))
         self.warnings.extend(op.warnings)
         self.version += 1

@@ -222,8 +222,8 @@ class Workspace:
                 focus.append(guid_of(record))
         changefile.save(session, self.working_file, extra={"focus": focus, "policy": session.scope.policy})
 
-    def run(self, op: str, args: dict) -> OpResult:
-        result = self.require_session().run(op, **args)
+    def run(self, op: str, args: dict, actor: str | None = None) -> OpResult:
+        result = self.require_session().run(op, actor=actor, **args)
         self.save()
         return result
 

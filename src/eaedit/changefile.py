@@ -26,7 +26,13 @@ def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
         "author": session.author,
         **(extra or {}),
         "ops": [
-            {"op": op.name, "at": timestamp(op.at), "args": dict(op.args), "created": list(op.created)}
+            {
+                "op": op.name,
+                "at": timestamp(op.at),
+                "args": dict(op.args),
+                "created": list(op.created),
+                **({"actor": op.actor} if op.actor else {}),
+            }
             for op in session.log
         ],
     }
@@ -65,6 +71,7 @@ def _read(path: str | Path) -> tuple[str | None, list[LoggedOp]]:
                     dict(entry.get("args") or {}),
                     at if isinstance(at, datetime) else datetime.strptime(str(at), AT_FORMAT),
                     list(entry.get("created") or []),
+                    entry.get("actor"),
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:
@@ -105,7 +112,7 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
         try:
             args, queue = _call(op)
             session.queue_guids(queue)
-            results.append(session.run(op.name, **args))
+            results.append(session.run(op.name, actor=op.actor, **args))
         except Exception as exc:  # any failure, so the CLI's one-line error names the operation
             exc.add_note(f"in operation {index} ({op.name}) of the change file")
             raise

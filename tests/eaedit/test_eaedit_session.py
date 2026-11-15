@@ -333,3 +333,12 @@ def test_version_moves_when_a_failed_run_rolls_back(path):
     with pytest.raises(Exception):
         session._test_fail(IN_MESSAGE)
     assert session.version > 0
+
+
+def test_run_records_actor(path):
+    session = _open(path)
+    session.run("_test_rename", target=IN_MESSAGE, name="One")
+    assert session.log[-1].actor is None
+    session.run("_test_rename", target=IN_MESSAGE, name="Two", actor="ui")
+    assert session.log[-1].actor == "ui"
+    assert "actor" not in session.log[-1].args

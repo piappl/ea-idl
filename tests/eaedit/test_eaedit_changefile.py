@@ -237,3 +237,29 @@ def test_extra_keys_are_kept_beside_the_log(nafv4_path, qea_copy, tmp_path):
         "policy": "advisory",
     }
     assert [op.name for op in load(path)] == ["create_element"]
+
+
+def test_changefile_round_trips_actor(nafv4_path, qea_copy, tmp_path):
+    first = Session.open(qea_copy(nafv4_path, "a.qea"))
+    first.run("create_element", package="Model::core::message", name="ByUi", actor="ui")
+    first.run("create_element", package="Model::core::message", name="ByNobody")
+    changes_file = tmp_path / "changes.yaml"
+    save(first, changes_file)
+    ops = yaml.safe_load(changes_file.read_text())["ops"]
+    assert ops[0]["actor"] == "ui" and "actor" not in ops[1]
+    assert [op.actor for op in load(changes_file)] == ["ui", None]
+    second = Session.open(qea_copy(nafv4_path, "b.qea"))
+    replay(second, changes_file)
+    assert [op.actor for op in second.log] == ["ui", None]
+
+
+def test_changefile_without_actor_loads(nafv4_path, qea_copy, tmp_path):
+    changes_file = tmp_path / "old.yaml"
+    changes_file.write_text(
+        "eaedit: 1\nops:\n- op: create_element\n  at: '2026-01-02 03:04:05'\n"
+        "  args: {package: 'Model::core::message', name: Old}\n"
+    )
+    assert load(changes_file)[0].actor is None
+    session = Session.open(qea_copy(nafv4_path))
+    replay(session, changes_file)
+    assert session.log[0].actor is None
