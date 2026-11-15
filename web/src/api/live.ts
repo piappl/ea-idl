@@ -37,78 +37,102 @@ const invalidate = (qc: QueryClient, keys: QueryKey[]) => {
   for (const queryKey of keys) qc.invalidateQueries({ queryKey });
 };
 
-/** Subscribe to the model's change events and keep every view fresh. */
-export function useLiveEvents(model: string | null) {
-  const qc = useQueryClient();
-  useEffect(() => {
-    if (model === null) return;
-    let source: EventSource | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let attempt = 0;
-    let closed = false;
+/** Events that settle the stale flag: a new, committed or discarded session no longer lags the file. */
+const SETTLES_STALE = new Set(["session", "commit", "discard"]);
 
-    const connect = () => {
-      source = new EventSource(`/api/models/${encodeURIComponent(model)}/events`);
-      source.onopen = () => {
-        attempt = 0;
+/**
+ * Subscribe to one model's change events; returns the disposer. Events are not replayed, so every
+ * reconnect (not the first open, whose queries are fresh) invalidates all of the model's queries.
+ */
+export function connectLive(model: string, qc: QueryClient): () => void {
+  let source: EventSource | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  let closed = false;
+  let opened = false;
+
+  const connect = () => {
+    const s = new EventSource(`/api/models/${encodeURIComponent(model)}/events`);
+    source = s;
+    s.onopen = () => {
+      attempt = 0;
+      if (opened) invalidate(qc, allKeys(model));
+      opened = true;
+    };
+    s.addEventListener("change", (msg) => {
+      let event: LiveEvent;
+      try {
+        event = JSON.parse((msg as MessageEvent).data) as LiveEvent;
+      } catch {
         invalidate(qc, allKeys(model));
-      };
-      source.addEventListener("change", (msg) => {
-        let event: LiveEvent;
-        try {
-          event = JSON.parse((msg as MessageEvent).data) as LiveEvent;
-        } catch {
-          invalidate(qc, allKeys(model));
-          return;
-        }
-        useUi.getState().setStale(event.type === "stale");
-        invalidate(qc, keysFor({ ...event, model }));
-      });
-      source.onerror = () => {
-        source?.close();
-        source = null;
-        if (closed) return;
-        timer = setTimeout(connect, backoffMs(attempt++));
-      };
+        return;
+      }
+      const { setStale } = useUi.getState();
+      if (event.type === "stale") setStale(true);
+      else if (SETTLES_STALE.has(event.type)) setStale(false);
+      invalidate(qc, keysFor({ ...event, model }));
+    });
+    s.onerror = () => {
+      s.close();
+      source = null;
+      if (closed) return;
+      // a failed attempt never opens, but the next open is still a reconnect
+      opened = true;
+      timer = setTimeout(connect, backoffMs(attempt++));
     };
-    connect();
-    return () => {
-      closed = true;
-      clearTimeout(timer);
-      source?.close();
-    };
-  }, [model, qc]);
+  };
+  connect();
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    source?.close();
+  };
 }
 
-const typing = (t: EventTarget | null) =>
-  t instanceof HTMLElement &&
-  (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+export function useLiveEvents(model: string | null) {
+  const qc = useQueryClient();
+  useEffect(() => (model === null ? undefined : connectLive(model, qc)), [model, qc]);
+}
 
-/** Ctrl/Cmd+Z (outside text fields) undoes the user's own last edit; a refusal is shown in the status bar. */
+/** Text fields keep their own Ctrl+Z. */
+const typing = (t: unknown) => {
+  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
+  return (
+    !!el &&
+    (el.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? ""))
+  );
+};
+
+/**
+ * Ctrl/Cmd+Z (outside text fields) undoes the user's own last edit; a refusal is shown as a transient
+ * status-bar message. Returns the disposer.
+ */
+export function attachUndoKey(model: string, qc: QueryClient, target: EventTarget): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onKey = async (ev: Event) => {
+    const e = ev as KeyboardEvent;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
+    if (typing(e.target)) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    try {
+      await undo(model);
+      invalidate(qc, allKeys(model));
+    } catch (err) {
+      useUi.getState().setNotice(errorMessage(err).replace(/^\d+: /, ""));
+      clearTimeout(timer);
+      timer = setTimeout(() => useUi.getState().setNotice(null), 4000);
+    }
+  };
+  target.addEventListener("keydown", onKey);
+  return () => {
+    target.removeEventListener("keydown", onKey);
+    clearTimeout(timer);
+    useUi.getState().setNotice(null);
+  };
+}
+
 export function useUndoKey(model: string | null) {
   const qc = useQueryClient();
-  useEffect(() => {
-    if (model === null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onKey = async (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z")
-        return;
-      if (typing(e.target)) return;
-      e.preventDefault();
-      const { setNotice } = useUi.getState();
-      try {
-        await undo(model);
-        invalidate(qc, allKeys(model));
-      } catch (err) {
-        setNotice(errorMessage(err).replace(/^\d+: /, ""));
-        clearTimeout(timer);
-        timer = setTimeout(() => useUi.getState().setNotice(null), 4000);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      clearTimeout(timer);
-    };
-  }, [model, qc]);
+  useEffect(() => (model === null ? undefined : attachUndoKey(model, qc, window)), [model, qc]);
 }

@@ -49,6 +49,17 @@ export async function runOp(
   } catch (e) {
     if (!noSession(e)) throw e;
   }
-  await postSession(model, [defaultFocus], "connected");
+  try {
+    await postSession(model, [defaultFocus], "connected");
+  } catch (openError) {
+    // A 409 may mean a session opened meanwhile (another tab or op): try the op once more. If it
+    // still finds no session, the refusal (e.g. a saved session exists) is the error to show.
+    if (!(openError instanceof ApiError && openError.status === 409)) throw openError;
+    try {
+      return await post(model, op, args);
+    } catch (e) {
+      throw noSession(e) ? openError : e;
+    }
+  }
   return post(model, op, args);
 }

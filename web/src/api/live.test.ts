@@ -90,10 +90,21 @@ describe("runOp", () => {
     expect(calls).toHaveLength(1);
   });
   it("surfaces a refused session open (saved session) as is", async () => {
-    mockFetch([
+    const calls = mockFetch([
       [409, { detail: "no session" }],
       [409, { detail: "a saved session exists" }],
+      [409, { detail: "no session" }],
     ]);
     await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow("a saved session exists");
+    expect(calls).toHaveLength(3);
+  });
+  it("retries the op once when the open lost a race with another session", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [409, { detail: "a session is already open" }],
+      [200, outcome],
+    ]);
+    await expect(runOp("m", "rename", {}, "{P}")).resolves.toEqual(outcome);
+    expect(calls).toHaveLength(3);
   });
 });

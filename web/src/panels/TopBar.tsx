@@ -9,6 +9,7 @@ import {
   getSession,
 } from "../api/client";
 import { useUi } from "../state";
+import { StaleAlert } from "./StaleAlert";
 import { widenFocus } from "./widen";
 
 const LAYER_TIPS: Record<string, string> = {
@@ -19,7 +20,6 @@ const LAYER_TIPS: Record<string, string> = {
 export function TopBar() {
   const model = useUi((s) => s.model);
   const setModel = useUi((s) => s.setModel);
-  const stale = useUi((s) => s.stale);
   const queryClient = useQueryClient();
   const { data, error } = useQuery({
     queryKey: ["models"],
@@ -128,11 +128,7 @@ export function TopBar() {
           </span>
         ))}
       <span className="spacer" />
-      {(stale || session?.stale) && (
-        <span className="stale" role="alert">
-          model changed on disk
-        </span>
-      )}
+      <StaleAlert />
       {pending > 0 && <span className="pending">● {pending} pending</span>}
       <button type="button" onClick={discard} disabled={pending === 0}>
         Discard
