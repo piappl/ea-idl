@@ -452,7 +452,9 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 
 - The URL carries a random access token. The first request sets it as a cookie (named after a hash of the token, so
   two servers on one host do not log each other out), and every `/api` call needs it. Set
-  the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do).
+  the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do). Every write
+  (any method but GET) must also carry the header `X-Eaedit: 1`, which a page on another site cannot send: a guard
+  against cross-site requests. The browser sends it; a script calling the API must too.
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
@@ -477,19 +479,30 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
 - **Sessions.** There is no "start editing" step. The first edit opens a session with policy `connected`, focused on
   the package of the edited item, so edits and what they follow into stay in that package or reach out through its
   connectors (see [Sessions, focus and policies](#sessions-focus-and-policies)). A focus chip in the top bar shows
-  it; clicking it widens the session to the whole model. The scope is fixed when a session opens, so widening
-  re-opens it, and is only possible with nothing pending (commit or discard first). A session an agent or the CLI
-  already opened is used as it is.
+  it; clicking it widens the session to the whole model, keeping its pending changes and policy: the scope is fixed
+  when a session opens, so widening re-opens the session and replays its changes (a wider scope allows whatever
+  the narrower one did). An edit the focus refuses says so under the field, with a pointer to the focus chip.
+  The session is the server's own: a separate MCP agent or CLI process runs its own session over the same working
+  file (see below), not the browser's.
 - **Pending, commit, discard.** The top bar counts pending changes. Commit asks with the count, then writes the
-  model; Discard asks with the count, then drops the session. Discard is checked against the server: if operations
-  arrived since the page last looked (an agent's, say) it is refused until you have seen the new count. A commit is
-  refused when the file changed underneath, and a stale alert says so.
+  model; Discard asks with the count, then drops the session. Both are checked against the server: if operations
+  arrived since the page last looked it is refused until you have seen the new count. A commit is refused when the
+  file changed underneath: the stale alert offers "Replay my changes onto the new file" (the session is re-opened on
+  the file as it is now and its changes replayed) next to Discard. A change that no longer applies stops the replay,
+  says so, and the full log is kept beside the working file.
+- **Saved sessions.** The session's changes are saved in the working file after every operation, so they survive a
+  restart of the server. A server that finds them offers "Resume N saved changes" and "Discard them" in the top bar;
+  until you choose, an edit is refused with a pointer to those buttons (nothing is discarded on its own). A session
+  resumed from a change file written before linked associations followed their attributes keeps the old behaviour,
+  and a chip ("old change file: link follow-ons off") says so.
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
   refused with a message and nothing is taken back.
 - **Live updates.** The server pushes an event for every operation, undo, session open, commit and discard, so other
-  tabs, and operations an agent runs in the same session over [MCP](./MCP.md), show up without a reload. Items that
-  are new or changed in the session are labelled green or amber.
+  tabs show changes without a reload. Items that are new or changed in the session are labelled green or amber. An
+  agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the same
+  working file: its operations are not pushed to the browser (nor the browser's to it), and both sessions write the
+  working file, so edit a model from one of them at a time.
 - **Attribute grid.** An owner's attributes are a grid: name, type, multiplicity, link, notes. Enter commits a cell
   and moves down, and Enter on the last row adds a row; Esc reverts a cell, and in the name of a new row that is
   still empty it removes the row (one operation). Pasting rows copied from a spreadsheet adds one attribute per
