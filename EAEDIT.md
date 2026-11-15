@@ -428,8 +428,8 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and diagrams whose attribute
   compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones, non-public or stereotyped
   attributes) show the server-rendered SVG instead.
-- Enumeration literals and attributes show a link marker: filled is linked, hollow is unlinked, blank is a primitive
-  type, red is an unknown type.
+- Attributes show a link marker: filled is linked, hollow is unlinked, blank is a primitive type, red is an unknown
+  type. Enumeration literals have no type, so they have none.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.

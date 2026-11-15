@@ -3,9 +3,8 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BASE_URL, PORT, TOKEN } from "./constants";
 
-const PORT = 8799;
-const TOKEN = "e2e-token";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 let server: ChildProcess | undefined;
@@ -27,7 +26,9 @@ async function ready(): Promise<void> {
   while (Date.now() < deadline) {
     if (server?.exitCode != null) throw new Error(`eaedit serve exited (${server.exitCode})`);
     try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/api/models?token=${TOKEN}`);
+      const res = await fetch(`${BASE_URL}/api/models?token=${TOKEN}`, {
+        signal: AbortSignal.timeout(2000),
+      });
       if (res.ok) return;
     } catch {
       // not listening yet
@@ -37,8 +38,21 @@ async function ready(): Promise<void> {
   throw new Error("eaedit serve did not come up within 60 s");
 }
 
+/** Whether something already answers on the port (a refused or silent connection is not an answer). */
+async function answers(): Promise<boolean> {
+  try {
+    await fetch(`${BASE_URL}/`, { signal: AbortSignal.timeout(2000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Serve a copy of the test model (the original is never opened) and tear it down afterwards. */
 export default async function setup() {
+  if (await answers()) {
+    throw new Error(`port ${PORT} is busy: stop whatever serves it and run the tests again`);
+  }
   dir = mkdtempSync(join(tmpdir(), "eaedit-e2e-"));
   const copy = join(dir, "nafv4.qea");
   copyFileSync(join(ROOT, "tests", "data", "nafv4.qea"), copy);

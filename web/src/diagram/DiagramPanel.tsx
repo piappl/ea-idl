@@ -2,8 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Controls, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { IDockviewPanelProps } from "dockview-react";
-import { useEffect, useMemo } from "react";
-import { type DiagramView, errorMessage, getDiagram } from "../api/client";
+import { useEffect, useMemo, useState } from "react";
+import {
+  type DiagramView,
+  diagramSvgPath,
+  errorMessage,
+  getDiagram,
+  loadError,
+} from "../api/client";
 import { type Selection, useUi } from "../state";
 import { bundleConnectors, bundleLines, pairKey } from "./bundle";
 import { edgeTypes, type LineEdge, Markers, type Rect } from "./edges";
@@ -124,6 +130,17 @@ function Canvas({ view }: { view: DiagramView }) {
   );
 }
 
+/** The server-rendered SVG; when it fails to load, the server's error in its place. */
+function ServerSvg({ src, alt }: { src: string; alt: string }) {
+  const [error, setError] = useState<string | null>(null);
+  if (error) return <div className="panel error">{error}</div>;
+  return (
+    <div className="panel dg-svg">
+      <img src={src} alt={alt} onError={() => void loadError(src).then(setError)} />
+    </div>
+  );
+}
+
 export function DiagramPanel({ api, params }: IDockviewPanelProps<{ guid: string }>) {
   const model = useUi((s) => s.model);
   const { data, error } = useQuery({
@@ -138,12 +155,7 @@ export function DiagramPanel({ api, params }: IDockviewPanelProps<{ guid: string
   if (error) return <div className="panel error">{errorMessage(error)}</div>;
   if (!data || model === null) return <div className="panel pad muted">Loading...</div>;
   if (!data.editable) {
-    const src = `/api/models/${encodeURIComponent(model)}/diagrams/${encodeURIComponent(data.guid)}/svg`;
-    return (
-      <div className="panel dg-svg">
-        <img src={src} alt={data.name ?? "diagram"} />
-      </div>
-    );
+    return <ServerSvg src={diagramSvgPath(model, data.guid)} alt={data.name ?? "diagram"} />;
   }
   return <Canvas view={data} />;
 }

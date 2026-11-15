@@ -16,23 +16,35 @@ export class ApiError extends Error {
   }
 }
 
+async function failure(res: Response): Promise<ApiError> {
+  let detail = res.statusText;
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string") detail = body.detail;
+    else if (body?.detail !== undefined) detail = JSON.stringify(body.detail);
+  } catch {
+    // non-JSON error body: keep statusText
+  }
+  return new ApiError(res.status, detail);
+}
+
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, { credentials: "same-origin", signal });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = await res.json();
-      if (typeof body?.detail === "string") detail = body.detail;
-      else if (body?.detail !== undefined) detail = JSON.stringify(body.detail);
-    } catch {
-      // non-JSON error body: keep statusText
-    }
-    throw new ApiError(res.status, detail);
-  }
+  if (!res.ok) throw await failure(res);
   try {
     return (await res.json()) as T;
   } catch {
     throw new ApiError(res.status, "response body is not JSON");
+  }
+}
+
+/** Why `path` did not load as an image: the server's error, else a generic message. */
+export async function loadError(path: string): Promise<string> {
+  try {
+    const res = await fetch(path, { credentials: "same-origin" });
+    return res.ok ? "the image could not be shown" : (await failure(res)).message;
+  } catch (e) {
+    return errorMessage(e);
   }
 }
 
@@ -48,6 +60,9 @@ export const getTree = (model: string, parent?: string, signal?: AbortSignal) =>
 
 export const getItem = (model: string, guid: string, signal?: AbortSignal) =>
   api<Details>(`${m(model)}/items/${encodeURIComponent(guid)}`, signal);
+
+export const diagramSvgPath = (model: string, guid: string) =>
+  `${m(model)}/diagrams/${encodeURIComponent(guid)}/svg`;
 
 export const getDiagram = (model: string, guid: string, signal?: AbortSignal) =>
   api<DiagramView>(`${m(model)}/diagrams/${encodeURIComponent(guid)}`, signal);

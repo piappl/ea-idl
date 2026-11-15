@@ -7,9 +7,12 @@ const ENTITIES: Record<string, string> = {
   nbsp: " ",
 };
 
+/** A numeric entity's character; the entity text itself when it names no code point. */
+const codePoint = (m: string, n: number) => (n <= 0x10ffff ? String.fromCodePoint(n) : m);
+
 const decode = (s: string) =>
   s.replace(/&(#\d+|[a-z]+);/gi, (m, e: string) =>
-    e.startsWith("#") ? String.fromCodePoint(Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m),
+    e.startsWith("#") ? codePoint(m, Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m),
   );
 
 /**

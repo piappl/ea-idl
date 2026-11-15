@@ -7,6 +7,7 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { PanelBoundary } from "./panels/PanelBoundary";
 import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
@@ -20,9 +21,11 @@ const DiagramPanel = lazy(() =>
 
 function LazyDiagram(props: IDockviewPanelProps<{ guid: string }>) {
   return (
-    <Suspense fallback={<div className="panel pad muted">Loading...</div>}>
-      <DiagramPanel {...props} />
-    </Suspense>
+    <PanelBoundary>
+      <Suspense fallback={<div className="panel pad muted">Loading...</div>}>
+        <DiagramPanel {...props} />
+      </Suspense>
+    </PanelBoundary>
   );
 }
 
@@ -41,8 +44,16 @@ function FixedTab({ api }: IDockviewPanelHeaderProps) {
 const tabComponents = { fixed: FixedTab };
 
 const components = {
-  tree: () => <Tree />,
-  properties: () => <Properties />,
+  tree: () => (
+    <PanelBoundary>
+      <Tree />
+    </PanelBoundary>
+  ),
+  properties: () => (
+    <PanelBoundary>
+      <Properties />
+    </PanelBoundary>
+  ),
   home: Home,
   diagram: LazyDiagram,
 };

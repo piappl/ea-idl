@@ -46,11 +46,16 @@ def _by_name(records: list[Record]) -> list[Record]:
     return sorted(records, key=lambda r: (r.values.get("attr_name") or "", str(r.key)))
 
 
-def _attr_pos(record: Record) -> int:
+def _int(record: Record, column: str) -> int:
+    """A numeric column as an int; 0 when unset or not a number."""
     try:
-        return int(record.values.get("attr_pos"))
+        return int(record.values.get(column))
     except (TypeError, ValueError):
         return 0
+
+
+def _attr_pos(record: Record) -> int:
+    return _int(record, "attr_pos")
 
 
 def _text(value) -> str | None:
@@ -373,7 +378,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         background = -1
     base = dict(
         rect=(left, top, right, bottom),
-        z=int(row.values.get("attr_sequence") or 0),
+        z=_int(row, "attr_sequence"),
     )
     if element is None:
         return DiagramObject(
@@ -449,7 +454,7 @@ def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
     this = Ref("t_diagram", record.key)
-    rows = sorted(diagram_objects(session, this), key=lambda r: (r.values.get("attr_sequence") or 0, str(r.key)))
+    rows = sorted(diagram_objects(session, this), key=lambda r: (_int(r, "attr_sequence"), str(r.key)))
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer

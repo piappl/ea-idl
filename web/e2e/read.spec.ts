@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
+import { TOKEN } from "./constants";
 
-const TOKEN = "e2e-token";
 const MODEL = "nafv4";
 
 const ids = {
@@ -41,6 +41,8 @@ test("tree to diagram", async ({ page }) => {
   await expand(page, "data");
   await openDiagram(page, "identifier");
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
+  // the token became a cookie and left the address bar
+  expect(page.url()).not.toContain("token");
 });
 
 for (const name of ["identifier", "header"] as const) {

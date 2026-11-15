@@ -304,3 +304,10 @@ def test_connector_mid_labels_match_svg(s, name):
         assert sorted(shown) == sorted(svg.get(line.connector, [])), line.connector
     if name == MESSAGE:
         assert any(line.mid_bottom == "«union»" and line.stereotype == "union" for line in lines)
+
+
+def test_non_numeric_sequence_is_z_zero(s, monkeypatch):
+    row = _ident_placement(s, "Model::core::data::IdentifierOrName")
+    _replace(s, monkeypatch, row, attr_sequence="top")
+    by_name = {o.name: o for o in diagram(s, _g(s, IDENT)).objects}
+    assert by_name["IdentifierOrName"].z == 0

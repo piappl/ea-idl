@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
+import { BASE_URL } from "./e2e/constants";
 
 /** PW_CHROMIUM_PATH, else the newest Chromium in the Playwright cache (no download needed). */
 function chromium(): string | undefined {
@@ -28,7 +29,7 @@ export default defineConfig({
   timeout: 30_000,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:8799",
+    baseURL: BASE_URL,
     headless: true,
     launchOptions: { executablePath: chromium() },
   },

@@ -23,3 +23,9 @@ test("entities decode and empty notes give no lines", () => {
   expect(plainNote("a &lt; b &amp;&amp; c")).toEqual(["a < b && c"]);
   expect(plainNote(null)).toEqual([]);
 });
+
+test("numeric entities beyond Unicode stay as written", () => {
+  expect(plainNote("x &#65; &#1114112; &#99999999999999999999;")).toEqual([
+    "x A &#1114112; &#99999999999999999999;",
+  ]);
+});

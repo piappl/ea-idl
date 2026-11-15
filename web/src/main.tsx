@@ -16,6 +16,13 @@ const queryClient = new QueryClient({
   },
 });
 
+// The token has become a cookie with the page's response: keep it out of the address bar and history.
+const here = new URL(window.location.href);
+if (here.searchParams.has("token")) {
+  here.searchParams.delete("token");
+  window.history.replaceState(window.history.state, "", here);
+}
+
 const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
