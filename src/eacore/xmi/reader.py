@@ -915,7 +915,7 @@ class _Reader:
             field = ("t_attribute", key, column)
             value = self.child(uml, child) if uml is not None else None
             if bounds is None or value is None or any(self.get(value, attr) is None for attr in forms):
-                self.refuse(field, f"no UML <{child}> or EXT <bounds> to hold it (inserting one is stage 4)")
+                self.refuse(field, f"no UML <{child}> or EXT <bounds> to hold it (inserting one is not supported yet)")
                 continue
             uml_copies = [self.at(value, attr, form) for attr, form in forms.items()]
             self.locate(field, [*uml_copies, self.at(bounds, name, "text")])
@@ -928,7 +928,7 @@ class _Reader:
         properties = self.child(attribute, "properties")
         type_field, classifier_field = ("t_attribute", key, "attr_type"), ("t_attribute", key, "attr_classifier")
         if type_ is None or self.get(type_, "xmi:idref") is None or properties is None:
-            reason = "no UML <type xmi:idref> or EXT <properties> to hold it (inserting one is stage 4)"
+            reason = "no UML <type xmi:idref> or EXT <properties> to hold it (inserting one is not supported yet)"
             self.refuse(type_field, reason)
             self.refuse(classifier_field, reason)
             return
@@ -1229,7 +1229,9 @@ class _Reader:
             if type_ is None:
                 self.refuse(card_field, "no <type> element to hold it")
             elif lower is None or upper is None or None in (self.get(lower, "value"), *self.attrs(upper)):
-                self.refuse(card_field, "the UML end has no lowerValue and upperValue (inserting them is stage 4)")
+                self.refuse(
+                    card_field, "the UML end has no lowerValue and upperValue (inserting them is not supported yet)"
+                )
             else:
                 cards = [self.at(type_, "multiplicity", "text"), self.at(labels, card_label, "text")]
                 bounds = [

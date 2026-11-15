@@ -211,6 +211,7 @@ Refused, with nothing written, naming the record and the reason:
 - a stereotype from an MDG profile the export does not embed (`profile P is not embedded in this export`); a
   stereotype on an Enumeration or a Requirement;
 - a connector's navigable source end, aggregate ends, and connector types other than the four above;
+- a new attribute's default that is not a whole number (an empty one is no default);
 - deleting an element that has operations, constraints or requirements;
 - deleting or moving an element or package that owns diagrams (diagrams are read in stage 5);
 - deleting a Note or a Part without its owner (they go with their owner);
@@ -223,16 +224,22 @@ of it too (a Python `UserWarning`, as for a provisional exporter).
 Known difference from EA: deleting an element clears the references to it as `eaedit` does on a `.qea`: a Part's
 property type and the suppliers in `t_xref`. EA keeps them.
 
+Confirmed by EA 16.1's import (build 1628): EA's own edits of a test model were replayed through `eaedit` on EA's
+export from before them. EA imported the result into a copy of that model, and its own export from after them into
+another. `eacore diff` of the two showed only EA's usual import changes, new GUIDs of new tags, and the
+differences between `eaedit`'s defaults and EA's API listed in `tests/eaedit/test_xmi_structural_parity.py`. That
+covers:
+- new things appended to their container, where EA sorts them on export;
+- a package move that leaves its contents' extension entries in place;
+- a navigable end with a multiplicity.
+
 Written, but not yet confirmed by EA's import of the result:
 
-- where new things go: they are appended to their container, where EA sorts them on export;
 - an attribute reorder;
 - `link_note` on an existing note (the NoteLink is written, but a `Session` cannot stage `link_note` on an XMI yet:
   it needs the note on a diagram);
-- a package move leaves the extension entries of its contents in place;
 - associations and dependencies that move with a moved end;
-- reconnecting a connector that a kept diagram shows (its diagram link is rewritten);
-- a navigable end with a multiplicity.
+- reconnecting a connector that a kept diagram shows (its diagram link is rewritten).
 
 ### Confirmed against EA 16.1
 

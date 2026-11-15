@@ -233,7 +233,7 @@ def uml_attribute(values: Values, type_ref: str | None, literal_ids: Sequence[in
         )
     children = _bounds(bounds, literal_ids, guid, encoding)
     default = values.get("attr_default")
-    if default is not None:
+    if default not in (None, ""):  # an empty default is no default
         if not str(default).lstrip("-").isdigit():
             raise ValueError(f"the UML literal of a non-integer default {default!r} is not evidenced")
         if len(literal_ids) < 3:

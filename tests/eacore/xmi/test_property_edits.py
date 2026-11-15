@@ -421,8 +421,8 @@ def test_card_that_does_not_parse_refused(src, tmp_path, card):
     assert not (tmp_path / "out.xmi").exists()
 
 
-def test_card_of_end_without_uml_bounds_refused_names_stage_4(src, tmp_path):
-    with pytest.raises(XmiPatchError, match="stage 4"):
+def test_card_of_end_without_uml_bounds_refused(src, tmp_path):
+    with pytest.raises(XmiPatchError, match="no lowerValue and upperValue"):
         _apply(src, tmp_path, ("t_connector", VALUES, "attr_destcard", "1"))
 
 

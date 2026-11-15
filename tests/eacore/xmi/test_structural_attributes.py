@@ -379,3 +379,19 @@ def test_new_untyped_attribute_bounds_refused(src):
     row = _attribute(new, ZETA, "n", None, None, 0, attr_lowerbound="2", attr_upperbound="1")
     reasons = _refused(src, ChangeSet(inserts=[row]))
     assert any(new in r and "lower bound '2' above upper bound '1'" in r for r in reasons), reasons
+
+
+def test_new_attribute_with_empty_default_has_no_default_value(src, tmp_path):
+    """An empty default is no default: no UML ``defaultValue`` literal, and it reads back empty."""
+    new = "{11111111-2222-4333-8444-555555555555}"
+    out, reread = _apply(
+        src, tmp_path, lambda r: ChangeSet(inserts=[_attribute(new, ZETA, "n", "int", "0", 0, attr_default="")])
+    )
+    assert "defaultValue" not in _element(out, _eaid(new))
+    assert reread.get("t_attribute", new).values["attr_default"] in (None, "")
+
+
+def test_new_attribute_with_non_integer_default_refused(src):
+    """Only EA's integer default literal is evidenced."""
+    new = "{11111111-2222-4333-8444-555555555555}"
+    _refused(src, ChangeSet(inserts=[_attribute(new, ZETA, "n", "float", "0", 0, attr_default="1.5")]))

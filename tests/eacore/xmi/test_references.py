@@ -1,6 +1,7 @@
 """The reference check after a write (``eacore.xmi.references``): what the re-read of records cannot see."""
 
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,14 @@ def test_an_app_left_without_its_pair_fails():
     ]
     # a pair removed with its last APP is fine
     assert check_references(before, References(ids={"x"})) == []
+
+
+def test_a_new_reference_to_an_already_missing_id_fails():
+    """References are counted: one more reference to an id that was already missing is reported."""
+    ref = ("<type xmi:idref>", "EAID_gone")
+    before = References(ids={"x"}, refs=Counter({ref: 1}))
+    assert check_references(before, References(ids={"x"}, refs=Counter({ref: 1}))) == []
+    assert check_references(before, References(ids={"x"}, refs=Counter({ref: 2}))) == [
+        "<type xmi:idref> names EAID_gone, which is not in the output"
+    ]
+    assert check_references(before, References(ids={"x"})) == []  # fewer is fine

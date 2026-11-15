@@ -3,13 +3,14 @@
 A structural write must leave no reference it did not find dangling: every profile application's ``base_*``, every
 EXT ``links`` entry's ``start``/``end``, every diagram object's ``subject``, every UML ``type``'s and
 ``annotatedElement``'s ``xmi:idref`` and every ``general``/``supplier``/``client`` names an ``xmi:id`` of the output,
-unless the same reference was already unresolved in the original. And thecustomprofile's stereotype/extension pairs
+unless the original already had as many unresolved references from the same kind of place to that id. And thecustomprofile's stereotype/extension pairs
 (PROFILE) follow its profile applications (APPs): a pair the write adds is applied by at least one APP, and an APP is
 not left without the pair it had.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from eacore.xmi.codec import decode_attr
@@ -24,14 +25,14 @@ _ID_LISTS = ("general", "supplier", "client")
 class References:
     #: every ``xmi:id`` in the document
     ids: set[str] = field(default_factory=set)
-    #: (where, id) of every reference checked: ``where`` is the element and attribute holding it
-    refs: set[tuple[str, str]] = field(default_factory=set)
+    #: (where, id) -> how many references there are: ``where`` is the element and attribute holding it
+    refs: Counter[tuple[str, str]] = field(default_factory=Counter)
     #: thecustomprofile APPs by (stereotype, metaclass), and its PROFILE pairs
     apps: set[tuple[str, str]] = field(default_factory=set)
     pairs: set[tuple[str, str]] = field(default_factory=set)
 
-    def dangling(self) -> set[tuple[str, str]]:
-        return {ref for ref in self.refs if ref[1] not in self.ids}
+    def dangling(self) -> Counter[tuple[str, str]]:
+        return Counter({ref: n for ref, n in self.refs.items() if ref[1] not in self.ids})
 
 
 def scan_references(doc: XmiDocument) -> References:
@@ -55,29 +56,29 @@ def scan_references(doc: XmiDocument) -> References:
             for name in bases:
                 value = get(tag, name)
                 if value:
-                    found.refs.add((f"<{tag.name} {name}>", value))
+                    found.refs[(f"<{tag.name} {name}>", value)] += 1
             prefix, _, local = tag.name.partition(":")
             if prefix == _CUSTOM and len(bases) == 1:
                 found.apps.add((get(tag, "__EAStereoName") or local, bases[0][len("base_") :]))
         for name in _ID_LISTS:
             for value in (get(tag, name) or "").split():
-                found.refs.add((f"<{tag.name} {name}>", value))
+                found.refs[(f"<{tag.name} {name}>", value)] += 1
         if tag.name in ("type", "annotatedElement"):
             value = get(tag, "xmi:idref")
             if value:
-                found.refs.add((f"<{tag.name} xmi:idref>", value))
+                found.refs[(f"<{tag.name} xmi:idref>", value)] += 1
         if parent is None:
             continue
         if parent.name == "links":
             for name in ("start", "end"):
                 value = get(tag, name)
                 if value:
-                    found.refs.add((f"<links/{tag.name} {name}>", value))
+                    found.refs[(f"<links/{tag.name} {name}>", value)] += 1
         elif tag.name == "element" and parent.name == "elements" and parent.parent is not None:
             if tags[parent.parent].name == "diagram":
                 value = get(tag, "subject")
                 if value:
-                    found.refs.add(("<diagram element subject>", value))
+                    found.refs[("<diagram element subject>", value)] += 1
         elif tag.name == "ownedEnd" and parent.parent in custom and get(parent, "xmi:type") == "uml:Extension":
             # a pair's extension is "<metaclass>_<stereotype>", its end typed by the stereotype
             extension, stereotype = get(parent, "xmi:id") or "", get(tag, "type")
@@ -90,7 +91,7 @@ def check_references(before: References, after: References) -> list[str]:
     """What the write broke: references left dangling that were not, and PROFILE pairs out of step with the APPs."""
     problems = [
         f"{where} names {value}, which is not in the output"
-        for where, value in sorted(after.dangling() - before.dangling())
+        for where, value in sorted(after.dangling() - before.dangling())  # only counts that grew
     ]
     for name, meta in sorted(after.pairs - before.pairs):
         if (name, meta) not in after.apps:

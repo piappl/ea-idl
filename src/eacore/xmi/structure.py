@@ -1234,7 +1234,7 @@ def not_written(changes: ChangeSet) -> list[str]:
 def _unsupported(verb: str, table: str, key: Key, observed: frozenset[str]) -> str:
     into = "into" if verb == "insert" else "from"
     if table in observed:
-        return f"cannot {verb} {table} {key_str(key)} {into} XMI (structural: stage 4, not yet written)"
+        return f"cannot {verb} {table} {key_str(key)} {into} XMI (not supported in an XMI export yet)"
     return f"cannot {verb} {table} {key_str(key)} {into} XMI: not observed in EA"
 
 
