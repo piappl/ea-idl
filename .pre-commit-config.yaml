@@ -40,6 +40,12 @@ repos:
         language: system
         files: ^web/
         pass_filenames: false
+      - id: ui-openapi
+        name: ui openapi schema up to date
+        entry: web/scripts/check-openapi.sh
+        language: system
+        files: ^src/eaedit/ui/
+        pass_filenames: false
 # Templates are white-space sensitive, just leave them as those were created.
 # EA XMI fixtures are byte-exact exports (no final newline): the XMI tests patch and compare their bytes.
 exclude: ^(src/eaidl/templates/.*|tests/data/.*\.xmi|src/eaedit/ui/static/.*)$
