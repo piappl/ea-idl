@@ -239,6 +239,9 @@ PRIMITIVES = frozenset(
         "string", "wstring", "boolean", "char", "octet", "short", "long", "long long",
         "unsigned short", "unsigned long", "unsigned long long", "float", "double",
         "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64",
+        # EA's built-in data types, as EA writes them
+        "int", "integer", "unsigned", "bool", "byte", "date", "datetime", "decimal", "void",
+        "String", "Boolean", "Integer", "Real", "UnlimitedNatural",
     }
 )  # fmt: skip
 
@@ -268,6 +271,9 @@ def attribute_link(session, attribute: Record) -> str:
 
     Linked means an Association from the owner to the type's element whose target role is the attribute's name.
     """
+    type_name = attribute.values.get("attr_type")
+    if type_name is None or not str(type_name).strip():
+        return "primitive"  # an untyped attribute, such as an enumeration literal: shown blank, never red
     owner_ref = attribute.values.get("attr_object_id")
     owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
     target = _type_element(session, attribute, owner)

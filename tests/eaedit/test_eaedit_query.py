@@ -109,3 +109,23 @@ def test_attribute_link_states(path):
     assert link("p", "long") == "primitive"
     assert link("u", "NoSuchType") == "unknown"
     assert link("n", "Identifier") == "unlinked"
+
+
+def _first_literal(s, enum):
+    rows = [
+        a
+        for a in s.working.records("t_attribute")
+        if a.values.get("attr_object_id") == s.find(enum, kinds=("element",))
+    ]
+    assert rows
+    return rows[0]
+
+
+def test_enum_literals_are_primitive_not_unknown(path):
+    s = _open(path, focus=[], policy="off")
+    untyped = _first_literal(s, "Model::core::message::MessageTypeEnum")
+    assert untyped.values.get("attr_type") in (None, "")
+    assert attribute_link(s, untyped) == "primitive"
+    typed = _first_literal(s, "Model::core::data::MeasurementTypeEnum")
+    assert typed.values.get("attr_type") == "int"
+    assert attribute_link(s, typed) == "primitive"
