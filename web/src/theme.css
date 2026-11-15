@@ -775,3 +775,7 @@ button.chip.focus {
   align-items: center;
   gap: 6px;
 }
+
+.notice {
+  color: var(--warn);
+}

@@ -12,6 +12,8 @@ const selectionText = (kind: string, guid: string) => {
 export function StatusBar() {
   const model = useUi((s) => s.model);
   const selection = useUi((s) => s.selection);
+  const stale = useUi((s) => s.stale);
+  const notice = useUi((s) => s.notice);
   const open = useUi((s) => s.openDiagrams.length);
   const { data: session } = useQuery({
     queryKey: ["session", model],
@@ -24,12 +26,17 @@ export function StatusBar() {
       <span>
         Session: {session?.open ? "open" : "closed"} · {session?.pending ?? 0} pending
       </span>
-      {session?.stale && (
+      {(stale || session?.stale) && (
         <span className="stale" role="alert">
           model changed on disk
         </span>
       )}
       <span>{selection ? selectionText(selection.kind, selection.guid) : "nothing selected"}</span>
+      {notice && (
+        <span className="notice" role="status">
+          {notice}
+        </span>
+      )}
       <span className="spacer" />
       <span>
         {open} diagram{open === 1 ? "" : "s"} open

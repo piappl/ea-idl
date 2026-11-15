@@ -7,6 +7,7 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { useLiveEvents, useUndoKey } from "./api/live";
 import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
 import { Properties } from "./panels/Properties";
@@ -92,6 +93,9 @@ export function App() {
   const apiRef = useRef<DockviewApi | null>(null);
   const openDiagrams = useUi((s) => s.openDiagrams);
   const activeDiagram = useUi((s) => s.activeDiagram);
+  const model = useUi((s) => s.model);
+  useLiveEvents(model);
+  useUndoKey(model);
 
   useEffect(() => {
     if (apiRef.current) sync(apiRef.current, openDiagrams, activeDiagram);

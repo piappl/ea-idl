@@ -1,0 +1,99 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./client";
+import { runOp } from "./edit";
+import { backoffMs, keysFor } from "./live";
+
+type Call = { method: string; url: string; body?: unknown };
+
+function mockFetch(replies: [number, unknown][]) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    calls.push({
+      method: init?.method ?? "GET",
+      url,
+      body: init?.body ? JSON.parse(init.body as string) : undefined,
+    });
+    const [status, body] = replies.shift() ?? [500, { detail: "unexpected call" }];
+    return new Response(JSON.stringify(body), { status });
+  });
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const ev = (type: string, touched: string[] = []) =>
+  ({ seq: 1, type, model: "m", touched, actor: null }) as never;
+
+describe("keysFor", () => {
+  it("invalidates broad keys plus one item key per touched guid", () => {
+    expect(keysFor(ev("op", ["{A}", "{B}"]))).toEqual([
+      ["tree", "m"],
+      ["diagram", "m"],
+      ["diagrams", "m"],
+      ["session", "m"],
+      ["changes", "m"],
+      ["item", "m", "{A}"],
+      ["item", "m", "{B}"],
+    ]);
+  });
+  it("invalidates every item of the model when nothing is named", () => {
+    expect(keysFor(ev("commit"))).toContainEqual(["item", "m"]);
+  });
+  it("without touched guids on an undo, invalidates all items", () => {
+    expect(keysFor(ev("undo"))).toContainEqual(["item", "m"]);
+  });
+});
+
+describe("backoffMs", () => {
+  it("doubles from 500 ms and caps at 10 s", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20].map(backoffMs)).toEqual([
+      500, 1000, 2000, 4000, 8000, 10000, 10000, 10000,
+    ]);
+  });
+});
+
+describe("runOp", () => {
+  const outcome = { guid: null, index: 0, touched: [], warnings: [] };
+  it("runs directly when a session is open", async () => {
+    const calls = mockFetch([[200, outcome]]);
+    await runOp("m", "rename", { guid: "{A}" }, "{P}");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/models/m/ops");
+    expect(calls[0].body).toEqual({ op: "rename", args: { guid: "{A}" } });
+  });
+  it("opens a connected session on the default focus on 409 no session, then retries once", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [200, { open: true }],
+      [200, outcome],
+    ]);
+    await runOp("m", "rename", {}, "{P}");
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/models/m/ops",
+      "POST /api/models/m/session",
+      "POST /api/models/m/ops",
+    ]);
+    expect(calls[1].body).toMatchObject({ focus: ["{P}"], policy: "connected" });
+  });
+  it("never loops: a second no session surfaces", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [200, { open: true }],
+      [409, { detail: "no session" }],
+    ]);
+    await expect(runOp("m", "rename", {}, "{P}")).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toHaveLength(3);
+  });
+  it("surfaces other errors without opening a session", async () => {
+    const calls = mockFetch([[409, { detail: "outside focus" }]]);
+    await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow("outside focus");
+    expect(calls).toHaveLength(1);
+  });
+  it("surfaces a refused session open (saved session) as is", async () => {
+    mockFetch([
+      [409, { detail: "no session" }],
+      [409, { detail: "a saved session exists" }],
+    ]);
+    await expect(runOp("m", "rename", {}, "{P}")).rejects.toThrow("a saved session exists");
+  });
+});

@@ -41,7 +41,7 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",

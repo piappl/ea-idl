@@ -12,6 +12,12 @@ type Ui = {
   selection: Selection | null;
   openDiagrams: string[];
   activeDiagram: string | null;
+  /** The model changed on disk under the session (a `stale` event); cleared on the next non-stale event. */
+  stale: boolean;
+  /** A transient status-bar message. */
+  notice: string | null;
+  setStale: (stale: boolean) => void;
+  setNotice: (notice: string | null) => void;
   setModel: (model: string) => void;
   select: (sel: Selection | null) => void;
   openDiagram: (guid: string) => void;
@@ -24,9 +30,15 @@ export const useUi = create<Ui>((set) => ({
   selection: null,
   openDiagrams: [],
   activeDiagram: null,
+  stale: false,
+  notice: null,
+  setStale: (stale) => set({ stale }),
+  setNotice: (notice) => set({ notice }),
   setModel: (model) =>
     set((s) =>
-      s.model === model ? s : { model, selection: null, openDiagrams: [], activeDiagram: null },
+      s.model === model
+        ? s
+        : { model, selection: null, openDiagrams: [], activeDiagram: null, stale: false },
     ),
   select: (selection) => set({ selection }),
   openDiagram: (guid) =>

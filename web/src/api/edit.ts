@@ -1,0 +1,54 @@
+import {
+  ApiError,
+  api,
+  type CommitOutcome,
+  commitSession,
+  discardSession,
+  getSession as fetchSession,
+  openSession as postSession,
+  type SessionInfo,
+  send,
+} from "./client";
+import type { components } from "./types";
+
+export type OpOutcome = components["schemas"]["OpOutcome"];
+export type ChangeEntry = components["schemas"]["ChangeEntry"];
+
+const m = (model: string) => `/api/models/${encodeURIComponent(model)}`;
+
+export const openSession = (model: string, focus: string[], policy = "connected") =>
+  postSession(model, focus, policy);
+export const getSession = (model: string): Promise<SessionInfo> => fetchSession(model);
+export const getChanges = (model: string, signal?: AbortSignal) =>
+  api<ChangeEntry[]>(`${m(model)}/changes`, signal);
+export const commit = (model: string): Promise<CommitOutcome> => commitSession(model);
+export const discard = (model: string, expectedPending?: number) =>
+  discardSession(model, expectedPending);
+
+/** Undo the user's own last edit; the server answers 409 when the last change is not theirs. */
+export const undo = (model: string) => send<OpOutcome>("POST", `${m(model)}/ops/undo`);
+
+const post = (model: string, op: string, args: Record<string, unknown>) =>
+  send<OpOutcome>("POST", `${m(model)}/ops`, { op, args });
+
+const noSession = (e: unknown) =>
+  e instanceof ApiError && e.status === 409 && e.detail === "no session";
+
+/**
+ * Run one op. With no session open, open one (connected policy, focus = `defaultFocus`, the package of the
+ * edited item) and retry exactly once; any other error, and a second "no session", surfaces as ApiError.
+ */
+export async function runOp(
+  model: string,
+  op: string,
+  args: Record<string, unknown>,
+  defaultFocus: string,
+): Promise<OpOutcome> {
+  try {
+    return await post(model, op, args);
+  } catch (e) {
+    if (!noSession(e)) throw e;
+  }
+  await postSession(model, [defaultFocus], "connected");
+  return post(model, op, args);
+}
