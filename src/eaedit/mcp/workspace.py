@@ -173,6 +173,31 @@ class Workspace:
             self.save()
         return result
 
+    def refocus(self, focus: list[str], policy: str | None = None) -> OpenResult:
+        """Give the open session a new focus (and ``policy``; None keeps the current one), keeping its operations.
+
+        A scope is fixed when a session opens, so the session is saved, closed and resumed with the new scope, which
+        replays every operation (onto the file as it is now: a stale session is rebased too). Widening never refuses
+        an operation the old scope allowed; a scope that refuses one, or that cannot open, leaves the session as it
+        was and raises."""
+        session = self.require_session()
+        old_focus, old_policy = self.focus_guids(session), session.scope.policy
+        policy = policy or old_policy
+        self.save()
+        self._close(keep_working_file=True)
+        try:
+            result = self.open_session(focus, policy, resume=True)
+        except BaseException:
+            self.open_session(old_focus, old_policy, resume=True)
+            raise
+        if result.resumed < result.total:
+            # the new scope refused an operation: put the full log back and reopen with the old scope
+            self._close(keep_working_file=True)
+            shutil.copyfile(self.rejected_file, self.working_file)
+            self.open_session(old_focus, old_policy, resume=True)
+            raise EaeditError(f"the session keeps its focus: the new one refuses a pending change ({result.message})")
+        return result
+
     def saved_ops(self) -> list:
         """The operations in the working file; an unreadable file is an error that says to discard it."""
         try:
@@ -217,12 +242,18 @@ class Workspace:
     def save(self) -> None:
         session = self.require_session()
         self.config.out_dir.mkdir(parents=True, exist_ok=True)
+        extra = {"focus": self.focus_guids(session), "policy": session.scope.policy}
+        changefile.save(session, self.working_file, extra=extra)
+
+    @staticmethod
+    def focus_guids(session: Session) -> list[str]:
+        """GUIDs of the session's focus packages."""
         focus = []
         for ref in session.scope.focus:
             record = session.original.resolve(ref) or session.working.resolve(ref)
             if record is not None and guid_of(record):
                 focus.append(guid_of(record))
-        changefile.save(session, self.working_file, extra={"focus": focus, "policy": session.scope.policy})
+        return focus
 
     def run(self, op: str, args: dict, actor: str | None = None) -> OpResult:
         result = self.require_session().run(op, actor=actor, **args)

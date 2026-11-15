@@ -298,3 +298,58 @@ def test_stale_sees_the_wal(qea_copy, nafv4_path, tmp_path):
     wal = path.with_name(path.name + "-wal")
     wal.write_bytes(b"x" * 64)
     assert ws.stale()
+
+
+def test_refocus_keeps_pending_ops_and_actors(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    config.focus = [MSG]
+    ws = Workspace(config)
+    ws.open_session(policy="package")
+    ws.run("create_element", {"package": MSG, "name": "Thing1"}, actor="ui")
+    ws.run("create_element", {"package": MSG, "name": "Thing2"}, actor="mcp:x")
+    with pytest.raises(EaeditError, match="outside the focus"):  # outside the old focus: refused
+        ws.run("create_element", {"package": "Model::core::data", "name": "Far"}, actor="ui")
+    ws.refocus([], "package")
+    assert [(op.name, op.actor) for op in ws.session.log] == [("create_element", "ui"), ("create_element", "mcp:x")]
+    assert not ws.session.scope.focus and ws.session.scope.policy == "package"
+    assert len(yaml.safe_load(ws.working_file.read_text())["ops"]) == 2
+    ws.run("create_element", {"package": "Model::core::data", "name": "Far"}, actor="ui")  # allowed now
+    assert len(ws.session.log) == 3
+
+
+def test_refocus_keeps_policy_when_none_given(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session(policy="package")
+    _create(ws, "Thing1")
+    ws.refocus([], None)
+    assert ws.session.scope.policy == "package" and len(ws.session.log) == 1
+
+
+def test_refocus_that_refuses_a_pending_op_keeps_the_old_session(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session(policy="package")  # focus Model::core
+    _create(ws, "Thing1")
+    with pytest.raises(EaeditError, match="keeps its focus"):
+        ws.refocus(["Model::core::data"], "package")
+    assert len(ws.session.log) == 1
+    assert len(ws.session.scope.focus) == 1
+    assert len(yaml.safe_load(ws.working_file.read_text())["ops"]) == 1
+    ws.run("create_element", {"package": MSG, "name": "Thing2"})  # the old focus still holds
+
+
+def test_refocus_to_an_unknown_package_keeps_the_old_session(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session(policy="package")
+    _create(ws, "Thing1")
+    with pytest.raises(EaeditError):
+        ws.refocus(["Model::nope"], "package")
+    assert ws.session is not None and len(ws.session.log) == 1
+
+
+def test_refocus_needs_a_session(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    with pytest.raises(EaeditError, match="no session"):
+        Workspace(config).refocus([], None)
