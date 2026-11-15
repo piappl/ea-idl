@@ -1,0 +1,88 @@
+"""The UI's FastAPI app: a token gate, the model registry and the static front end.
+
+The token is given once as ``/?token=...``; the app answers with an ``eaedit_token`` cookie, which every ``/api``
+call must carry. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
+thread-safe.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from eaedit.mcp.models import Models
+from eaedit.ops.common import stereotype_names
+
+COOKIE = "eaedit_token"
+STATIC = Path(__file__).parent / "static"
+
+
+class ModelInfo(BaseModel):
+    name: str
+    path: str
+    default: bool
+    layers: list[str]
+
+
+def _valid(given: str | None, token: str) -> bool:
+    return given is not None and secrets.compare_digest(given.encode(), token.encode())
+
+
+def reader(request: Request, model: str | None = None) -> Iterator:
+    """A read-only session over ``model`` (the default when omitted), held under the app lock for the request."""
+    state = request.app.state
+    with state.lock:
+        workspace = state.models.get(model)
+        yield workspace.session or workspace.snapshot()
+
+
+def _layers(workspace) -> list[str]:
+    session = workspace.session or workspace.snapshot()
+    layers: list[str] = []
+    for obj in session.working.records("t_object"):
+        if any((fq or "").startswith("NAFv4") for _, fq in stereotype_names(session, obj)):
+            layers.append("NAFv4")
+            break
+    if workspace.config.idl_configs:
+        layers.append("IDL")
+    return layers
+
+
+def create_app(models: Models, token: str) -> FastAPI:
+    app = FastAPI(title="eaedit", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.models = models
+    app.state.lock = threading.Lock()
+
+    @app.middleware("http")
+    async def gate(request: Request, call_next):
+        via_query = _valid(request.query_params.get("token"), token)
+        if request.url.path.startswith("/api") and not (via_query or _valid(request.cookies.get(COOKIE), token)):
+            return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
+        response = await call_next(request)
+        if via_query:
+            response.set_cookie(COOKIE, token, httponly=True, samesite="strict")
+        return response
+
+    @app.get("/api/models", response_model=list[ModelInfo])
+    def list_models(request: Request) -> list[ModelInfo]:
+        state = request.app.state
+        with state.lock:
+            return [
+                ModelInfo(
+                    name=name,
+                    path=str(state.models.get(name).config.model),
+                    default=name == state.models.default,
+                    layers=_layers(state.models.get(name)),
+                )
+                for name in state.models.names()
+            ]
+
+    app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+    return app

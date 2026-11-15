@@ -239,3 +239,40 @@ def mcp(args) -> None:
             raise
         raise click.ClickException("the MCP server needs the mcp extra: pip install 'eaidl[mcp]'") from None
     main(list(args))
+
+
+@cli.command("serve")
+@click.argument("model", type=EXISTING)
+@click.option("-c", "--catalogue", "catalogues", multiple=True, type=EXISTING, help="YAML, MDG XML or .qea.")
+@click.option("--idl-config", "idl_configs", multiple=True, type=EXISTING, help="eaidl config for the IDL layer.")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Address to listen on.")
+@click.option("--port", default=8765, show_default=True, type=int, help="Port to listen on.")
+@click.option("--author", help="Record this author.")
+def serve(model, catalogues, idl_configs, host, port, author) -> None:
+    """Serve MODEL to a browser UI; open the printed URL (it carries the access token)."""
+    try:
+        import uvicorn
+
+        from eaedit.ui.app import create_app
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette"):
+            raise
+        raise click.ClickException("the UI needs the ui extra: pip install 'eaidl[ui]'") from None
+    import secrets
+
+    from eaedit.mcp.models import Models
+    from eaedit.mcp.workspace import Config
+
+    models = Models(author)
+    models.add(
+        Config(
+            model=Path(model),
+            catalogues=[Path(c) for c in catalogues],
+            idl_configs=[Path(c) for c in idl_configs],
+            author=author,
+        ),
+        default=True,
+    )
+    token = secrets.token_urlsafe(16)
+    click.echo(f"http://{host}:{port}/?token={token}")
+    uvicorn.run(create_app(models, token), host=host, port=port, log_level="warning")

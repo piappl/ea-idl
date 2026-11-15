@@ -26,6 +26,7 @@ dependencies = [
 # Optional runtime features for users: pip install "eaidl[mcp]".
 enchant = ["pyenchant>=3.3.0"]
 mcp = ["mcp>=2,<3"]
+ui = ["fastapi>=0.115", "uvicorn>=0.30"]
 
 [project.scripts]
 eaidl = "eaidl.cli:cli"
@@ -52,12 +53,14 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 eacore = ["data/*.qea"]
+eaedit = ["ui/static/**/*"]
 
 [dependency-groups]
 # Development only: never published, installed by default by `uv sync`.
 # Pulls in every extra so the full test suite runs.
 dev = [
-    "eaidl[enchant,mcp]",
+    "eaidl[enchant,mcp,ui]",
+    "httpx>=0.27",
     "idl-parser>=0.0.17",
     "pre-commit>=4.0.1",
     "pytest>=8.3.4",
