@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
+import ui_edit_refs_oracle
 import ui_read_oracle as oracle
 
 from eacore.records import Record, Ref
@@ -46,9 +47,14 @@ def _compare_with_oracle(s):
         ], guid
     for table in ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram"):
         for guid in _guids(s, table, skip_twins=True):
-            # The oracle predates the edit-support members; test_ui_catalogue covers them.
-            mine = read.details(s, guid).model_dump(exclude={"refs", "used_by", "related"})
-            assert mine == oracle.details(s, guid).model_dump(exclude={"refs", "used_by", "related"}), guid
+            # The read oracle predates the edit-support members; their own scan oracle checks them. The IDL kind
+            # members read only the item's own stereotypes (test_ui_catalogue).
+            edit = {"refs", "used_by", "related", "kind_options", "idl_kind"}
+            mine = read.details(s, guid).model_dump()
+            assert {k: v for k, v in mine.items() if k not in edit} == oracle.details(s, guid).model_dump(
+                exclude=edit
+            ), guid
+            assert {k: mine[k] for k in ("refs", "used_by", "related")} == ui_edit_refs_oracle.edit_refs(s, guid), guid
     for guid in _guids(s, "t_diagram"):
         assert read.diagram(s, guid).model_dump() == oracle.diagram(s, guid).model_dump(), guid
 

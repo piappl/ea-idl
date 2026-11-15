@@ -54,8 +54,13 @@ class ReadIndex:
     tags_by_owner: dict[Ref, list[Record]] = field(default_factory=dict)
     #: The stereotype list row (``t_xref``) of an object, by ``(client guid, xref type)``; the first one wins.
     stereotype_xrefs: dict[tuple[str, str], Record] = field(default_factory=dict)
+    #: Attributes by their type text, and by the element their Classifier names (``Details.used_by``).
+    attributes_by_type_name: dict[str, list[Record]] = field(default_factory=dict)
+    attributes_by_classifier: dict[Ref, list[Record]] = field(default_factory=dict)
     #: Change marks (``guid -> "new" | "modified"``) of this version, filled on first use by ``changes.marks_for``.
     marks: dict[str, str] | None = None
+    #: Values derived from this version by their readers (e.g. the catalogue), filled on first use.
+    derived: dict[str, object] = field(default_factory=dict, compare=False)
 
     @classmethod
     def build(cls, working) -> ReadIndex:
@@ -101,6 +106,12 @@ class ReadIndex:
             owner = a.values.get("attr_object_id")
             if isinstance(owner, Ref) and owner.table == "t_object":
                 attributes.setdefault(owner, []).append(a)
+            type_name = a.values.get("attr_type")
+            if type_name:
+                ix.attributes_by_type_name.setdefault(type_name, []).append(a)
+            classifier = a.values.get("attr_classifier")
+            if isinstance(classifier, Ref):
+                ix.attributes_by_classifier.setdefault(classifier, []).append(a)
         ix.attributes_by_owner = {
             k: sorted(v, key=lambda a: (int_column(a, "attr_pos"), str(a.key))) for k, v in attributes.items()
         }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import {
+  cardText,
   commitDraft,
   type Draft,
   display,
@@ -11,6 +12,9 @@ import {
   parseMultiplicity,
   resolveType,
   revertDraft,
+  sameCard,
+  sameMultiplicity,
+  settle,
   typeDraft,
 } from "./fields";
 
@@ -110,10 +114,10 @@ describe("field commit", () => {
 
 describe("type link", () => {
   const types = [
-    { name: "Identifier", guid: "{I}", qualified_name: "M::types::Identifier" },
-    { name: "Dup", guid: "{D1}", qualified_name: "M::a::Dup" },
-    { name: "Dup", guid: "{D2}", qualified_name: "M::b::Dup" },
-    { name: "long", guid: null, qualified_name: null },
+    { name: "Identifier", guid: "{I}", qualified_name: "M::types::Identifier", package: "{T}" },
+    { name: "Dup", guid: "{D1}", qualified_name: "M::a::Dup", package: "{A}" },
+    { name: "Dup", guid: "{D2}", qualified_name: "M::b::Dup", package: "{B}" },
+    { name: "long", guid: null, qualified_name: null, package: null },
   ];
   it("sends the GUID when the name resolves to one element", () => {
     expect(resolveType("Identifier", types)).toBe("{I}");
@@ -124,5 +128,41 @@ describe("type link", () => {
     expect(resolveType("long", types)).toBe("long");
     expect(resolveType("Nothing", types)).toBe("Nothing");
     expect(resolveType(" Identifier ", types)).toBe("{I}");
+  });
+  it("looks a name up in the owner's package first, as eaedit does", () => {
+    expect(resolveType("Dup", types, "{B}")).toBe("{D2}");
+    expect(resolveType("Dup", types, "{C}")).toBe("Dup");
+    expect(resolveType("Identifier", types, "{C}")).toBe("{I}");
+  });
+});
+
+describe("review fixes", () => {
+  it("an answer does not overwrite text typed while the op was in flight", () => {
+    const sent = typeDraft(IDLE, "Shop");
+    const result: Draft = { text: "Shop", error: null, saved: true };
+    expect(settle(sent, sent, result)).toBe(result);
+    const later = typeDraft(sent, "Shopping");
+    expect(settle(later, sent, result)).toBe(later);
+  });
+
+  it("an equal value by the field's own rule sends nothing", async () => {
+    const save = vi.fn();
+    const same = (t: string) => sameMultiplicity(t, "0", "*");
+    expect(await commitDraft(typeDraft(IDLE, " * "), "0..*", save, undefined, same)).toEqual(IDLE);
+    expect(save).not.toHaveBeenCalled();
+    expect(sameMultiplicity("1", "1", "1")).toBe(true);
+    expect(sameMultiplicity("", "1", "1")).toBe(true);
+    expect(sameMultiplicity("1", null, null)).toBe(false);
+    expect(sameMultiplicity("a..b", "1", "1")).toBe(false);
+  });
+
+  it("connector cards use the attribute parser; empty clears", () => {
+    expect(cardText("0..*")).toEqual({ card: "0..*" });
+    expect(cardText("*")).toEqual({ card: "0..*" });
+    expect(cardText("1..1")).toEqual({ card: "1" });
+    expect(cardText("")).toEqual({ card: "" });
+    expect("error" in cardText("x..y")).toBe(true);
+    expect(sameCard("1", "1..1")).toBe(true);
+    expect(sameCard("0..1", "1")).toBe(false);
   });
 });

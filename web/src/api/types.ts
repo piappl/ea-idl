@@ -340,8 +340,15 @@ export interface components {
              * @enum {string}
              */
             icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
+            /** Idl Kind */
+            idl_kind?: string | null;
             /** Kind */
             kind: string;
+            /**
+             * Kind Options
+             * @default []
+             */
+            kind_options: components["schemas"]["KindOption"][];
             /** Link */
             link?: ("linked" | "unlinked" | "primitive" | "unknown") | null;
             /**
@@ -542,6 +549,13 @@ export interface components {
             /** Package */
             package?: string | null;
         };
+        /** KindOption */
+        KindOption: {
+            /** Label */
+            label: string;
+            /** Stereotype */
+            stereotype: string;
+        };
         /** ModelInfo */
         ModelInfo: {
             /** Default */
@@ -664,6 +678,8 @@ export interface components {
             guid: string | null;
             /** Name */
             name: string;
+            /** Package */
+            package: string | null;
             /** Qualified Name */
             qualified_name: string | null;
         };

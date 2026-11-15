@@ -40,10 +40,11 @@ export async function commitDraft(
   current: string,
   save: (text: string) => Promise<unknown>,
   validate?: (text: string) => string | null,
+  same: (text: string, current: string) => boolean = (a, b) => a === b,
 ): Promise<Draft> {
   if (d.text === null) return IDLE;
   if (d.saved) return d;
-  if (d.text === current) return IDLE;
+  if (same(d.text, current)) return IDLE;
   const refusal = validate?.(d.text) ?? null;
   if (refusal) return { ...d, error: refusal };
   try {
@@ -53,6 +54,10 @@ export async function commitDraft(
     return { text: d.text, error: messageOf(e), saved: false };
   }
 }
+
+/** The draft once a commit of `sent` answered `result`: text typed meanwhile (a newer draft) wins. */
+export const settle = (current: Draft, sent: Draft, result: Draft): Draft =>
+  current === sent ? result : current;
 
 /** What a key does in a field: Enter commits (Ctrl/Cmd+Enter in notes, where Enter is a new line), Esc reverts. */
 export function keyAction(
@@ -77,6 +82,27 @@ export function parseMultiplicity(text: string): Multiplicity {
   return { error: `not a multiplicity: ${JSON.stringify(t)} (use 1, 0..1, 0..*, 1..5 or *)` };
 }
 
+/** The typed multiplicity equals the stored bounds (so there is nothing to send). */
+export function sameMultiplicity(text: string, lower: unknown, upper: unknown): boolean {
+  const m = parseMultiplicity(text);
+  return !("error" in m) && m.lower === lower && m.upper === upper;
+}
+
+/** A connector end's multiplicity in EA's card form (`1`, `0..1`, `0..*`); empty clears it. */
+export function cardText(text: string): { card: string } | { error: string } {
+  if (text.trim() === "") return { card: "" };
+  const m = parseMultiplicity(text);
+  if ("error" in m) return m;
+  return { card: m.lower === m.upper ? m.lower : `${m.lower}..${m.upper}` };
+}
+
+/** Two card texts mean the same multiplicity (unparsable stored text compares as written). */
+export function sameCard(text: string, stored: string): boolean {
+  const a = cardText(text);
+  const b = cardText(stored);
+  return "card" in a && ("card" in b ? a.card === b.card : a.card === stored);
+}
+
 export function formatMultiplicity(lower: unknown, upper: unknown): string {
   if (lower == null && upper == null) return "";
   if (lower === upper) return String(lower);
@@ -84,15 +110,18 @@ export function formatMultiplicity(lower: unknown, upper: unknown): string {
 }
 
 /**
- * What to send as an attribute's type: the element GUID when the text names exactly one model classifier (by
- * qualified name, or by a name no other classifier has), so eaedit sets the classifier; else the text itself.
+ * What to send as an attribute's type: the element GUID when the text names one model classifier, so eaedit sets
+ * the classifier; else the text itself. A qualified name decides; a plain name is looked up as eaedit links types
+ * (`query.type_target`): in the owner's package (`ownerPackage`) first, else the one classifier of that name.
  */
-export function resolveType(text: string, types: TypeOption[]): string {
+export function resolveType(text: string, types: TypeOption[], ownerPackage?: string): string {
   const t = text.trim();
   const byPath = types.find((o) => o.guid && o.qualified_name === t);
   if (byPath?.guid) return byPath.guid;
-  const named = types.filter((o) => o.name === t);
-  return named.length === 1 && named[0].guid ? named[0].guid : t;
+  const named = types.filter((o) => o.name === t && o.guid);
+  const local = named.filter((o) => ownerPackage && o.package === ownerPackage);
+  const pick = local.length === 1 ? local[0] : named.length === 1 ? named[0] : null;
+  return pick?.guid ?? t;
 }
 
 // ---------------------------------------------------------------- data
@@ -159,6 +188,7 @@ export function useDraft(
   value: string,
   save: (text: string) => Promise<unknown>,
   validate?: (text: string) => string | null,
+  same?: (text: string, current: string) => boolean,
 ) {
   const [draft, setDraft] = useState<Draft>(IDLE);
   const busy = useRef(false);
@@ -173,7 +203,9 @@ export function useDraft(
     if (busy.current) return;
     busy.current = true;
     try {
-      setDraft(await commitDraft(draft, value, save, validate));
+      const sent = draft;
+      const result = await commitDraft(sent, value, save, validate, same);
+      setDraft((current) => settle(current, sent, result));
     } finally {
       busy.current = false;
     }
@@ -199,6 +231,8 @@ type TextProps = {
   value: string | null | undefined;
   save: (text: string) => Promise<unknown>;
   validate?: (text: string) => string | null;
+  /** The typed text means the stored value (nothing to send); default: equal text. */
+  same?: (text: string, current: string) => boolean;
   label: string;
   placeholder?: string;
   list?: string;
@@ -211,13 +245,14 @@ export function TextField({
   value,
   save,
   validate,
+  same,
   label,
   placeholder,
   list,
   className,
   readOnly,
 }: TextProps) {
-  const f = useDraft(value ?? "", save, validate);
+  const f = useDraft(value ?? "", save, validate, same);
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const action = keyAction(e.key, { multiline: false, mod: e.ctrlKey || e.metaKey });
     if (action === "commit") {
@@ -298,6 +333,9 @@ export function SelectField({
   const action = useAction();
   // The choice being saved, shown until the model value moves away from `base` (or the save fails).
   const [picked, setPicked] = useState<{ choice: string; base: string } | null>(null);
+  // Once the model value moved the choice has landed (or was overtaken): forget it, so a later return to `base`
+  // (an undo) shows the model value again.
+  if (picked && picked.base !== value) setPicked(null);
   return (
     <span className="fld">
       <select

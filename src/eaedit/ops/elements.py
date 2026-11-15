@@ -402,3 +402,10 @@ def remove_stereotype(session, target: str, name: str) -> str:
                 guid_of(record),
             )
     return guid_of(record)
+
+
+@operation("replace_stereotype")
+def replace_stereotype(session, target: str, old: str, new: str) -> str:
+    """``old`` removed and ``new`` added as one operation (one log entry, one undo); if either fails, neither stays."""
+    remove_stereotype(session, target, old)
+    return add_stereotype(session, target, new)

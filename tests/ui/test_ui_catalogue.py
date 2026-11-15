@@ -89,3 +89,46 @@ def test_type_link_ref(s):
     after = details(s, attr.guid)
     assert after.refs["classifier"] == attr.refs["type"]
     assert after.type == attr.type
+
+
+def test_kind_options_follow_the_idl_layer(s):
+    store = details(s, _g(s, STORE))
+    assert store.idl_kind == "IDL::idlStruct"
+    assert [o.label for o in store.kind_options] == [
+        "struct  «idlStruct»",
+        "union  «idlUnion»",
+        "enum  «idlEnum»",
+        "typedef  «idlTypedef»",
+        "map  «idlMap»",
+    ]
+    by_label = {o.label.split()[0]: o.stereotype for o in store.kind_options}
+    assert by_label["struct"] == store.idl_kind  # the current kind is offered under the name to replace
+    assert by_label["union"] == "IDL::idlUnion"
+    assert by_label["map"] == "idlMap"  # the model knows idlMap only without a profile
+    plain = s.run("create_element", package="Model::core::data", name="Plain", type="Class").guid
+    assert details(s, plain).kind_options == [] and details(s, plain).idl_kind is None
+    with_layer = details(s, plain, idl_layer=True)
+    assert with_layer.idl_kind is None and len(with_layer.kind_options) == 5
+
+
+def test_kind_options_through_the_api(client, model_copy):
+    d = client.get(f"{API}/items/{_guid(model_copy, STORE)}").json()
+    assert d["kind"] == "element" and d["idl_kind"] == "IDL::idlStruct" and len(d["kind_options"]) == 5
+
+
+def test_types_carry_their_package(client, model_copy):
+    cat = client.get(f"{API}/catalogue").json()
+    ident = next(t for t in cat["types"] if t["name"] == "Identifier")
+    assert ident["package"] == _guid(model_copy, "Model::core::common::types", kinds=("package",))
+    assert next(t for t in cat["types"] if t["name"] == "long")["package"] is None
+
+
+def test_catalogue_is_cached_per_version(s):
+    from eaedit.ui.catalogue import catalogue
+
+    first = catalogue(s)
+    assert catalogue(s) is first
+    s.run("create_element", package="Model::core::data", name="Fresh", type="Class")
+    again = catalogue(s)
+    assert again is not first
+    assert "Fresh" in {t.name for t in again.types}

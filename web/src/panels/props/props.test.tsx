@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import type { Details } from "../../api/client";
+import { deleteChoices } from "./Attribute";
+import { kindChange } from "./Element";
+
+const details = (extra: Partial<Details>): Details => ({
+  guid: "{X}",
+  kind: "element",
+  name: "X",
+  qualified_name: "M::X",
+  type: "Class",
+  stereotypes: [],
+  notes: null,
+  fields: {},
+  tags: {},
+  package: "M",
+  attributes: [],
+  literals: [],
+  connectors: [],
+  link: null,
+  change: null,
+  icon: "class",
+  refs: {},
+  used_by: [],
+  related: [],
+  kind_options: [],
+  idl_kind: null,
+  ...extra,
+});
+
+describe("kind select", () => {
+  it("swaps the kind in one op", () => {
+    const d = details({ idl_kind: "IDL::idlStruct" });
+    expect(kindChange(d, "IDL::idlUnion")).toEqual({
+      op: "replace_stereotype",
+      args: { target: "{X}", old: "IDL::idlStruct", new: "IDL::idlUnion" },
+    });
+  });
+  it("adds a first kind, and sends nothing for the current one", () => {
+    expect(kindChange(details({ idl_kind: null }), "idlMap")).toEqual({
+      op: "add_stereotype",
+      args: { target: "{X}", name: "idlMap" },
+    });
+    expect(kindChange(details({ idl_kind: "IDL::idlStruct" }), "IDL::idlStruct")).toBeNull();
+    expect(kindChange(details({ idl_kind: null }), "")).toBeNull();
+  });
+});
+
+describe("delete attribute", () => {
+  const attr = (link: Details["link"]) =>
+    details({ guid: "{A}", kind: "attribute", name: "one", type: "Identifier", link });
+
+  it("a linked attribute asks about its association: OK deletes both, the second keeps it", () => {
+    const c = deleteChoices(attr("linked"));
+    expect(c.message).toBe("Delete attribute one? Also delete its association to Identifier?");
+    expect(c.choices.map((x) => [x.label, x.op])).toEqual([
+      ["OK", { op: "delete_attribute", args: { attr: "{A}", keep_association: false } }],
+      [
+        "Keep association",
+        { op: "delete_attribute", args: { attr: "{A}", keep_association: true } },
+      ],
+    ]);
+  });
+  it("an unlinked attribute has just OK", () => {
+    const c = deleteChoices(attr("unlinked"));
+    expect(c.message).toBe("Delete attribute one?");
+    expect(c.choices.map((x) => x.label)).toEqual(["OK"]);
+  });
+  it("a literal is named so", () => {
+    expect(deleteChoices(attr(null)).message).toBe("Delete literal one?");
+  });
+});

@@ -662,3 +662,38 @@ def test_part_has_custom_properties_and_classifier_guid(nafv4_path, qea_copy):
     assert not [x for x in session.working.records("t_xref") if x.values["attr_client"] == part]
     session.commit()
     assert _errors(load_file(path), baseline) == []
+
+
+def test_replace_stereotype_is_one_operation(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    store = "Model::core::data::Store"
+    before = session.get(store)["stereotypes"]
+    assert "IDL::idlStruct" in before
+    log = len(session.log)
+    session.replace_stereotype(target=store, old="IDL::idlStruct", new="IDL::idlUnion")
+    after = session.get(store)["stereotypes"]
+    assert "IDL::idlStruct" not in after and "IDL::idlUnion" in after
+    assert len(session.log) == log + 1
+    assert session.log[-1].name == "replace_stereotype"
+    session.undo()
+    assert session.get(store)["stereotypes"] == before
+
+
+def test_replace_stereotype_failure_leaves_the_element_unchanged(nafv4_path, qea_copy, monkeypatch):
+    session = _open(qea_copy(nafv4_path))
+    store = "Model::core::data::Store"
+    before = session.get(store)["stereotypes"]
+    log = len(session.log)
+    with pytest.raises(NotFoundError):  # the old one is not there: nothing is added
+        session.replace_stereotype(target=store, old="IDL::idlEnum", new="IDL::idlUnion")
+    assert session.get(store)["stereotypes"] == before
+
+    # the add fails after the remove went through: the remove is rolled back with it
+    def refuse(*args, **kwargs):
+        raise InvalidOperationError("refused")
+
+    monkeypatch.setattr("eaedit.ops.elements.apply_stereotype", refuse)
+    with pytest.raises(InvalidOperationError):
+        session.replace_stereotype(target=store, old="IDL::idlStruct", new="IDL::idlUnion")
+    assert session.get(store)["stereotypes"] == before
+    assert len(session.log) == log

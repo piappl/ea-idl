@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type Details, getDiagram, getModels } from "../../api/client";
+import { type Details, getDiagram } from "../../api/client";
 import { useUi } from "../../state";
 import {
   Field,
@@ -7,38 +7,25 @@ import {
   Section,
   SelectField,
   StereotypeChips,
-  shortName,
-  stereotypeArg,
   Tags,
   TextField,
-  useCatalogue,
   useOp,
 } from "../fields";
 import { KindIcon } from "../KindIcon";
 import { AttributeTable, Connectors, focusOf, ItemLink, text } from "./shared";
 
-/** IDL kind keyword → the stereotype that makes an element that kind. */
-export const IDL_KINDS: [string, string][] = [
-  ["struct", "idlStruct"],
-  ["union", "idlUnion"],
-  ["enum", "idlEnum"],
-  ["typedef", "idlTypedef"],
-  ["map", "idlMap"],
-];
-const IDL_NAMES = new Set(IDL_KINDS.map(([, s]) => s));
-
-/** The element's IDL kind stereotype, as eaedit lists it (`IDL::idlStruct` or `idlStruct`). */
-export const idlKindOf = (stereotypes: string[]) =>
-  stereotypes.find((s) => IDL_NAMES.has(shortName(s))) ?? null;
-
-/** The IDL layer is on with an attached eaidl config, or when the element already carries an IDL kind. */
-function useIdlActive(d: Details) {
-  const model = useUi((s) => s.model);
-  const { data } = useQuery({ queryKey: ["models"], queryFn: ({ signal }) => getModels(signal) });
-  const layers = data?.find((m) => m.name === model)?.layers ?? [];
-  return layers.includes("IDL") || idlKindOf(d.stereotypes) !== null;
+/** The one op a kind choice sends: a replace when the element has a kind, else an add; null for no change. */
+export function kindChange(
+  d: Details,
+  next: string,
+): { op: string; args: Record<string, unknown> } | null {
+  if (!next || next === d.idl_kind) return null;
+  return d.idl_kind
+    ? { op: "replace_stereotype", args: { target: d.guid, old: d.idl_kind, new: next } }
+    : { op: "add_stereotype", args: { target: d.guid, name: next } };
 }
 
+/** The IDL kind select; the kinds and the stereotype names to send come from the server (`kind_options`). */
 function KindSelect({
   d,
   run,
@@ -46,26 +33,18 @@ function KindSelect({
   d: Details;
   run: (op: string, a: Record<string, unknown>) => Promise<unknown>;
 }) {
-  const { data: cat } = useCatalogue();
-  const current = idlKindOf(d.stereotypes);
-  // The catalogue's entry for a kind when it has one (IDL profile preferred), else the IDL profile's name.
-  const arg = (name: string) => {
-    const all = (cat?.stereotypes ?? []).filter((s) => s.name === name);
-    const entry = all.find((s) => s.fqname === `IDL::${name}`) ?? all[0];
-    return entry ? stereotypeArg(entry) : `IDL::${name}`;
-  };
   const options = [
-    ...(current ? [] : [{ value: "", label: "— (no IDL kind)" }]),
-    ...IDL_KINDS.map(([kw, s]) => ({ value: s, label: `${kw}  «${s}»` })),
+    ...(d.idl_kind ? [] : [{ value: "", label: "— (no IDL kind)" }]),
+    ...d.kind_options.map((o) => ({ value: o.stereotype, label: o.label })),
   ];
   return (
     <SelectField
       label="IDL kind"
-      value={current ? shortName(current) : ""}
+      value={d.idl_kind ?? ""}
       options={options}
       save={async (next) => {
-        if (current) await run("remove_stereotype", { target: d.guid, name: current });
-        if (next) await run("add_stereotype", { target: d.guid, name: arg(next) });
+        const change = kindChange(d, next);
+        if (change) await run(change.op, change.args);
       }}
     />
   );
@@ -104,7 +83,7 @@ function RelatedOffDiagram({ d }: { d: Details }) {
 
 export function Element({ d }: { d: Details }) {
   const run = useOp(focusOf(d));
-  const idl = useIdlActive(d);
+  const idl = d.kind_options.length > 0;
   const update = (field: string) => (value: string) =>
     run("update_element", { el: d.guid, [field]: value });
   const isEnum = d.type === "Enumeration" || d.literals.length > 0;
@@ -115,7 +94,14 @@ export function Element({ d }: { d: Details }) {
         <TextField label="Name" className="title" value={d.name} save={update("name")} />
       </div>
       <NotesBox value={d.notes} save={update("notes")} />
-      <Field label="Kind">{idl ? <KindSelect d={d} run={run} /> : <span>{d.type}</span>}</Field>
+      {idl && (
+        <Field label="Kind">
+          <KindSelect d={d} run={run} />
+        </Field>
+      )}
+      <Field label="Type">
+        <span>{d.type}</span>
+      </Field>
       <Field label="Stereotypes">
         <StereotypeChips target={d.guid} names={d.stereotypes} metaclass={d.type} run={run} />
       </Field>

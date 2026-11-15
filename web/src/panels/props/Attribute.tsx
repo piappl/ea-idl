@@ -10,6 +10,7 @@ import {
   parseMultiplicity,
   resolveType,
   StereotypeChips,
+  sameMultiplicity,
   Tags,
   TextField,
   useAction,
@@ -40,6 +41,33 @@ function TypeOptions() {
   );
 }
 
+type Op = { op: string; args: Record<string, unknown> };
+
+/** The delete confirmation: a linked attribute asks about its association (OK deletes both, the second choice keeps
+ * it); anything else just asks. */
+export function deleteChoices(d: Details): {
+  message: string;
+  choices: { label: string; op: Op }[];
+} {
+  const del = (keep: boolean): Op => ({
+    op: "delete_attribute",
+    args: { attr: d.guid, keep_association: keep },
+  });
+  if (d.link === "linked") {
+    return {
+      message: `Delete attribute ${d.name}? Also delete its association to ${d.type}?`,
+      choices: [
+        { label: "OK", op: del(false) },
+        { label: "Keep association", op: del(true) },
+      ],
+    };
+  }
+  return {
+    message: `Delete ${d.link == null ? "literal" : "attribute"} ${d.name}?`,
+    choices: [{ label: "OK", op: del(false) }],
+  };
+}
+
 export function Attribute({ d }: { d: Details }) {
   const run = useOp(focusOf(d));
   const select = useUi((s) => s.select);
@@ -51,11 +79,9 @@ export function Attribute({ d }: { d: Details }) {
   const owner = lastName(f.owner);
   const update = (fields: Record<string, unknown>) =>
     run("update_attribute", { attr: d.guid, ...fields });
-  const remove = async (keepAssociation: boolean) => {
+  const remove = async (op: Op) => {
     setConfirming(false);
-    const ok = await action.run(() =>
-      run("delete_attribute", { attr: d.guid, keep_association: keepAssociation }),
-    );
+    const ok = await action.run(() => run(op.op, op.args));
     if (ok && d.refs.owner) select({ guid: d.refs.owner, kind: "element" });
   };
   const linked = d.link === "linked";
@@ -81,7 +107,7 @@ export function Attribute({ d }: { d: Details }) {
               value={d.type}
               list={TYPES_LIST}
               className={d.link === "unknown" ? "bad" : undefined}
-              save={(t) => update({ type: resolveType(t, cat?.types ?? []) })}
+              save={(t) => update({ type: resolveType(t, cat?.types ?? [], d.refs.package) })}
             />
           </Field>
           <Field label="Multiplicity">
@@ -93,6 +119,7 @@ export function Attribute({ d }: { d: Details }) {
                 const m = parseMultiplicity(t);
                 return "error" in m ? m.error : null;
               }}
+              same={(t) => sameMultiplicity(t, f.lower, f.upper)}
               save={(t) => {
                 const m = parseMultiplicity(t);
                 return "error" in m ? Promise.reject(new Error(m.error)) : update(m);
@@ -179,22 +206,20 @@ export function Attribute({ d }: { d: Details }) {
         </button>
       </div>
       {confirming &&
-        (linked ? (
-          <Confirm
-            message={`Delete attribute ${d.name}? Also delete its association to ${d.type}?`}
-            choices={[
-              { label: "OK", primary: true, act: () => remove(false) },
-              { label: "Keep association", act: () => remove(true) },
-            ]}
-            onCancel={() => setConfirming(false)}
-          />
-        ) : (
-          <Confirm
-            message={`Delete ${literal ? "literal" : "attribute"} ${d.name}?`}
-            choices={[{ label: "OK", primary: true, act: () => remove(false) }]}
-            onCancel={() => setConfirming(false)}
-          />
-        ))}
+        (() => {
+          const c = deleteChoices(d);
+          return (
+            <Confirm
+              message={c.message}
+              choices={c.choices.map((x, i) => ({
+                label: x.label,
+                primary: i === 0,
+                act: () => remove(x.op),
+              }))}
+              onCancel={() => setConfirming(false)}
+            />
+          );
+        })()}
       <FieldError error={action.error} />
     </>
   );

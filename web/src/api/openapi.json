@@ -366,9 +366,28 @@
             "title": "Icon",
             "type": "string"
           },
+          "idl_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idl Kind"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "kind_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KindOption"
+            },
+            "title": "Kind Options",
+            "type": "array"
           },
           "link": {
             "anyOf": [
@@ -1047,6 +1066,24 @@
         "title": "ItemRef",
         "type": "object"
       },
+      "KindOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "stereotype": {
+            "title": "Stereotype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "stereotype"
+        ],
+        "title": "KindOption",
+        "type": "object"
+      },
       "ModelInfo": {
         "properties": {
           "default": {
@@ -1449,6 +1486,17 @@
             "title": "Name",
             "type": "string"
           },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
+          },
           "qualified_name": {
             "anyOf": [
               {
@@ -1464,7 +1512,8 @@
         "required": [
           "name",
           "guid",
-          "qualified_name"
+          "qualified_name",
+          "package"
         ],
         "title": "TypeOption",
         "type": "object"

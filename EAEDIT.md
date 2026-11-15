@@ -78,7 +78,7 @@ raises `AmbiguousNameError` listing the candidate GUIDs.
 |------|------------|
 | Packages | `create_package`, `update_package`, `move_package`, `delete_package(recursive=)` |
 | Elements | `create_element`, `update_element`, `move_element`, `delete_element` |
-| Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `set_tag`, `delete_tag` |
+| Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `replace_stereotype`, `set_tag`, `delete_tag` |
 | Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute` |
 | Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector` |
 | Queries (not logged) | `get`, `list`, `tree`, `search`, `find_connectors` |
@@ -88,6 +88,9 @@ Notes:
 - New elements and packages get EA-like defaults; the Package `t_object` row is created with its `t_package`.
   `TPos` is left NULL, as EA does.
 - `create_element` takes the base type from the stereotype's catalogue entry; pass `type=` if it applies to several.
+- `replace_stereotype(target, old, new)` removes `old` and adds `new` as one operation: one log entry, one undo,
+  and if either half fails neither is kept (e.g. switching an element's IDL kind from `IDL::idlStruct` to
+  `IDL::idlUnion`).
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
@@ -384,8 +387,8 @@ multiplicities; connector roles and multiplicities; values and notes of existing
 dates the operations stamp. In operation terms: `update_element` (name, alias, notes), `update_package` (name, notes),
 `update_attribute` (name, alias, notes, type, lower, upper), `set_classifier` on an attribute, `set_tag` on an
 tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Structural operations are written too:
-`create_element`, `create_package`, `add_attribute`, `connect`, `set_tag` and `delete_tag`, `add_stereotype` and
-`remove_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. So
+`create_element`, `create_package`, `add_attribute`, `connect`, `set_tag` and `delete_tag`, `add_stereotype`,
+`remove_stereotype` and `replace_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. So
 are the diagram operations: `create_diagram`, `update_diagram`, `delete_diagram`, `place`, `set_bounds`,
 `set_stacking`, `remove_from_diagram`, `hide_connector`, `show_connector`, `add_note`, `set_note_text` and
 `link_note` to an element. Deleting an element or package deletes the

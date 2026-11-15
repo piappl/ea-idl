@@ -19,7 +19,12 @@ def tree(request: Request, model: str, parent: str | None = None) -> list[TreeNo
 
 @router.get("/items/{guid}", response_model=Details)
 def item(request: Request, guid: str, model: str) -> Details:
-    return with_session(request, model, lambda session: read.details(session, guid))
+    def run(session) -> Details:
+        # under the app lock, after with_session found the model
+        idl_layer = bool(request.app.state.models.get(model).config.idl_configs)
+        return read.details(session, guid, idl_layer)
+
+    return with_session(request, model, run)
 
 
 @router.get("/diagrams", response_model=list[DiagramEntry])

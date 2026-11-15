@@ -3,16 +3,45 @@ import type { Details } from "../../api/client";
 import { type Selection, useUi } from "../../state";
 import {
   Confirm,
+  cardText,
   Field,
   FieldError,
   NotesBox,
   StereotypeChips,
+  sameCard,
   Tags,
   TextField,
   useAction,
   useOp,
 } from "../fields";
 import { focusOf, ItemLink, lastName, SeparateToggle, text } from "./shared";
+
+/** A connector end's multiplicity: the attribute parser and messages; sent as EA's card text. */
+function CardField({
+  label,
+  value,
+  save,
+}: {
+  label: string;
+  value: string;
+  save: (card: string) => Promise<unknown>;
+}) {
+  return (
+    <TextField
+      label={label}
+      value={value}
+      validate={(t) => {
+        const c = cardText(t);
+        return "error" in c ? c.error : null;
+      }}
+      same={(t) => sameCard(t, value)}
+      save={(t) => {
+        const c = cardText(t);
+        return "error" in c ? Promise.reject(new Error(c.error)) : save(c.card);
+      }}
+    />
+  );
+}
 
 export function Connector({ d, sel }: { d: Details; sel: Selection }) {
   const run = useOp(focusOf(d));
@@ -55,7 +84,7 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
         <TextField label="Target role" value={text(f.target_role)} save={update("target_role")} />
       </Field>
       <Field label="Target mult.">
-        <TextField
+        <CardField
           label="Target multiplicity"
           value={text(f.target_card)}
           save={update("target_card")}
@@ -65,7 +94,7 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
         <TextField label="Source role" value={text(f.source_role)} save={update("source_role")} />
       </Field>
       <Field label="Source mult.">
-        <TextField
+        <CardField
           label="Source multiplicity"
           value={text(f.source_card)}
           save={update("source_card")}

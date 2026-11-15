@@ -132,4 +132,24 @@ test("attribute panel: multiplicity, association row, type link", async ({ page 
     "resolved to class Identifier",
   );
   await expect(pending(page)).toHaveText("● 2 pending");
+  // an unchanged multiplicity, typed differently, sends nothing
+  await mult.fill("*");
+  await mult.press("Enter");
+  await mult.blur();
+  await expect(page.locator(".props .field-error")).toHaveCount(0);
+  await expect(pending(page)).toHaveText("● 2 pending");
+});
+
+test("the IDL kind changes in one op and one undo", async ({ page }) => {
+  await openStore(page);
+  const kind = page.locator(".props select[aria-label='IDL kind']");
+  await expect(kind).toHaveValue("IDL::idlStruct");
+  await kind.selectOption({ label: "union  «idlUnion»" });
+  await expect(row(page, "Store", "union")).toBeVisible();
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await kind.blur();
+  await page.keyboard.press("Control+z");
+  await expect(row(page, "Store", "struct")).toBeVisible();
+  await expect(kind).toHaveValue("IDL::idlStruct");
+  await expect(pending(page)).toHaveCount(0);
 });

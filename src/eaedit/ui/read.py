@@ -17,6 +17,7 @@ from eaedit.diagrams.render import (
     render_style,
     visibility_symbol,
 )
+from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
 from eacore.embedded import parse_kv
 from eaedit.ops.diagrams import shown_element
 from eaedit.ui.changes import marks_for
@@ -31,6 +32,7 @@ from eaedit.ui.schemas import (
     DiagramView,
     Icon,
     ItemRef,
+    KindOption,
     TreeNode,
 )
 
@@ -51,6 +53,14 @@ _IDL_ICONS: dict[str, Icon] = {
     "idlUnion": "union",
     "idlMap": "map",
 }
+#: IDL kind keyword and the stereotype that gives an element that kind, in the order the kind select lists them.
+IDL_KINDS = (
+    ("struct", "idlStruct"),
+    ("union", "idlUnion"),
+    ("enum", "idlEnum"),
+    ("typedef", "idlTypedef"),
+    ("map", "idlMap"),
+)
 _TYPE_ICONS: dict[str, Icon] = {
     "Class": "class",
     "Interface": "interface",
@@ -280,8 +290,10 @@ def _diagram_details(session, record: Record) -> Details:
     )
 
 
-def details(session, guid: str) -> Details:
-    """Everything the details pane shows for one package, element, attribute, connector or diagram."""
+def details(session, guid: str, idl_layer: bool = False) -> Details:
+    """Everything the details pane shows for one package, element, attribute, connector or diagram.
+
+    ``idl_layer``: an eaidl config is attached, so every element is offered the IDL kinds."""
     record = session.working.resolve(session.find(guid, kinds=_KINDS))
     result = _details(session, guid, record)
     result.change = marks_for(session).get(result.guid)
@@ -290,7 +302,39 @@ def details(session, guid: str) -> Details:
     elif result.kind == "element":
         result.icon = icon_of(session, record)
     _add_edit_refs(session, record, result)
+    if result.kind == "element":
+        _add_kinds(session, result, idl_layer)
     return result
+
+
+def _kind_stereotype(session, name: str) -> str:
+    """What to send to add an IDL kind stereotype: the catalogue's own entry (a profile-less one by its bare name),
+    else the IDL profile's name."""
+    try:
+        fq = session.catalogues.lookup(name)
+    except AmbiguousStereotype:
+        fq = None
+    if fq is None:
+        return f"IDL::{name}"
+    return name if fq.rpartition("::")[0] == UNKNOWN_PROFILE else fq
+
+
+def _add_kinds(session, result: Details, idl_layer: bool) -> None:
+    """``idl_kind`` and ``kind_options`` when the IDL layer applies to the element (see ``Details``)."""
+    by_short = {s.rpartition("::")[2]: s for s in result.stereotypes}
+    current = next((by_short[st] for _, st in IDL_KINDS if st in by_short), None)
+    if not idl_layer and current is None:
+        return
+    result.idl_kind = current
+    result.kind_options = [
+        KindOption(
+            label=f"{keyword}  «{st}»",
+            stereotype=current
+            if current is not None and current.rpartition("::")[2] == st
+            else _kind_stereotype(session, st),
+        )
+        for keyword, st in IDL_KINDS
+    ]
 
 
 def _guid_at(session, ref) -> str | None:
@@ -335,12 +379,12 @@ def _used_by(session, element: Record) -> list[ItemRef]:
     ref = _ref(element)
     name = element.values.get("attr_name")
     owners: dict[Key, Record] = {}
-    for attribute in session.working.records("t_attribute"):
-        values = attribute.values
-        if values.get("attr_classifier") != ref and not (name and values.get("attr_type") == name):
-            continue
+    candidates = {a.key: a for a in index.attributes_by_classifier.get(ref, [])}
+    if name:
+        candidates.update((a.key, a) for a in index.attributes_by_type_name.get(name, []))
+    for attribute in candidates.values():
         target, _ = query.type_target(session, attribute, index)
-        owner = _real_element(session, values.get("attr_object_id"))
+        owner = _real_element(session, attribute.values.get("attr_object_id"))
         if target is not None and target.key == element.key and owner is not None:
             owners.setdefault(owner.key, owner)
     for conn in index.connectors_by_end.get(ref, []):

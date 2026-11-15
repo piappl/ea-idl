@@ -68,6 +68,13 @@ class ItemRef(BaseModel):
     connectors: int = 0
 
 
+class KindOption(BaseModel):
+    #: What the kind select shows, e.g. ``struct  «idlStruct»``.
+    label: str
+    #: The stereotype name to send for this kind (``replace_stereotype`` new / ``add_stereotype`` name).
+    stereotype: str
+
+
 class Details(BaseModel):
     guid: str
     kind: str
@@ -94,6 +101,12 @@ class Details(BaseModel):
     used_by: list[ItemRef] = []
     #: Elements at the other end of this element's connectors, with how many connectors join them.
     related: list[ItemRef] = []
+    #: The IDL kinds an element can take, when the IDL layer applies to it (an eaidl config is attached, or the
+    #: element already has an IDL kind stereotype); empty otherwise.
+    kind_options: list[KindOption] = []
+    #: The element's current IDL kind stereotype, as ``stereotypes`` lists it (the ``old`` of a replace); the
+    #: option for it carries this same name. (``kind`` is taken: it says what the item is.)
+    idl_kind: str | None = None
 
 
 class DiagramObject(BaseModel):
@@ -236,6 +249,8 @@ class TypeOption(BaseModel):
     name: str
     guid: str | None
     qualified_name: str | None
+    #: GUID of the classifier's package: a name is looked up in the attribute owner's package first.
+    package: str | None
 
 
 class Catalogue(BaseModel):
