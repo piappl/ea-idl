@@ -392,7 +392,11 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
         click.echo(f"\n📄 Detailed report saved to {report}")
 
     # An XMI source is imported into a temporary .qea, then patched back into the XMI
-    with materialised(config_obj) as (model_config, xmi):
+    with materialised(config_obj, warn_formats=False) as (model_config, xmi):
+        # an XMI's format warnings, shown once here (dry run or not) and not repeated as Python warnings
+        shown = format_warnings(xmi.backend.info) if xmi is not None else []
+        for warning in shown:
+            click.echo(warning, err=True)
         # Load model parser (for database access)
         parser = ModelParser(model_config)
         try:
@@ -410,11 +414,9 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
         summary.print_report()
 
         if xmi is not None and not dry_run:
-            shown = format_warnings(xmi.backend.info)
             if xmi.backend.info.status == "provisional":
                 shown.insert(0, provisional_warning(xmi.backend.info))
-            for warning in shown:
-                click.echo(warning, err=True)
+                click.echo(shown[0], err=True)
             written = dest if dest is not None else xmi.backend.path
             try:
                 with warnings.catch_warnings():
@@ -425,7 +427,9 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
             except XmiPatchError as exc:
                 click.echo("\nThe import above was not applied: nothing was written to the XMI.", err=True)
                 save_report(summary)
-                hint = " (pass --allow-unverified to write anyway)" if "not verified" in str(exc) else ""
+                # the flag lifts the exporter gate only: no hint when a format refusal stands either way
+                unverified = "not verified" in str(exc) and "edits are refused" not in str(exc)
+                hint = " (pass --allow-unverified to write anyway)" if unverified else ""
                 raise click.ClickException(f"{exc}{hint}") from exc
             if changes.is_empty():
                 click.echo("\nNo note changed; no XMI file written.")
