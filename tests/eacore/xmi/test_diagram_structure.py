@@ -582,6 +582,8 @@ def test_delete_element_keeping_its_diagram_refused(backend):
     deletes = [d for d in _cascade(records, [OWNER]) if d.table != "t_diagram"]
     reasons = _refused(backend, ChangeSet(deletes=deletes))
     assert any(f"t_object {OWNER}" in r and f"t_diagram {OWNER_DIAG}" in r for r in reasons), reasons
+    # the element owns its diagrams: the text says so rather than that EA writes them inside it or links them
+    assert any(f"t_diagram {OWNER_DIAG}" in r and "the element owns its diagrams" in r for r in reasons), reasons
 
 
 def test_delete_package_owning_diagram(backend):
@@ -743,6 +745,21 @@ def test_new_diagram_pdata_key_without_place_refused(backend, ea_after):
     values = {**ea_after.get("t_diagram", ALPHA_OWNED).values, "attr_pdata": _PDATA.replace("ShowRec=1;", "ShowRec=0;")}
     reasons = _refused(backend, ChangeSet(inserts=[Insert(Record("t_diagram", ALPHA_OWNED, values))]))
     assert any(f"t_diagram {ALPHA_OWNED}" in r and "ShowRec" in r for r in reasons), reasons
+
+
+@pytest.mark.parametrize(
+    "old, new, word",
+    [
+        ("HideAtts=0;", "HideAtts=1;", "HideAtts"),
+        ("OpParams=1;", "OpParams=0;", "OpParams"),
+        ("PSize=1;", "PSize=A4;", "PSize"),
+    ],
+)
+def test_new_diagram_pdata_unconfirmed_value_refused(backend, ea_after, old, new, word):
+    """A PDATA key held by style1 takes only its fixture value (PSize: any integer), else the key is named."""
+    values = {**ea_after.get("t_diagram", ALPHA_OWNED).values, "attr_pdata": _PDATA.replace(old, new)}
+    reasons = _refused(backend, ChangeSet(inserts=[Insert(Record("t_diagram", ALPHA_OWNED, values))]))
+    assert any(f"t_diagram {ALPHA_OWNED}" in r and word in r for r in reasons), reasons
 
 
 def test_diagram_properties_xref_not_written(backend, ea_after):

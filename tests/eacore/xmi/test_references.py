@@ -109,3 +109,24 @@ def test_a_new_reference_to_an_already_missing_id_fails():
         "<type xmi:idref> names EAID_gone, which is not in the output"
     ]
     assert check_references(before, References(ids={"x"})) == []  # fewer is fine
+
+
+def _ext_connectors(tmp_path, *connectors):
+    """An export whose EXT ``connectors`` hold the given (id, ea_type) and whose UML has none of them."""
+    body = "".join(f'<connector xmi:idref="{i}"><properties ea_type="{t}"/></connector>' for i, t in connectors)
+    path = tmp_path / "c.xmi"
+    path.write_text(
+        '<?xml version="1.0" encoding="windows-1252"?>\n'
+        '<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmi:version="2.1"><xmi:Documentation exporter="Enterprise Architect"/><xmi:Extension><connectors>'
+        f"{body}</connectors></xmi:Extension></xmi:XMI>\n",
+        encoding="cp1252",
+    )
+    return open_xmi(path)
+
+
+def test_only_a_notelink_ext_connector_is_an_existing_id(tmp_path):
+    """A NoteLink has no UML element, so its EXT connector is its one id; an Association's is not, and a diagram
+    link naming an Association whose UML element was dropped is still dangling."""
+    refs = scan_references(_ext_connectors(tmp_path, ("EAID_note", "NoteLink"), ("EAID_assoc", "Association")))
+    assert "EAID_note" in refs.ids
+    assert "EAID_assoc" not in refs.ids

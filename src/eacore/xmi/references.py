@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import islice, takewhile
 
 from eacore.xmi.codec import decode_attr
 from eacore.xmi.document import XmiDocument
@@ -73,7 +74,10 @@ def scan_references(doc: XmiDocument) -> References:
         if tag.name == "connector" and parent.name == "connectors":
             # EA's extension copy of a connector: a NoteLink has no UML element, its EXT connector is its only one
             ref = get(tag, "xmi:idref")
-            if ref:
+            children = takewhile(lambda c: c.start < tag.close_end, islice(tags, tag.index + 1, None))
+            if ref and any(
+                c.parent == tag.index and c.name == "properties" and get(c, "ea_type") == "NoteLink" for c in children
+            ):
                 found.ids.add(ref)
         if parent.name == "links":
             for name in ("start", "end"):

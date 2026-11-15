@@ -12,6 +12,7 @@ and the child fragments (tags, attributes, links) to nest. A value no observed e
 ``ValueError`` naming it, for the caller to refuse the change.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -218,7 +219,7 @@ def uml_attribute(values: Values, type_ref: str | None, literal_ids: Sequence[in
 
     ``type_ref`` is the type's idref (``EAID_…`` for an element, which EA writes first; ``EAJava_<type>``
     for a primitive, written last; None for none). ``literal_ids`` are the ``EAID_LI`` counters of the
-    lowerValue and upperValue, and of the defaultValue when the attribute has an integer default.
+    lowerValue and upperValue, and of the defaultValue when the attribute has a default.
 
     not written: attr_object_id (placement), attr_classifier (``type_ref``), attr_type (``type_ref`` and EXT
     properties), and the EXT element's other columns."""
@@ -249,11 +250,11 @@ def uml_attribute(values: Values, type_ref: str | None, literal_ids: Sequence[in
     children = _bounds(bounds, literal_ids, guid, encoding)
     default = values.get("attr_default")
     if default not in (None, ""):  # an empty default is no default
-        if not str(default).lstrip("-").isdigit():
-            raise ValueError(f"the UML literal of a non-integer default {default!r} is not evidenced")
         if len(literal_ids) < 3:
             raise ValueError("a third literal id is needed for the default")
-        children.append(_literal("defaultValue", "uml:LiteralInteger", literal_ids[2], guid, str(default), encoding))
+        # probe 5 S2: EA writes a LiteralInteger for an integer (negative too), a LiteralString for any other text
+        kind = "uml:LiteralInteger" if re.fullmatch(r"-?\d+", str(default)) else "uml:LiteralString"
+        children.append(_literal("defaultValue", kind, literal_ids[2], guid, str(default), encoding))
     if type_ref is not None:
         type_ = _value_child("type", "xmi:idref", type_ref, encoding)
         children = [type_, *children] if type_ref.startswith("EAID_") else [*children, type_]

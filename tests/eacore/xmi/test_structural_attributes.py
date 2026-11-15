@@ -391,7 +391,64 @@ def test_new_attribute_with_empty_default_has_no_default_value(src, tmp_path):
     assert reread.get("t_attribute", new).values["attr_default"] in (None, "")
 
 
-def test_new_attribute_with_non_integer_default_refused(src):
-    """Only EA's integer default literal is evidenced."""
-    new = "{11111111-2222-4333-8444-555555555555}"
-    _refused(src, ChangeSet(inserts=[_attribute(new, ZETA, "n", "float", "0", 0, attr_default="1.5")]))
+BEFORE5 = DATA / "nafv4-probe5-before.xmi"
+AFTER5 = DATA / "nafv4-probe5-after.xmi"
+D_REAL = "{C16738A1-2167-447f-AD5F-D08C55EB7290}"
+D_TEXT = "{09AE6418-5B56-4520-BC5B-8194AF7AB32E}"
+D_NEG = "{C1944B42-99C0-466e-97D3-75BF44BD9496}"
+D_XREFS = {
+    D_REAL: "{56EE3520-402C-420c-865B-6FFA45B9CF3E}",
+    D_TEXT: "{0830E8E4-6587-4d5d-90EA-B27589FE7C96}",
+    D_NEG: "{A94B5D60-CD90-4468-A8C9-77C5D9531FD3}",
+}
+
+
+@pytest.fixture
+def src5(tmp_path):
+    path = tmp_path / "before5.xmi"
+    shutil.copyfile(BEFORE5, path)
+    return path
+
+
+def test_new_attribute_defaults_like_ea(src5, tmp_path):
+    """Probe 5 S2: 1.5 and abc are ``uml:LiteralString``, -3 a ``uml:LiteralInteger``; the EXT ``initial body``
+    holds the text, and it reads back as the same default."""
+    rows = [
+        ("d_real", "double", "1.5", 0, D_REAL),
+        ("d_text", "string", "abc", 1, D_TEXT),
+        ("d_neg", "int", "-3", 2, D_NEG),
+    ]
+    inserts = []
+    for name, type_, default, pos, guid in rows:
+        inserts += [_attribute(guid, ZETA, name, type_, "0", pos, attr_default=default), _is_id(D_XREFS[guid], guid)]
+    out, reread = _apply(src5, tmp_path, lambda r: ChangeSet(inserts=inserts))
+    for name, type_, default, pos, guid in rows:
+        ours, ea = _element(out, _eaid(guid), tag="ownedAttribute"), _element(AFTER5, _eaid(guid))
+        assert _normalised(ours) == _normalised(ea), name
+        ours_ext = _element(out, _eaid(guid), attr="xmi:idref", tag="attribute")
+        ea_ext = _element(AFTER5, _eaid(guid), attr="xmi:idref", tag="attribute")
+        assert _normalised(ours_ext) == _normalised(ea_ext), name
+        assert reread.get("t_attribute", guid).values["attr_default"] == default
+    assert 'xmi:type="uml:LiteralString"' in _element(out, _eaid(D_REAL))
+    assert 'xmi:type="uml:LiteralInteger"' in _element(out, _eaid(D_NEG))
+
+
+def test_reorder_like_ea(src5, tmp_path):
+    """Probe 5 S1: aa_second to Pos 0 and zz_last_name_first to Pos 1 change only the two
+    ``containment/@position`` values."""
+
+    def build(r):
+        def pos(key, new):
+            return Update("t_attribute", key, {"attr_pos": (r.get("t_attribute", key).values["attr_pos"], new)})
+
+        return ChangeSet(updates=[pos(SECOND, 0), pos(LAST, 1)])
+
+    out, reread = _apply(src5, tmp_path, build)
+    assert [reread.get("t_attribute", g).values["attr_pos"] for g in (SECOND, LAST)] == [0, 1]
+    for guid, (old, new) in {SECOND: ("1", "0"), LAST: ("0", "1")}.items():
+        before = _element(BEFORE5, _eaid(guid), attr="xmi:idref", tag="attribute")
+        ours = _element(out, _eaid(guid), attr="xmi:idref", tag="attribute")
+        assert ours == before.replace(f'position="{old}"', f'position="{new}"')
+        assert ours == _element(AFTER5, _eaid(guid), attr="xmi:idref", tag="attribute")
+        assert _element(out, _eaid(guid), tag="ownedAttribute") == _element(BEFORE5, _eaid(guid))
+    assert len(out.read_bytes()) == len(BEFORE5.read_bytes())

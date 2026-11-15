@@ -97,6 +97,13 @@ PDATA_STYLE1 = {
     "HideEStereo": "HideElemStereo",
     "ShowShape": "ShowShape",
 }
+#: the one value each PDATA key of ``PDATA_STYLE1`` has in every fixture diagram; a new diagram may hold only that
+#: (EA's handling of another value is not evidenced). ``PSize`` is free (an integer).
+PDATA_FIXED = {
+    "HideRel": "0", "ShowTags": "0", "ShowReqs": "0", "ShowCons": "0", "OpParams": "1", "ShowSN": "0",
+    "ScalePI": "0", "PPgs.cx": "0", "PPgs.cy": "0", "ShowIcons": "1", "HideProps": "0", "HideParents": "0",
+    "UseAlias": "0", "HideAtts": "0", "HideOps": "0", "HideStereo": "0", "HideEStereo": "0", "ShowShape": "1",
+}  # fmt: skip
 #: PDATA keys the XMI holds nowhere (SuppCN's place, if any, is not evidenced), with the one value every fixture
 #: diagram has: a new diagram may hold only that
 PDATA_UNHELD = {"SuppCN": "0", "ShowRec": "1", "ShowRes": "0", "FormName": ""}
@@ -104,7 +111,7 @@ PDATA_UNHELD = {"SuppCN": "0", "ShowRec": "1", "ShowRes": "0", "FormName": ""}
 
 def pdata_style1(pdata: str | None) -> dict[str, str]:
     """The ``style1`` keys a diagram's PDATA gives, with their values. ``ValueError`` names a key the XMI cannot hold
-    with its value (a key without a place, or one of ``PDATA_UNHELD`` with another value)."""
+    with its value (a key without a place, or one with a value other than the fixtures'; ``PSize`` must be an integer)."""
     out: dict[str, str] = {}
     for item in (pdata or "").split(";"):
         if not item:
@@ -113,6 +120,13 @@ def pdata_style1(pdata: str | None) -> dict[str, str]:
         if not sep:
             raise ValueError(f"attr_pdata item {item!r} is not KEY=value")
         if key in PDATA_STYLE1:
+            if key == "PSize":
+                if not re.fullmatch(r"\d+", value):
+                    raise ValueError(f"attr_pdata PSize={value} is not an integer")
+            elif PDATA_FIXED[key] != value:
+                raise ValueError(
+                    f"attr_pdata {key}={value} is not evidenced in EA's XMI (only {key}={PDATA_FIXED[key]})"
+                )
             out[PDATA_STYLE1[key]] = value
         elif PDATA_UNHELD.get(key) != value:
             raise ValueError(

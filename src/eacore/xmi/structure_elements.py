@@ -265,7 +265,10 @@ class _Elements:
             raise Refused("its t_package row must be deleted with it: they are one EXT element")
         kept = self.kept(ctx, record)
         if kept:
-            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it or links them)")
+            raise Refused(
+                f"its {', '.join(kept)} must be deleted with it (EA writes its rows inside it or links them, and "
+                "the element owns its diagrams: they go with it)"
+            )
         own = xmi_id(key, package=package)
         uml, ext = ctx.index.uml.get(own), ctx.index.ext_elements.get(own)
         if uml is None or ext is None:

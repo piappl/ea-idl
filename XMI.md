@@ -263,12 +263,19 @@ covers:
 - a package move that leaves its contents' extension entries in place;
 - a navigable end with a multiplicity.
 
+Not done: when EA reconnects an association it also rewrites the order of its ends (`memberEnd`/`ownedEnd` of the
+target end first). The content is the same, and we rewrite the `type` only.
+
 Written, but not yet confirmed by EA's import of the result:
 
-- an attribute reorder;
+- an attribute reorder (matches EA 16.1's own export): only `containment/@position` changes; the UML and EXT
+  attributes stay sorted by name;
+- associations and dependencies that move with a moved end (matches EA 16.1's own export): the connector moves into
+  its new group, UML and EXT;
+- a new attribute's non-integer default (matches EA 16.1's own export): `uml:LiteralString` for `1.5` and `abc`,
+  `uml:LiteralInteger` for `-3`, the literal id after lower and upper, the text in the EXT `initial body`;
 - `link_note` on an existing note (the NoteLink is written, but a `Session` cannot stage `link_note` on an XMI yet:
   it needs the note on a diagram);
-- associations and dependencies that move with a moved end;
 - reconnecting a connector that a kept diagram shows (its diagram link is rewritten).
 
 ### Confirmed against EA 16.1
