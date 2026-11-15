@@ -165,3 +165,44 @@ def test_mcp_structural_edit_on_xmi(tmp_path):
     results = asyncio.run(go())
     assert not any(error for error, _ in results), results
     assert XmiBackend(path).load().get("t_object", guid).values["attr_name"] == "Fresh"
+
+
+def test_mcp_diagram_edit_on_xmi(tmp_path):
+    """A diagram op through the tool layer (Alpha moved on probe 5's canvas) commits into the XMI."""
+    import asyncio
+
+    pytest.importorskip("mcp")
+    from mcp.client import Client
+
+    from eacore.records import Ref
+    from eaedit.mcp.server import build_server
+
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(Path(XMI).parent / "nafv4-probe5-before.xmi", path)
+    workspace = Workspace(Config(path, out_dir=tmp_path / "out"))
+    canvas = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"
+
+    async def go():
+        out = []
+        async with Client(build_server(workspace)) as client:
+            for name, args in [
+                ("open_session", {"policy": "off"}),
+                (
+                    "edit",
+                    {"op": "set_bounds", "args": {"diagram": canvas, "element": ALPHA, "rect": [80, 50, 230, 120]}},
+                ),
+                ("commit", {}),
+            ]:
+                result = await client.call_tool(name, args)
+                out.append((result.is_error, "\n".join(c.text for c in result.content)))
+        return out
+
+    results = asyncio.run(go())
+    assert not any(error for error, _ in results), results
+    (alpha,) = [
+        r.values
+        for r in XmiBackend(path).load().records("t_diagramobjects")
+        if r.values["attr_diagram_id"] == Ref("t_diagram", canvas)
+        and r.values["attr_object_id"] == Ref("t_object", ALPHA)
+    ]
+    assert (alpha["attr_rectleft"], alpha["attr_rectright"]) == (80, 230)
