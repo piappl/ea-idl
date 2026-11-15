@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import secrets
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -36,9 +37,14 @@ def _valid(given: str | None, token: str) -> bool:
     return given is not None and secrets.compare_digest(given.encode(), token.encode())
 
 
-def reader(request: Request, model: str) -> Iterator:
-    """A read-only session over ``model`` (the ``{model}`` path segment), held under the app lock for the request.
+T = TypeVar("T")
 
+
+def with_session(request: Request, model: str, fn: Callable[..., T]) -> T:
+    """``fn`` called with a read-only session over ``model`` (the ``{model}`` path segment), under the app lock.
+
+    The lock is taken and released in the thread that runs ``fn``: a yield dependency would hold it across
+    threadpool threads, and with the pool exhausted by waiting requests the holder could never finish.
     An unknown model is a 404 carrying the eaedit message.
     """
     state = request.app.state
@@ -47,7 +53,7 @@ def reader(request: Request, model: str) -> Iterator:
             workspace = state.models.get(model)
         except EaeditError as exc:
             raise HTTPException(404, detail=str(exc)) from None
-        yield workspace.session or workspace.snapshot()
+        return fn(workspace.session or workspace.snapshot())
 
 
 def _layers(workspace) -> list[str]:
@@ -95,7 +101,7 @@ def create_app(models: Models, token: str) -> FastAPI:
     async def eaedit_error(request: Request, exc: EaeditError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, NotFoundError) else 400)
 
-    from eaedit.ui.api import router  # api imports reader from this module
+    from eaedit.ui.api import router  # api imports with_session from this module
 
     app.include_router(router)  # before the static mount, which would shadow it
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
