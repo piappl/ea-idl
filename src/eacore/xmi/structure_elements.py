@@ -6,10 +6,10 @@
   generalizations, navigable ends and ``links`` entries; for a package its elements, subpackages and associations)
   is held in its ``NewElement`` and built into its fragments here, once every change is seen; its tags and
   ``t_xref`` rows are taken from the change set (their APPs are the tag and stereotype handlers').
-- **Delete** (also a Note's or a Part's): the UML fragment and EXT element, the APPs on it and its diagram objects;
-  each diagram that loses an object has its ``seqno`` renumbered densely from 1 in document order (R4, F3). Its
-  attributes, tags, ``t_xref`` rows, connectors and nested elements (a package's contents) must be deleted in the
-  same change set, as eaedit's cascade does; they are removed with it.
+- **Delete** (also a Note's or a Part's): the UML fragment and EXT element and the APPs on it. Its attributes, tags,
+  ``t_xref`` rows, connectors, diagram objects (R5: ``structure_diagrams`` removes them) and nested elements (a
+  package's contents) must be deleted in the same change set, as eaedit's cascade does. A diagram object no row
+  holds goes with it, and its diagram is renumbered densely from 1 in document order (F3).
 - **Move** (a changed ``attr_package_id``; a package's with its ``t_package.attr_parent_id``): the UML fragment and
   EXT element are cut and re-inserted at their R1 place (R3), with ``model/@package`` and
   ``extendedProperties/@package_name`` changed (F22, F28); edits inside them go with them. An association whose
@@ -29,6 +29,7 @@ from eacore.records import Key, Record, Ref, key_str
 from eacore.xmi.fragments import ext_element, ext_tag, uml_class, uml_package
 from eacore.xmi.index import xmi_id
 from eacore.xmi.plan_context import Context, NewElement, Refused
+from eacore.xmi.structure_diagrams import kept_rows, unheld_elements
 
 #: the UML ``packagedElement`` type of each element kind EA was observed creating (R7, F20)
 _UML_KINDS = {"Class": "uml:Class", "Enumeration": "uml:Enumeration", "Requirement": "uml:Class"}
@@ -123,7 +124,6 @@ class _Elements:
     # building the new fragments, once every change is seen
 
     def finish(self, ctx: Context) -> list[str]:
-        self.renumber(ctx)
         reasons = []
         created = [ctx.new_elements[k] for k in ctx.created]
         elements = [n for n in created if not n.is_package]
@@ -189,20 +189,6 @@ class _Elements:
         else:
             ctx.add_child(ctx.index.elements, text, what, after=target)
 
-    @staticmethod
-    def renumber(ctx: Context) -> None:
-        """R4 (F3): a diagram that lost an object numbers the rest densely from 1, in document order."""
-        for parent in sorted(ctx.diagram_lists):
-            number = 0
-            for i in ctx.kids(parent, "element"):
-                if ctx.is_removed(i) or "seqno" not in ctx.doc.tags[i].attrs:
-                    continue
-                number += 1
-                if ctx.get(i, "seqno") != str(number):
-                    ctx.set_attr(
-                        i, "seqno", str(number), f"diagram objects renumbered at offset {ctx.doc.tags[i].start}"
-                    )
-
     # deletes
 
     def delete(self, ctx: Context, record: Record) -> None:
@@ -249,8 +235,9 @@ class _Elements:
         ctx.remove(uml, what)
         ctx.remove(ext, what)
         ctx.remove_apps(own, what)
+        # R5: its diagram objects are its rows' deletes (``kept``); only one no row holds goes with it
         for subject in dict.fromkeys((own, xmi_id(key))):
-            for i in ctx.index.diagram_objects.get(subject, []):
+            for i in unheld_elements(ctx, subject):
                 ctx.remove(i, what)
                 parent = ctx.doc.tags[i].parent
                 if parent is not None:
@@ -291,6 +278,7 @@ class _Elements:
             for r in ctx.records.records("t_xref")
             if ctx.after(r, "attr_client") == record.key and ("t_xref", r.key) not in ctx.deleted
         ]
+        found += kept_rows(ctx, "t_diagramobjects", "attr_object_id", me)
         found += [
             f"t_connector {key_str(r.key)}"
             for r in ctx.records.records("t_connector")

@@ -54,6 +54,10 @@ class XmiIndex:
     diagram_objects: dict[str, list[int]] = field(default_factory=dict)
     #: diagrams (``diagrams/diagram``) by the ids in their ``model/@owner`` and ``model/@package``
     diagrams_of: dict[str, list[int]] = field(default_factory=dict)
+    #: EXT ``diagrams/diagram`` elements by their ``xmi:id``
+    diagrams: dict[str, int] = field(default_factory=dict)
+    #: the EXT ``diagrams`` list (-1: none)
+    diagram_list: int = -1
     uml_model: int = -1
     #: EA's extension's ``elements`` list, -1 if there is none
     elements: int = -1
@@ -193,9 +197,14 @@ def _index_extension(d: _Doc, idx: XmiIndex, extension: int) -> None:
             stereotype = d.get(doc.tags[end], "type") if end >= 0 else None
             if stereotype in stereotypes:
                 idx.profile_stereotypes[stereotype] = (stereotypes[stereotype], i)
-    for diagram in d.kids(d.first(extension, "diagrams"), "diagram"):
+    idx.diagram_list = d.first(extension, "diagrams")
+    for diagram in d.kids(idx.diagram_list, "diagram"):
+        _put(idx.diagrams, d.get(doc.tags[diagram], "xmi:id"), diagram)
         model = d.first(diagram, "model")
         if model >= 0:
+            local = d.get(doc.tags[model], "localID")
+            if local and local.isdigit():
+                idx.max_localid["diagram"] = max(idx.max_localid.get("diagram", 0), int(local))
             for name in ("owner", "package"):
                 owner = d.get(doc.tags[model], name)
                 if owner and diagram not in idx.diagrams_of.get(owner, []):

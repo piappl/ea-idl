@@ -259,7 +259,15 @@ def test_link_note(src, tmp_path, ea_before):
     assert reread.get("t_connector", NEW).values == insert.record.values
 
 
-def test_delete_connector_removes_links_and_diagram_link(src, tmp_path):
+def _link_deletes(records, connector):
+    """The t_diagramlinks Deletes eaedit's delete_connector emits with the connector (R5)."""
+    ref = Ref("t_connector", connector)
+    return [
+        Delete(r.table, r.key) for r in records.records("t_diagramlinks") if r.values.get("attr_connectorid") == ref
+    ]
+
+
+def test_delete_connector_removes_links_and_diagram_link(src, tmp_path, ea_before):
     """Node's self-association: its UML association and navigable end (an ownedAttribute of Node), its EXT
     connector, both ``links`` entries (in Node, twice) and its link on diagram ``recursion`` go (F25, R4). A link has
     no ``seqno``: the diagram's objects keep theirs (F3)."""
@@ -272,7 +280,9 @@ def test_delete_connector_removes_links_and_diagram_link(src, tmp_path):
         _element(BEFORE, own, attr="subject"),
     ]
     assert all(removed) and len(removed) == 6 and "seqno" not in removed[-1]
-    out, reread = _apply(src, tmp_path, ChangeSet(deletes=[Delete("t_connector", SELF)]))
+    links = _link_deletes(ea_before, SELF)
+    assert len(links) == 1
+    out, reread = _apply(src, tmp_path, ChangeSet(deletes=[Delete("t_connector", SELF), *links]))
     for path in (out, AFTER):
         assert _elements(path, own) == [] and _elements(path, own, attr="xmi:idref") == []
         assert _elements(path, own, attr="subject") == []
@@ -280,10 +290,11 @@ def test_delete_connector_removes_links_and_diagram_link(src, tmp_path):
     assert reread.get("t_connector", SELF) is None
 
 
-def test_delete_connector_with_stereotype(src, tmp_path):
-    """A union association: eaedit's delete_connector also deletes its t_xref rows (and tags). Its APP goes; the
-    PROFILE stereotype stays, the other union association still applies it."""
-    out, reread = _apply(src, tmp_path, ChangeSet(deletes=[Delete("t_connector", UNION), Delete("t_xref", UNION_XREF)]))
+def test_delete_connector_with_stereotype(src, tmp_path, ea_before):
+    """A union association: eaedit's delete_connector also deletes its t_xref rows (and tags) and diagram links. Its
+    APP goes; the PROFILE stereotype stays, the other union association still applies it."""
+    deletes = [Delete("t_connector", UNION), Delete("t_xref", UNION_XREF), *_link_deletes(ea_before, UNION)]
+    out, reread = _apply(src, tmp_path, ChangeSet(deletes=deletes))
     own = _eaid(UNION)
     removed = [_element(BEFORE, own, attr="base_Association")]
     assert removed[0].startswith("<thecustomprofile:union ")
@@ -293,17 +304,52 @@ def test_delete_connector_with_stereotype(src, tmp_path):
     assert reread.get("t_connector", UNION) is None and reread.get("t_xref", UNION_XREF) is None
 
 
+def test_delete_connector_keeps_its_diagram_link_refused(src):
+    """R5: the t_diagramlinks rows are the source of truth; a link the change set keeps is named."""
+    reasons = _refused(src, ChangeSet(deletes=[Delete("t_connector", SELF)]))
+    assert any("t_diagramlinks" in r and SELF in r and "must be deleted with it" in r for r in reasons), reasons
+
+
 def test_delete_connector_keeps_its_xref_refused(src):
     reasons = _refused(src, ChangeSet(deletes=[Delete("t_connector", UNION)]))
     assert any(f"t_xref {UNION_XREF}" in r and "must be deleted with it" in r for r in reasons), reasons
 
 
 def _reconnect(records, key, **ends):
+    """eaedit's reconnect: the connector's ends, and its diagram links as rows (R5): a link whose new end is not on
+    its diagram is deleted (F4), one that stays names the new end's diagram object as its SOID/EOID."""
     old = records.get("t_connector", key).values
     changes = {}
     for column, guid in ends.items():
         changes[f"attr_{column}_object_id"] = (old[f"attr_{column}_object_id"], Ref("t_object", guid))
-    return ChangeSet(updates=[Update("t_connector", key, changes)])
+    rows = _link_rows(records, key, ends)
+    return ChangeSet(updates=[Update("t_connector", key, changes), *rows.updates], deletes=rows.deletes)
+
+
+def _link_rows(records, key, ends):
+    deletes, updates = [], []
+    for link in records.records("t_diagramlinks"):
+        if link.values.get("attr_connectorid") != Ref("t_connector", key):
+            continue
+        style = link.values.get("attr_style") or ""
+        for column, guid in ends.items():
+            shown = [
+                o
+                for o in records.records("t_diagramobjects")
+                if o.values["attr_diagram_id"] == link.values["attr_diagramid"]
+                and o.values["attr_object_id"] == Ref("t_object", guid)
+            ]
+            if not shown:
+                style = None
+                break
+            duid = re.search(r"DUID=([^;]*)", shown[0].values["attr_objectstyle"]).group(1)
+            name = "SOID" if column == "start" else "EOID"
+            style = re.sub(rf"(?<![A-Za-z]){name}=[^;]*", f"{name}={duid}", style)
+        if style is None:
+            deletes.append(Delete(link.table, link.key))
+        elif style != link.values.get("attr_style"):
+            updates.append(Update(link.table, link.key, {"attr_style": (link.values.get("attr_style"), style)}))
+    return ChangeSet(deletes=deletes, updates=updates)
 
 
 def test_reconnect_target(src, tmp_path, ea_before):
@@ -417,7 +463,9 @@ def test_reconnect_in_two_updates_planned_once(src, tmp_path, ea_before):
         Update("t_connector", NODE_ID, {"attr_start_object_id": (old["attr_start_object_id"], Ref("t_object", ZETA))}),
         Update("t_connector", NODE_ID, {"attr_end_object_id": (old["attr_end_object_id"], Ref("t_object", NAME))}),
     ]
-    _, reread = _apply(src, tmp_path, ChangeSet(updates=updates))
+    rows = _link_rows(ea_before, NODE_ID, {"start": ZETA, "end": NAME})
+    assert len(rows.deletes) == 1
+    _, reread = _apply(src, tmp_path, ChangeSet(updates=updates + rows.updates, deletes=rows.deletes))
     values = reread.get("t_connector", NODE_ID).values
     assert values["attr_start_object_id"] == Ref("t_object", ZETA)
     assert values["attr_end_object_id"] == Ref("t_object", NAME)

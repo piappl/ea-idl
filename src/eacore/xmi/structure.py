@@ -12,7 +12,7 @@ a table without one is refused. The planner keeps the copies that are no records
 
 Tags (F5-F10), stereotypes (F11-F15), attributes with their new primitive types (F16-F19) and connectors with
 their reconnects (F23-F26) are planned here, elements and packages with their moves (F20-F22, F27-F29) in
-``structure_elements``; a stereotype's ``t_xref`` rows and Stereotype column are planned per owner once every change
+``structure_elements``, diagrams with their objects and links (probe 5) in ``structure_diagrams``; a stereotype's ``t_xref`` rows and Stereotype column are planned per owner once every change
 is seen (a handler's ``finish``). ``UPDATERS`` plan the updates of a table besides its handler (the Stereotype column
 of elements, attributes and connectors). The children of an element or package inserted in the same change set are
 built into its new fragments (``plan_context.NewElement``), which are built once every change is seen.
@@ -62,7 +62,15 @@ from eacore.xmi.plan_context import (
     StructurePlan,
     Updater,
 )
-from eacore.xmi.structure_diagrams import DIAGRAM_OBJECTS
+from eacore.xmi.structure_diagrams import (
+    DIAGRAM_LINKS,
+    DIAGRAM_OBJECTS,
+    DIAGRAMS,
+    check_ends,
+    kept_rows,
+    rows_of,
+    unheld_elements,
+)
 from eacore.xmi.structure_elements import ELEMENTS
 
 __all__ = ["CUSTOM", "Context", "Field", "HANDLERS", "Refused", "StructurePlan", "UPDATERS", "plan_structure"]
@@ -81,6 +89,9 @@ OBSERVED_INSERTS = frozenset(
         "t_connectortag",
         "t_xref",
         "t_connector",
+        "t_diagram",
+        "t_diagramobjects",
+        "t_diagramlinks",
     }
 )
 OBSERVED_DELETES = OBSERVED_INSERTS
@@ -736,8 +747,10 @@ class _Attributes:
             for x in ctx.records.records("t_xref")
             if x.values.get("attr_client") == record.key and ("t_xref", x.key) not in ctx.deleted
         ]
+        # R5: its diagram links are its rows' deletes
+        kept += kept_rows(ctx, "t_diagramlinks", "attr_connectorid", me)
         if kept:
-            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it)")
+            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it or links them)")
         ctx.remove(uml, what)
         ctx.remove(ext, what)
         for i in ctx.apps(own):
@@ -807,14 +820,14 @@ class _Connectors:
     in each end's EXT element (two in one element for a self-connector). EA writes no empty ``<links/>``: the first
     entry of an element without one opens it, and an element's last entry going takes it out.
 
-    A delete removes all of these, the APPs on the connector and its diagram links (R4; a link has no ``seqno``, F3);
-    its tags and ``t_xref`` rows must be deleted with it, as eaedit's ``delete_connector`` does. A reconnect (a
+    A delete removes all of these and the APPs on the connector; its tags, ``t_xref`` rows and diagram links
+    (``t_diagramlinks``, R5) must be deleted with it, as eaedit's ``delete_connector`` does. A reconnect (a
     changed ``attr_start_object_id``/``attr_end_object_id``) retypes the end's UML Property (or a generalization's
     ``general``, a dependency's ``supplier``/``client``), rewrites the EXT end and its ``model``, moves the ``links``
     entry to the new end's element, moves the UML fragment where the new end puts it (R3: the association with its
     target's package, a navigable end with its class, a generalization with its source, a dependency with its
-    source's package) and removes its diagram links from diagrams that do not show both new ends (F4); a link that
-    stays names the new end's diagram object (its DUID) as its SOID/EOID. An end created in the same change set gets
+    source's package). Its diagram links are rows (R5): eaedit deletes those on diagrams that do not show both new
+    ends (F4), which a kept link row must, and rewrites the SOID/EOID of those that stay. An end created in the same change set gets
     its ``links`` entry, and holds its generalization or navigable end, inside its new fragments."""
 
     # the ends
@@ -978,8 +991,10 @@ class _Connectors:
             for x in ctx.records.records("t_xref")
             if x.values.get("attr_client") == record.key and ("t_xref", x.key) not in ctx.deleted
         ]
+        # R5: its diagram links are its rows' deletes
+        kept += kept_rows(ctx, "t_diagramlinks", "attr_connectorid", me)
         if kept:
-            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it)")
+            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it or links them)")
         own = xmi_id(record.key)
         ext = ctx.index.ext_connectors.get(own)
         if ext is None:
@@ -994,7 +1009,7 @@ class _Connectors:
                 ctx.remove_app(i, what)
             else:
                 ctx.remove(i, what)
-        for link in ctx.index.diagram_objects.get(own, []):
+        for link in unheld_elements(ctx, own):  # R5: only a link no row holds goes with it
             ctx.remove(link, what)
 
     def uml_fragments(self, ctx: Context, record: Record, kind: str, own: str) -> list[int]:
@@ -1058,7 +1073,7 @@ class _Connectors:
             self.reconnect_ext(ctx, ext, side, ends[column], what)
         self.reconnect_uml(ctx, record, kind, own, ends, changed, what)
         self.reconnect_links(ctx, own, ends, new, what)
-        self.reconnect_diagrams(ctx, own, ends, changed, what)
+        self.reconnect_diagrams(ctx, record, own, ends, changed, what)
         ctx.handled.update(("t_connector", record.key, column) for column, *_ in moved)
 
     def reconnect_ext(self, ctx: Context, ext: int, side: str, end: _End, what: str) -> None:
@@ -1162,9 +1177,24 @@ class _Connectors:
             for _ in range(count):
                 self.add_link(ctx, by_own[holder], entry_text, what)
 
-    def reconnect_diagrams(self, ctx: Context, own: str, ends: dict[str, _End], changed: set[str], what: str) -> None:
-        """R4 (F4): a diagram link stays only where both new ends are shown, naming a moved end's diagram object."""
-        for link in ctx.index.diagram_objects.get(own, []):
+    def reconnect_diagrams(
+        self, ctx: Context, record: Record, own: str, ends: dict[str, _End], changed: set[str], what: str
+    ) -> None:
+        """F4: a diagram link stays only where both new ends are shown. Its rows are the source of truth (R5): eaedit
+        deletes the link where an end is not shown and rewrites the SOID/EOID of one that stays (value updates), so a
+        link row the change set keeps must show both new ends. A link no row holds is planned here as stage 4 did,
+        naming a moved end's diagram object."""
+        for link in rows_of(ctx, "t_diagramlinks", "attr_connectorid", Ref("t_connector", record.key)):
+            if ("t_diagramlinks", link.key) in ctx.deleted:
+                continue
+            diagram = link.values.get("attr_diagramid")
+            try:
+                if not isinstance(diagram, Ref):
+                    raise Refused(f"attr_diagramid {diagram!r} names no diagram")
+                check_ends(ctx, record, diagram.key)
+            except Refused as exc:
+                raise Refused(f"its t_diagramlinks {key_str(link.key)} must be deleted: {exc}") from exc
+        for link in unheld_elements(ctx, own):
             elements = ctx.doc.tags[link].parent
             shown = {}
             for column, end in ends.items():
@@ -1208,14 +1238,16 @@ HANDLERS: dict[str, Handler] = {
     "t_connector": _Connectors(),
     "t_object": ELEMENTS,
     "t_package": ELEMENTS,
+    "t_diagram": DIAGRAMS,
+    # an object's place, removal and restack (Sequence): the diagram's object order and seqno (D8, D9, R3)
+    "t_diagramobjects": DIAGRAM_OBJECTS,
+    "t_diagramlinks": DIAGRAM_LINKS,
 }
 #: updaters of a table besides its handler: the owners' Stereotype column
 UPDATERS: dict[str, tuple[Updater, ...]] = {
     "t_object": (_STEREO,),
     "t_attribute": (_STEREO,),
     "t_connector": (_STEREO,),
-    # a restack (Sequence): the diagram's object order and seqno (D8, R3)
-    "t_diagramobjects": (DIAGRAM_OBJECTS,),
 }
 
 

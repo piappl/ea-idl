@@ -17,6 +17,7 @@ from typing import Any
 
 from eacore.records import Ref
 from eacore.xmi.codec import encode_attr, note_to_xmi
+from eacore.xmi.diagrams import diagram_style1
 from eacore.xmi.forms import FORMS, TAG_NOTES
 from eacore.xmi.index import literal_id, xmi_id
 
@@ -764,3 +765,103 @@ def primitive(name: str, *, general: str | None = None, encoding: str) -> str:
         )
     attrs = [("xmi:type", "uml:PrimitiveType"), ("xmi:id", own), ("name", name), ("visibility", "public")]
     return _element("packagedElement", attrs, encoding, children)
+
+
+# Diagrams (probe 5, D1-D3, D6)
+
+#: the font EA's export appends to a diagram's ``swimlanes`` (the .qea Swimlanes column lacks it; every diagram of
+#: the fixtures has this one)
+SWIMLANE_FONT = (
+    "SwimlaneFont=lfh:-10,lfw:0,lfi:0,lfu:0,lfs:0,lfface:Carlito,lfe:0,lfo:0,lfchar:1,lfop:0,lfcp:0,lfq:0,lfpf=0,"
+    "lfWidth=0;"
+)
+#: the ``swimlanes`` EA writes for a diagram whose Swimlanes is NULL (one made through its API, probe 5)
+DEFAULT_SWIMLANES = (
+    "locked=false;orientation=0;width=0;inbar=false;names=false;color=-1;bold=false;fcol=0;tcol=-1;ofCol=-1;"
+    "ufCol=-1;hl=1;ufh=0;hh=0;cls=0;bw=0;hli=0;bro=0;"
+)
+#: ``matrixitems/@value`` of every diagram in the fixtures
+_MATRIX_ITEMS = "locked=false;matrixactive=false;swimlanesactive=true;kanbanactive=false;width=1;clrLine=0;"
+#: a link's ``geometry`` and ``style`` before its values are written in (D3: NULL Geometry and Style)
+_LINK_GEOMETRY = "SX=0;SY=0;EX=0;EY=0;Path=;"
+_LINK_STYLE = ";Hidden=0;"
+
+
+def ext_diagram(
+    values: Values,
+    *,
+    owner_id: str,
+    parent_id: str | None,
+    localid: int,
+    elements: Sequence[str] = (),
+    encoding: str,
+) -> str:
+    """A diagram's EXT ``diagrams/diagram`` (D1, D6): ``model`` (``owner_id`` its package's ``EAPK_`` id, ``parent_id``
+    an owning element's ``EAID_`` id, ``localid`` its Diagram_ID), ``properties``, ``project``, ``style1`` from its
+    columns (``diagrams.diagram_style1``), ``style2`` (empty for a NULL StyleEx), ``swimlanes`` with EA's
+    ``SwimlaneFont`` (``DEFAULT_SWIMLANES`` for a NULL Swimlanes), the empty ``matrixitems``, ``extendedProperties``
+    and ``xrefs`` EA writes for a new diagram, and ``elements`` (object and link fragments) when there are any."""
+    swimlanes = values.get("attr_swimlanes")
+    if swimlanes is not None and "SwimlaneFont=" in swimlanes:
+        raise ValueError(f"attr_swimlanes {swimlanes!r} holds SwimlaneFont=, which the export adds")
+    model = [
+        ("package", owner_id),
+        ("localID", str(localid)),
+        ("owner", owner_id),
+        ("tpos", _digits(values.get("attr_tpos"))),
+        ("parent", parent_id),
+    ]
+    properties = [
+        ("name", values.get("attr_name")),
+        ("type", values.get("attr_diagram_type")),
+        ("documentation", _note(values.get("attr_notes"))),
+    ]
+    project = [
+        ("author", values.get("attr_author")),
+        ("version", values.get("attr_version")),
+        ("created", values.get("attr_createddate")),
+        ("modified", values.get("attr_modifieddate")),
+    ]
+    children = [
+        _element("model", model, encoding),
+        _element("properties", properties, encoding),
+        _element("project", project, encoding),
+        _value_child("style1", "value", diagram_style1(values), encoding),
+        _value_child("style2", "value", values.get("attr_styleex"), encoding),
+        _value_child("swimlanes", "value", (swimlanes or DEFAULT_SWIMLANES) + SWIMLANE_FONT, encoding),
+        _value_child("matrixitems", "value", _MATRIX_ITEMS, encoding),
+        _element("extendedProperties", [], encoding),
+        _element("xrefs", [], encoding),
+    ]
+    if elements:
+        children.append(_list("elements", elements, encoding))
+    return _element("diagram", [("xmi:id", xmi_id(values["attr_ea_guid"]))], encoding, children)
+
+
+def diagram_object(values: Values, subject_id: str, seqno: int, encoding: str) -> str:
+    """A diagram object (D2): its rectangle (Top and Bottom positive), ``subject_id`` (the element's id), its dense
+    ``seqno`` and its ObjectStyle."""
+    rect = [values.get(c) for c in ("attr_rectleft", "attr_recttop", "attr_rectright", "attr_rectbottom")]
+    if any(v is None or isinstance(v, bool) or not isinstance(v, int) for v in rect):
+        raise ValueError(f"its rectangle {rect!r} is not four whole numbers")
+    left, top, right, bottom = rect
+    geometry = f"Left={left};Top={-top};Right={right};Bottom={-bottom};"
+    attrs = [
+        ("geometry", geometry),
+        ("subject", subject_id),
+        ("seqno", str(seqno)),
+        ("style", values.get("attr_objectstyle")),
+    ]
+    return _element("element", attrs, encoding)
+
+
+def diagram_link(values: Values, subject_id: str, encoding: str) -> str:
+    """A diagram link (D3): ``geometry`` is Geometry (``SX=0;SY=0;EX=0;EY=0;`` when NULL) and ``Path=`` its bends
+    (``;`` written ``$``), ``style`` is Style (``;`` when NULL) and ``Hidden=``. The link forms check the values."""
+    geometry = _LINK_GEOMETRY
+    if values.get("attr_geometry") is not None:
+        geometry = FORMS["link_geometry"].write(values["attr_geometry"], geometry)
+    geometry = FORMS["link_path"].write(values.get("attr_path"), geometry)
+    style = FORMS["link_style"].write(values.get("attr_style"), _LINK_STYLE)
+    style = FORMS["link_hidden"].write(values.get("attr_hidden") or 0, style)
+    return _element("element", [("geometry", geometry), ("subject", subject_id), ("style", style)], encoding)

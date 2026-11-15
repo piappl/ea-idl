@@ -282,12 +282,23 @@ def _children_deletes(ea_before):
             *(Delete("t_objectproperties", key) for key in CHILDREN_TAGS),
             Delete("t_xref", CHILDREN_XREF),
             Delete("t_connector", OTHER),
+            *_diagram_rows(ea_before, [CHILDREN], [OTHER]),
         ],
         updates=[
             Update("t_object", PART, {"attr_pdata1": (part["attr_pdata1"], None)}),
             Update("t_xref", PART_XREF, {"attr_supplier": (supplier, "<none>")}),
         ],
     )
+
+
+def _diagram_rows(ea, objects, connectors):
+    """The t_diagramobjects and t_diagramlinks Deletes eaedit emits with deleted elements and connectors (R5)."""
+    elements = {Ref("t_object", k) for k in objects}
+    links = {Ref("t_connector", k) for k in connectors}
+    return [
+        *(Delete(r.table, r.key) for r in ea.records("t_diagramobjects") if r.values.get("attr_object_id") in elements),
+        *(Delete(r.table, r.key) for r in ea.records("t_diagramlinks") if r.values.get("attr_connectorid") in links),
+    ]
 
 
 def _diagram_objects(path, name):
@@ -497,7 +508,7 @@ def _cascade(ea, objects):
         deletes += [Delete(table, r.key) for r in ea.records(table) if r.values.get(column) in owners]
     guids = objects | set(attributes) | set(connectors)
     deletes += [Delete("t_xref", r.key) for r in ea.records("t_xref") if r.values.get("attr_client") in guids]
-    return deletes
+    return deletes + _diagram_rows(ea, objects, connectors)
 
 
 def test_part_deleted_with_its_owner(src, tmp_path, ea_before):

@@ -148,10 +148,16 @@ class Context:
         self.created: list[Key] = []
         #: t_object keys whose move is planned (``structure_elements``, once per record)
         self.moved: set[Key] = set()
-        #: diagram ``elements`` lists a diagram object is removed from: their ``seqno`` are renumbered (F3)
+        #: diagram ``elements`` lists an object is removed from with its subject, no row holding it (R5): their
+        #: ``seqno`` are renumbered in document order (F3)
         self.diagram_lists: set[int] = set()
-        #: diagrams (t_diagram keys) whose objects are restacked, with what restacks them (``structure_diagrams``)
-        self.restacked: dict[Key, list[str]] = {}
+        #: diagrams (t_diagram keys) whose objects or links are inserted, deleted or restacked, or which are
+        #: inserted, with what changes them: each is planned once (``structure_diagrams``)
+        self.diagram_changes: dict[Key, list[str]] = {}
+        #: diagrams inserted in this change set, with their new Diagram_ID (``localID``, R2)
+        self.new_diagrams: dict[Key, int] = {}
+        #: the last diagram object Instance_ID used, the records' or ours (R2)
+        self._instance = max((r.rid or 0 for r in records.records("t_diagramobjects")), default=0)
         #: moved elements' placeholders (``StructurePlan.moves``)
         self.moves: dict[str, tuple[int, int, int]] = {}
         #: slots written as the change set leaves them (``StructurePlan.owned``, ``own_attr``)
@@ -288,6 +294,11 @@ class Context:
         """A new ``ea_localid`` of ``kind`` (``attribute``, ``element`` …), after the file's largest (R2)."""
         self._localids[kind] = self._localids.get(kind, 0) + 1
         return self._localids[kind]
+
+    def next_instance(self) -> int:
+        """A new diagram object's Instance_ID, after the records' largest (R2): it breaks Sequence ties (R3)."""
+        self._instance += 1
+        return self._instance
 
     def remove(self, index: int, what: str) -> None:
         if index in self._removed:
