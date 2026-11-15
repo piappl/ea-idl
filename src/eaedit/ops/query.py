@@ -275,33 +275,42 @@ def _type_element(session, attribute: Record, owner: Record | None, index=None) 
     return named[0] if len(named) == 1 else None
 
 
+def linked_association(session, attribute: Record, index=None) -> Record | None:
+    """The Association from the attribute's owner to its type's element whose target role is the attribute's name.
+
+    ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scans of the object and connector tables.
+    """
+    owner_ref = attribute.values.get("attr_object_id")
+    owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
+    target = _type_element(session, attribute, owner, index)
+    if target is None:
+        return None
+    end = Ref("t_object", target.key)
+    candidates = index.connectors_by_end.get(end, []) if index is not None else session.working.records("t_connector")
+    for conn in candidates:
+        values = conn.values
+        if (
+            values.get("attr_connector_type") == "Association"
+            and values.get("attr_start_object_id") == owner_ref
+            and values.get("attr_end_object_id") == end
+            and values.get("attr_destrole") == attribute.values.get("attr_name")
+        ):
+            return conn
+    return None
+
+
 def attribute_link(session, attribute: Record, index=None) -> str:
     """How an attribute's type is tied to the model: linked, unlinked, primitive or unknown.
 
     Linked means an Association from the owner to the type's element whose target role is the attribute's name.
-    ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scans of the object and connector tables.
     """
     type_name = attribute.values.get("attr_type")
     if type_name is None or not str(type_name).strip():
         return "primitive"  # an untyped attribute, such as an enumeration literal: shown blank, never red
     owner_ref = attribute.values.get("attr_object_id")
     owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
-    target = _type_element(session, attribute, owner, index)
-    if target is not None:
-        end = Ref("t_object", target.key)
-        candidates = (
-            index.connectors_by_end.get(end, []) if index is not None else session.working.records("t_connector")
-        )
-        for conn in candidates:
-            values = conn.values
-            if (
-                values.get("attr_connector_type") == "Association"
-                and values.get("attr_start_object_id") == owner_ref
-                and values.get("attr_end_object_id") == end
-                and values.get("attr_destrole") == attribute.values.get("attr_name")
-            ):
-                return "linked"
-        return "unlinked"
+    if _type_element(session, attribute, owner, index) is not None:
+        return "linked" if linked_association(session, attribute, index) is not None else "unlinked"
     if attribute.values.get("attr_type") in PRIMITIVES:
         return "primitive"
     return "unknown"

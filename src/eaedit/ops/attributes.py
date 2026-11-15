@@ -7,7 +7,9 @@ from eaedit.defaults import apply_fields, new_record, unset_value
 from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.ops import operation
 from eaedit.ops.common import apply_stereotype, primary_guid
+from eaedit.ops.connectors import delete_connector, reconnect, update_connector
 from eaedit.ops.elements import attribute_details, clear_references
+from eaedit.ops.query import linked_association
 from eaedit.resolve import guid_of
 
 #: Element types EA lets you classify; any other t_object type is accepted with a warning.
@@ -36,6 +38,41 @@ def _typing(session, type_name: str | None) -> dict:
     if element is None:
         return {"attr_type": type_name, "attr_classifier": nothing}
     return {"attr_type": element.values.get("attr_name"), "attr_classifier": Ref("t_object", element.key)}
+
+
+def card_text(lower: str | None, upper: str | None) -> str:
+    """A multiplicity in EA's connector-end form: ``1``, ``0..1``, ``0..*``, ``1..5``."""
+    lower, upper = (lower or "1"), (upper or "1")
+    return lower if lower == upper else f"{lower}..{upper}"
+
+
+def _follow(session, connector: Record, what: str) -> None:
+    session.warn("link-followed", f"linked association {what}", guid_of(connector))
+
+
+def _follow_update(session, before: Record, after: Record, fields: dict) -> None:
+    """Keep the association linked to ``before`` in step with the attribute's new state ``after``."""
+    connector = linked_association(session, before)
+    if connector is None:
+        return
+    guid = guid_of(connector)
+    if "type" in fields:
+        classifier = after.values.get("attr_classifier")
+        target = session.working.resolve(classifier) if isinstance(classifier, Ref) else None
+        if target is None:
+            delete_connector(session, guid)
+            _follow(session, connector, f"deleted: {after.values.get('attr_type')!r} is not a model element")
+            return
+        if connector.values.get("attr_end_object_id") != Ref("t_object", target.key):
+            reconnect(session, guid, target=guid_of(target))
+            _follow(session, connector, f"retargeted to {target.values.get('attr_name')!r}")
+    if "name" in fields:
+        update_connector(session, guid, target_role=after.values.get("attr_name"))
+        _follow(session, connector, f"role renamed to {after.values.get('attr_name')!r}")
+    if "lower" in fields or "upper" in fields:
+        card = card_text(after.values.get("attr_lowerbound"), after.values.get("attr_upperbound"))
+        update_connector(session, guid, target_card=card)
+        _follow(session, connector, f"multiplicity set to {card}")
 
 
 @operation("add_attribute")
@@ -87,7 +124,10 @@ def update_attribute(session, attr: str, **fields) -> str:
     # Typing keeps the classifier and the type text in step, so it goes through the same path as add_attribute.
     typing = _typing(session, fields.pop("type")) if "type" in fields else {}
     values = {**apply_fields("t_attribute", record.values, fields), **typing}
-    session.put(Record("t_attribute", record.key, values, record.rid))
+    after = Record("t_attribute", record.key, values, record.rid)
+    session.put(after)
+    # The follow-on belongs to this one operation: it calls the connector functions directly, never session.run.
+    _follow_update(session, record, after, fields | ({"type": None} if typing else {}))
     return guid_of(record)
 
 
@@ -107,9 +147,13 @@ def move_attribute(session, attr: str, position: int) -> str:
 
 
 @operation("delete_attribute")
-def delete_attribute(session, attr: str) -> str:
+def delete_attribute(session, attr: str, keep_association: bool = False) -> str:
     record = _attribute(session, attr)
     guid = guid_of(record)
+    connector = None if keep_association else linked_association(session, record)
+    if connector is not None:
+        delete_connector(session, guid_of(connector))
+        _follow(session, connector, "deleted with its attribute")
     ref = Ref("t_attribute", record.key)
     rows = {("t_attribute", record.key): record}
     for detail in attribute_details(session, {ref}):

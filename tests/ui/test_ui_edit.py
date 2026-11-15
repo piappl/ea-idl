@@ -254,7 +254,8 @@ def test_unknown_model_404(client):
 
 def test_changes_list(client, model_copy):
     store = _guid(model_copy, STORE)
-    _open(client)
+    # the attribute is linked: its rename follows into the association, whose other end is in common::types
+    _open(client, focus=(DATA, "Model::core::common::types"))
     _rename(client, store, "Shop")
     attr = client.get(f"{API}/items/{store}").json()["attributes"][0]
     r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr["guid"], "name": "uno"}})

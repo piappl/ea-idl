@@ -1,0 +1,208 @@
+from datetime import datetime
+
+import pytest
+
+from eacore.records import Ref
+from eacore.report import to_json
+from eaedit import InvalidOperationError, Session
+from eaedit.changefile import replay, save
+from eaedit.ops import query
+from eaedit.resolve import find, guid_of
+
+FIXED = datetime(2026, 1, 2, 3, 4, 5)
+STORE = "Model::core::data::Store"
+IDENTIFIER = "Model::core::common::types::Identifier"
+MESSAGE = "Model::core::message::Message"
+
+
+def _open(path):
+    return Session.open(path, clock=lambda: FIXED, author="tester", policy="off")
+
+
+def _attr(session, owner, name):
+    return session.working.resolve(find(session.working, f"{owner}.{name}"))
+
+
+def _link(session, owner, name):
+    return query.attribute_link(session, _attr(session, owner, name))
+
+
+def _linked(session, owner, name):
+    return query.linked_association(session, _attr(session, owner, name))
+
+
+def _conn(session, guid):
+    return session.working.resolve(find(session.working, guid)).values
+
+
+def _gone(session, guid):
+    return all(guid_of(c) != guid for c in session.working.records("t_connector"))
+
+
+def _connectors(session):
+    return {c.key: c.values for c in session.working.records("t_connector")}
+
+
+def _attr_names(session):
+    return sorted(
+        (str(a.values["attr_object_id"]), a.values["attr_name"]) for a in session.working.records("t_attribute")
+    )
+
+
+def _codes(result, code):
+    return [w for w in result.warnings if w.code == code]
+
+
+def _key(session, identifier):
+    return Ref("t_object", find(session.working, identifier).key)
+
+
+@pytest.fixture
+def session(nafv4_path, qea_copy):
+    return _open(qea_copy(nafv4_path))
+
+
+def test_link_creates_association(session):
+    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    assert _link(session, MESSAGE, "ref") == "unlinked"
+    guid = session.link_attribute(attr=f"{MESSAGE}.ref").guid
+    assert _link(session, MESSAGE, "ref") == "linked"
+    conn = _conn(session, guid)
+    assert conn["attr_connector_type"] == "Association"
+    assert (conn["attr_destrole"], conn["attr_destcard"]) == ("ref", "1")
+    assert conn["attr_start_object_id"] == _key(session, MESSAGE)
+    assert conn["attr_end_object_id"] == _key(session, IDENTIFIER)
+    assert guid_of(_linked(session, MESSAGE, "ref")) == guid
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "card"), [("0", "1", "0..1"), ("0", "*", "0..*"), ("1", "5", "1..5"), ("1", "*", "1..*")]
+)
+def test_link_card_form(session, lower, upper, card):
+    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER, lower=lower, upper=upper)
+    guid = session.link_attribute(attr=f"{MESSAGE}.ref").guid
+    assert _conn(session, guid)["attr_destcard"] == card
+
+
+def test_link_refuses_primitive_and_linked(session):
+    session.add_attribute(el=MESSAGE, name="count", type="long")
+    with pytest.raises(InvalidOperationError, match="primitive"):
+        session.link_attribute(attr=f"{MESSAGE}.count")
+    session.add_attribute(el=MESSAGE, name="mystery", type="NoSuchThing")
+    with pytest.raises(InvalidOperationError, match="unknown"):
+        session.link_attribute(attr=f"{MESSAGE}.mystery")
+    with pytest.raises(InvalidOperationError, match="already linked"):
+        session.link_attribute(attr=f"{STORE}.one")
+    assert not [
+        c for c in session.working.records("t_connector") if c.values.get("attr_destrole") in ("count", "mystery")
+    ]
+
+
+def test_link_refuses_ambiguous(session):
+    session.create_element(package="Model::core::data", name="Identifier", type="Class")
+    session.add_attribute(el=MESSAGE, name="y", type="Identifier")
+    assert _link(session, MESSAGE, "y") == "unknown"
+    with pytest.raises(InvalidOperationError, match="ambiguous"):
+        session.link_attribute(attr=f"{MESSAGE}.y")
+
+
+def test_unlink_keeps_attribute(session):
+    before = _attr_names(session)
+    session.unlink_attribute(attr=f"{STORE}.one")
+    assert _link(session, STORE, "one") == "unlinked"
+    assert _attr_names(session) == before
+    with pytest.raises(InvalidOperationError, match="not linked"):
+        session.unlink_attribute(attr=f"{STORE}.one")
+
+
+def test_rename_follows(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    result = session.update_attribute(attr=f"{STORE}.one", name="uno")
+    assert _link(session, STORE, "uno") == "linked"
+    assert _conn(session, conn)["attr_destrole"] == "uno"
+    [warning] = _codes(result, "link-followed")
+    assert warning.target == conn
+
+
+def test_retype_retargets_and_drops(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    result = session.update_attribute(attr=f"{STORE}.one", type=MESSAGE)
+    assert _conn(session, conn)["attr_end_object_id"] == _key(session, MESSAGE)
+    assert _link(session, STORE, "one") == "linked"
+    assert len(_codes(result, "link-followed")) == 1
+
+    result = session.update_attribute(attr=f"{STORE}.one", type="long")
+    assert _gone(session, conn)
+    assert _link(session, STORE, "one") == "primitive"
+    assert len(_codes(result, "link-followed")) == 1
+
+
+def test_mult_follows(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    result = session.update_attribute(attr=f"{STORE}.one", lower="0", upper="*")
+    assert _conn(session, conn)["attr_destcard"] == "0..*"
+    assert len(_codes(result, "link-followed")) == 1
+    session.update_attribute(attr=f"{STORE}.one", upper="1")
+    assert _conn(session, conn)["attr_destcard"] == "0..1"
+
+
+def test_rename_and_retype_together(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    session.update_attribute(attr=f"{STORE}.one", name="uno", type=MESSAGE)
+    values = _conn(session, conn)
+    assert values["attr_destrole"] == "uno"
+    assert values["attr_end_object_id"] == _key(session, MESSAGE)
+    assert _link(session, STORE, "uno") == "linked"
+
+
+def test_delete_removes_link_unless_kept(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    other = guid_of(_linked(session, STORE, "optional_one"))
+    result = session.delete_attribute(attr=f"{STORE}.one")
+    assert _gone(session, conn)
+    assert len(_codes(result, "link-followed")) == 1
+    session.delete_attribute(attr=f"{STORE}.optional_one", keep_association=True)
+    assert not _gone(session, other)
+
+
+def test_unlinked_untouched(session):
+    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    before = _connectors(session)
+    result = session.update_attribute(attr=f"{MESSAGE}.ref", name="ref2", lower="0", upper="*")
+    assert _connectors(session) == before
+    assert not _codes(result, "link-followed")
+    session.update_attribute(attr=f"{MESSAGE}.ref2", type=STORE)
+    session.delete_attribute(attr=f"{MESSAGE}.ref2")
+    assert _connectors(session) == before
+
+
+def test_no_attribute_created(session):
+    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    expected = _attr_names(session)
+    session.link_attribute(attr=f"{MESSAGE}.ref")
+    session.connect(source=MESSAGE, target=STORE, type="Association", target_role="made_up")
+    session.unlink_attribute(attr=f"{MESSAGE}.ref")
+    assert _attr_names(session) == expected
+
+
+def test_follow_on_is_one_logged_operation(session):
+    session.update_attribute(attr=f"{STORE}.one", name="uno", lower="0", upper="*")
+    assert [op.name for op in session.log] == ["update_attribute"]
+    session.undo()
+    assert _link(session, STORE, "one") == "linked"
+    assert len(session.log) == 0
+
+
+def test_ops_replay(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER, lower="0", upper="*")
+    first.link_attribute(attr=f"{MESSAGE}.ref")
+    first.update_attribute(attr=f"{STORE}.one", name="uno", type=MESSAGE)
+    first.unlink_attribute(attr=f"{STORE}.optional_one")
+    first.delete_attribute(attr=f"{STORE}.sequence_bound")
+    changes = tmp_path / "changes.yaml"
+    save(first, changes)
+    second = _open(qea_copy(nafv4_path, "b.qea"))
+    replay(second, changes)
+    assert to_json(second.changes()) == to_json(first.changes())
+    assert [op.name for op in second.log] == [op.name for op in first.log]

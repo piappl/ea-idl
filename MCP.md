@@ -106,6 +106,12 @@ Session:
 - `open_session`: start editing with a focus (the packages the change belongs in) and a policy.
 - `session_status`: focus, policy, operations so far, warnings, whether the model changed underneath.
 - `operations`: the edit operations with their parameters. `edit(op, args)` runs one.
+- Attribute links: `edit` accepts `link_attribute` (create the Association behind a typed attribute, never the
+  attribute itself) and `unlink_attribute`. Behaviour change: `update_attribute` (name, type, lower, upper) and
+  `delete_attribute` now also change the Association linked to the attribute (target role, target, cardinality,
+  deletion) within the same operation and report each as a `link-followed` warning; `delete_attribute` takes
+  `keep_association=true` to leave the Association. Unlinked attributes behave as before. See
+  [EAEDIT.md](./EAEDIT.md).
 - `undo`: take back the last edit. `discard`: drop the session.
 - `preview`: what would change per package, warnings and new integrity issues; optionally changed diagrams as text
   (each diagram's first page; its `… N more` line names the `diagram(id=..., page=2)` call for the rest) and the IDL

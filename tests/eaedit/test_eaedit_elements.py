@@ -607,7 +607,7 @@ def test_delete_attribute_and_connector_remove_their_constraints(nafv4_path, qea
     attribute, connector = _insert_details(path)
     baseline = _issues(load_file(path))
     session = _open(path)
-    session.delete_attribute(attr=attribute)
+    session.delete_attribute(attr=attribute, keep_association=True)
     session.delete_connector(conn=connector)
     session.commit()
     counts = _counts(path)

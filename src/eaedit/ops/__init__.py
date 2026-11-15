@@ -7,7 +7,7 @@ from typing import Callable
 
 OPERATIONS: dict[str, Callable] = {}
 
-_MODULES = ("packages", "elements", "tags", "attributes", "connectors", "diagrams", "notes", "layout", "query")
+_MODULES = ("packages", "elements", "tags", "attributes", "connectors", "diagrams", "notes", "layout", "query", "links")
 
 
 def operation(name: str):

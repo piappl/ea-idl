@@ -79,7 +79,7 @@ raises `AmbiguousNameError` listing the candidate GUIDs.
 | Packages | `create_package`, `update_package`, `move_package`, `delete_package(recursive=)` |
 | Elements | `create_element`, `update_element`, `move_element`, `delete_element` |
 | Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `set_tag`, `delete_tag` |
-| Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier` |
+| Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute` |
 | Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector` |
 | Queries (not logged) | `get`, `list`, `tree`, `search`, `find_connectors` |
 
@@ -98,6 +98,18 @@ Notes:
   EA does; this repository-wide row never counts against the focus. A stereotyped connector gets the label EA
   shows on it (`«S»`; `«abstraction»` above it on an Abstraction).
   Removing a stereotype keeps its tags (`stereotype-removed-tags-kept`).
+- Attribute links. An attribute is linked when an Association runs from its owner to the element its type names
+  (classifier first, else the name in the same package, else the one element of that name in the model) and its
+  target role is the attribute's name. `link_attribute(attr)` creates that Association (direction
+  `Source -> Destination`, target role = attribute name, target cardinality = the attribute's multiplicity in EA form:
+  `1`, `0..1`, `0..*`, `1..5`) and returns the connector GUID; it refuses when the attribute is already linked or its
+  type is primitive, unknown or ambiguous. `unlink_attribute(attr)` deletes the Association and keeps the attribute;
+  it refuses when the attribute is not linked. Neither, nor `connect`, ever creates an attribute.
+- Linked attributes keep their Association in step, inside the same logged operation (one undo step) and reported as
+  `link-followed` warnings: `update_attribute(name=)` renames the target role; `update_attribute(type=)` retargets the
+  Association to the new type element, or deletes it when the new type is primitive or unknown;
+  `update_attribute(lower=/upper=)` rewrites the target cardinality. `delete_attribute(attr, keep_association=False)`
+  deletes the Association with the attribute unless `keep_association=True`. Unlinked attributes touch no connector.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
 
 ## Catalogues

@@ -134,7 +134,7 @@ def test_tag_value_with_equals_sign(nafv4_path, qea_copy):
 
 def test_removed_attribute_and_connector(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
-    session.delete_attribute(f"{MESSAGE}.header")
+    session.delete_attribute(f"{MESSAGE}.header", keep_association=True)
     [link] = session.find_connectors(source=MESSAGE, target=HEADER)
     session.delete_connector(link["guid"])
     text = change_report(session)
