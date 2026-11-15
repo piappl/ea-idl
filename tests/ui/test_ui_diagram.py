@@ -12,6 +12,7 @@ from eaedit.ui.read import details, diagram
 
 IDENT = "Model::core::data::identifier"
 MESSAGE = "Model::core::message::message"
+HEADER = "Model::core::message::header"
 
 
 @pytest.fixture
@@ -122,8 +123,9 @@ def _group(svg, gid):
 
 
 def test_matches_server_svg(s):
-    for name in (IDENT, MESSAGE):
-        guid = _g(s, name)
+    editable = [guid_of(d) for d in s.working.records("t_diagram") if diagram(s, guid_of(d)).editable]
+    assert len(editable) >= 3
+    for guid in editable:
         v = diagram(s, guid)
         svg = render_working(s, [guid])[guid].svg
         rects = dict(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-rect="([^"]+)"', _group(svg, "nodes")))
@@ -196,7 +198,68 @@ def test_display_name_matches_svg(s, name):
 def test_editable_only_for_kinds_the_canvas_draws(s):
     assert diagram(s, _g(s, "Model::p2::p2")).editable is False  # holds Parts
     assert diagram(s, _g(s, IDENT)).editable is True
-    assert diagram(s, _g(s, MESSAGE)).editable is True
+    assert diagram(s, _g(s, HEADER)).editable is True
+
+
+def test_message_not_editable_for_its_compartments(s):
+    """The message diagram groups stereotyped attributes («hibw», «lobw», «optional») and shows DataMessage's
+    inherited ones (AttInh=1): the canvas does not draw those, so the client shows the server SVG."""
+    assert diagram(s, _g(s, MESSAGE)).editable is False
+
+
+def _replace(s, monkeypatch, record, **values):
+    changed = Record(record.table, record.key, {**record.values, **values}, record.rid)
+    _tamper(s, monkeypatch, lambda session: session.put(changed))
+
+
+def _ident_placement(s, name):
+    d = s.working.resolve(s.find(_g(s, IDENT), kinds=("diagram",)))
+    element = s.working.resolve(s.find(name, kinds=("element",)))
+    return next(
+        r
+        for r in s.working.records("t_diagramobjects")
+        if r.values.get("attr_diagram_id") == Ref("t_diagram", d.key)
+        and r.values.get("attr_object_id") == Ref("t_object", element.key)
+    )
+
+
+def _ident_attribute(s):
+    element = s.working.resolve(s.find("Model::core::data::IdentifierOrName", kinds=("element",)))
+    return next(
+        a
+        for a in s.working.records("t_attribute")
+        if a.values.get("attr_object_id") == Ref("t_object", element.key) and a.values.get("attr_name") == "identifier"
+    )
+
+
+def test_hidden_attributes_not_editable(s, monkeypatch):
+    d = s.working.resolve(s.find(_g(s, IDENT), kinds=("diagram",)))
+    _replace(s, monkeypatch, d, attr_pdata=(d.values.get("attr_pdata") or "").replace("HideAtts=0", "HideAtts=1"))
+    assert "HideAtts=1" in s.working.get(d.table, d.key).values["attr_pdata"]
+    assert diagram(s, _g(s, IDENT)).editable is False
+
+
+@pytest.mark.parametrize("flag", ["AttPub=0", "AttPri=0", "AttPro=0", "AttPkg=0", "AttInh=1"])
+def test_filtered_attributes_not_editable(s, monkeypatch, flag):
+    row = _ident_placement(s, "Model::core::data::IdentifierOrName")
+    _replace(s, monkeypatch, row, attr_objectstyle=(row.values.get("attr_objectstyle") or "") + flag + ";")
+    assert diagram(s, _g(s, IDENT)).editable is False
+
+
+@pytest.mark.parametrize("scope", ["Private", "Protected", "Package"])
+def test_non_public_attribute_not_editable(s, monkeypatch, scope):
+    _replace(s, monkeypatch, _ident_attribute(s), attr_scope=scope)
+    assert diagram(s, _g(s, IDENT)).editable is False
+
+
+def test_stereotyped_attribute_not_editable(s, monkeypatch):
+    _replace(s, monkeypatch, _ident_attribute(s), attr_stereotype="optional")
+    assert diagram(s, _g(s, IDENT)).editable is False
+
+
+def test_public_unstereotyped_attribute_stays_editable(s, monkeypatch):
+    _replace(s, monkeypatch, _ident_attribute(s), attr_scope="Public", attr_stereotype=None)
+    assert diagram(s, _g(s, IDENT)).editable is True
 
 
 def test_note_fill_matches_renderer(s):

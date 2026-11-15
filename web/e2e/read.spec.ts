@@ -5,7 +5,7 @@ const MODEL = "nafv4";
 
 const ids = {
   identifier: "{7306E1C6-9918-4bfd-8CED-195E4F5AE8DC}",
-  message: "{EBF6BA8C-F2D1-4381-9B70-90A2061CABE9}",
+  header: "{AB1BB5D2-0D2E-4131-8218-18084E0FE5E1}",
 };
 
 // A treeitem's accessible name carries its icon and stereotype too, so match the label itself.
@@ -43,7 +43,7 @@ test("tree to diagram", async ({ page }) => {
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
 });
 
-for (const name of ["identifier", "message"] as const) {
+for (const name of ["identifier", "header"] as const) {
   test(`matches server svg: ${name}`, async ({ page, request }) => {
     const svg = await (
       await request.get(
@@ -77,16 +77,15 @@ for (const name of ["identifier", "message"] as const) {
 
 test("properties", async ({ page }) => {
   await open(page);
-  await expand(page, "core");
-  await expand(page, "message");
-  await openDiagram(page, "message");
-  // Store is on the message diagram; the canvas shows it as "data::Store".
-  await page.locator(".react-flow__node .dg-name", { hasText: /^data::Store$/ }).click();
+  await expand(page, "L7");
+  await openDiagram(page, "L7");
+  // DataMessage is on the L7 diagram; the canvas shows it as "message::DataMessage".
+  await page.locator(".react-flow__node .dg-name", { hasText: /^message::DataMessage$/ }).click();
   // The Connectors table follows the attributes one, so scope to the table under "Attributes".
   const rows = page.locator(".props h2:text-is('Attributes') + table tbody tr");
   await expect(rows).toHaveCount(8);
-  const one = rows.filter({ has: page.getByRole("cell", { name: "one", exact: true }) });
-  await expect(one.locator(".marker.linked")).toHaveText("●");
+  const body = rows.filter({ has: page.getByRole("cell", { name: "body", exact: true }) });
+  await expect(body.locator(".marker.linked")).toHaveText("●");
 });
 
 for (const size of [
@@ -100,7 +99,7 @@ for (const size of [
     await expand(page, "message");
     await expand(page, "data");
     await expand(page, "recursion");
-    await openDiagram(page, "message");
+    await openDiagram(page, "header");
     await expect(page.locator(".react-flow__node").first()).toBeVisible();
     const m = await page.evaluate(() => ({
       sh: document.documentElement.scrollHeight,
@@ -113,9 +112,10 @@ for (const size of [
   });
 }
 
-for (const name of ["p6", "p2"]) {
+for (const name of ["p6", "p2", "message"]) {
   test(`${name} is read-only: server svg, no canvas`, async ({ page }) => {
     await open(page);
+    if (name === "message") await expand(page, "core");
     await expand(page, name);
     await openDiagram(page, name);
     const img = page.locator(".dg-svg img");

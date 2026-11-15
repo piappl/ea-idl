@@ -19,7 +19,7 @@ from eacore.backends.sql import SqlBackend
 from eacore.catalogue import CatalogueSet
 from eacore.xmi.materialise import materialise
 from eaidl.config import NativeDiagramStyleConfig
-from eaidl.native_diagram_extractor import NativeDiagramExtractor, parse_link_geometry
+from eaidl.native_diagram_extractor import NativeDiagramExtractor, _parse_kv, parse_link_geometry
 from eaidl.native_diagram_svg import ea_text_width, node_fill, render_svg
 
 
@@ -78,6 +78,27 @@ def label_slots(geometry: str | None) -> dict[str, bool]:
     """The label slots (``LMT``, ``LMB``, ...) a diagram link's ``Geometry`` defines, each mapped to whether it is
     hidden."""
     return {name: slot.hidden for name, slot in parse_link_geometry(geometry, None).labels.items()}
+
+
+#: The diagram-object style flag that, at ``0``, makes the renderer drop attributes of each visibility.
+_VISIBILITY_FLAGS = ("AttPub", "AttPri", "AttPro", "AttPkg")
+
+
+def hides_attributes(pdata: str | None) -> bool:
+    """Whether a diagram's ``PDATA`` hides class attribute compartments (``HideAtts=1``), as the renderer reads it."""
+    return _parse_kv(pdata).get("HideAtts") == "1"
+
+
+def filters_attributes(objectstyle: str | None) -> bool:
+    """Whether a diagram object's style changes which attributes the renderer shows: it drops a visibility
+    (``AttPub=0``, ``AttPri=0``, ...) or adds inherited ones (``AttInh=1``)."""
+    style = _parse_kv(objectstyle)
+    return style.get("AttInh") == "1" or any(style.get(flag) == "0" for flag in _VISIBILITY_FLAGS)
+
+
+def visibility_symbol(scope: str | None) -> str:
+    """The sign the renderer writes before an attribute of this scope: ``-``, ``#``, ``~``, else ``+``."""
+    return {"Private": "-", "Protected": "#", "Package": "~"}.get(scope or "", "+")
 
 
 def _png(svg: str) -> bytes | None:

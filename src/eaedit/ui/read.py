@@ -8,7 +8,15 @@ from eaedit.ops import query
 from eaedit.ops.common import package_twin, stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
-from eaedit.diagrams.render import colorref_css, label_slots, object_fill, render_style
+from eaedit.diagrams.render import (
+    colorref_css,
+    filters_attributes,
+    hides_attributes,
+    label_slots,
+    object_fill,
+    render_style,
+    visibility_symbol,
+)
 from eacore.embedded import parse_kv
 from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ui.schemas import (
@@ -420,6 +428,23 @@ def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: s
     return None, None
 
 
+def _plain_attributes(session, rows: list[Record]) -> bool:
+    """Whether the canvas draws these placements' attribute compartments as the server renderer does: it draws every
+    attribute, ungrouped, with ``+``. Not so when a placement drops a visibility or adds inherited attributes, or an
+    attribute is not public or has a stereotype (the renderer groups those under a heading)."""
+    for row in rows:
+        if filters_attributes(row.values.get("attr_objectstyle")):
+            return False
+        element = shown_element(session, row)
+        if element is None:
+            continue
+        for attribute in _attributes(session, element):
+            values = attribute.values
+            if visibility_symbol(values.get("attr_scope")) != "+" or values.get("attr_stereotype"):
+                return False
+    return True
+
+
 def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
@@ -477,5 +502,10 @@ def diagram(session, guid: str) -> DiagramView:
         objects=objects,
         lines=lines,
         # dangling objects (element None) have their own empty box on the canvas
-        editable=kind != "Sequence" and all(o.element is None or o.kind in CANVAS_KINDS for o in objects),
+        editable=kind != "Sequence"
+        and all(o.element is None or o.kind in CANVAS_KINDS for o in objects)
+        # stopgap until the canvas draws compartments the way EA does: hidden or filtered attributes, non-public
+        # attributes and stereotyped ones send the client to the server SVG
+        and not hides_attributes(record.values.get("attr_pdata"))
+        and _plain_attributes(session, rows),
     )

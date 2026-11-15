@@ -425,8 +425,9 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   can read the model, so use it only on a network you trust. `--port` (default 8765), `-c/--catalogue`,
   `--idl-config` and `--author` work as in the other commands.
 - Double-click a diagram in the tree to open it. Class, interface, enumeration, data type, primitive type and note
-  diagrams are drawn on a canvas; sequence diagrams and diagrams with other element kinds show the server-rendered
-  SVG instead.
+  diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and diagrams whose attribute
+  compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones, non-public or stereotyped
+  attributes) show the server-rendered SVG instead.
 - Enumeration literals and attributes show a link marker: filled is linked, hollow is unlinked, blank is a primitive
   type, red is an unknown type.
 
