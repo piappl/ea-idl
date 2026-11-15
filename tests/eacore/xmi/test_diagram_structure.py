@@ -20,6 +20,7 @@ from eacore.backends import XmiBackend, XmiPatchError
 from eacore.changes import ChangeSet, Delete, Insert, Update
 from eacore.records import Record, Ref
 from eacore.xmi.document import open_xmi
+from eacore.xmi.index import index_document
 from eacore.xmi.reader import read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -397,3 +398,372 @@ def test_delete_element_keeping_its_diagram_object_refused(backend):
     kept = [d for d in rows if d.table == "t_diagramobjects"]
     reasons = _refused(backend, ChangeSet(deletes=deletes + [d for d in rows if d not in kept]))
     assert any(f"t_object {MID}" in r and "t_diagramobjects" in r and "deleted with it" in r for r in reasons), reasons
+
+
+# Task 5: Notes, owners of diagrams and sequence messages (D11-D13, S4; R4, R6, R7)
+
+PROBE = "{6C2D8279-3CBE-4ff4-9E5E-211D1FE8EF25}"
+DATA_PKG = "{B68C47BB-5B85-42e7-8FD5-131C7126DCFB}"
+DDOOMED = "{D99D3470-6307-437f-B9BF-BBCA5B960579}"
+GONE = "{0E4C46BD-C88A-44b4-A4ED-F26AF401ED67}"
+DPKG = "{44EFCE29-2B19-427c-9116-4A3B561F1095}"
+DPKG_DIAG = "{B73D0DD1-3D90-4a83-8E14-883D35C08BA7}"
+DATA_NOTE = "{145A428A-6EBC-4dc8-80B3-3CF43A35FAE8}"  # Note in data, on diagram measurement
+MEASUREMENT = "{360F4F18-9BCE-4efe-A337-2958FE3DCA3C}"
+DATA_NOTE_LINK = "{925CE61D-8292-402a-BA5D-1E0A23255954}"  # Measurement -> the Note
+MEASUREMENT_DIAG = "{DF6FF28D-89B1-4165-AD65-040096D438B0}"
+P6 = DATA / "nafv4-probe5-p6.xmi"
+MESSAGE = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"  # a message of p6's sequence diagram, not in the export
+
+
+def _stripped(path, value, *, attr="xmi:id", tag=None):
+    """The stripped lines of the one element with ``attr`` = ``value`` (and name ``tag``), or None."""
+    doc = open_xmi(path)
+    found = []
+    for t in doc.tags:
+        span = t.attrs.get(attr)
+        if span is not None and doc.text[span.start : span.end] == value and (tag is None or t.name == tag):
+            found.append("\n".join(line.strip() for line in doc.text[t.start : t.close_end].splitlines()))
+    assert len(found) <= 1, value
+    return found[0] if found else None
+
+
+def _localids(text):
+    return re.sub(r'ea_localid="\d+"', 'ea_localid="#"', text)
+
+
+def _cascade(records, objects, diagrams=()):
+    """What eaedit's cascade_delete deletes with ``objects`` and ``diagrams``: the elements nested under them, their
+    attributes, tags, ``t_xref`` rows and connectors (with the connectors' tags), the diagrams the elements own, and
+    the diagram objects and links of all of them (R4, R5)."""
+    objects = set(objects)
+    objects |= {
+        r.key
+        for r in records.records("t_object")
+        if r.values.get("attr_parentid") in {Ref("t_object", k) for k in objects}
+    }
+    refs = {Ref("t_object", k) for k in objects}
+    deletes = [Delete("t_object", k) for k in sorted(objects)]
+    attributes = [r.key for r in records.records("t_attribute") if r.values.get("attr_object_id") in refs]
+    connectors = [
+        r.key
+        for r in records.records("t_connector")
+        if refs & {r.values.get("attr_start_object_id"), r.values.get("attr_end_object_id")}
+    ]
+    deletes += [Delete("t_attribute", k) for k in attributes] + [Delete("t_connector", k) for k in connectors]
+    owners = refs | {Ref("t_attribute", k) for k in attributes} | {Ref("t_connector", k) for k in connectors}
+    for table, column in (
+        ("t_objectproperties", "attr_object_id"),
+        ("t_attributetag", "attr_elementid"),
+        ("t_connectortag", "attr_elementid"),
+    ):
+        deletes += [Delete(table, r.key) for r in records.records(table) if r.values.get(column) in owners]
+    diagrams = set(diagrams) | {r.key for r in records.records("t_diagram") if r.values.get("attr_parentid") in refs}
+    deletes += [Delete("t_diagram", k) for k in sorted(diagrams)]
+    gone = {Ref("t_diagram", k) for k in diagrams}
+    links = {Ref("t_connector", k) for k in connectors}
+    deletes += [
+        Delete(r.table, r.key)
+        for r in records.records("t_diagramobjects")
+        if r.values.get("attr_object_id") in refs or r.values.get("attr_diagram_id") in gone
+    ]
+    deletes += [
+        Delete(r.table, r.key)
+        for r in records.records("t_diagramlinks")
+        if r.values.get("attr_connectorid") in links or r.values.get("attr_diagramid") in gone
+    ]
+    guids = objects | set(attributes) | set(connectors) | diagrams
+    deletes += [Delete("t_xref", r.key) for r in records.records("t_xref") if r.values.get("attr_client") in guids]
+    return deletes
+
+
+def _note_inserts(ea_after):
+    """EA's Note on fresh, its NoteLink to Alpha, fresh with the Note and Alpha on it and the NoteLink shown."""
+    rows = [ea_after.get("t_object", NOTE), ea_after.get("t_connector", NOTE_LINK), ea_after.get("t_diagram", FRESH)]
+    rows += _rows(ea_after, "t_diagramobjects", "attr_diagram_id", FRESH)
+    rows += _rows(ea_after, "t_diagramlinks", "attr_diagramid", FRESH)
+    assert len(rows) == 6
+    return ChangeSet(inserts=[Insert(r) for r in rows])
+
+
+def test_new_note_on_diagram_like_ea(backend, ea_after):
+    """D11: the Note's UML ``ownedComment`` (first in probe, with an ``annotatedElement`` for its NoteLink), its EXT
+    ``uml:Note`` element, the NoteLink's EXT connector, the ``links`` entries on the Note and Alpha, and fresh with
+    the Note's object and the NoteLink's link: each as EA wrote it."""
+    reread = _apply(backend, _note_inserts(ea_after))
+    out = backend.path
+    note = _id(NOTE)
+    assert _stripped(out, note, tag="ownedComment") == _stripped(AFTER, note, tag="ownedComment")
+    lines = out.read_text(encoding="cp1252").split("\n")
+    at = next(i for i, line in enumerate(lines) if f'xmi:id="{_id(PROBE).replace("EAID", "EAPK")}"' in line)
+    assert f'xmi:id="{note}"' in lines[at + 1]  # the first child of probe
+    ext = _stripped(out, note, attr="xmi:idref", tag="element")
+    assert _localids(ext) == _localids(_stripped(AFTER, note, attr="xmi:idref", tag="element"))
+    link = _id(NOTE_LINK)
+    connector = _stripped(out, link, attr="xmi:idref", tag="connector")
+    assert _localids(connector) == _localids(_stripped(AFTER, link, attr="xmi:idref", tag="connector"))
+    assert out.read_text(encoding="cp1252").count(f'<NoteLink xmi:id="{link}"') == 2  # on the Note and on Alpha
+    alpha = _stripped(out, _id(ALPHA), attr="xmi:idref", tag="element")
+    assert f'<NoteLink xmi:id="{link}" start="{note}" end="{_id(ALPHA)}"/>' in alpha.split("\n")
+    assert _diagram(out, FRESH) == _diagram(AFTER, FRESH)
+    for insert in _note_inserts(ea_after).inserts:
+        assert reread.get(insert.record.table, insert.record.key).values == insert.record.values
+
+
+def test_delete_lone_note_like_ea(backend):
+    """S4: the data Note goes alone, with its NoteLink, Measurement's ``links`` entry, and its object and link on
+    measurement. What goes is what EA's after export lacks."""
+    records = backend.load()
+    deletes = _cascade(records, [DATA_NOTE])
+    assert {(d.table, d.key) for d in deletes} >= {("t_object", DATA_NOTE), ("t_connector", DATA_NOTE_LINK)}
+    reread = _apply(backend, ChangeSet(deletes=deletes))
+    out = backend.path
+    note, link = _id(DATA_NOTE), _id(DATA_NOTE_LINK)
+    for gone in (note, link):
+        assert gone not in out.read_text(encoding="cp1252")
+        assert gone not in AFTER.read_text(encoding="cp1252")
+    # measurement less the Note's object and link, the others renumbered: as EA wrote it
+    assert _diagram(out, MEASUREMENT_DIAG) == _diagram(AFTER, MEASUREMENT_DIAG)
+    # elsewhere exactly: the ownedComment, the EXT element (with its links entry), the EXT connector and
+    # Measurement's links entry
+    expected = Counter(_raw(BEFORE, note, tag="ownedComment"))
+    expected += Counter(_raw(BEFORE, note, attr="xmi:idref", tag="element"))
+    expected += Counter(_raw(BEFORE, link, attr="xmi:idref", tag="connector"))
+    expected += Counter(
+        line for line in _raw(BEFORE, _id(MEASUREMENT), attr="xmi:idref", tag="element") if link in line
+    )
+    measurement_before, measurement_out = (
+        Counter(_diagram(BEFORE, MEASUREMENT_DIAG)),
+        Counter(_diagram(out, MEASUREMENT_DIAG)),
+    )
+    assert (_lines(BEFORE) - measurement_before) - (_lines(out) - measurement_out) == expected
+    assert not (_lines(out) - measurement_out) - (_lines(BEFORE) - measurement_before)
+    for d in deletes:
+        assert reread.get(d.table, d.key) is None
+
+
+def _raw(path, value, *, attr="xmi:id", tag=None):
+    """The lines (as in the file) of the one element with ``attr`` = ``value`` (and name ``tag``)."""
+    doc = open_xmi(path)
+    found = [
+        t
+        for t in doc.tags
+        if (span := t.attrs.get(attr)) is not None
+        and doc.text[span.start : span.end] == value
+        and (tag is None or t.name == tag)
+    ]
+    assert len(found) == 1, value
+    start = doc.text.rfind("\n", 0, found[0].start) + 1
+    return doc.text[start : found[0].close_end].split("\n")
+
+
+def test_delete_element_owning_diagram(backend):
+    """D12, R4: deleting Owner deletes ownerDiag (eaedit's cascade deletes it with its objects)."""
+    records = backend.load()
+    deletes = _cascade(records, [OWNER])
+    assert Delete("t_diagram", OWNER_DIAG) in deletes
+    reread = _apply(backend, ChangeSet(deletes=deletes))
+    out = backend.path
+    assert _diagram(out, OWNER_DIAG) is None and _diagram(AFTER, OWNER_DIAG) is None
+    owner = _id(OWNER)
+    expected = Counter(_diagram(BEFORE, OWNER_DIAG))
+    text = BEFORE.read_text(encoding="cp1252").split("\n")
+    expected += Counter(line for line in text if f'xmi:id="{owner}"' in line)  # its UML class, one line
+    start = next(i for i, line in enumerate(text) if f'<element xmi:idref="{owner}"' in line)
+    end = next(i for i in range(start, len(text)) if text[i].strip() == "</element>")
+    expected += Counter(text[start : end + 1])
+    assert _lines(BEFORE) - _lines(out) == expected
+    assert not _lines(out) - _lines(BEFORE)
+    assert reread.get("t_diagram", OWNER_DIAG) is None and reread.get("t_object", OWNER) is None
+
+
+def test_delete_element_keeping_its_diagram_refused(backend):
+    records = backend.load()
+    deletes = [d for d in _cascade(records, [OWNER]) if d.table != "t_diagram"]
+    reasons = _refused(backend, ChangeSet(deletes=deletes))
+    assert any(f"t_object {OWNER}" in r and f"t_diagram {OWNER_DIAG}" in r for r in reasons), reasons
+
+
+def test_delete_package_owning_diagram(backend):
+    """D12: deleting ddoomed (recursive, as eaedit's delete_package) removes ddoomedDiag, which also showed Alpha."""
+    records = backend.load()
+    diagrams = [r.key for r in records.records("t_diagram") if r.values["attr_package_id"] == Ref("t_package", DDOOMED)]
+    assert diagrams == [DDOOMED_DIAG]
+    deletes = [Delete("t_package", DDOOMED), *_cascade(records, [DDOOMED, GONE], diagrams)]
+    reread = _apply(backend, ChangeSet(deletes=deletes))
+    out = backend.path
+    assert _diagram(out, DDOOMED_DIAG) is None and _diagram(AFTER, DDOOMED_DIAG) is None
+    assert not _lines(out) - _lines(BEFORE)
+    removed = _lines(BEFORE) - _lines(out)
+    assert Counter(_diagram(BEFORE, DDOOMED_DIAG)) - removed == Counter()
+    text = out.read_text(encoding="cp1252")
+    for gone in (_id(GONE), _id(DDOOMED).replace("EAID", "EAPK"), _id(DDOOMED_DIAG)):
+        assert gone not in text
+    assert reread.get("t_diagram", DDOOMED_DIAG) is None and reread.get("t_package", DDOOMED) is None
+
+
+def test_delete_package_keeping_its_diagram_refused(backend):
+    records = backend.load()
+    deletes = [Delete("t_package", DDOOMED), *_cascade(records, [DDOOMED, GONE])]
+    reasons = _refused(backend, ChangeSet(deletes=deletes))
+    assert any(f"t_package {DDOOMED}" in r and f"t_diagram {DDOOMED_DIAG}" in r for r in reasons), reasons
+
+
+def _move(records, key, package, *, table="t_object", column="attr_package_id"):
+    values = records.get(table, key).values
+    return Update(table, key, {column: (values[column], Ref("t_package", package))})
+
+
+def test_move_package_owning_diagram(backend):
+    """D13: dpkg moved under data: dpkgDiag moves into data's group (after data's diagrams, before message's), its
+    text unchanged; the diagrams are in EA's order."""
+    records = backend.load()
+    changes = ChangeSet(
+        updates=[
+            _move(records, DPKG, DATA_PKG),
+            _move(records, DPKG, DATA_PKG, table="t_package", column="attr_parent_id"),
+        ]
+    )
+    _apply(backend, changes)
+    out = backend.path
+    assert _diagram(out, DPKG_DIAG) == _diagram(BEFORE, DPKG_DIAG)
+    ours, eas = _diagram_ids(out), _diagram_ids(AFTER)
+    assert [i for i in ours if i in eas] == [i for i in eas if i in ours]
+    assert ours.index(_id(DPKG_DIAG)) == ours.index(_id(MEASUREMENT_DIAG)) + 4  # after data's four
+    # nothing else changes: the UML package and the diagram move whole; the EXT element names data
+    added, removed = _lines(out) - _lines(BEFORE), _lines(BEFORE) - _lines(out)
+    assert sum(added.values()) == sum(removed.values()) == 2
+    assert all("EAPK_B68C47BB" in line or 'package_name="data"' in line for line in added), added
+    pkg = _id(DPKG).replace("EAID", "EAPK")
+    assert index_document(open_xmi(out)).uml_package_of[pkg] == _id(DATA_PKG).replace("EAID", "EAPK")
+
+
+def test_move_element_owning_diagram_refused(backend):
+    """R4: moving an element that owns diagrams is not observed; eaedit moves the diagram's Package_ID with it."""
+    records = backend.load()
+    changes = ChangeSet(
+        updates=[
+            _move(records, OWNER, DATA_PKG),
+            _move(records, OWNER_DIAG, DATA_PKG, table="t_diagram"),
+        ]
+    )
+    reasons = _refused(backend, changes)
+    assert any(f"t_object {OWNER}" in r and "owns diagrams" in r and "not observed" in r for r in reasons), reasons
+
+
+def test_message_edit_refused(tmp_path):
+    """R6: a package export holds its sequence diagram's message links but not the messages (D5)."""
+    path = tmp_path / "p6.xmi"
+    shutil.copyfile(P6, path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        backend.load()
+    changes = ChangeSet(updates=[Update("t_connector", MESSAGE, {"attr_seqno": (1, 2)})])
+    reasons = _refused(backend, changes)
+    assert reasons == [f"cannot change t_connector {MESSAGE} in XMI: message {MESSAGE} is not in this export (D5)"]
+
+
+def test_message_edit_in_whole_model_export_refused(tmp_path):
+    """R6: a whole-model export holds the messages, but EA was not seen writing a message edit."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        records = backend.load()
+    (message, *_) = [r for r in records.records("t_connector") if r.values.get("attr_connector_type") == "Sequence"]
+    seqno = message.values.get("attr_seqno")
+    changes = ChangeSet(updates=[Update("t_connector", message.key, {"attr_seqno": (seqno, (seqno or 0) + 1)})])
+    reasons = _refused(backend, changes)
+    assert any(
+        f"t_connector {message.key}" in r and "editing a sequence message is not observed in EA" in r for r in reasons
+    ), reasons
+
+
+def test_remove_object_keeping_its_link_refused(backend):
+    """F4, D9: EA leaves out a link whose end is not shown, so Mid's object cannot go while dep (Mid -> Zeta) and the
+    generalization (Mid -> Alpha) stay shown on canvas."""
+    row = _object(backend.load(), CANVAS, MID)
+    reasons = _refused(backend, ChangeSet(deletes=[Delete(row.table, row.key)]))
+    assert any("t_diagramobjects" in r and f"t_connector:{DEP}" in r and "(F4)" in r for r in reasons), reasons
+
+
+def test_remove_object_with_its_links(backend):
+    records = backend.load()
+    row = _object(records, CANVAS, MID)
+    links = [
+        r
+        for r in _rows(records, "t_diagramlinks", "attr_diagramid", CANVAS)
+        if r.values["attr_connectorid"] in (Ref("t_connector", DEP), Ref("t_connector", GENERALIZATION))
+    ]
+    _apply(backend, ChangeSet(deletes=[Delete(r.table, r.key) for r in [row, *links]]))
+    assert _subjects(_diagram(backend.path, CANVAS)) == [(_id(REQ1), "1"), (_id(ZETA), "2"), (_id(ALPHA), "3")]
+
+
+def test_delete_diagram_still_named_refused(tmp_path):
+    """A whole-model export's sequence diagram p6 is named by its messages' attr_diagramid and an InteractionFragment's
+    attr_pdata1: deleting it with its rows but leaving those names is refused, naming them."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        records = backend.load()
+    p6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"
+    deletes = [Delete("t_diagram", p6)]
+    deletes += [Delete(r.table, r.key) for r in _rows(records, "t_diagramobjects", "attr_diagram_id", p6)]
+    deletes += [Delete(r.table, r.key) for r in _rows(records, "t_diagramlinks", "attr_diagramid", p6)]
+    reasons = _refused(backend, ChangeSet(deletes=deletes))
+    (reason,) = [r for r in reasons if f"t_diagram {p6}" in r]
+    assert "t_connector {CC7B66A2-F6F1-4738-93D3-5AD79EFF2C39} attr_diagramid" in reason, reason
+    assert "t_object {1D767722-FAF4-4264-A66D-A8AED18CC004} attr_pdata1" in reason, reason
+
+
+#: eaedit's PDATA of a new diagram (``eaedit.defaults``), with the paper size changed
+_PDATA = (
+    "HideRel=0;ShowTags=0;ShowReqs=0;ShowCons=0;OpParams=1;ShowSN=0;ScalePI=0;PPgs.cx=0;PPgs.cy=0;PSize=1;ShowIcons=1;"
+    "SuppCN=0;HideProps=0;HideParents=0;UseAlias=0;HideAtts=0;HideOps=0;HideStereo=0;HideEStereo=0;ShowRec=1;ShowRes=0;"
+    "ShowShape=1;FormName=;"
+)
+
+
+def test_new_diagram_pdata_goes_to_style1(backend, ea_after):
+    """eaedit writes a new diagram's PDATA, which the XMI does not hold as such: its keys that style1 holds are written
+    there (PSize as PaperSize); the rest must be what EA writes for a new diagram. The column is not read back."""
+    values = {**ea_after.get("t_diagram", ALPHA_OWNED).values, "attr_pdata": _PDATA}
+    reread = _apply(backend, ChangeSet(inserts=[Insert(Record("t_diagram", ALPHA_OWNED, values))]))
+    (line,) = [line for line in _diagram(backend.path, ALPHA_OWNED) if "<style1 " in line]
+    (ea,) = [line for line in _diagram(AFTER, ALPHA_OWNED) if "<style1 " in line]
+    assert "PaperSize=1;" in line and line == ea.replace("PaperSize=9;", "PaperSize=1;")
+    assert "attr_pdata" not in reread.get("t_diagram", ALPHA_OWNED).values
+
+
+def test_new_diagram_pdata_key_without_place_refused(backend, ea_after):
+    values = {**ea_after.get("t_diagram", ALPHA_OWNED).values, "attr_pdata": _PDATA.replace("ShowRec=1;", "ShowRec=0;")}
+    reasons = _refused(backend, ChangeSet(inserts=[Insert(Record("t_diagram", ALPHA_OWNED, values))]))
+    assert any(f"t_diagram {ALPHA_OWNED}" in r and "ShowRec" in r for r in reasons), reasons
+
+
+def test_diagram_properties_xref_not_written(backend, ea_after):
+    """eaedit gives a new diagram a "diagram properties" t_xref row, which an XMI export does not hold: it is accepted
+    and not written, with a warning naming it."""
+    diagram = ea_after.get("t_diagram", ALPHA_OWNED)
+    key = "{A1B2C3D4-0000-4000-8000-0000000000D1}"
+    xref = Record(
+        "t_xref",
+        key,
+        {
+            "attr_xrefid": key,
+            "attr_name": "CustomProperties",
+            "attr_type": "diagram properties",
+            "attr_description": "DGS=On=0:CNT=8:W=120:H=40:SG=0:SGH=0:AEB=0:;AR=0;DCL=0;",
+            "attr_client": ALPHA_OWNED,
+        },
+    )
+    changes = ChangeSet(inserts=[Insert(diagram), Insert(xref)])
+    assert backend.not_written(changes) == [
+        f't_xref {key} is not written: an XMI export holds no diagram\'s "diagram properties" t_xref row'
+    ]
+    reread = _apply(backend, changes)
+    assert reread.get("t_xref", key) is None and reread.get("t_diagram", ALPHA_OWNED) is not None

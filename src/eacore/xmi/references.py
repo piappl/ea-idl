@@ -2,8 +2,9 @@
 
 A structural write must leave no reference it did not find dangling: every profile application's ``base_*``, every
 EXT ``links`` entry's ``start``/``end``, every diagram object's ``subject``, every UML ``type``'s and
-``annotatedElement``'s ``xmi:idref`` and every ``general``/``supplier``/``client`` names an ``xmi:id`` of the output,
-unless the original already had as many unresolved references from the same kind of place to that id. And thecustomprofile's stereotype/extension pairs
+``annotatedElement``'s ``xmi:idref`` and every ``general``/``supplier``/``client`` names an ``xmi:id`` of the output
+(or an EXT ``connector``'s ``xmi:idref``: a NoteLink has no UML element), unless the original already had as many
+unresolved references from the same kind of place to that id. And thecustomprofile's stereotype/extension pairs
 (PROFILE) follow its profile applications (APPs): a pair the write adds is applied by at least one APP, and an APP is
 not left without the pair it had.
 """
@@ -69,6 +70,11 @@ def scan_references(doc: XmiDocument) -> References:
                 found.refs[(f"<{tag.name} xmi:idref>", value)] += 1
         if parent is None:
             continue
+        if tag.name == "connector" and parent.name == "connectors":
+            # EA's extension copy of a connector: a NoteLink has no UML element, its EXT connector is its only one
+            ref = get(tag, "xmi:idref")
+            if ref:
+                found.ids.add(ref)
         if parent.name == "links":
             for name in ("start", "end"):
                 value = get(tag, name)

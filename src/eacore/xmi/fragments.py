@@ -28,6 +28,7 @@ _EXT_TYPES = {
     "Enumeration": "uml:Enumeration",
     "Requirement": "uml:Requirement",
     "Package": "uml:Package",
+    "Note": "uml:Note",
 }
 #: ``style/@appearance`` keys in EA's order; None for the swimlane keys, which are no t_object column
 _APPEARANCE = (
@@ -184,6 +185,19 @@ def uml_class(values: Values, kind: str, *, children: Sequence[str] = (), encodi
         ("isAbstract", "true" if str(values.get("attr_abstract")) == "1" else None),
     ]
     return _element("packagedElement", attrs, encoding, children)
+
+
+def uml_comment(values: Values, *, children: Sequence[str] = (), encoding: str) -> str:
+    """A Note's UML ``ownedComment`` (F20, D11): its text as ``body``, with ``children`` (an ``annotatedElement`` per
+    NoteLink) nested.
+
+    not written: every column but GUID and the note (they are in the EXT element)."""
+    attrs = [
+        ("xmi:type", "uml:Comment"),
+        ("xmi:id", xmi_id(values["attr_ea_guid"])),
+        ("body", _note(values.get("attr_note"))),
+    ]
+    return _element("ownedComment", attrs, encoding, children)
 
 
 def uml_package(values: Values, *, children: Sequence[str] = (), encoding: str) -> str:

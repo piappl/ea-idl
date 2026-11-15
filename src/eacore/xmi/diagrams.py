@@ -74,13 +74,64 @@ def parse_style1(text: str | None) -> dict[str, Any]:
     return out
 
 
+#: a diagram's PDATA keys that its ``style1`` holds, with their ``style1`` key: equal in every diagram of the fixture
+#: pairs (PSize/PaperSize varies, 1 or 9; the others are constant there). PDATA is not read back (a parity gap).
+PDATA_STYLE1 = {
+    "HideRel": "HideRelationships",
+    "ShowTags": "ShowTags",
+    "ShowReqs": "ShowReqs",
+    "ShowCons": "ShowCons",
+    "OpParams": "OpParams",
+    "ShowSN": "SequenceNotes",
+    "ScalePI": "ScalePrintImage",
+    "PPgs.cx": "PPgs.cx",
+    "PPgs.cy": "PPgs.cy",
+    "PSize": "PaperSize",
+    "ShowIcons": "ShowIcons",
+    "HideProps": "HideProps",
+    "HideParents": "HideParents",
+    "UseAlias": "UseAlias",
+    "HideAtts": "HideAtts",
+    "HideOps": "HideOps",
+    "HideStereo": "HideStereo",
+    "HideEStereo": "HideElemStereo",
+    "ShowShape": "ShowShape",
+}
+#: PDATA keys the XMI holds nowhere (SuppCN's place, if any, is not evidenced), with the one value every fixture
+#: diagram has: a new diagram may hold only that
+PDATA_UNHELD = {"SuppCN": "0", "ShowRec": "1", "ShowRes": "0", "FormName": ""}
+
+
+def pdata_style1(pdata: str | None) -> dict[str, str]:
+    """The ``style1`` keys a diagram's PDATA gives, with their values. ``ValueError`` names a key the XMI cannot hold
+    with its value (a key without a place, or one of ``PDATA_UNHELD`` with another value)."""
+    out: dict[str, str] = {}
+    for item in (pdata or "").split(";"):
+        if not item:
+            continue
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"attr_pdata item {item!r} is not KEY=value")
+        if key in PDATA_STYLE1:
+            out[PDATA_STYLE1[key]] = value
+        elif PDATA_UNHELD.get(key) != value:
+            raise ValueError(
+                f"attr_pdata {key}={value} has no place in EA's XMI (only {key}={PDATA_UNHELD[key]})"
+                if key in PDATA_UNHELD
+                else f"attr_pdata {key}= has no place in EA's XMI"
+            )
+    return out
+
+
 def diagram_style1(values: dict[str, Any]) -> str:
     """``style1/@value`` for t_diagram column ``values``: EA's keys in EA's order, a column's key from ``values``
-    (EA's value for a new diagram where ``values`` lacks it) and the other keys as EA writes them for a new
-    diagram. ``parse_style1`` reads the columns back."""
+    (EA's value for a new diagram where ``values`` lacks it), the keys PDATA holds from its ``attr_pdata``
+    (``pdata_style1``) and the other keys as EA writes them for a new diagram. ``parse_style1`` reads the columns
+    back."""
+    pdata = pdata_style1(values.get("attr_pdata"))
     parts = []
     for key, column, default in STYLE1:
-        value = values.get(column) if column is not None else None
+        value = values.get(column) if column is not None else pdata.get(key)
         parts.append(f"{key}={default if value is None else value};")
     return "".join(parts)
 

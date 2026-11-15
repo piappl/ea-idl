@@ -148,6 +148,9 @@ class Context:
         self.created: list[Key] = []
         #: t_object keys whose move is planned (``structure_elements``, once per record)
         self.moved: set[Key] = set()
+        #: packages moved, by key, with their new parent's t_package Ref: their diagrams move with them (D13,
+        #: ``structure_diagrams``)
+        self.package_moves: dict[Key, Any] = {}
         #: diagram ``elements`` lists an object is removed from with its subject, no row holding it (R5): their
         #: ``seqno`` are renumbered in document order (F3)
         self.diagram_lists: set[int] = set()

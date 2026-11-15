@@ -747,10 +747,8 @@ class _Attributes:
             for x in ctx.records.records("t_xref")
             if x.values.get("attr_client") == record.key and ("t_xref", x.key) not in ctx.deleted
         ]
-        # R5: its diagram links are its rows' deletes
-        kept += kept_rows(ctx, "t_diagramlinks", "attr_connectorid", me)
         if kept:
-            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it or links them)")
+            raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it)")
         ctx.remove(uml, what)
         ctx.remove(ext, what)
         for i in ctx.apps(own):
@@ -879,7 +877,7 @@ class _Connectors:
         if len(notes) != 1:
             raise Refused(f"a NoteLink with {len(notes)} Note ends is not evidenced")
         note = notes[0]
-        if note.uml < 0 or ctx.doc.tags[note.uml].name != "ownedComment":
+        if note.new is None and (note.uml < 0 or ctx.doc.tags[note.uml].name != "ownedComment"):
             raise Refused(f"its note {note.own} has no UML ownedComment")
         return note, (target if note is source else source)
 
@@ -971,7 +969,11 @@ class _Connectors:
         else:
             note, _ = self.note(ctx, source, target)
             note_ref = Ref("t_object", note.record.key)
-            ctx.add_child(note.uml, annotated_element(values, note=note_ref, encoding=ctx.encoding), what)
+            fragment = annotated_element(values, note=note_ref, encoding=ctx.encoding)
+            if note.new is not None:
+                note.new.uml.append(fragment)  # a Note inserted in this change set (D11)
+            else:
+                ctx.add_child(note.uml, fragment, what)
 
     # deletes
 
@@ -1255,15 +1257,45 @@ UPDATERS: dict[str, tuple[Updater, ...]] = {
 #: t_stereotypes rows (EA's own export has none), so the stereotype definition eaedit adds for a profile-less
 #: stereotype has no place; the applied stereotype is written (its t_xref row and Stereotype column)
 NOT_WRITTEN = {"t_stereotypes": "an XMI package export holds no project-level stereotype definitions"}
+#: the ``attr_type`` of the t_xref row eaedit gives a new diagram (its CustomProperties): EA's export writes a
+#: diagram's ``xrefs`` empty, so the row has no place (R2: a parity gap)
+_DIAGRAM_PROPERTIES = "diagram properties"
+
+
+def not_written_reason(record: Record) -> str | None:
+    """Why an inserted ``record`` is accepted but not written to an XMI export, or None if it is written."""
+    if record.table in NOT_WRITTEN:
+        return NOT_WRITTEN[record.table]
+    if record.table == "t_xref" and record.values.get("attr_type") == _DIAGRAM_PROPERTIES:
+        return 'an XMI export holds no diagram\'s "diagram properties" t_xref row'
+    return None
 
 
 def not_written(changes: ChangeSet) -> list[str]:
-    """A warning per insert of ``changes`` that is accepted but not written to an XMI export (``NOT_WRITTEN``)."""
+    """A warning per insert of ``changes`` accepted but not written to an XMI export (``not_written_reason``)."""
     return [
-        f"{i.record.table} {key_str(i.record.key)} is not written: {NOT_WRITTEN[i.record.table]}"
+        f"{i.record.table} {key_str(i.record.key)} is not written: {reason}"
         for i in changes.inserts
-        if i.record.table in NOT_WRITTEN
+        if (reason := not_written_reason(i.record)) is not None
     ]
+
+
+#: the t_connector columns eaedit's show_message and set_message_order write
+_MESSAGE_COLUMNS = frozenset({"attr_seqno", "attr_diagramid", "attr_pdata5"})
+
+
+def _message_refusal(ctx: Context, update: Update, old: Record | None) -> str | None:
+    """R6: why an edit of a sequence message cannot be written. A package export holds its sequence diagrams' message
+    links but not the messages (D5); a whole-model export holds them, but EA was not seen writing such an edit."""
+    if update.table != "t_connector":
+        return None
+    if old is None:
+        if ctx.index.diagram_objects.get(xmi_id(update.key)):
+            return f"message {key_str(update.key)} is not in this export (D5)"
+        return None
+    if old.values.get("attr_connector_type") == "Sequence" and _MESSAGE_COLUMNS & set(update.changes):
+        return "editing a sequence message is not observed in EA (R6)"
+    return None
 
 
 def _unsupported(verb: str, table: str, key: Key, observed: frozenset[str]) -> str:
@@ -1289,7 +1321,7 @@ def plan_structure(
 
     for insert in changes.inserts:
         record = insert.record
-        if record.table in NOT_WRITTEN:
+        if not_written_reason(record) is not None:
             continue
         handler = HANDLERS.get(record.table)
         if handler is None:
@@ -1309,6 +1341,11 @@ def plan_structure(
         attempt(what, lambda: handler.delete(ctx, old))
     for update in changes.updates:
         old = records.get(update.table, update.key)
+        message = _message_refusal(ctx, update, old)
+        if message is not None:
+            refusals.append(f"cannot change t_connector {key_str(update.key)} in XMI: {message}")
+            ctx.handled.update((update.table, update.key, c) for c in update.changes)  # one reason, not one per column
+            continue
         if old is None:
             continue
         handler = HANDLERS.get(update.table)

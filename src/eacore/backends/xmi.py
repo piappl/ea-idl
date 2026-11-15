@@ -8,7 +8,8 @@ Each write is checked before it lands: the output is re-read, its records must d
 original by exactly the intended changes (updates, inserts and deletes), its bytes outside the
 patched spans must equal the original's, and it may leave no reference between copies dangling that resolved
 before (``eacore.xmi.references``). Otherwise nothing is written and ``XmiPatchError`` is raised.
-A t_stereotypes insert is accepted and not written (``not_written``): an export holds no stereotype definitions.
+A t_stereotypes insert, and a new diagram's "diagram properties" t_xref row, are accepted and not written
+(``not_written``): an export holds no stereotype definitions and writes a diagram's xrefs empty.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
 from eacore.xmi.references import check_references, scan_references
 from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, not_editable, read_records, refusal
-from eacore.xmi.structure import NOT_WRITTEN, StructurePlan, not_written, plan_structure
+from eacore.xmi.structure import StructurePlan, not_written, not_written_reason, plan_structure
 
 _BOM = "﻿"
 
@@ -298,7 +299,7 @@ class XmiBackend:
         for (table, key, column), value in structure.derived.items():
             if records.get(table, key) is not None:
                 intended[(table, key, column)] = value
-        inserts = [insert.record for insert in changes.inserts if insert.record.table not in NOT_WRITTEN]
+        inserts = [insert.record for insert in changes.inserts if not_written_reason(insert.record) is None]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))
 

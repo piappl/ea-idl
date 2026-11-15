@@ -14,6 +14,12 @@
   inside it. Every object's Sequence reads back as its place (``StructurePlan.derived``): a value beyond the order,
   such as the 999999 of an object made through EA's API, is not kept (R2). New links go after the existing ones
   (D10). A diagram left with neither objects nor links has no ``elements`` (D1).
+- D13: a moved package's diagrams, and its subpackages', are cut and re-inserted where package-tree order puts them
+  once the moves are made (``move_with_packages``); their ``model`` is unchanged (it names the package itself).
+- A deleted diagram must not stay named by a record the change set keeps (a message's ``attr_diagramid``, an
+  InteractionFragment's ``attr_pdata1``): eaedit clears those references, and the clear is judged as any update.
+  A diagram object is not removed while a link the change set keeps still has that element as an end (F4: EA leaves
+  such a link out).
 - R5: these rows are the only writer of a diagram's objects and links. An element or connector delete leaves them to
   its rows' deletes (``kept`` names a row the change set keeps); only a diagram element the records hold no row for
   is removed with its subject (``structure_elements``), and those diagrams are renumbered in document order (F3).
@@ -28,6 +34,7 @@ from eacore.embedded import duid
 from eacore.records import Key, Record, Ref, key_str
 from eacore.xmi.edits import TextEdit, XmiPatchError, element_span
 from eacore.xmi.fragments import diagram_link, diagram_object, ext_diagram
+from eacore.xmi.diagrams import pdata_style1
 from eacore.xmi.document import UnsupportedXmiError
 from eacore.xmi.index import xmi_id
 from eacore.xmi.plan_context import Context, Refused
@@ -141,6 +148,13 @@ class _Diagrams:
                 raise Refused("an element's diagram is in its element's package (its owner, D6)")
         if values.get("attr_swimlanes") is None:
             ctx.unheld.add((_DIAGRAMS, key, "attr_swimlanes"))  # EA writes its default for a NULL one
+        if values.get("attr_pdata") is not None:
+            # its keys that style1 holds are written there (``diagrams.pdata_style1``); the column is not read back
+            try:
+                pdata_style1(values["attr_pdata"])
+            except ValueError as exc:
+                raise Refused(str(exc)) from exc
+            ctx.unheld.add((_DIAGRAMS, key, "attr_pdata"))
         ctx.new_diagrams[key] = ctx.next_localid("diagram")
         ctx.diagram_changes.setdefault(key, []).append(f"insert t_diagram {key_str(key)}")
 
@@ -149,6 +163,16 @@ class _Diagrams:
         kept = kept_rows(ctx, _OBJECTS, "attr_diagram_id", me) + kept_rows(ctx, _LINKS, "attr_diagramid", me)
         if kept:
             raise Refused(f"its {', '.join(kept)} must be deleted with it")
+        naming = [
+            f"{table} {key_str(r.key)} {column}"
+            for table in ("t_object", "t_connector")
+            for r in ctx.records.records(table)
+            if (table, r.key) not in ctx.deleted
+            for column in r.values
+            if ctx.after(r, column) == me
+        ]
+        if naming:
+            raise Refused(f"{', '.join(naming)} still names it: clear it or delete the record with it")
         ctx.remove(diagram_tag(ctx, record.key), f"delete t_diagram {key_str(record.key)}")
 
     def update(self, ctx: Context, update: Update, record: Record) -> None:
@@ -168,7 +192,117 @@ class _Diagrams:
             except (Refused, XmiPatchError, ValueError) as exc:
                 verb = "insert" if key in ctx.new_diagrams else "change the objects and links of"
                 reasons.append(f"cannot {verb} t_diagram {key_str(key)} in XMI: {exc}")
+        try:
+            self.move_with_packages(ctx)
+        except (Refused, XmiPatchError) as exc:
+            reasons.append(f"cannot move the diagrams of the moved packages in XMI: {exc}")
         return reasons + self.renumber(ctx)
+
+    @staticmethod
+    def package_tree(ctx: Context, moves: dict[Key, Any]) -> tuple[list[str], dict[str, str | None]]:
+        """The UML packages' ids in package-tree order as package ``moves`` (key -> new parent Ref) leave them (a
+        moved package last among its new parent's children, as ``Context.move`` puts it), and each one's parent."""
+        tags = [
+            t.index
+            for t in ctx.doc.tags
+            if t.name == "packagedElement" and ctx.get(t.index, "xmi:type") == "uml:Package"
+        ]
+        ids = {i: ctx.get(i, "xmi:id") or "" for i in tags}
+        parent: dict[str, str | None] = {}
+        children: dict[str | None, list[str]] = {}
+        for i in tags:
+            node = ctx.doc.tags[i].parent
+            while node is not None and node not in ids:
+                node = ctx.doc.tags[node].parent
+            parent[ids[i]] = ids[node] if node is not None else None
+            children.setdefault(parent[ids[i]], []).append(ids[i])
+        for key, ref in moves.items():
+            own, new = xmi_id(key, package=True), xmi_id(ctx.package_key(ref, "its new parent"), package=True)
+            if own not in parent or new not in parent:
+                raise Refused(f"package {own} or its new parent {new} is not a UML package of this export")
+            children[parent[own]].remove(own)
+            children.setdefault(new, []).append(own)
+            parent[own] = new
+        order: list[str] = []
+
+        def visit(own: str) -> None:
+            order.append(own)
+            for child in children.get(own, []):
+                visit(child)
+
+        for root in children.get(None, []):
+            visit(root)
+        return order, parent
+
+    def move_with_packages(self, ctx: Context) -> None:
+        """D13: the diagrams of moved packages (and their subpackages') go where package-tree order puts them, after
+        the last diagram that stays before them; their text is unchanged."""
+        if not ctx.package_moves or ctx.index.diagram_list < 0:
+            return
+        what = "; ".join(f"move t_package {key_str(k)}" for k in ctx.package_moves)
+        diagrams = self.listed(ctx)
+        packages = [self.package_of(ctx, t) for t in diagrams]
+        # a package moved into a package inserted in this change set: no diagram of its subtree has a place yet
+        moves = {}
+        _, before = self.package_tree(ctx, {})
+        for key, ref in ctx.package_moves.items():
+            if ("t_package", ctx.package_key(ref, "its new parent")) not in ctx.inserted:
+                moves[key] = ref
+            elif any(self.within(p, {xmi_id(key, package=True)}, before) for p in packages):
+                raise Refused(f"a package with diagrams moved into a new package ({key_str(key)}) is not evidenced")
+        if not moves:
+            return
+        order, parent = self.package_tree(ctx, moves)
+        rank = {own: i for i, own in enumerate(order)}
+        moved = {xmi_id(k, package=True) for k in moves}
+
+        def is_moved(own: str | None) -> bool:
+            return self.within(own, moved, parent)
+
+        if any(p not in rank for p in packages):
+            raise Refused("a diagram of this export is in no UML package of it")
+        movers = {t for t, p in zip(diagrams, packages) if is_moved(p)}
+        if not movers:
+            return
+        stays = [rank[p] for t, p in zip(diagrams, packages) if t not in movers]
+        if stays != sorted(stays):
+            raise Refused("this export's diagrams are not in package-tree order")
+        new_order = [t for _, t in sorted(zip((rank[p] for p in packages), diagrams), key=lambda e: e[0])]
+        if new_order == diagrams:
+            return
+        groups: dict[int | None, list[int]] = {}
+        anchor = None
+        for tag in new_order:
+            if tag in movers:
+                groups.setdefault(anchor, []).append(tag)
+            else:
+                anchor = tag
+        for after, tags in groups.items():
+            texts = [ctx.cut(t, {}, what) for t in tags]
+            if after is not None:
+                ctx.add_child(ctx.index.diagram_list, "\n".join(texts), what, after=after)
+            else:
+                first = next(t for t in diagrams if t not in movers)
+                self.insert_before(ctx, first, texts, what)
+
+    @staticmethod
+    def within(own: str | None, packages: set[str], parent: dict[str, str | None]) -> bool:
+        """Whether package ``own`` is one of ``packages`` or inside one (``parent``: each package's parent)."""
+        while own is not None:
+            if own in packages:
+                return True
+            own = parent.get(own)
+        return False
+
+    @staticmethod
+    def listed(ctx: Context) -> list[int]:
+        """The EXT ``diagram``s this change set keeps, in document order."""
+        return [t for t in ctx.kids(ctx.index.diagram_list, "diagram") if not ctx.is_removed(t)]
+
+    @staticmethod
+    def package_of(ctx: Context, tag: int) -> str | None:
+        model = ctx.child(tag, "model")
+        return ctx.get(model, "package") if model is not None else None
 
     # the objects and links of a diagram
 
@@ -235,6 +369,8 @@ class _Diagrams:
         diagrams = ctx.kids(ctx.index.diagram_list, "diagram") if ctx.index.diagram_list >= 0 else []
         if not diagrams:
             raise Refused("this export has no EXT diagrams to place it among (not evidenced)")
+        if ctx.package_moves:
+            raise Refused("a new diagram with a package moved in the same change set is not evidenced")
         packages = [
             ctx.get(t.index, "xmi:id")
             for t in ctx.doc.tags
@@ -402,6 +538,19 @@ class _DiagramObjects:
         diagram = _diagram_of(ctx, record)
         if (_DIAGRAMS, diagram) in ctx.deleted:
             return  # goes with its diagram
+        element = record.values.get("attr_object_id")
+        if element not in shown(ctx, diagram):
+            # F4, D9: EA leaves out a link whose end is no longer shown, so such a link must go with the object
+            ends = [
+                f"{_LINKS} {key_str(r.key)}"
+                for r in rows_of(ctx, _LINKS, "attr_diagramid", Ref(_DIAGRAMS, diagram))
+                if (_LINKS, r.key) not in ctx.deleted and _ends_at(ctx, r, element)
+            ]
+            if ends:
+                raise Refused(
+                    f"its element is an end of {', '.join(ends)}, which stays on the diagram: EA leaves a link out "
+                    "when an end is not shown (F4)"
+                )
         what = f"delete {record.table} {key_str(record.key)}"
         ctx.remove(_row_tag(ctx, record, diagram), what)
         ctx.diagram_changes.setdefault(diagram, []).append(what)
@@ -451,6 +600,17 @@ class _DiagramLinks:
 
     def update(self, ctx: Context, update: Update, record: Record) -> None:
         """A link's values are the value path's."""
+
+
+def _ends_at(ctx: Context, link: Record, element: Any) -> bool:
+    """Whether diagram link ``link``'s connector, as this change set leaves it, has ``element`` as an end."""
+    ref = link.values.get("attr_connectorid")
+    if not isinstance(ref, Ref):
+        return False
+    connector = ctx.inserted.get(("t_connector", ref.key)) or ctx.records.get("t_connector", ref.key)
+    if connector is None or ("t_connector", ref.key) in ctx.deleted:
+        return False
+    return element in (ctx.after(connector, "attr_start_object_id"), ctx.after(connector, "attr_end_object_id"))
 
 
 def check_ends(ctx: Context, connector: Record, diagram: Key) -> None:

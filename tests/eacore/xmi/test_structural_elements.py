@@ -520,32 +520,20 @@ def test_part_deleted_with_its_owner(src, tmp_path, ea_before):
     assert reread.get("t_object", NODE) is None and reread.get("t_object", PART) is None
 
 
-def test_part_deleted_alone_refused(src, ea_before):
-    """A Part alone would leave its owner's UML class without its ``ownedAttribute``: EA was not seen doing that."""
+def test_lone_part_delete_still_refused(src, ea_before):
+    """R7: a Part alone would leave its owner's UML class without its ``ownedAttribute``: EA was not seen doing that
+    (stage 5 lifts the lone Note's refusal, not this one)."""
     reasons = _refused(src, ChangeSet(deletes=_cascade(ea_before, [PART])))
     assert any(f"t_object {PART}" in r and f"without its owner t_object {NODE}" in r for r in reasons), reasons
     assert all("not observed in EA" in r for r in reasons if f"t_object {PART}" in r), reasons
 
 
-def test_note_deleted_alone_refused(src, ea_before):
-    """A Note is deleted only with its package (R7, decision 7); alone it is refused naming it and its package."""
-    reasons = _refused(src, ChangeSet(deletes=_cascade(ea_before, [NOTE])))
-    assert reasons == [
-        f"cannot delete t_object {NOTE} from XMI: deleting a Note without its package t_package {DATA_PKG} is not "
-        "observed in EA"
-    ]
-
-
-def test_note_deleted_with_its_package_passes_that_check(src, ea_before):
-    """With its package deleted the Note's own check passes (no fixture package holding a Note can be deleted: each
-    holds diagrams, stage 5, which refuses the package itself)."""
-    objects = [
-        r.key for r in ea_before.records("t_object") if r.values.get("attr_package_id") == Ref("t_package", DATA_PKG)
-    ]
-    deletes = [Delete("t_package", DATA_PKG), *_cascade(ea_before, [DATA_PKG, *objects])]
-    reasons = _refused(src, ChangeSet(deletes=deletes))
-    assert any("holds 1 diagram(s)" in r or "diagram(s)" in r for r in reasons), reasons
-    assert not any("without its package" in r for r in reasons), reasons
+def test_note_deleted_alone(src, tmp_path, ea_before):
+    """S4: a lone Note goes with its NoteLink (its UML ``ownedComment`` with the ``annotatedElement``); it was refused
+    before stage 5 (probe 5 shows EA doing it)."""
+    out, reread = _apply(src, tmp_path, ChangeSet(deletes=_cascade(ea_before, [NOTE])))
+    assert _element(out, _eaid(NOTE)) is None and _ext(out, NOTE) is None
+    assert reread.get("t_object", NOTE) is None
 
 
 def test_unsupported_element_kind_refused(src, ea_after):

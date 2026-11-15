@@ -717,3 +717,81 @@ def test_valued_tag_on_new_enumeration_refused(tmp_path):
     enum = session.create_element(PROBE, "E", type="Enumeration").guid
     session.set_tag(enum, "valueless", "")
     _commit(session, path)
+
+
+# Stage 5: diagrams on an XMI export (probe 5)
+
+CANVAS = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"
+OWNER = "{C087BDCE-0F76-4480-91A6-86193BF57ECA}"  # class in probe owning diagram ownerDiag
+OWNER_DIAG = "{93B26D54-30A5-4bc9-8E74-DD168B66810D}"
+DDOOMED = "{D99D3470-6307-437f-B9BF-BBCA5B960579}"  # package in probe with class Gone and diagram ddoomedDiag
+DPKG = "{44EFCE29-2B19-427c-9116-4A3B561F1095}"  # package in probe with class InD and diagram dpkgDiag
+DATA_NOTE = "{145A428A-6EBC-4dc8-80B3-3CF43A35FAE8}"  # Note in data, on diagram measurement
+
+
+def _probe5(tmp_path, name="model.xmi"):
+    path = tmp_path / name
+    shutil.copyfile(DATA / "nafv4-probe5-before.xmi", path)
+    return path
+
+
+def test_create_diagram_commits_on_xmi(tmp_path):
+    """create_diagram writes PDATA and a "diagram properties" t_xref row the XMI cannot hold as such: PDATA's keys go
+    into style1, and the t_xref row is accepted and not written, with an xmi-not-written warning."""
+    path = _probe5(tmp_path)
+    session = _open(path)
+    guid = session.create_diagram(PROBE, "fresh", type="Logical").guid
+    owned = session.create_diagram(ALPHA, "alphaOwned", type="Logical").guid
+    preview = session.preview()
+    assert preview.unwritable == []
+    assert [w.code for w in preview.warnings].count("xmi-not-written") == 2
+    with pytest.warns(UserWarning, match="diagram properties"):
+        session.commit()
+    records = XmiBackend(path).load()
+    assert records.get("t_diagram", guid).values["attr_name"] == "fresh"
+    assert records.get("t_diagram", owned).values["attr_parentid"] == Ref("t_object", ALPHA)
+    assert not [r for r in records.records("t_xref") if r.values.get("attr_client") in (guid, owned)]
+
+
+def test_note_on_diagram_commits_on_xmi(tmp_path):
+    path = _probe5(tmp_path)
+    session = _open(path)
+    note = session.add_note(CANVAS, "a note").guid
+    session.link_note(note, ALPHA)
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_object", note).values["attr_note"] == "a note"
+    (link,) = [
+        r
+        for r in records.records("t_connector")
+        if r.values.get("attr_connector_type") == "NoteLink"
+        and Ref("t_object", note) in (r.values["attr_start_object_id"], r.values["attr_end_object_id"])
+    ]
+    shown = {r.values["attr_connectorid"] for r in records.records("t_diagramlinks")}
+    assert Ref("t_connector", link.key) in shown
+
+
+def test_diagram_owners_commit_on_xmi(tmp_path):
+    """delete_element of a class owning a diagram, delete_package of a package holding one, move_package of another
+    and delete_element of a lone Note each commit (D12, D13, S4)."""
+    for n, walk in enumerate(
+        [
+            lambda s: s.delete_element(OWNER),
+            lambda s: s.delete_package(DDOOMED, recursive=True),
+            lambda s: s.move_package(DPKG, DATA_PKG),
+            lambda s: s.delete_element(DATA_NOTE),
+        ]
+    ):
+        path = _probe5(tmp_path, f"walk{n}.xmi")
+        session = _open(path)
+        walk(session)
+        _commit(session, path)
+    assert XmiBackend(tmp_path / "walk0.xmi").load().get("t_diagram", OWNER_DIAG) is None
+
+
+def test_move_element_owning_diagram_refused_on_xmi(tmp_path):
+    path = _probe5(tmp_path)
+    session = _open(path)
+    session.move_element(OWNER, DATA_PKG)
+    unwritable = session.preview().unwritable
+    assert any("owns diagrams" in r and "not observed in EA (R4)" in r for r in unwritable), unwritable

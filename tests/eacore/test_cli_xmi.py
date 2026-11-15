@@ -40,7 +40,7 @@ def test_eacore_diff_on_xmi_shows_no_note_changes():
     # NULL Derived/Length/Precision/Scale with 0 (baseline: derived None -> '0'), which its export then writes.
     # Diagrams are read since stage 5: EA's import prepends a SaveTag to each diagram's StyleEx
     assert changed == {
-        "attr_styleex",
+        "attr_styleex",  # t_diagram only, below
         "attr_derived",
         "attr_length",
         "attr_precision",
@@ -54,6 +54,16 @@ def test_eacore_diff_on_xmi_shows_no_note_changes():
         "attr_btm_mid_label",
         "attr_virtualinheritance",
     }
+    table, seen = None, 0
+    for line in result.output.splitlines():
+        header = re.match(r"^\s+[~+-] (t_\w+) ", line)
+        if header:
+            table = header.group(1)
+        elif re.match(r"^\s+attr_styleex:", line):
+            assert table == "t_diagram", line
+            assert "-> 'SaveTag=" in line, line
+            seen += 1
+    assert seen > 0
 
 
 def test_eacore_diff_xmi_against_itself_after_note_edit(tmp_path):

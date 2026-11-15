@@ -1,18 +1,23 @@
 """Elements and packages (F20-F22, F27-F29): their inserts, deletes and moves, planned for ``eacore.xmi.structure``.
 
-- **Insert** (R7: a ``t_object`` Class, Enumeration, Requirement or Package; a package with its ``t_package`` row,
-  which together build one EXT element, F27). The UML ``packagedElement`` goes last in its package and the EXT
-  ``element`` right after its package's (R1). What other handlers build for it in the same change set (attributes,
-  generalizations, navigable ends and ``links`` entries; for a package its elements, subpackages and associations)
-  is held in its ``NewElement`` and built into its fragments here, once every change is seen; its tags and
-  ``t_xref`` rows are taken from the change set (their APPs are the tag and stereotype handlers').
-- **Delete** (also a Note's or a Part's): the UML fragment and EXT element and the APPs on it. Its attributes, tags,
-  ``t_xref`` rows, connectors, diagram objects (R5: ``structure_diagrams`` removes them) and nested elements (a
-  package's contents) must be deleted in the same change set, as eaedit's cascade does. A diagram object no row
-  holds goes with it, and its diagram is renumbered densely from 1 in document order (F3).
+- **Insert** (R7: a ``t_object`` Class, Enumeration, Requirement, Note or Package; a package with its ``t_package``
+  row, which together build one EXT element, F27). The UML ``packagedElement`` goes last in its package and the EXT
+  ``element`` right after its package's (R1); a Note's UML ``ownedComment`` goes after its package's last one, or
+  first in it (D11, F20), and holds an ``annotatedElement`` per NoteLink. What other handlers build for it in the
+  same change set (attributes, generalizations, navigable ends and ``links`` entries; for a package its elements,
+  subpackages and associations) is held in its ``NewElement`` and built into its fragments here, once every change
+  is seen; its tags and ``t_xref`` rows are taken from the change set (their APPs are the tag and stereotype
+  handlers').
+- **Delete** (also a lone Note's, S4, or a Part's with its owner, R7): the UML fragment and EXT element and the APPs
+  on it. Its attributes, tags, ``t_xref`` rows, connectors, diagram objects (R5: ``structure_diagrams`` removes
+  them), the diagrams it owns (R4, D12: an element's by ``attr_parentid``, a package's by ``attr_package_id``) and
+  nested elements (a package's contents) must be deleted in the same change set, as eaedit's cascade does. A diagram
+  object no row holds goes with it, and its diagram is renumbered densely from 1 in document order (F3).
 - **Move** (a changed ``attr_package_id``; a package's with its ``t_package.attr_parent_id``): the UML fragment and
   EXT element are cut and re-inserted at their R1 place (R3), with ``model/@package`` and
-  ``extendedProperties/@package_name`` changed (F22, F28); edits inside them go with them. An association whose
+  ``extendedProperties/@package_name`` changed (F22, F28); edits inside them go with them. A moved package's
+  diagrams (and its subpackages') move to their new place in package-tree order (D13, ``structure_diagrams``); an
+  element that owns diagrams is not moved (R4: not observed). An association whose
   target moves, and a dependency whose source moves, move with it to keep EA's placement (F23, F24). A nested
   element (a Part) moving with its owner keeps its UML place and has its EXT ``model/@package`` and
   ``package_name`` rewritten.
@@ -26,13 +31,16 @@ from typing import Any
 
 from eacore.changes import Update
 from eacore.records import Key, Record, Ref, key_str
-from eacore.xmi.fragments import ext_element, ext_tag, uml_class, uml_package
+from eacore.xmi.edits import TextEdit, element_span
+from eacore.xmi.fragments import ext_element, ext_tag, uml_class, uml_comment, uml_package
 from eacore.xmi.index import xmi_id
 from eacore.xmi.plan_context import Context, NewElement, Refused
 from eacore.xmi.structure_diagrams import kept_rows, unheld_elements
 
 #: the UML ``packagedElement`` type of each element kind EA was observed creating (R7, F20)
 _UML_KINDS = {"Class": "uml:Class", "Enumeration": "uml:Enumeration", "Requirement": "uml:Class"}
+#: the kind whose UML fragment is an ``ownedComment`` of its package (F20, D11)
+_NOTE = "Note"
 #: kinds whose delete is observed: their fragments go with them (R7)
 _DELETABLE = frozenset({*_UML_KINDS, "Package", "Note", "Part"})
 _STEREOTYPES = "Stereotypes"
@@ -48,6 +56,8 @@ _UNHELD_OBJECT: dict[str | None, dict[str, Any]] = {
     "Enumeration": {"attr_isactive": 0},
     "Requirement": {"attr_abstract": "0", "attr_isroot": 0, "attr_isleaf": 0, "attr_isactive": 0},
     "Package": {"attr_abstract": "0", "attr_isroot": 0, "attr_isleaf": 0, "attr_isactive": 0},
+    # EA's Note on fresh (probe5-after.qea; its export nafv4-probe5-after.xmi gives them nothing back)
+    "Note": {"attr_abstract": "0", "attr_isroot": 0, "attr_isleaf": 0, "attr_isactive": 0},
 }
 #: the same for ``t_package`` (fresh_pkg: EA's zero date of a package made through its API, not exported)
 _UNHELD_PACKAGE = {"attr_lastloaddate": "1899-12-30 00:00:00", "attr_lastsavedate": "1899-12-30 00:00:00"}
@@ -76,7 +86,7 @@ class _Elements:
             self.insert_package_row(ctx, record)
             return
         key, values, kind = record.key, record.values, _kind(record)
-        if kind not in _UML_KINDS and kind != "Package":
+        if kind not in _UML_KINDS and kind not in ("Package", _NOTE):
             raise Refused(f"a t_object of type {kind} is not observed in EA")
         if values.get("attr_ea_guid") != key:
             raise Refused(f"attr_ea_guid {values.get('attr_ea_guid')!r} is not its key")
@@ -94,6 +104,8 @@ class _Elements:
             if ("t_package", key) not in ctx.inserted:
                 raise Refused("its t_package row must be inserted with it: they are one EXT element (F27)")
         ref = values.get("attr_package_id")
+        if kind == _NOTE and ("t_package", ctx.package_key(ref, "its package")) in ctx.inserted:
+            raise Refused("a Note in a package inserted in the same change set is not evidenced")
         ctx.package_uml(ref)
         ctx.package_ext(ref)
         ctx.new_element(key)
@@ -168,7 +180,9 @@ class _Elements:
                 links=new.links,
                 encoding=ctx.encoding,
             )
-            if package is None:
+            if _kind(record) == _NOTE:
+                uml = uml_comment(record.values, children=new.uml, encoding=ctx.encoding)
+            elif package is None:
                 uml = uml_class(record.values, _UML_KINDS[_kind(record)], children=new.uml, encoding=ctx.encoding)
             else:
                 uml = uml_package(package, children=new.uml, encoding=ctx.encoding)
@@ -176,8 +190,29 @@ class _Elements:
             raise Refused(str(exc)) from exc
         if package is not None:
             ext = "\n".join([ext, *new.contents, *new.subpackages])
-        ctx.add_uml(ctx.package_uml(ref), uml, what)
+        if _kind(record) == _NOTE:
+            self.place_comment(ctx, ctx.package_uml(ref), uml, what)
+        else:
+            ctx.add_uml(ctx.package_uml(ref), uml, what)
         self.place_ext(ctx, ref, ext, what, package=package is not None)
+
+    @staticmethod
+    def place_comment(ctx: Context, package: Any, text: str, what: str) -> None:
+        """A Note's ``ownedComment`` after its package's last one, or first in its package (D11: EA writes a
+        package's comments before its other children)."""
+        if not isinstance(package, int):
+            raise Refused("a Note in a package inserted in the same change set is not evidenced")
+        comments = ctx.kids(package, "ownedComment")
+        if comments:
+            ctx.add_child(package, text, what, after=comments[-1])
+            return
+        kids = ctx.kids(package)
+        if not kids:
+            ctx.add_child(package, text, what)
+            return
+        start = element_span(ctx.doc, kids[0])[0]
+        pad = "\t" * ctx.doc.tags[kids[0]].depth
+        ctx.edits.append(TextEdit(start, start, "".join(f"{pad}{line}\n" for line in text.split("\n")), what))
 
     @staticmethod
     def place_ext(ctx: Context, ref: Any, text: str, what: str, *, package: bool = False) -> None:
@@ -212,6 +247,12 @@ class _Elements:
                 for r in ctx.records.records("t_package")
                 if ctx.after(r, "attr_parent_id") == me and ("t_package", r.key) not in ctx.deleted
             ]
+            # R4, D12: its diagrams (its elements' too, which are in it) go with it
+            kept += [
+                f"t_diagram {key_str(r.key)}"
+                for r in ctx.records.records("t_diagram")
+                if ctx.after(r, "attr_package_id") == me and ("t_diagram", r.key) not in ctx.deleted
+            ]
             if kept:
                 raise Refused(f"its contents {', '.join(kept)} must be deleted with it")
             return
@@ -226,9 +267,6 @@ class _Elements:
         if kept:
             raise Refused(f"its {', '.join(kept)} must be deleted with it (EA writes them inside it or links them)")
         own = xmi_id(key, package=package)
-        diagrams = ctx.index.diagrams_of.get(own, [])
-        if diagrams:
-            raise Refused(f"it holds {len(diagrams)} diagram(s): deleting diagrams is stage 5")
         uml, ext = ctx.index.uml.get(own), ctx.index.ext_elements.get(own)
         if uml is None or ext is None:
             raise Refused("it has no UML fragment and EXT element in this export")
@@ -245,21 +283,15 @@ class _Elements:
 
     @staticmethod
     def check_with_owner(ctx: Context, record: Record) -> None:
-        """R7: a Part or a Note is deleted only with its owner (the Part's owning element, the Note's package);
-        EA was not seen removing one alone (a Part's ``ownedAttribute`` from a kept class, a lone ``ownedComment``)."""
-        kind = _kind(record)
-        if kind == "Part":
+        """R7: a Part is deleted only with its owning element; EA was not seen removing one alone (a Part's
+        ``ownedAttribute`` from a kept class). A lone Note goes (S4)."""
+        if _kind(record) == "Part":
             owner = record.values.get("attr_parentid")
             if not isinstance(owner, Ref) or ("t_object", owner.key) not in ctx.deleted:
                 raise Refused(
                     f"deleting a Part without its owner t_object {key_str(owner.key) if isinstance(owner, Ref) else owner}"
                     " is not observed in EA"
                 )
-        elif kind == "Note":
-            package = record.values.get("attr_package_id")
-            if not isinstance(package, Ref) or ("t_package", package.key) not in ctx.deleted:
-                name = key_str(package.key) if isinstance(package, Ref) else package
-                raise Refused(f"deleting a Note without its package t_package {name} is not observed in EA")
 
     @staticmethod
     def kept(ctx: Context, record: Record) -> list[str]:
@@ -279,6 +311,12 @@ class _Elements:
             if ctx.after(r, "attr_client") == record.key and ("t_xref", r.key) not in ctx.deleted
         ]
         found += kept_rows(ctx, "t_diagramobjects", "attr_object_id", me)
+        # R4, D12: the diagrams it owns go with it
+        found += [
+            f"t_diagram {key_str(r.key)}"
+            for r in ctx.records.records("t_diagram")
+            if ctx.after(r, "attr_parentid") == me and ("t_diagram", r.key) not in ctx.deleted
+        ]
         found += [
             f"t_connector {key_str(r.key)}"
             for r in ctx.records.records("t_connector")
@@ -357,13 +395,14 @@ class _Elements:
             if parent is None or parent[1] != ref:
                 raise Refused("its t_package row's attr_parent_id must move with it: they are one place in the file")
             self.check_cycle(ctx, ref, own)
+            ctx.package_moves[key] = ref
         elif isinstance(record.values.get("attr_parentid"), Ref):
             self.move_nested(ctx, record, ref, values, what)
             return
         elif kind not in _UML_KINDS:
             raise Refused(f"moving a {kind} is not evidenced")
         if not package and ctx.index.diagrams_of.get(own):
-            raise Refused("it holds diagrams, which move with it: diagrams are stage 5")
+            raise Refused("it owns diagrams: moving an element that owns diagrams is not observed in EA (R4)")
         uml = ctx.index.uml.get(own)
         if uml is None or ctx.doc.tags[uml].name != "packagedElement":
             raise Refused("it has no UML packagedElement in this export")
