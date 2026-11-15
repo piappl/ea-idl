@@ -16,7 +16,8 @@ listed below are read; the rest of the file is never interpreted and so is prese
   difficulty as PDATA2 and PDATA3, and its status as PDATA1 too; other elements' are not read), ``code`` (gentype),
   ``style`` (``appearance`` colours, border width and style; ``styleex``), ``properties`` (scope,
   isSpecification, isRoot, isLeaf, isActive, nType, alias), ``extendedProperties`` (tagged; a Part's
-  ``propertyType`` as PDATA1; a Note's ``relatedlinks`` as PDATA4) and ``model/@tpos``.
+  ``propertyType`` as PDATA1, an InteractionFragment's ``diagram`` as PDATA1, a ``t_diagram`` reference; a
+  Note's ``relatedlinks`` as PDATA4) and ``model/@tpos``.
   Values are converted to ``.qea`` form (``true`` to 1, ``public`` to ``Public``).
 
 A column whose XMI attribute is absent is left out of the record and reads as None; no default is
@@ -67,12 +68,15 @@ naming the file instead.
   stateflags, ``privatedata1``–``5`` as PDATA1–5 and a sequence message's ``sequence_points`` as
   its end points; ``style/@value`` as StyleEx. An unknown aggregation is left out with a warning.
   EA writes no role type, IsSpec, IsSignal, IsStimulus, edges, bold, Target2 or diagram id for a
-  connector in the fixtures; a sequence message's ``extendedProperties/@diagram`` is a ``t_diagram``
-  reference, read with diagrams.
+  connector in the fixtures, except a sequence message's diagram: ``extendedProperties/@diagram``, read
+  as ``attr_diagramid`` (a ``t_diagram`` reference).
 - ``t_xref``: every column EA writes in an ``xrefs/@value`` (``$XREFPROP=…$ENDXREF;``) of an
   element, attribute or connector: ``attr_xrefid``, ``attr_name``, ``attr_type``, ``attr_visibility``,
   ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``. A diagram's
   "diagram properties" row is not among them: its XrefID is not in the file.
+- ``t_diagram``, ``t_diagramobjects`` and ``t_diagramlinks``, from EA's ``diagrams`` element: see
+  ``eacore.xmi.diagrams``, which also locates their name, notes, author and version, an object's rectangle
+  and style, and a link's geometry, path, style and hidden flag in the ``SourceMap`` (not ``EDITABLE``).
 - Tagged values, from the ``tags/tag`` elements of EA's extension: an element's (a package's too,
   owned by its t_object row) as ``t_objectproperties``, an attribute's as ``t_attributetag`` and a
   connector's as ``t_connectortag``; each keyed by its ``xmi:id`` as ``attr_ea_guid``, with its owner
@@ -230,13 +234,20 @@ READ_COLUMNS: dict[str, frozenset[str]] = {
     "t_attributetag": _columns("ea_guid elementid notes property value"),
     "t_connector": _columns(
         "btm_mid_label connector_type destaccess destcard destchangeable destcontainment destisaggregate "
-        "destisnavigable destisordered destqualifier destrole destrolenote deststyle destts direction ea_guid "
+        "destisnavigable destisordered destqualifier destrole destrolenote deststyle destts diagramid direction ea_guid "
         "end_object_id headstyle isleaf isroot linecolor linestyle name notes pdata1 pdata2 pdata3 pdata4 "
         "pdata5 ptendx ptendy ptstartx ptstarty routestyle seqno sourceaccess sourcecard sourcechangeable "
         "sourcecontainment sourceisaggregate sourceisnavigable sourceisordered sourcerole sourcestyle "
         "sourcets start_object_id stateflags stereotype styleex subtype top_end_label virtualinheritance"
     ),
     "t_connectortag": _columns("ea_guid elementid notes property value"),
+    "t_diagram": _columns(
+        "attpri attpro attpub author createddate cx cy diagram_type ea_guid locked modifieddate name notes "
+        "orientation package_id parentid scale showborder showdetails showforeign showpackagecontents styleex "
+        "swimlanes tpos version"
+    ),
+    "t_diagramlinks": _columns("connectorid diagramid geometry hidden path style"),
+    "t_diagramobjects": _columns("diagram_id object_id objectstyle rectbottom rectleft rectright recttop sequence"),
     "t_object": _columns(
         "abstract alias author backcolor bordercolor borderstyle borderwidth complexity createddate ea_guid "
         "fontcolor genlinks gentype isactive isleaf isroot isspec modifieddate name note ntype object_type "
@@ -659,6 +670,10 @@ class _Reader:
             self.read_element(element, comments)
         for connector in self.children(self.child(extension, "connectors"), "connector"):
             self.read_connector(connector)
+        # diagrams.py builds on this module, so it is imported here
+        from eacore.xmi.diagrams import read_diagrams
+
+        read_diagrams(self, extension)
         for xmi_id, fields in self.name_fields.items():
             copies = self.name_copies.get(xmi_id, [])
             for field in fields:
@@ -821,6 +836,10 @@ class _Reader:
             # a Note linked to connectors: idref1=<connector>;...
             "attr_pdata4": self.related_links(self.get(extended, "relatedlinks") if extended is not None else None),
         }
+        diagram = self.get(extended, "diagram") if extended is not None else None
+        if diagram and self.attr(element, "properties", "sType") == "InteractionFragment":
+            # the sequence diagram the fragment sits on, as the .qea's PDATA1 (nafv4-model, p6)
+            columns["attr_pdata1"] = self.ref("t_diagram", diagram)
         if self.attr(element, "properties", "sType") == "Requirement":
             # a Requirement's Status property is its PDATA1, which EA mirrors in Status (IEA §13.1.3);
             # the file holds it once, as project/@status. Its Priority and Difficulty are PDATA2 and
@@ -1272,6 +1291,8 @@ class _Reader:
             "attr_stateflags": extended_value("stateflags"),
             "attr_styleex": self.attr(connector, "style", "value"),
             "attr_notes": self._note_value(connector),
+            # a sequence message's diagram
+            "attr_diagramid": self.ref("t_diagram", extended_value("diagram")),
         }
         for n in range(1, 6):
             columns[f"attr_pdata{n}"] = extended_value(f"privatedata{n}")

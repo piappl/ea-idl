@@ -12,14 +12,16 @@ from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.parity import Gap, _scope, apply_known_gaps, compare_to_qea
 
 DATA = Path(__file__).parents[2] / "data"
-FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi", "nafv4-probe-core.xmi"]
-#: The ``.qea`` each XMI was exported from. The probe pair is EA 16's export of a purpose-built package.
+FIXTURES = ["nafv4-core.xmi", "nafv4-model.xmi", "nafv4-probe-core.xmi", "nafv4-probe5-before.xmi"]
+#: The ``.qea`` each XMI was exported from. The probe pair is EA 16's export of a purpose-built package; the probe5
+#: pair is the same package after probe 5 added diagrams, classes, connectors and packages through EA's API.
 QEA_OF = {
     "nafv4-core.xmi": "nafv4.qea",
     "nafv4-model.xmi": "nafv4.qea",
     "nafv4-probe-core.xmi": "nafv4-probe.qea",
+    "nafv4-probe5-before.xmi": "nafv4-probe5-before.qea",
 }
-IDS = ["core", "model", "probe"]
+IDS = ["core", "model", "probe", "probe5"]
 
 #: Gaps between the XMI reader and the ``.qea``, keyed by ``(table, column, kind)``, with the reason each is allowed.
 #: Every entry must still occur in at least one fixture, so an entry is removed as soon as its gap is closed.
@@ -49,10 +51,9 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # baseline-diff: isroot/isleaf 0 -> None
     ("t_connector", "attr_isleaf", "column"): "EA baseline loss",
     ("t_connector", "attr_isroot", "column"): "EA baseline loss",
-    # .qea 0 (a sequence message: its diagram); EA writes no diagram id, edge, end points or bold for
-    # a connector. A sequence message's diagram (extendedProperties/@diagram) is a t_diagram Ref, read
-    # with diagrams (stage 5). Non-zero edges and points are lost by EA's import (baseline-diff:
-    # end_edge 4 -> 0, ptendx 406 -> 0); a sequence message's points are read from sequence_points.
+    # .qea 0; EA writes no diagram id, edge, end points or bold for a connector. A sequence message's
+    # diagram (extendedProperties/@diagram) and points (sequence_points) are read. Non-zero edges and
+    # points are lost by EA's import (baseline-diff: end_edge 4 -> 0, ptendx 406 -> 0).
     ("t_connector", "attr_diagramid", "column"): "not in XMI",
     ("t_connector", "attr_end_edge", "column"): "not in XMI",
     ("t_connector", "attr_start_edge", "column"): "not in XMI",
@@ -88,8 +89,6 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # .qea NULL; EA's exporter always writes model/@tpos (0) (S2-R4). EA's own import of it stores 0
     # too (baseline-diff: tpos None -> 0)
     ("t_object", "attr_tpos", "column"): "EA export default",
-    # InteractionFragment PDATA1: the sequence diagram it sits on (extendedProperties/@diagram), model only
-    ("t_object", "attr_pdata1", "column"): "stage 5 (diagrams)",
     # the root Model's .qea PackageFlags is NULL; EA's exporter writes packageFlags="isModel=1;" (model only)
     ("t_package", "attr_packageflags", "column"): "EA export default",
     # tagged values: the XMI carries every t_objectproperties and t_connectortag row (stage 2 task 5).
@@ -129,10 +128,28 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # parameter properties have no default and the UML ownedParameter no defaultValue. '&lt;none&gt;'
     # occurs in the export only as a t_xref $SUP and as an element's code/@gentype
     ("t_operationparams", "attr_default", "column"): "not in XMI",
-    # diagrams
-    ("t_diagram", None, "missing_row"): "stage 5 (diagrams)",
-    ("t_diagramlinks", None, "missing_row"): "stage 5 (diagrams)",
-    ("t_diagramobjects", None, "missing_row"): "stage 5 (diagrams)",
+    # diagrams (eacore.xmi.diagrams). Each key below covers only the rows DIAGRAM_GAPS pins.
+    # PDATA's ShowRec, ShowRes and FormName occur nowhere in the file (its other keys are style1's under other
+    # names); PDATA is not read. A diagram made through EA's API has PDATA NULL, which matches.
+    ("t_diagram", "attr_pdata", "column"): "not in XMI",
+    # swimlanes/@value is the .qea Swimlanes plus SwimlaneFont=…; and, for a diagram made through EA's API,
+    # the whole default where the .qea holds NULL; read as written
+    ("t_diagram", "attr_swimlanes", "column"): "EA export default",
+    # Sequence values beyond their order: EA writes seqno renumbered 1..n (D2, R2)
+    ("t_diagramobjects", "attr_sequence", "column"): "not in XMI",
+    # an object made through EA's API has ObjectStyle NULL, keyed (diagram, element); EA's export invents a
+    # new DUID for it on every export (D2, R2), so it is keyed by that DUID: one missing and one extra row
+    # each (probe5 only; test_api_made_objects_match_by_element pins their other columns)
+    ("t_diagramobjects", None, "extra_row"): "EA export default",
+    ("t_diagramobjects", None, "missing_row"): "EA export default",
+    # measurement's link of a connector whose source is not shown on it: EA leaves it out (probe 4 F4)
+    ("t_diagramlinks", None, "missing_row"): "not in XMI",
+    # EA writes a link the .qea has no row for: each sequence message on its diagram (model; the .qea ties
+    # a message to its diagram by DiagramID), and probe5's Generalization Mid->Alpha between two objects
+    # of canvas (made through EA's API)
+    ("t_diagramlinks", None, "extra_row"): "EA export default",
+    # a link made through EA's API has Geometry NULL, written SX=0;SY=0;EX=0;EY=0; (D3, probe5 only)
+    ("t_diagramlinks", "attr_geometry", "column"): "EA export default",
 }
 
 
@@ -166,28 +183,85 @@ def test_known_gaps_have_reasons():
     assert all(isinstance(reason, str) and reason for reason in KNOWN_GAPS.values())
 
 
-def test_core_gaps_as_measured(gaps):
-    """Row gaps of the core export (column gaps are pinned by KNOWN_GAPS and its ratchet)."""
-    rows = {(g.table, g.kind): g.count for g in gaps["nafv4-core.xmi"] if g.column is None}
-    assert rows == {
-        ("t_diagram", "missing_row"): 8,
-        ("t_diagramlinks", "missing_row"): 30,
-        ("t_diagramobjects", "missing_row"): 38,
-        ("t_taggedvalue", "missing_row"): 1,
-        ("t_xref", "missing_row"): 8,
-    }
+#: Row gaps of each export (column gaps are pinned per table below).
+_NAFV4_ROWS = {
+    ("t_diagramlinks", "missing_row"): 1,
+    ("t_taggedvalue", "missing_row"): 1,
+    ("t_xref", "missing_row"): 8,
+}
+ROW_GAPS = {
+    "nafv4-core.xmi": _NAFV4_ROWS,
+    # the three sequence messages' links
+    "nafv4-model.xmi": {**_NAFV4_ROWS, ("t_diagramlinks", "extra_row"): 3, ("t_xref", "missing_row"): 11},
+    # nafv4's; its operation, parameters, constraint and requirement are read
+    "nafv4-probe-core.xmi": _NAFV4_ROWS,
+    # the 9 objects made through EA's API, and canvas's Generalization link
+    "nafv4-probe5-before.xmi": {
+        **_NAFV4_ROWS,
+        ("t_diagramlinks", "extra_row"): 1,
+        ("t_diagramobjects", "extra_row"): 9,
+        ("t_diagramobjects", "missing_row"): 9,
+    },
+}
 
 
-def test_probe_row_gaps_as_measured(gaps):
-    """Row gaps of the probe export: nafv4's; its operation, parameters, constraint and requirement are read."""
-    rows = {(g.table, g.kind): g.count for g in gaps["nafv4-probe-core.xmi"] if g.column is None}
-    assert rows == {
-        ("t_diagram", "missing_row"): 8,
-        ("t_diagramlinks", "missing_row"): 30,
-        ("t_diagramobjects", "missing_row"): 38,
-        ("t_taggedvalue", "missing_row"): 1,
-        ("t_xref", "missing_row"): 8,
-    }
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_row_gaps_as_measured(gaps, fixture):
+    assert {(g.table, g.kind): g.count for g in gaps[fixture] if g.column is None} == ROW_GAPS[fixture]
+
+
+#: Rows behind each diagram column gap, by fixture: PDATA and Swimlanes of every diagram EA saved (probe5's 5
+#: diagrams made through the API differ in Swimlanes only), measurement's two objects whose Sequence EA
+#: renumbered, and probe5's two links made through the API.
+_NAFV4_DIAGRAM_COLUMNS = {
+    ("t_diagram", "attr_pdata"): 8,
+    ("t_diagram", "attr_swimlanes"): 8,
+    ("t_diagramobjects", "attr_sequence"): 2,
+}
+DIAGRAM_COLUMN_GAPS = {
+    "nafv4-core.xmi": _NAFV4_DIAGRAM_COLUMNS,
+    "nafv4-model.xmi": {**_NAFV4_DIAGRAM_COLUMNS, ("t_diagram", "attr_pdata"): 11, ("t_diagram", "attr_swimlanes"): 11},
+    "nafv4-probe-core.xmi": _NAFV4_DIAGRAM_COLUMNS,
+    "nafv4-probe5-before.xmi": {
+        **_NAFV4_DIAGRAM_COLUMNS,
+        ("t_diagram", "attr_swimlanes"): 13,
+        ("t_diagramlinks", "attr_geometry"): 2,
+    },
+}
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_diagram_column_gaps_as_measured(gaps, fixture):
+    tables = ("t_diagram", "t_diagramobjects", "t_diagramlinks")
+    found = {(g.table, g.column): g.count for g in gaps[fixture] if g.kind == "column" and g.table in tables}
+    assert found == DIAGRAM_COLUMN_GAPS[fixture]
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=IDS)
+def test_every_diagram_is_read(qeas, xmi_records, fixture):
+    scoped = _scope(xmi_records[fixture], qeas[fixture])
+    assert xmi_records[fixture].keys("t_diagram") == scoped["t_diagram"].keys()
+
+
+def test_api_made_objects_match_by_element(qeas, xmi_records):
+    """probe5's objects made through EA's API (ObjectStyle NULL in the .qea) hold the .qea values but for the
+    DUID EA invented and Sequence (999999 in the .qea, seqno in the file)."""
+    fixture = "nafv4-probe5-before.xmi"
+    xmi, qea = xmi_records[fixture], qeas[fixture]
+    scoped = _scope(xmi, qea)["t_diagramobjects"]
+    missing = [scoped[key].values for key in scoped.keys() - xmi.keys("t_diagramobjects")]
+    extra = [xmi.get("t_diagramobjects", key).values for key in xmi.keys("t_diagramobjects") - scoped.keys()]
+    assert len(missing) == len(extra) == 9
+    assert all(values.get("attr_objectstyle") is None for values in missing)
+
+    def by_element(rows):
+        drop = ("attr_objectstyle", "attr_sequence")
+        return sorted(
+            (str(v["attr_diagram_id"]), str(v["attr_object_id"]), sorted((c, x) for c, x in v.items() if c not in drop))
+            for v in rows
+        )
+
+    assert by_element(extra) == by_element(missing)
 
 
 #: The t_xref rows each fixture lacks, by (Name, Type): only each diagram's "diagram properties" row
@@ -197,6 +271,7 @@ MISSING_XREFS = {
     "nafv4-core.xmi": {("CustomProperties", "diagram properties"): 8},
     "nafv4-model.xmi": {("CustomProperties", "diagram properties"): 11},
     "nafv4-probe-core.xmi": {("CustomProperties", "diagram properties"): 8},
+    "nafv4-probe5-before.xmi": {("CustomProperties", "diagram properties"): 8},
 }
 
 
@@ -276,7 +351,6 @@ OBJECT_COLUMN_GAPS = {
         ("t_object", "attr_isactive"): 24,
         ("t_object", "attr_isleaf"): 23,
         ("t_object", "attr_isroot"): 23,
-        ("t_object", "attr_pdata1"): 1,
         ("t_object", "attr_pdata4"): 26,
         ("t_object", "attr_styleex"): 1,
         ("t_object", "attr_tpos"): 50,
@@ -296,6 +370,21 @@ OBJECT_COLUMN_GAPS = {
         ("t_object", "attr_tpos"): 41,
         ("t_package", "attr_lastloaddate"): 1,
         ("t_package", "attr_lastsavedate"): 1,
+    },
+    # probe5 adds classes, a Note and packages dpkg and ddoomed made through EA's API (zero load/save dates, as
+    # probe)
+    "nafv4-probe5-before.xmi": {
+        ("t_object", "attr_abstract"): 19,
+        ("t_object", "attr_classifier"): 50,
+        ("t_object", "attr_diagram_id"): 50,
+        ("t_object", "attr_effort"): 50,
+        ("t_object", "attr_isactive"): 19,
+        ("t_object", "attr_isleaf"): 19,
+        ("t_object", "attr_isroot"): 19,
+        ("t_object", "attr_pdata4"): 31,
+        ("t_object", "attr_tpos"): 47,
+        ("t_package", "attr_lastloaddate"): 3,
+        ("t_package", "attr_lastsavedate"): 3,
     },
 }
 
@@ -317,6 +406,7 @@ ATTRIBUTE_COLUMN_GAPS = {
     "nafv4-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
     "nafv4-model.xmi": _NAFV4_ATTRIBUTE_GAPS,
     "nafv4-probe-core.xmi": _NAFV4_ATTRIBUTE_GAPS,
+    "nafv4-probe5-before.xmi": _NAFV4_ATTRIBUTE_GAPS,
 }
 
 
@@ -332,7 +422,6 @@ def test_attribute_column_gaps_as_measured(gaps, fixture):
 
 #: Rows behind each t_connector column gap, by fixture (see OBJECT_COLUMN_GAPS).
 _CONNECTOR_NOT_READ = (
-    "attr_diagramid",
     "attr_end_edge",
     "attr_start_edge",
     "attr_isbold",
@@ -343,14 +432,16 @@ CONNECTOR_COLUMN_GAPS = {
     "nafv4-core.xmi": {
         **{("t_connector", c): 38 for c in _CONNECTOR_NOT_READ},
         **{("t_connector", c): 38 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_diagramid"): 38,
         ("t_connector", "attr_isleaf"): 2,
         ("t_connector", "attr_isroot"): 2,
         ("t_connector", "attr_top_end_label"): 26,
     },
     "nafv4-model.xmi": {
         **{("t_connector", c): 43 for c in _CONNECTOR_NOT_READ},
-        # the three sequence messages' points are read
+        # the three sequence messages' diagram and points are read
         **{("t_connector", c): 40 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_diagramid"): 40,
         ("t_connector", "attr_isleaf"): 5,
         ("t_connector", "attr_isroot"): 5,
         ("t_connector", "attr_sourceisaggregate"): 3,
@@ -359,6 +450,7 @@ CONNECTOR_COLUMN_GAPS = {
     "nafv4-probe-core.xmi": {
         **{("t_connector", c): 39 for c in _CONNECTOR_NOT_READ},
         **{("t_connector", c): 39 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_diagramid"): 39,
         # attr_pdata5 is 38: the probe's one extra connector has no pdata5 in the .qea
         ("t_connector", "attr_pdata5"): 38,
         ("t_connector", "attr_isleaf"): 2,
@@ -377,6 +469,21 @@ CONNECTOR_COLUMN_GAPS = {
             )
         },
     },
+    # probe5 adds dep, toTarget and a Generalization made through EA's API: what the API leaves 0 (IsSignal...,
+    # and IsRoot/IsLeaf of the two that have no modifiers element) and the style EA writes Owned=0 into, as for owns
+    "nafv4-probe5-before.xmi": {
+        **{("t_connector", c): 42 for c in _CONNECTOR_NOT_READ},
+        **{("t_connector", c): 42 for c in ("attr_ptendx", "attr_ptendy", "attr_ptstartx", "attr_ptstarty")},
+        ("t_connector", "attr_diagramid"): 42,
+        ("t_connector", "attr_pdata5"): 38,
+        ("t_connector", "attr_isleaf"): 4,
+        ("t_connector", "attr_isroot"): 4,
+        ("t_connector", "attr_top_end_label"): 27,
+        ("t_connector", "attr_destroletype"): 1,
+        **{("t_connector", c): 4 for c in ("attr_issignal", "attr_isspec", "attr_isstimulus")},
+        ("t_connector", "attr_deststyle"): 3,
+        ("t_connector", "attr_sourcestyle"): 3,
+    },
 }
 
 
@@ -392,6 +499,11 @@ OPERATION_COLUMN_GAPS = {
     "nafv4-core.xmi": {},
     "nafv4-model.xmi": {},
     "nafv4-probe-core.xmi": {
+        ("t_operation", "attr_isleaf"): 1,
+        ("t_operation", "attr_isroot"): 1,
+        ("t_operationparams", "attr_default"): 2,
+    },
+    "nafv4-probe5-before.xmi": {
         ("t_operation", "attr_isleaf"): 1,
         ("t_operation", "attr_isroot"): 1,
         ("t_operationparams", "attr_default"): 2,
@@ -467,4 +579,4 @@ def test_harness_row_gaps_and_scope():
 
 def test_apply_known_gaps():
     found = [Gap("t_object", "attr_x", "column", 2), Gap("t_diagram", None, "missing_row", 3)]
-    assert apply_known_gaps(found, {("t_diagram", None, "missing_row"): "stage 5 (diagrams)"}) == found[:1]
+    assert apply_known_gaps(found, {("t_diagram", None, "missing_row"): "a reason"}) == found[:1]

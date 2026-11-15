@@ -585,8 +585,10 @@ def test_sequence_message_columns(model_read, qea):
     # privatedata5 as EA writes it, without the label geometry the .qea holds (EA baseline loss)
     assert mine["attr_pdata5"] == "SX=0;SY=-39;EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;"
     assert theirs["attr_pdata5"].startswith("SX=0;SY=-39;EX=0;EY=0;$LLB=;LLT=;LMT=CX=94")
-    # the diagram it is on is read with diagrams (stage 5)
-    assert "attr_diagramid" not in mine
+    # the diagram it is on (extendedProperties/@diagram)
+    assert (
+        mine["attr_diagramid"] == theirs["attr_diagramid"] == Ref("t_diagram", "{EB2441A2-EE65-42fe-A5FD-350317D3216F}")
+    )
 
 
 def test_connector_columns_decoded(read, qea):

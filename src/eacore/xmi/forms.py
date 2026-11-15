@@ -181,6 +181,105 @@ def _write_label_role(new: Any, text: str | None) -> str | None:
     return (text[0] if text[:1] in _SIGNS else "") + str(new)
 
 
+# Diagram objects and links (probe 5, D2 and D3). An object's ``geometry`` is ``Left=;Top=;Right=;Bottom=;``,
+# with Top and Bottom positive where the .qea stores them negative. A link's ``geometry`` is its Geometry
+# followed by ``Path=<Path>;``, a bend's ``;`` written as ``$``; its ``style`` is its Style followed by
+# ``Hidden=<0|1>;``, a NULL Style written as ``;``.
+
+#: ``Path=…;`` ending a link's geometry, from the first ``Path=`` that starts an item
+_PATH = re.compile(r"(?:^|(?<=;))Path=(.*);\Z", re.S)
+#: ``Hidden=n;`` ending a link's style
+_HIDDEN = re.compile(r"(?:^|(?<=;))Hidden=([^;]*);\Z")
+#: what EA writes for a link with no Style before ``Hidden=``
+_NO_STYLE = ";"
+
+
+def _rect_key(key: str) -> re.Pattern[str]:
+    return re.compile(rf"(?:^|(?<=;)){re.escape(key)}=([^;]*)")
+
+
+def _rect_form(name: str, key: str, sign: int) -> Form:
+    """``key`` of an object's ``geometry`` as an integer column, times ``sign``."""
+    pattern = _rect_key(key)
+
+    def read(text: str | None) -> int | None:
+        match = pattern.search(text or "")
+        return None if match is None else sign * int(match.group(1))
+
+    def write(new: Any, text: str | None) -> str:
+        match = pattern.search(text or "")
+        if match is None or text is None:
+            raise ValueError(f"the geometry has no {key}=")
+        if isinstance(new, bool) or not isinstance(new, int):
+            raise ValueError(f"{new!r} is not a whole number")
+        return f"{text[: match.start(1)]}{sign * new}{text[match.end(1) :]}"
+
+    return Form(name, read, write)
+
+
+def _split_path(text: str | None) -> tuple[str | None, str | None]:
+    """A link's ``geometry`` as (Geometry, Path text as written); Path text is None without ``Path=``."""
+    if text is None:
+        return None, None
+    match = _PATH.search(text)
+    if match is None:
+        return text or None, None
+    return text[: match.start()] or None, match.group(1)
+
+
+def _read_link_path(text: str | None) -> str | None:
+    path = _split_path(text)[1]
+    if path is not None and ";" in path:
+        raise ValueError(f"Path {path!r} is not in EA's form (a bend's ';' is written '$')")
+    return path.replace("$", ";") if path else None
+
+
+def _write_link_geometry(new: Any, text: str | None) -> str:
+    if not new:
+        raise ValueError("EA writes no empty Geometry (a NULL one is SX=0;SY=0;EX=0;EY=0;, which reads back as that)")
+    match = _PATH.search(text or "")
+    return str(new) + (text[match.start() :] if match is not None and text is not None else "")
+
+
+def _write_link_path(new: Any, text: str | None) -> str:
+    match = _PATH.search(text or "")
+    if match is None or text is None:
+        raise ValueError("the geometry has no Path=")
+    path = "" if new is None else str(new)
+    if "$" in path:
+        raise ValueError(f"a Path cannot contain '$': {path!r}")
+    return f"{text[: match.start()]}Path={path.replace(';', '$')};"
+
+
+def _read_link_style(text: str | None) -> str | None:
+    if text is None:
+        return None
+    match = _HIDDEN.search(text)
+    style = text if match is None else text[: match.start()]
+    return None if style in ("", _NO_STYLE) else style
+
+
+def _write_link_style(new: Any, text: str | None) -> str:
+    match = _HIDDEN.search(text or "")
+    if match is None or text is None:
+        raise ValueError("the style has no Hidden=")
+    return (str(new) if new else _NO_STYLE) + text[match.start() :]
+
+
+def _read_link_hidden(text: str | None) -> int | None:
+    match = _HIDDEN.search(text or "")
+    return None if match is None else int(match.group(1))
+
+
+def _write_link_hidden(new: Any, text: str | None) -> str:
+    match = _HIDDEN.search(text or "")
+    if match is None or text is None:
+        raise ValueError("the style has no Hidden=")
+    if new not in (0, 1) or isinstance(new, bool):
+        raise ValueError(f"Hidden is 0 or 1, not {new!r}")
+    return f"{text[: match.start(1)]}{new}{text[match.end(1) :]}"
+
+
 FORMS: dict[str, Form] = {
     form.name: form
     for form in (
@@ -233,5 +332,15 @@ FORMS: dict[str, Form] = {
         ),
         Form("idref", _read_idref, _write_idref),
         Form("label_role", _read_label_role, _write_label_role),
+        # a diagram object's geometry, one form per key (an attribute is written once per form)
+        _rect_form("rect_left", "Left", 1),
+        _rect_form("rect_top_negated", "Top", -1),
+        _rect_form("rect_right", "Right", 1),
+        _rect_form("rect_bottom_negated", "Bottom", -1),
+        # a diagram link's geometry and style
+        Form("link_geometry", lambda text: _split_path(text)[0], _write_link_geometry),
+        Form("link_path", _read_link_path, _write_link_path),
+        Form("link_style", _read_link_style, _write_link_style),
+        Form("link_hidden", _read_link_hidden, _write_link_hidden),
     )
 }
