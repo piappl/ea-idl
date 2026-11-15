@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import {
+  Cancelled,
   cardText,
   commitDraft,
   type Draft,
@@ -10,7 +11,7 @@ import {
   keyAction,
   onValue,
   parseMultiplicity,
-  resolveType,
+  retype,
   revertDraft,
   sameCard,
   sameMultiplicity,
@@ -112,27 +113,64 @@ describe("field commit", () => {
   });
 });
 
-describe("type link", () => {
-  const types = [
-    { name: "Identifier", guid: "{I}", qualified_name: "M::types::Identifier", package: "{T}" },
-    { name: "Dup", guid: "{D1}", qualified_name: "M::a::Dup", package: "{A}" },
-    { name: "Dup", guid: "{D2}", qualified_name: "M::b::Dup", package: "{B}" },
-    { name: "long", guid: null, qualified_name: null, package: null },
-  ];
-  it("sends the GUID when the name resolves to one element", () => {
-    expect(resolveType("Identifier", types)).toBe("{I}");
-    expect(resolveType("M::b::Dup", types)).toBe("{D2}");
+describe("retype", () => {
+  const linked = { guid: "{A}", name: "store", type: "Store", link: "linked" as const };
+  const deletes = {
+    warnings: ["link-followed: linked association deleted: type 'long' is primitive [{C}]"],
+    touched: [],
+  };
+  const setup = (answer = true) => {
+    const confirm = vi.fn(() => answer);
+    vi.stubGlobal("window", { confirm, alert: vi.fn() });
+    const update = vi.fn(async (_: Record<string, unknown>) => "ok");
+    return { confirm, update };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the typed text (trimmed): the server resolves it", async () => {
+    const { confirm, update } = setup();
+    const preview = vi.fn();
+    await retype({ ...linked, link: "unlinked" }, " Identifier ", preview, update);
+    expect(preview).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ type: "Identifier" });
   });
-  it("sends the name otherwise", () => {
-    expect(resolveType("Dup", types)).toBe("Dup");
-    expect(resolveType("long", types)).toBe("long");
-    expect(resolveType("Nothing", types)).toBe("Nothing");
-    expect(resolveType(" Identifier ", types)).toBe("{I}");
+
+  it("asks before a retype that deletes the association", async () => {
+    const { confirm, update } = setup();
+    const preview = vi.fn(async () => deletes);
+    await retype(linked, "long", preview, update);
+    expect(preview).toHaveBeenCalledWith({ attr: "{A}", type: "long" });
+    expect(confirm).toHaveBeenCalledWith(
+      "Retyping store to long deletes its association to Store. Continue?",
+    );
+    expect(update).toHaveBeenCalledWith({ type: "long" });
   });
-  it("looks a name up in the owner's package first, as eaedit does", () => {
-    expect(resolveType("Dup", types, "{B}")).toBe("{D2}");
-    expect(resolveType("Dup", types, "{C}")).toBe("Dup");
-    expect(resolveType("Identifier", types, "{C}")).toBe("{I}");
+
+  it("does nothing when the user cancels", async () => {
+    const { update } = setup(false);
+    await expect(retype(linked, "long", async () => deletes, update)).rejects.toBeInstanceOf(
+      Cancelled,
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when the association follows", async () => {
+    const { confirm, update } = setup();
+    const follows = {
+      warnings: ["link-followed: linked association retargeted to 'X'"],
+      touched: [],
+    };
+    await retype(linked, "X", async () => follows, update);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ type: "X" });
+  });
+
+  it("a cancelled save drops the draft, with no error", async () => {
+    const d = await commitDraft(typeDraft(IDLE, "long"), "Store", async () => {
+      throw new Cancelled();
+    });
+    expect(d).toEqual(IDLE);
   });
 });
 

@@ -1,4 +1,4 @@
-import { messageOf, parseMultiplicity, resolveType, type TypeOption } from "../fields";
+import { messageOf, parseMultiplicity } from "../fields";
 
 /** One spreadsheet row pasted into the attribute grid (name⇥type⇥mult⇥notes). */
 export type PastedRow = { name: string; type: string; mult: string; notes: string };
@@ -25,20 +25,14 @@ export function parseRows(text: string): PastedRow[] {
 
 /**
  * The add_attribute arguments for pasted rows (literals take the name and notes only); a multiplicity that does
- * not parse refuses the whole paste before anything is added.
+ * not parse refuses the whole paste before anything is added. A type goes as pasted: the server links it.
  */
-export function pastedArgs(
-  text: string,
-  el: string,
-  literals: boolean,
-  types: TypeOption[],
-  ownerPackage?: string,
-): Record<string, unknown>[] {
+export function pastedArgs(text: string, el: string, literals: boolean): Record<string, unknown>[] {
   return parseRows(text).map((r, i) => {
     const args: Record<string, unknown> = { el, name: r.name.trim() || UNNAMED };
     if (r.notes.trim()) args.notes = r.notes;
     if (literals) return args;
-    if (r.type.trim()) args.type = resolveType(r.type, types, ownerPackage);
+    if (r.type.trim()) args.type = r.type.trim();
     if (r.mult.trim()) {
       const m = parseMultiplicity(r.mult);
       if ("error" in m) throw new Error(`row ${i + 1}: ${m.error}`);

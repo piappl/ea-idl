@@ -7,13 +7,14 @@ import {
   FieldError,
   multiplicityField,
   NotesBox,
-  resolveType,
+  retype,
   StereotypeChips,
   Tags,
   TextField,
   useAction,
   useCatalogue,
   useOp,
+  usePreview,
 } from "../fields";
 import { KindIcon } from "../KindIcon";
 import { LinkMarker } from "../LinkMarker";
@@ -68,8 +69,8 @@ export function deleteChoices(d: Pick<Details, "guid" | "name" | "type" | "link"
 
 export function Attribute({ d }: { d: Details }) {
   const run = useOp(focusOf(d));
+  const preview = usePreview(focusOf(d));
   const select = useUi((s) => s.select);
-  const { data: cat } = useCatalogue();
   const action = useAction();
   const [confirming, setConfirming] = useState(false);
   const f = d.fields;
@@ -105,7 +106,7 @@ export function Attribute({ d }: { d: Details }) {
               value={d.type}
               list={TYPES_LIST}
               className={d.link === "unknown" ? "bad" : undefined}
-              save={(t) => update({ type: resolveType(t, cat?.types ?? [], d.refs.package) })}
+              save={(t) => retype(d, t, (args) => preview("update_attribute", args), update)}
             />
           </Field>
           <Field label="Multiplicity">

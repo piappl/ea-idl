@@ -4,15 +4,17 @@ The snapshot serves exploration. It is keyed by the file's SHA-256 (database plu
 so it reloads whenever EA, git or a commit changes the file. The editing session saves its whole operation log to
 ``<out_dir>/working.yaml`` after every operation, with its focus (package GUIDs) and policy, so a restart can resume
 it with ``open_session(resume=True)``. A resume that stops at a failing operation keeps the full log beside it in
-``working.rejected.yaml``.
+``working.rejected.yaml`` (``working.rejected-<n>.yaml`` when that exists: no rejected log is overwritten).
 """
 
 from __future__ import annotations
 
-import shutil
+import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -26,6 +28,8 @@ from eaedit.session import LoggedOp, OpResult, Session
 WORKING_FILE = "working.yaml"
 #: The full log of a resume that stopped at a failing operation (working.yaml then holds the replayed prefix).
 REJECTED_FILE = "working.rejected.yaml"
+#: The rejected log of a later partial resume, when ``REJECTED_FILE`` (and lower n) already exist.
+REJECTED_N = "working.rejected-{n}.yaml"
 #: Longest shown call of a failing operation.
 _CALL_LIMIT = 300
 #: Why a stale session cannot commit, and the two ways on.
@@ -85,12 +89,27 @@ class OpenResult:
     """What ``open_session`` reports: a message for the agent, and how many logged operations were replayed.
 
     ``resumed`` is the number of operations now in the session, ``total`` the number found in the working file
-    (both 0 for a fresh session).
+    (both 0 for a fresh session); for a partial resume, ``rejected`` is the file it kept the full log in and
+    ``failing`` says which operation failed and why.
     """
 
     message: str
     resumed: int = 0
     total: int = 0
+    rejected: Path | None = None
+    failing: str | None = None
+
+
+@dataclass
+class ResumePreview:
+    """What a resume (or the replay of a stale session) would do: keep ``kept`` of the ``total`` saved operations;
+    ``failing`` is ``"op <i> <call>: <reason>"`` of the first that would fail, and ``rejected`` the file the full log
+    would be kept in (both None when every operation would replay)."""
+
+    kept: int
+    total: int
+    failing: str | None
+    rejected: Path | None
 
 
 class Workspace:
@@ -109,7 +128,12 @@ class Workspace:
 
     @property
     def rejected_file(self) -> Path:
-        return self.config.out_dir / REJECTED_FILE
+        """Where the next partial resume keeps its full log: the first of the rejected file names not taken."""
+        path, n = self.config.out_dir / REJECTED_FILE, 0
+        while path.exists():
+            n += 1
+            path = self.config.out_dir / REJECTED_N.format(n=n)
+        return path
 
     @property
     def session(self) -> Session | None:
@@ -153,11 +177,7 @@ class Workspace:
         saved = self.working_file.is_file()
         if saved and not resume and self.saved_ops():
             raise EaeditError("a saved session exists: open_session(resume=True) or discard() first")
-        # A resumed session keeps the focus and policy it was saved with, unless new ones are given.
-        stored = self._saved_header() if resume and saved else {}
-        if focus is None:
-            focus = stored["focus"] if isinstance(stored.get("focus"), list) else self.config.focus
-        policy = policy or stored.get("policy") or self.config.policy
+        focus, policy = self._scope(focus, policy, resume and saved)
         stat = _stat(self.config.model)
         digest = file_hash(self.config.model)
         session = self._open(focus, policy)
@@ -173,14 +193,44 @@ class Workspace:
             self.save()
         return result
 
+    def _scope(self, focus: list[str] | None, policy: str | None, resume: bool) -> tuple[list[str], str]:
+        """The focus and policy to open with: the given ones, else (``resume``: a resumed session keeps what it was
+        saved with) the saved ones, else the config's."""
+        stored = self._saved_header() if resume else {}
+        if focus is None:
+            focus = stored["focus"] if isinstance(stored.get("focus"), list) else self.config.focus
+        return focus, policy or stored.get("policy") or self.config.policy
+
+    def resume_preview(self) -> ResumePreview:
+        """What ``open_session(resume=True)`` would keep of the working file, replayed into a throwaway session
+        (the saved focus and policy, the file as it is now); nothing is written and the open session is untouched.
+        """
+        self.require_writable()
+        if not self.working_file.is_file():
+            return ResumePreview(0, 0, None, None)
+        ops = self.saved_ops()
+        focus, policy = self._scope(None, None, True)
+        trial = self._open(focus, policy)
+        try:
+            trial.follow_ons = changefile.has_follow_ons(self.working_file)
+            kept, failure = _replay(trial, ops)
+        finally:
+            trial.backend.close()
+        if failure is None:
+            return ResumePreview(kept, len(ops), None, None)
+        failing = f"op {kept + 1} {failure[0]}: {failure[1]}"
+        return ResumePreview(kept, len(ops), failing, self.rejected_file)
+
     def refocus(self, focus: list[str], policy: str | None = None) -> OpenResult:
         """Give the open session a new focus (and ``policy``; None keeps the current one), keeping its operations.
 
         A scope is fixed when a session opens, so the session is saved, closed and resumed with the new scope, which
-        replays every operation (onto the file as it is now: a stale session is rebased too). Widening never refuses
-        an operation the old scope allowed; a scope that refuses one, or that cannot open, leaves the session as it
-        was and raises."""
+        replays every operation. Widening never refuses an operation the old scope allowed; a scope that refuses
+        one, or that cannot open, leaves the session as it was and raises. A stale session is refused (``STALE``):
+        its replay onto the changed file is a step of its own, so that it can be previewed and confirmed."""
         session = self.require_session()
+        if self.stale():
+            raise EaeditError(STALE)
         old_focus, old_policy = self.focus_guids(session), session.scope.policy
         policy = policy or old_policy
         self.save()
@@ -193,9 +243,9 @@ class Workspace:
         if result.resumed < result.total:
             # the new scope refused an operation: put the full log back and reopen with the old scope
             self._close(keep_working_file=True)
-            shutil.copyfile(self.rejected_file, self.working_file)
+            os.replace(result.rejected, self.working_file)  # the log was never rejected: no file is left behind
             self.open_session(old_focus, old_policy, resume=True)
-            raise EaeditError(f"the session keeps its focus: the new one refuses a pending change ({result.message})")
+            raise EaeditError(f"the session keeps its focus: the new one refuses a pending change ({result.failing})")
         return result
 
     def saved_ops(self) -> list:
@@ -215,19 +265,19 @@ class Workspace:
         ops = self.saved_ops()
         # A working file written before linked associations followed their attributes keeps its old behaviour.
         session.follow_ons = changefile.has_follow_ons(self.working_file)
-        for index, op in enumerate(ops, 1):
-            try:
-                changefile.replay(session, [op])
-            except Exception as exc:
-                # run() rolled the failing operation back; the session keeps the prefix, the full log is kept aside
-                shutil.copyfile(self.working_file, self.rejected_file)
-                later = len(ops) - index
-                msg = (
-                    f"resumed {index - 1} of {len(ops)}; op {index} {_call(op)} failed: {exc}; "
-                    f"{later} later operation(s) not replayed; the full log is kept in {self.rejected_file}"
-                )
-                return OpenResult(msg, index - 1, len(ops))
-        return OpenResult(f"resumed {len(ops)} of {len(ops)}", len(ops), len(ops))
+        kept, failure = _replay(session, ops)
+        if failure is None:
+            return OpenResult(f"resumed {kept} of {len(ops)}", kept, len(ops))
+        # run() rolled the failing operation back; the session keeps the prefix, the full log is kept aside
+        rejected = self.rejected_file
+        rejected.write_bytes(self.working_file.read_bytes())
+        later = len(ops) - kept - 1
+        failing = f"op {kept + 1} {failure[0]} failed: {failure[1]}"
+        msg = (
+            f"resumed {kept} of {len(ops)}; {failing}; "
+            f"{later} later operation(s) not replayed; the full log is kept in {rejected}"
+        )
+        return OpenResult(msg, kept, len(ops), rejected, failing)
 
     def require_writable(self) -> None:
         if self.config.read_only:
@@ -259,6 +309,33 @@ class Workspace:
         result = self.require_session().run(op, actor=actor, **args)
         self.save()
         return result
+
+    def preview(
+        self, op: str, args: dict, actor: str | None = None, observe: Callable[[Session, OpResult], Any] | None = None
+    ) -> tuple[OpResult, Any]:
+        """Run ``op`` and undo it: its result (warnings included), and what ``observe`` returns, called between the
+        two. Nothing is saved; if the undo fails, the session is reopened from the working file (which still holds
+        the log as it was before) and the error raised."""
+        session = self.require_session()
+        result = session.run(op, actor=actor, **args)
+        try:
+            observed = observe(session, result) if observe is not None else None
+        finally:
+            try:
+                session.undo()
+            except BaseException:
+                self._reopen()
+                raise
+        return result, observed
+
+    def _reopen(self) -> None:
+        """Replace the open session by the one the working file holds, keeping what it was opened over."""
+        session, digest, stat = self._session, self._session_hash, self._session_stat
+        focus, policy = self.focus_guids(session), session.scope.policy
+        self._close(keep_working_file=True)
+        self.open_session(focus, policy, resume=True)
+        # opened over the file as it is now: a change on disk since the old session opened still shows as stale
+        self._session_hash, self._session_stat = digest, stat
 
     def undo(self) -> str:
         undone = self.require_session().undo()
@@ -302,6 +379,17 @@ class Workspace:
         changes = session.commit()
         self._close()
         return changes
+
+
+def _replay(session: Session, ops: list) -> tuple[int, tuple[str, Exception] | None]:
+    """Replay ``ops`` onto ``session`` up to the first that fails: how many went in, and the failing one's call and
+    error (None when all did)."""
+    for index, op in enumerate(ops):
+        try:
+            changefile.replay(session, [op])
+        except Exception as exc:
+            return index, (_call(op), exc)
+    return len(ops), None
 
 
 def _call(op: LoggedOp) -> str:

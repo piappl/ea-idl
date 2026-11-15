@@ -1,15 +1,31 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { errorMessage, getSession, resumeSession, type SessionInfo } from "../api/client";
+import {
+  errorMessage,
+  getResumePreview,
+  getSession,
+  resumeSession,
+  type SessionInfo,
+} from "../api/client";
 import { useUi } from "../state";
 
 export const changes = (n: number) => `${n} ${n === 1 ? "change" : "changes"}`;
 
 /**
  * Resume the saved session, or replay a stale one onto the file as it is now: the server re-opens it and replays
- * every change. A replay that stopped at a change that no longer applies says so.
+ * every change. A dry run first says whether a change no longer applies; then the user decides (null: cancelled).
+ * A replay that still stopped at one (the file changed again) says so.
  */
-export async function resume(model: string): Promise<SessionInfo> {
+export async function resume(model: string): Promise<SessionInfo | null> {
+  const dry = await getResumePreview(model);
+  if (
+    dry.kept < dry.total &&
+    !window.confirm(
+      `Replay will keep ${dry.kept} of ${changes(dry.total)}; the rest are saved to ${dry.rejected}. Continue?`,
+    )
+  ) {
+    return null;
+  }
   const info = await resumeSession(model);
   if (info.notice) window.alert(info.notice);
   return info;

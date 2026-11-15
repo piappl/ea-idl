@@ -12,6 +12,7 @@ import {
 import type { components } from "./types";
 
 export type OpOutcome = components["schemas"]["OpOutcome"];
+export type OpPreview = components["schemas"]["OpPreview"];
 export type ChangeEntry = components["schemas"]["ChangeEntry"];
 
 const m = (model: string) => `/api/models/${encodeURIComponent(model)}`;
@@ -39,14 +40,34 @@ const noSession = (e: unknown) =>
  * Run one op. With no session open, open one (connected policy, focus = `defaultFocus`, the package of the
  * edited item) and retry exactly once; any other error, and a second "no session", surfaces as ApiError.
  */
-export async function runOp(
+export const runOp = (
   model: string,
   op: string,
   args: Record<string, unknown>,
   defaultFocus: string,
-): Promise<OpOutcome> {
+): Promise<OpOutcome> => inSession(model, defaultFocus, () => post(model, op, args));
+
+/**
+ * What one op would do (its warnings: a linked association it would delete, say): the server runs it and undoes
+ * it at once, logging and announcing nothing. A session is opened first when none is, as for `runOp`.
+ */
+export const previewOp = (
+  model: string,
+  op: string,
+  args: Record<string, unknown>,
+  defaultFocus: string,
+): Promise<OpPreview> =>
+  inSession(model, defaultFocus, () =>
+    send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
+  );
+
+async function inSession<T>(
+  model: string,
+  defaultFocus: string,
+  call: () => Promise<T>,
+): Promise<T> {
   try {
-    return await post(model, op, args);
+    return await call();
   } catch (e) {
     if (!noSession(e)) throw e;
   }
@@ -57,10 +78,10 @@ export async function runOp(
     // still finds no session, the refusal (e.g. a saved session exists) is the error to show.
     if (!(openError instanceof ApiError && openError.status === 409)) throw openError;
     try {
-      return await post(model, op, args);
+      return await call();
     } catch (e) {
       throw noSession(e) ? openError : e;
     }
   }
-  return post(model, op, args);
+  return call();
 }

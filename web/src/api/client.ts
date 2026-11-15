@@ -8,6 +8,7 @@ export type DiagramView = S["DiagramView"];
 export type DiagramEntry = S["DiagramEntry"];
 export type SessionInfo = S["SessionInfo"];
 export type CommitOutcome = S["CommitOutcome"];
+export type ResumePreview = S["ResumePreview"];
 
 export class ApiError extends Error {
   constructor(
@@ -101,6 +102,10 @@ export const openSession = (model: string, focus: string[], policy = "connected"
  */
 export const resumeSession = (model: string) =>
   send<SessionInfo>("POST", `${m(model)}/session`, { resume: true });
+
+/** What resuming (or replaying a stale session) would keep, from a dry run on the server; nothing changes. */
+export const getResumePreview = (model: string) =>
+  api<ResumePreview>(`${m(model)}/session/resume-preview`);
 
 /** Give the open session a new focus (and policy), keeping its pending changes. */
 export const refocusSession = (model: string, focus: string[], policy?: string | null) =>

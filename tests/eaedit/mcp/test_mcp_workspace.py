@@ -8,7 +8,7 @@ import yaml
 
 from eacore.backends.sql import load_file
 from eaedit.errors import EaeditError
-from eaedit.mcp.workspace import Config, Workspace
+from eaedit.mcp.workspace import STALE, Config, ResumePreview, Workspace
 
 CORE = "Model::core"
 MSG = "Model::core::message"
@@ -353,3 +353,152 @@ def test_refocus_needs_a_session(qea_copy, nafv4_path, tmp_path):
     path, config = _make(qea_copy, nafv4_path, tmp_path)
     with pytest.raises(EaeditError, match="no session"):
         Workspace(config).refocus([], None)
+
+
+def _make_stale(qea_copy, nafv4_path, tmp_path, path):
+    """Commit an element to another copy of the model and put that copy in place of ``path``."""
+    other = qea_copy(nafv4_path, "other.qea")
+    changed = Workspace(Config(other, focus=[CORE], out_dir=tmp_path / "o2"))
+    changed.open_session()
+    changed.run("create_element", {"package": MSG, "name": "Theirs"})
+    changed.commit()
+    shutil.copyfile(other, path)
+
+
+def test_refocus_while_stale_refuses_and_leaves_the_session(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session(policy="package")
+    _create(ws, "Mine")
+    session, saved = ws.session, ws.working_file.read_text()
+    _make_stale(qea_copy, nafv4_path, tmp_path, path)
+    with pytest.raises(EaeditError) as exc:
+        ws.refocus([], "package")
+    assert str(exc.value) == STALE
+    assert ws.session is session and len(session.log) == 1 and len(session.scope.focus) == 1
+    assert ws.stale() and ws.working_file.read_text() == saved
+    assert not list(config.out_dir.glob("working.rejected*"))
+
+
+def _break_and_resume(config, name):
+    """A restart whose working file gets a failing operation appended: resume keeps the prefix."""
+    ws = Workspace(config)
+    data = yaml.safe_load(ws.working_file.read_text())
+    data["ops"].append({"op": "delete_element", "at": "2026-01-02 03:04:05", "args": {"el": f"Model::{name}"}})
+    ws.working_file.write_text(yaml.safe_dump(data))
+    full = ws.working_file.read_text()
+    return ws, ws.open_session(resume=True), full
+
+
+def test_partial_resumes_never_overwrite_a_rejected_file(qea_copy, nafv4_path, tmp_path):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    ws.close()
+    ws, first, first_log = _break_and_resume(config, "nope1")
+    assert first.rejected == config.out_dir / "working.rejected.yaml"
+    ws.close()
+    ws, second, second_log = _break_and_resume(config, "nope2")
+    assert second.rejected == config.out_dir / "working.rejected-1.yaml"
+    assert str(second.rejected) in second.message
+    assert first.rejected.read_text() == first_log and second.rejected.read_text() == second_log
+    ws.close()
+    _, third, _ = _break_and_resume(config, "nope3")
+    assert third.rejected == config.out_dir / "working.rejected-2.yaml"
+
+
+def test_full_resume_reports_no_rejected_file(qea_copy, nafv4_path, tmp_path):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    ws.close()
+    assert Workspace(config).open_session(resume=True).rejected is None
+
+
+def test_refused_refocus_leaves_no_rejected_file(qea_copy, nafv4_path, tmp_path):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session(policy="package")
+    _create(ws, "Thing1")
+    with pytest.raises(EaeditError, match="keeps its focus") as exc:
+        ws.refocus(["Model::core::data"], "package")
+    assert not list(config.out_dir.glob("working.rejected*"))
+    assert "op 1 create_element" in str(exc.value) and "full log" not in str(exc.value)
+
+
+def test_resume_preview_replays_into_a_throwaway_session(qea_copy, nafv4_path, tmp_path):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    assert ws.resume_preview() == ResumePreview(0, 0, None, None)  # nothing saved
+    ws.open_session()
+    for n in ("A", "B"):
+        _create(ws, n)
+    ws.close()
+    again = Workspace(config)
+    assert again.resume_preview() == ResumePreview(2, 2, None, None)
+    data = yaml.safe_load(again.working_file.read_text())
+    data["ops"].insert(1, {"op": "delete_element", "at": "2026-01-02 03:04:05", "args": {"el": "Model::nope"}})
+    again.working_file.write_text(yaml.safe_dump(data))
+    saved = again.working_file.read_text()
+    preview = again.resume_preview()
+    assert (preview.kept, preview.total) == (1, 3)
+    assert preview.failing.startswith("op 2 delete_element(el='Model::nope'): ")
+    assert preview.rejected == config.out_dir / "working.rejected.yaml"
+    # nothing happened: no session, the working file as it was, no rejected file
+    assert again.session is None and again.working_file.read_text() == saved
+    assert not list(config.out_dir.glob("working.rejected*"))
+
+
+def test_resume_preview_of_a_stale_session(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "Theirs")
+    ws.run("delete_element", {"el": f"{MSG}::Theirs"})
+    session = ws.session
+    _make_stale(qea_copy, nafv4_path, tmp_path, path)  # the other side created the same name
+    preview = ws.resume_preview()
+    assert (preview.kept, preview.total) == (1, 2)  # the delete by name is ambiguous on the new file
+    assert ws.session is session and len(session.log) == 2 and ws.stale()
+
+
+def test_preview_runs_and_undoes(qea_copy, nafv4_path, tmp_path):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    session, saved = ws.session, ws.working_file.read_text()
+    keys = sorted(r.key for r in session.working.records("t_object"))
+    seen = []
+
+    def observe(s, r):
+        seen.append(len(s.log))
+        return 7
+
+    result, observed = ws.preview("create_element", {"package": MSG, "name": "B"}, actor="ui", observe=observe)
+    assert result.guid and observed == 7 and seen == [2]
+    assert len(session.log) == 1 and ws.working_file.read_text() == saved
+    assert sorted(r.key for r in session.working.records("t_object")) == keys
+
+
+def test_preview_whose_undo_fails_restores_the_session(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    session = ws.session
+
+    def broken(self):
+        raise RuntimeError("undo broke")
+
+    monkeypatch.setattr(type(session), "undo", broken)
+    with pytest.raises(RuntimeError, match="undo broke"):
+        ws.preview("create_element", {"package": MSG, "name": "B"})
+    monkeypatch.undo()
+    assert ws.session is not session and len(ws.session.log) == 1
+    assert ws.session.find(f"{MSG}::A")
+    with pytest.raises(EaeditError):
+        ws.session.find(f"{MSG}::B")
+    assert not ws.stale()

@@ -20,9 +20,9 @@ async function expand(page: Page, name: string) {
   }
 }
 
-/** Open the page with Store (core::data) selected. */
-async function openStore(page: Page) {
-  page.on("dialog", (d) => d.accept());
+/** Open the page with Store (core::data) selected; `acceptDialogs` answers every confirm with OK. */
+async function openStore(page: Page, acceptDialogs = true) {
+  if (acceptDialogs) page.on("dialog", (d) => d.accept());
   await page.goto(`/?token=${TOKEN}`);
   await expand(page, "Model");
   await expand(page, "core");
@@ -132,7 +132,17 @@ test("commit writes and the counter returns to 0", async ({ page }) => {
   await alias.fill("e2e alias");
   await alias.press("Enter");
   await expect(pending(page)).toHaveText("● 1 pending");
-  await page.getByRole("button", { name: "Commit" }).click();
+  const commit = page.getByRole("button", { name: "Commit" });
+  // the primary button wears the accent colour (not the plain bar button's)
+  const accent = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("div"));
+    probe.style.background = "var(--accent)";
+    const colour = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return colour;
+  });
+  await expect(commit).toHaveCSS("background-color", accent);
+  await commit.click();
   await expect(pending(page)).toHaveCount(0);
   await expect(alias).toHaveValue("e2e alias");
   // put the copy back as it was for the other specs
@@ -182,4 +192,32 @@ test("the IDL kind changes in one op and one undo", async ({ page }) => {
   await expect(row(page, "Store", "struct")).toBeVisible();
   await expect(kind).toHaveValue("IDL::idlStruct");
   await expect(pending(page)).toHaveCount(0);
+});
+
+test("retyping a linked attribute asks before deleting its association", async ({ page }) => {
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void (answer ? d.accept() : d.dismiss());
+  });
+  await openStore(page, false);
+  await page.locator(".props table.grid tr.arow td.go").first().click();
+  await expect(page.locator(".props .assoc")).toContainText("to Identifier (role one)");
+  const type = page.locator(".props input[aria-label='Type']");
+  await type.fill("long");
+  await type.press("Enter");
+  await expect
+    .poll(() => asked)
+    .toEqual(["Retyping one to long deletes its association to Identifier. Continue?"]);
+  // Cancel: nothing sent, the field shows the model's type again
+  await expect(type).toHaveValue("Identifier");
+  await expect(pending(page)).toHaveCount(0);
+  answer = true;
+  await type.fill("long");
+  await type.press("Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await expect(page.locator(".props .assoc")).toContainText("primitive");
+  await expect(type).toHaveValue("long");
+  expect(asked).toHaveLength(2);
 });

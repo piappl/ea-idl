@@ -15,12 +15,26 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.background import BackgroundTask
 from sse_starlette import EventSourceResponse
 
+from eacore.embedded import is_guid
+from eacore.records import Ref
 from eaedit.errors import EaeditError, ScopeError
 from eaedit.mcp.workspace import STALE, Workspace
-from eaedit.ops import OPERATIONS
+from eaedit.ops import OPERATIONS, query
+from eaedit.resolve import guid_of
 from eaedit.scope import POLICIES
 from eaedit.ui import changes
-from eaedit.ui.schemas import ChangeEntry, CommitOutcome, Event, OpOutcome, OpRequest, SessionInfo, SessionOpen
+from eaedit.ui.index import index_for
+from eaedit.ui.schemas import (
+    ChangeEntry,
+    CommitOutcome,
+    Event,
+    OpOutcome,
+    OpPreview,
+    OpRequest,
+    ResumePreview,
+    SessionInfo,
+    SessionOpen,
+)
 
 router = APIRouter(prefix="/api/models/{model}")
 
@@ -71,7 +85,7 @@ def _saved(workspace: Workspace) -> int:
         return 1
 
 
-def _info(workspace: Workspace, notice: str | None = None) -> SessionInfo:
+def _info(workspace: Workspace, notice: str | None = None, rejected: str | None = None) -> SessionInfo:
     session = workspace.session
     if session is None:
         return SessionInfo(
@@ -87,6 +101,7 @@ def _info(workspace: Workspace, notice: str | None = None) -> SessionInfo:
         saved=0,
         follow_ons=session.follow_ons,
         notice=notice,
+        rejected=rejected,
     )
 
 
@@ -122,13 +137,14 @@ def get_session(request: Request, model: str) -> SessionInfo:
     responses={
         409: {
             "description": "a session is already open, or a saved one exists and resume is false; "
-            "with refocus: no session"
+            "with refocus: no session, or the session is stale (replay it first)"
         }
     },
 )
 def open_session(request: Request, model: str, body: SessionOpen) -> SessionInfo:
     """Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as
-    it is now. ``refocus`` gives the open session a new focus and policy, keeping its changes."""
+    it is now (``GET session/resume-preview`` says first what it would keep). ``refocus`` gives the open session a
+    new focus and policy, keeping its changes."""
     if body.policy is not None and body.policy not in POLICIES:
         raise HTTPException(400, detail=f"unknown policy {body.policy!r}; expected one of {', '.join(POLICIES)}")
 
@@ -138,6 +154,8 @@ def open_session(request: Request, model: str, body: SessionOpen) -> SessionInfo
             try:
                 result = workspace.refocus(body.focus or [], body.policy)
             except EaeditError as exc:
+                if str(exc) == STALE:
+                    raise HTTPException(409, detail=UI_STALE) from None
                 raise HTTPException(400, detail=str(exc)) from None
         else:
             saved = not body.resume and _saved(workspace) > 0
@@ -149,7 +167,25 @@ def open_session(request: Request, model: str, body: SessionOpen) -> SessionInfo
                 raise HTTPException(409 if conflict else 400, detail=detail) from None
         request.app.state.watcher.forget(model)
         _emit(request, model, "session")
-        return _info(workspace, result.message if result.resumed < result.total else None)
+        if result.resumed == result.total:
+            return _info(workspace)
+        return _info(workspace, result.message, str(result.rejected) if result.rejected else None)
+
+    return with_workspace(request, model, run)
+
+
+@router.get("/session/resume-preview", response_model=ResumePreview)
+def resume_preview(request: Request, model: str) -> ResumePreview:
+    """What resuming the saved session, or replaying the open stale one onto the file as it is now, would keep: the
+    working file replayed into a throwaway session. Nothing changes."""
+
+    def run(workspace: Workspace) -> ResumePreview:
+        try:
+            preview = workspace.resume_preview()
+        except EaeditError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        rejected = str(preview.rejected) if preview.rejected else None
+        return ResumePreview(kept=preview.kept, total=preview.total, failing=preview.failing, rejected=rejected)
 
     return with_workspace(request, model, run)
 
@@ -194,23 +230,62 @@ def commit_session(request: Request, model: str, expected_pending: int | None = 
     return with_workspace(request, model, run)
 
 
+#: Operations whose ``type`` argument types an attribute.
+_TYPING_OPS = ("add_attribute", "update_attribute")
+
+
+def _typed(session, op: str, args: dict) -> dict:
+    """``args`` with an attribute's plain type name (not a GUID, not a ``::`` path) replaced by the GUID of the
+    element eaedit's link rule finds for it (``query.named_type_element``: the owner's package first, else the one
+    element of that name), so the attribute gets its classifier; any other ``type`` goes as given."""
+    name = args.get("type")
+    if op not in _TYPING_OPS or not isinstance(name, str):
+        return args
+    name = name.strip()
+    if not name or is_guid(name) or "::" in name:
+        return args
+    try:
+        if op == "add_attribute":
+            owner = session.working.resolve(session.find(args.get("el", ""), kinds=("element",)))
+        else:
+            attribute = session.working.resolve(session.find(args.get("attr", ""), kinds=("attribute",)))
+            owner_ref = attribute.values.get("attr_object_id")
+            owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
+    except (EaeditError, TypeError):
+        return args  # the operation reports what it cannot find
+    element = query.named_type_element(session, owner, name, index_for(session))
+    if element is None or element.values.get("attr_object_type") == "Package":
+        return args
+    return {**args, "type": guid_of(element)}
+
+
+def _checked(session, body: OpRequest) -> dict:
+    """The operation's arguments, checked against its signature (a 400 when they do not fit) and typed."""
+    fn = OPERATIONS.get(body.op)
+    if fn is not None:  # an unknown name is refused by run, with eaedit's message
+        try:
+            inspect.signature(fn).bind(session, **body.args)
+        except TypeError as exc:
+            raise HTTPException(400, detail=f"{body.op}: {exc}") from None
+    return _typed(session, body.op, body.args)
+
+
+def _refused(session, exc: EaeditError) -> HTTPException:
+    hint = WIDEN_HINT if isinstance(exc, ScopeError) and session.scope.focus else ""
+    return HTTPException(400, detail=str(exc) + hint)
+
+
 @router.post("/ops", response_model=OpOutcome, responses={409: {"description": "no session"}})
 def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
     def run(workspace: Workspace) -> OpOutcome:
         session = _session(workspace)
-        fn = OPERATIONS.get(body.op)
-        if fn is not None:  # an unknown name is refused by run, with eaedit's message
-            try:
-                inspect.signature(fn).bind(session, **body.args)
-            except TypeError as exc:
-                raise HTTPException(400, detail=f"{body.op}: {exc}") from None
+        args = _checked(session, body)
         # before the op: what it deletes (and the element showing it) resolves only now
-        named = changes.with_neighbours(session, changes.arg_guids(session, body.args))
+        named = changes.with_neighbours(session, changes.arg_guids(session, args))
         try:
-            result = workspace.run(body.op, body.args, actor=ACTOR)
+            result = workspace.run(body.op, args, actor=ACTOR)
         except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
-            hint = WIDEN_HINT if isinstance(exc, ScopeError) and session.scope.focus else ""
-            raise HTTPException(400, detail=str(exc) + hint) from None
+            raise _refused(session, exc) from None
         logged = session.log[-1]
         touched = changes.merge([*changes.with_neighbours(session, [result.guid, *logged.created]), *named])
         _emit(request, model, "op", touched)
@@ -220,6 +295,28 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
             warnings=[str(w) for w in result.warnings],
             touched=touched,
         )
+
+    return with_workspace(request, model, run)
+
+
+@router.post("/ops/preview", response_model=OpPreview, responses={409: {"description": "no session"}})
+def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
+    """What the operation would do (its warnings: a linked association it would delete, say), from running it and
+    undoing it at once. Nothing is logged, saved or announced; a refusal is a 400 as for ``POST ops``."""
+
+    def run(workspace: Workspace) -> OpPreview:
+        session = _session(workspace)
+        args = _checked(session, body)
+        named = changes.with_neighbours(session, changes.arg_guids(session, args))
+
+        def touched(s, result) -> list[str]:
+            return changes.with_neighbours(s, [result.guid, *s.log[-1].created])
+
+        try:
+            result, done = workspace.preview(body.op, args, actor=ACTOR, observe=touched)
+        except EaeditError as exc:
+            raise _refused(session, exc) from None
+        return OpPreview(warnings=[str(w) for w in result.warnings], touched=changes.merge([*done, *named]))
 
     return with_workspace(request, model, run)
 

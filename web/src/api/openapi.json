@@ -1207,6 +1207,31 @@
         "title": "OpOutcome",
         "type": "object"
       },
+      "OpPreview": {
+        "description": "What an operation would do, from running it and undoing it: nothing is kept, logged or announced.",
+        "properties": {
+          "touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Touched",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "warnings",
+          "touched"
+        ],
+        "title": "OpPreview",
+        "type": "object"
+      },
       "OpRequest": {
         "properties": {
           "args": {
@@ -1224,6 +1249,49 @@
           "op"
         ],
         "title": "OpRequest",
+        "type": "object"
+      },
+      "ResumePreview": {
+        "description": "What resuming the saved session (or replaying a stale one onto the new file) would keep.",
+        "properties": {
+          "failing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failing"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "integer"
+          },
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kept",
+          "total",
+          "failing",
+          "rejected"
+        ],
+        "title": "ResumePreview",
         "type": "object"
       },
       "SessionInfo": {
@@ -1269,6 +1337,17 @@
               }
             ],
             "title": "Policy"
+          },
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected"
           },
           "saved": {
             "title": "Saved",
@@ -2024,6 +2103,59 @@
         "summary": "Run Op"
       }
     },
+    "/api/models/{model}/ops/preview": {
+      "post": {
+        "description": "What the operation would do (its warnings: a linked association it would delete, say), from running it and\nundoing it at once. Nothing is logged, saved or announced; a refusal is a 400 as for ``POST ops``.",
+        "operationId": "preview_op_api_models__model__ops_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "no session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Op"
+      }
+    },
     "/api/models/{model}/ops/undo": {
       "post": {
         "operationId": "undo_op_api_models__model__ops_undo_post",
@@ -2159,7 +2291,7 @@
         "summary": "Get Session"
       },
       "post": {
-        "description": "Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as\nit is now. ``refocus`` gives the open session a new focus and policy, keeping its changes.",
+        "description": "Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as\nit is now (``GET session/resume-preview`` says first what it would keep). ``refocus`` gives the open session a\nnew focus and policy, keeping its changes.",
         "operationId": "open_session_api_models__model__session_post",
         "parameters": [
           {
@@ -2194,7 +2326,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "a session is already open, or a saved one exists and resume is false; with refocus: no session"
+            "description": "a session is already open, or a saved one exists and resume is false; with refocus: no session, or the session is stale (replay it first)"
           },
           "422": {
             "content": {
@@ -2267,6 +2399,46 @@
           }
         },
         "summary": "Commit Session"
+      }
+    },
+    "/api/models/{model}/session/resume-preview": {
+      "get": {
+        "description": "What resuming the saved session, or replaying the open stale one onto the file as it is now, would keep: the\nworking file replayed into a throwaway session. Nothing changes.",
+        "operationId": "resume_preview_api_models__model__session_resume_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Preview"
       }
     },
     "/api/models/{model}/tree": {

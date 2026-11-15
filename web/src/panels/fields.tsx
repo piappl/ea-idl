@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { ApiError, api, errorMessage } from "../api/client";
-import { runOp } from "../api/edit";
+import { type OpPreview, previewOp, runOp } from "../api/edit";
 import type { components } from "../api/types";
 import { useUi } from "../state";
 
@@ -31,9 +31,17 @@ export const onValue = (d: Draft): Draft => (d.saved ? IDLE : d);
 /** The message to show under a field: eaedit's own text, without the HTTP status. */
 export const messageOf = (e: unknown) => (e instanceof ApiError ? e.detail : errorMessage(e));
 
+/** Thrown by a save the user called off (a confirm answered Cancel): the draft is dropped, with no error. */
+export class Cancelled extends Error {
+  constructor() {
+    super("cancelled");
+    this.name = "Cancelled";
+  }
+}
+
 /**
  * Commit a draft: nothing when untouched or equal to the model value; a `validate` refusal or a failed save
- * keeps the typed text and carries the message.
+ * keeps the typed text and carries the message; a save the user cancelled shows the model value again.
  */
 export async function commitDraft(
   d: Draft,
@@ -51,6 +59,7 @@ export async function commitDraft(
     await save(d.text);
     return { text: d.text, error: null, saved: true };
   } catch (e) {
+    if (e instanceof Cancelled) return IDLE;
     return { text: d.text, error: messageOf(e), saved: false };
   }
 }
@@ -132,19 +141,33 @@ export function formatMultiplicity(lower: unknown, upper: unknown): string {
   return `${lower ?? ""}..${upper ?? ""}`;
 }
 
+/** eaedit's warning for a linked association that an attribute change deletes. */
+const DELETES_ASSOCIATION = /^link-followed: linked association deleted/;
+
 /**
- * What to send as an attribute's type: the element GUID when the text names one model classifier, so eaedit sets
- * the classifier; else the text itself. A qualified name decides; a plain name is looked up as eaedit links types
- * (`query.type_target`): in the owner's package (`ownerPackage`) first, else the one classifier of that name.
+ * Retype attribute `a` to the text typed (eaedit links it: the server resolves a plain name). A linked
+ * attribute's retype is previewed first; when it would delete the association, the user confirms (Cancel throws
+ * `Cancelled`, and nothing is sent).
  */
-export function resolveType(text: string, types: TypeOption[], ownerPackage?: string): string {
-  const t = text.trim();
-  const byPath = types.find((o) => o.guid && o.qualified_name === t);
-  if (byPath?.guid) return byPath.guid;
-  const named = types.filter((o) => o.name === t && o.guid);
-  const local = named.filter((o) => ownerPackage && o.package === ownerPackage);
-  const pick = local.length === 1 ? local[0] : named.length === 1 ? named[0] : null;
-  return pick?.guid ?? t;
+export async function retype<T>(
+  a: { guid: string; name: string | null; type?: string | null; link?: string | null },
+  typed: string,
+  preview: (args: Record<string, unknown>) => Promise<OpPreview>,
+  update: (fields: Record<string, unknown>) => Promise<T>,
+): Promise<T> {
+  const type = typed.trim();
+  if (a.link === "linked") {
+    const { warnings } = await preview({ attr: a.guid, type });
+    if (
+      warnings.some((w) => DELETES_ASSOCIATION.test(w)) &&
+      !window.confirm(
+        `Retyping ${a.name} to ${type} deletes its association to ${a.type}. Continue?`,
+      )
+    ) {
+      throw new Cancelled();
+    }
+  }
+  return update({ type });
 }
 
 // ---------------------------------------------------------------- data
@@ -194,6 +217,18 @@ export function useOp(focus: string) {
       }
     },
     [model, focus, queryClient],
+  );
+}
+
+/** Preview ops on the current model (see `previewOp`); `focus` as for `useOp`. */
+export function usePreview(focus: string) {
+  const model = useUi((s) => s.model);
+  return useCallback(
+    (op: string, args: Record<string, unknown>) => {
+      if (model === null) return Promise.reject(new Error("no model"));
+      return previewOp(model, op, args, focus);
+    },
+    [model, focus],
   );
 }
 

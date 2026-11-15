@@ -15,15 +15,15 @@ import {
   FieldError,
   keyAction,
   multiplicityField,
-  resolveType,
+  retype,
   Section,
   useAction,
-  useCatalogue,
   useDraft,
+  usePreview,
 } from "../fields";
 import { deleteChoices, TYPES_LIST, TypeOptions } from "./Attribute";
 import { addAll, isRowPaste, pastedArgs, UNNAMED } from "./paste";
-import type { Attr } from "./shared";
+import { type Attr, focusOf } from "./shared";
 
 type OpRun = (op: string, args: Record<string, unknown>) => Promise<OpOutcome>;
 type Op = { op: string; args: Record<string, unknown> };
@@ -197,7 +197,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
     ? d.literal_rows.map((l) => ({ guid: l.guid, name: l.name, notes: l.notes, link: null }))
     : d.attributes;
   const select = useUi((s) => s.select);
-  const { data: cat } = useCatalogue();
+  const preview = usePreview(focusOf(d));
   const action = useAction();
   const [notesOpen, setNotesOpen] = useState<ReadonlySet<string>>(new Set());
   const [focusNew, setFocusNew] = useState<string | null>(null);
@@ -228,7 +228,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
     });
   const pasteRows = (text: string) =>
     action.run(async () => {
-      const all = pastedArgs(text, d.guid, literals, cat?.types ?? [], d.refs.package);
+      const all = pastedArgs(text, d.guid, literals);
       await addAll(all, (args) => run("add_attribute", args));
     });
   const enter = (i: number) => (committed: boolean) => {
@@ -337,7 +337,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
                           ? "unknown type – not a primitive and no class of this name"
                           : undefined
                       }
-                      save={(t) => save({ type: resolveType(t, cat?.types ?? [], d.refs.package) })}
+                      save={(t) => retype(a, t, (args) => preview("update_attribute", args), save)}
                       onEnter={enter(i)}
                       onPasteRows={pasteRows}
                     />

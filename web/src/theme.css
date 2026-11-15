@@ -627,7 +627,8 @@ button.chip.focus {
   cursor: default;
 }
 
-.bar button.primary {
+/* as specific as the plain bar button rule above, so the accent wins */
+.bar button.primary:not(.chip):not(.legend-btn) {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;

@@ -17,21 +17,27 @@ from eaedit.errors import EaeditError
 from eaedit.mcp.idl import idl_diff
 from eaedit.mcp.report import change_report, diagram_file_stems
 from eaedit.mcp.words import agent_words
-from eaedit.mcp.workspace import REJECTED_FILE, WORKING_FILE, OpenResult, Workspace
+from eaedit.mcp.workspace import REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
 
 CHANGES_FILE = "changes.yaml"
 REPORTS_DIR = "reports"
 #: The server's own files in the output directory: no change package may take their place.
 _RESERVED = {WORKING_FILE, REJECTED_FILE, REPORTS_DIR}
+#: The rejected logs of later partial resumes (``REJECTED_N``).
+_RESERVED_N = re.compile(re.escape(REJECTED_N).replace(r"\{n\}", r"\d+"))
+
+
+def _reserved(name: str) -> bool:
+    return name.lower() in _RESERVED or _RESERVED_N.fullmatch(name.lower()) is not None
 
 
 def _safe_name(name: str) -> str:
-    if name.strip().startswith(".") or name.strip().lower() in _RESERVED:
+    if name.strip().startswith(".") or _reserved(name.strip()):
         raise EaeditError(f"{name!r} is reserved for the server's own files; pick another name")
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", name).strip(".")
     if not safe:
         raise EaeditError("give the change package a name")
-    if safe.lower() in _RESERVED:
+    if _reserved(safe):
         raise EaeditError(f"{name!r} is reserved for the server's own files; pick another name")
     return safe
 

@@ -488,8 +488,11 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   model; Discard asks with the count, then drops the session. Both are checked against the server: if operations
   arrived since the page last looked it is refused until you have seen the new count. A commit is refused when the
   file changed underneath: the stale alert offers "Replay my changes onto the new file" (the session is re-opened on
-  the file as it is now and its changes replayed) next to Discard. A change that no longer applies stops the replay,
-  says so, and the full log is kept beside the working file.
+  the file as it is now and its changes replayed) next to Discard. The replay is tried first on a throwaway copy:
+  when a change no longer applies, it asks "Replay will keep k of N changes; the rest are saved to <file>. Continue?".
+  The full log is kept beside the working file (`working.rejected.yaml`, or `working.rejected-<n>.yaml` so that no
+  earlier one is overwritten). Resuming saved changes asks the same way. Widening the focus of a stale session is
+  refused until it is replayed.
 - **Saved sessions.** The session's changes are saved in the working file after every operation, so they survive a
   restart of the server. A server that finds them offers "Resume N saved changes" and "Discard them" in the top bar;
   until you choose, an edit is refused with a pointer to those buttons (nothing is discarded on its own). A session
@@ -511,7 +514,10 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   literals take name and notes only. The link column is a toggle: clicking a hollow ○ runs `link_attribute`, clicking
   a filled ● runs `unlink_attribute`. The "link N" button above the grid links every unlinked attribute that can be.
   Renaming, retyping, changing the multiplicity of or deleting a linked attribute moves its Association too (see the
-  follow-on rules under [Operations](#operations)); the operation's `link-followed` warnings come back with it.
+  follow-on rules under [Operations](#operations)); the operation's `link-followed` warnings come back with it. A
+  retype that would delete the association (the new type is a primitive, say) asks first: the server tries it and
+  takes it back (`POST /ops/preview`), and only on OK is it sent. A type is sent as typed; the server links a plain
+  name by eaedit's rule (the owner's package first, else the one element of that name) and sets the classifier.
 - The UI never creates an attribute or an association by itself: an association comes from the link toggle, and an
   attribute from the grid.
 

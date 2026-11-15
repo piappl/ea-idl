@@ -157,6 +157,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/ops/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Op
+         * @description What the operation would do (its warnings: a linked association it would delete, say), from running it and
+         *     undoing it at once. Nothing is logged, saved or announced; a refusal is a 400 as for ``POST ops``.
+         */
+        post: operations["preview_op_api_models__model__ops_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/ops/undo": {
         parameters: {
             query?: never;
@@ -187,7 +208,8 @@ export interface paths {
         /**
          * Open Session
          * @description Open the session; ``resume`` replays a saved one, and on an open stale session rebases it onto the file as
-         *     it is now. ``refocus`` gives the open session a new focus and policy, keeping its changes.
+         *     it is now (``GET session/resume-preview`` says first what it would keep). ``refocus`` gives the open session a
+         *     new focus and policy, keeping its changes.
          */
         post: operations["open_session_api_models__model__session_post"];
         /**
@@ -216,6 +238,27 @@ export interface paths {
          *     is a 409 and nothing is written.
          */
         post: operations["commit_session_api_models__model__session_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/session/resume-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resume Preview
+         * @description What resuming the saved session, or replaying the open stale one onto the file as it is now, would keep: the
+         *     working file replayed into a throwaway session. Nothing changes.
+         */
+        get: operations["resume_preview_api_models__model__session_resume_preview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -605,6 +648,16 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * OpPreview
+         * @description What an operation would do, from running it and undoing it: nothing is kept, logged or announced.
+         */
+        OpPreview: {
+            /** Touched */
+            touched: string[];
+            /** Warnings */
+            warnings: string[];
+        };
         /** OpRequest */
         OpRequest: {
             /**
@@ -616,6 +669,20 @@ export interface components {
             };
             /** Op */
             op: string;
+        };
+        /**
+         * ResumePreview
+         * @description What resuming the saved session (or replaying a stale one onto the new file) would keep.
+         */
+        ResumePreview: {
+            /** Failing */
+            failing: string | null;
+            /** Kept */
+            kept: number;
+            /** Rejected */
+            rejected: string | null;
+            /** Total */
+            total: number;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -634,6 +701,8 @@ export interface components {
             pending: number;
             /** Policy */
             policy: string | null;
+            /** Rejected */
+            rejected?: string | null;
             /** Saved */
             saved: number;
             /** Stale */
@@ -1028,6 +1097,48 @@ export interface operations {
             };
         };
     };
+    preview_op_api_models__model__ops_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpPreview"];
+                };
+            };
+            /** @description no session */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     undo_op_api_models__model__ops_undo_post: {
         parameters: {
             query?: never;
@@ -1121,7 +1232,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionInfo"];
                 };
             };
-            /** @description a session is already open, or a saved one exists and resume is false; with refocus: no session */
+            /** @description a session is already open, or a saved one exists and resume is false; with refocus: no session, or the session is stale (replay it first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1200,6 +1311,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_preview_api_models__model__session_resume_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumePreview"];
+                };
             };
             /** @description Validation Error */
             422: {

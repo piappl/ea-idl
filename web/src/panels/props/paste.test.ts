@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { TypeOption } from "../fields";
 import { addAll, isRowPaste, parseRows, pastedArgs, UNNAMED } from "./paste";
 
 describe("parseRows", () => {
@@ -51,37 +50,29 @@ describe("isRowPaste", () => {
   });
 });
 
-const TYPES: TypeOption[] = [
-  { name: "Identifier", guid: "{ID}", qualified_name: "M::types::Identifier", package: "{TYPES}" },
-  { name: "Thing", guid: "{T1}", qualified_name: "M::a::Thing", package: "{A}" },
-  { name: "Thing", guid: "{T2}", qualified_name: "M::b::Thing", package: "{B}" },
-  { name: "long", guid: null, qualified_name: null, package: null },
-];
-
 describe("pastedArgs", () => {
   it("names a nameless row (unnamed) and sends only the cells given", () => {
-    expect(pastedArgs("\tlong", "{EL}", false, TYPES)).toEqual([
+    expect(pastedArgs("\tlong", "{EL}", false)).toEqual([
       { el: "{EL}", name: UNNAMED, type: "long" },
     ]);
-    expect(pastedArgs("a", "{EL}", false, TYPES)).toEqual([{ el: "{EL}", name: "a" }]);
+    expect(pastedArgs("a", "{EL}", false)).toEqual([{ el: "{EL}", name: "a" }]);
   });
 
-  it("types by the classifier's GUID (owner's package first) and sets multiplicity and notes", () => {
-    expect(pastedArgs("a\tIdentifier\t0..*\tsome notes", "{EL}", false, TYPES)).toEqual([
-      { el: "{EL}", name: "a", type: "{ID}", lower: "0", upper: "*", notes: "some notes" },
+  it("sends the type as pasted (the server links it) and sets multiplicity and notes", () => {
+    expect(pastedArgs("a\t Identifier \t0..*\tsome notes", "{EL}", false)).toEqual([
+      { el: "{EL}", name: "a", type: "Identifier", lower: "0", upper: "*", notes: "some notes" },
     ]);
-    expect(pastedArgs("a\tThing", "{EL}", false, TYPES, "{B}")[0].type).toBe("{T2}");
-    expect(pastedArgs("a\tThing", "{EL}", false, TYPES)[0].type).toBe("Thing");
+    expect(pastedArgs("a\tM::b::Thing", "{EL}", false)[0].type).toBe("M::b::Thing");
   });
 
   it("refuses the whole paste for a multiplicity that does not parse", () => {
-    expect(() => pastedArgs("a\tlong\t1\nb\tlong\tx..y", "{EL}", false, TYPES)).toThrow(
+    expect(() => pastedArgs("a\tlong\t1\nb\tlong\tx..y", "{EL}", false)).toThrow(
       /^row 2: not a multiplicity/,
     );
   });
 
   it("takes only name and notes for literals", () => {
-    expect(pastedArgs("RED\tx\tbad\tthe red one\n\tq", "{EN}", true, TYPES)).toEqual([
+    expect(pastedArgs("RED\tx\tbad\tthe red one\n\tq", "{EN}", true)).toEqual([
       { el: "{EN}", name: "RED", notes: "the red one" },
       { el: "{EN}", name: UNNAMED },
     ]);

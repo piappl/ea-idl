@@ -202,6 +202,21 @@ class SessionInfo(BaseModel):
     follow_ons: bool = True
     #: Only in the answer to an open: a resume that stopped at a failing operation says so here.
     notice: str | None = None
+    #: Only in the answer to an open: the file a resume that stopped at a failing operation kept the full log in.
+    rejected: str | None = None
+
+
+class ResumePreview(BaseModel):
+    """What resuming the saved session (or replaying a stale one onto the new file) would keep."""
+
+    #: Operations that would replay.
+    kept: int
+    #: Operations in the working file.
+    total: int
+    #: ``op <i> <call>: <reason>`` of the first operation that would fail; None when all would replay.
+    failing: str | None
+    #: The file the full log would be kept in; None when all would replay.
+    rejected: str | None
 
 
 class SessionOpen(BaseModel):
@@ -228,6 +243,14 @@ class OpOutcome(BaseModel):
     warnings: list[str]
     #: GUIDs of the model items the operation touched, and of the elements listing them (an attribute's element, a
     #: connector's ends).
+    touched: list[str]
+
+
+class OpPreview(BaseModel):
+    """What an operation would do, from running it and undoing it: nothing is kept, logged or announced."""
+
+    warnings: list[str]
+    #: As ``OpOutcome.touched``.
     touched: list[str]
 
 

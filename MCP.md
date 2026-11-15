@@ -154,8 +154,8 @@ Nothing is written to the model except by `commit` and by the commit that follow
 - `check.txt`: new integrity issues and catalogue warnings.
 
 A name that exists is refused unless `overwrite=true`, and so are the names of the server's own files
-(`working.yaml`, `working.rejected.yaml`, `reports`) and names starting with `.`. `commit` also saves its report as
-`<out>/reports/<timestamp>.md`.
+(`working.yaml`, `working.rejected.yaml`, `working.rejected-<n>.yaml`, `reports`) and names starting with `.`.
+`commit` also saves its report as `<out>/reports/<timestamp>.md`.
 
 `apply_changes(path)` takes the package directory (relative paths are under the output directory) or a change file.
 It is all or nothing: if one operation fails, no session is left open and the error names the operation. New rows
@@ -187,7 +187,8 @@ that is not stale it refuses. The resumed session keeps the saved focus and poli
 ones.
 
 A resume replays the operations in order. If one no longer applies, it stops there: the session keeps the operations
-before it, the full original log is copied to `<out>/working.rejected.yaml`, and the reply names that file, the failing
+before it, the full original log is copied to `<out>/working.rejected.yaml` (`working.rejected-<n>.yaml`, the next free
+n, when that exists: no rejected log is overwritten), and the reply names that file, the failing
 operation with its arguments, and how many operations followed it.
 
 ## IDL

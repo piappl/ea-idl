@@ -199,7 +199,9 @@ def test_commit_reports_even_when_report_file_cannot_be_written(qea_copy, nafv4_
     assert ws.session is None
 
 
-@pytest.mark.parametrize("name", ["working.yaml", "working.rejected.yaml", "reports", "REPORTS", ".hidden", "..x"])
+@pytest.mark.parametrize(
+    "name", ["working.yaml", "working.rejected.yaml", "working.rejected-3.yaml", "reports", "REPORTS", ".hidden", "..x"]
+)
 def test_export_refuses_reserved_names(qea_copy, nafv4_path, tmp_path, name):
     _, ws = _workspace(qea_copy, nafv4_path, tmp_path)
     _edit(ws)

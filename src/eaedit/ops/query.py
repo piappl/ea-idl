@@ -257,7 +257,12 @@ def _type_element(session, attribute: Record, owner: Record | None, index=None) 
         found = session.working.resolve(classifier)
         if found is not None:
             return found
-    name = attribute.values.get("attr_type")
+    return named_type_element(session, owner, attribute.values.get("attr_type"), index)
+
+
+def named_type_element(session, owner: Record | None, name: str | None, index=None) -> Record | None:
+    """The element a type name links to for an attribute of ``owner``: the first of that name in the owner's
+    package, else the one element of that name in the model (None: no element, or several elsewhere)."""
     if not name:
         return None
     if index is not None:

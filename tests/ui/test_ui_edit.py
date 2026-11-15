@@ -55,6 +55,7 @@ def test_session_closed_at_start(client):
         "saved": 0,
         "follow_ons": True,
         "notice": None,
+        "rejected": None,
     }
 
 
@@ -546,3 +547,139 @@ def test_commit_expected_pending_guard(client, model_copy):
     info = client.get(f"{API}/session").json()
     assert info["open"] and info["pending"] == 1
     assert client.post(f"{API}/session/commit", params={"expected_pending": 1}).status_code == 200
+
+
+def _change_on_disk(model_copy, store):
+    other = Session.open(model_copy, focus=[], policy="off")
+    other.run("update_element", el=store, notes="changed elsewhere")
+    other.commit()
+    other.backend.close()
+
+
+def test_refocus_while_stale_409(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    working = _workspace(client.app).working_file
+    saved = working.read_text()
+    _change_on_disk(model_copy, store)
+    r = client.post(f"{API}/session", json={"focus": [], "refocus": True})
+    assert r.status_code == 409 and r.json() == {"detail": UI_STALE}
+    info = client.get(f"{API}/session").json()
+    assert info["open"] and info["stale"] and info["pending"] == 1 and len(info["focus"]) == 1
+    assert working.read_text() == saved
+
+
+def _append_failing_op(working, name):
+    data = yaml.safe_load(working.read_text())
+    data["ops"].append({"op": "delete_element", "at": "2026-01-02 03:04:05", "args": {"el": f"Model::{name}"}})
+    working.write_text(yaml.safe_dump(data))
+
+
+def test_partial_resumes_keep_every_rejected_file(client, model_copy):
+    again = _saved_session(client, model_copy, n=1)
+    out = _workspace(again.app).working_file.parent
+    _append_failing_op(out / "working.yaml", "nope1")
+    first = _resume(again)
+    assert first["rejected"] == str(out / "working.rejected.yaml") and first["rejected"] in first["notice"]
+    again = _restart(model_copy)
+    _append_failing_op(out / "working.yaml", "nope2")
+    second = _resume(again)
+    assert second["rejected"] == str(out / "working.rejected-1.yaml")
+    assert "nope1" in (out / "working.rejected.yaml").read_text()
+    assert "nope2" in (out / "working.rejected-1.yaml").read_text()
+    assert again.get(f"{API}/session").json()["rejected"] is None  # only in the answer to an open
+
+
+def test_resume_preview(client, model_copy):
+    assert client.get(f"{API}/session/resume-preview").json() == {
+        "kept": 0,
+        "total": 0,
+        "failing": None,
+        "rejected": None,
+    }
+    again = _saved_session(client, model_copy, n=2)
+    working = _workspace(again.app).working_file
+    assert again.get(f"{API}/session/resume-preview").json()["kept"] == 2
+    _append_failing_op(working, "nope")
+    saved = working.read_text()
+    preview = again.get(f"{API}/session/resume-preview").json()
+    assert preview["kept"] == 2 and preview["total"] == 3
+    assert preview["failing"].startswith("op 3 delete_element(el='Model::nope'): ")
+    assert preview["rejected"] == str(working.parent / "working.rejected.yaml")
+    assert working.read_text() == saved and not (working.parent / "working.rejected.yaml").exists()
+    assert again.get(f"{API}/session").json()["open"] is False
+
+
+def _linked_attribute(client, store):
+    """Store's first attribute, linked to its type's element by an association."""
+    attr = client.get(f"{API}/items/{store}").json()["attributes"][0]["guid"]
+    if not client.get(f"{API}/items/{attr}").json()["refs"].get("association"):
+        assert client.post(f"{API}/ops", json={"op": "link_attribute", "args": {"attr": attr}}).status_code == 200
+    return attr
+
+
+def test_op_preview_reports_the_follow_on_and_changes_nothing(client, model_copy, monkeypatch):
+    store = _guid(model_copy, STORE)
+    _open(client, policy="connected")
+    attr = _linked_attribute(client, store)
+    item = client.get(f"{API}/items/{attr}").json()
+    association = item["refs"]["association"]
+    info = client.get(f"{API}/session").json()
+    working = _workspace(client.app).working_file
+    saved = working.read_text() if working.exists() else None
+    events = []
+    monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
+    body = {"op": "update_attribute", "args": {"attr": attr, "type": "long"}}
+    r = client.post(f"{API}/ops/preview", json=body)
+    assert r.status_code == 200, r.text
+    preview = r.json()
+    assert any("deleted" in w for w in preview["warnings"]), preview
+    assert attr in preview["touched"] and association in preview["touched"]
+    assert events == []
+    assert client.get(f"{API}/session").json() == info
+    assert (working.read_text() if working.exists() else None) == saved
+    after = client.get(f"{API}/items/{attr}").json()
+    assert after["type"] == item["type"] and after["refs"]["association"] == association
+
+
+def test_op_preview_refusal_400(client, model_copy):
+    _open(client)
+    r = client.post(f"{API}/ops/preview", json={"op": "update_element", "args": {"el": "Model::nope", "name": "x"}})
+    assert r.status_code == 400
+    assert client.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_plain_type_name_resolves_on_the_server(client, model_copy, monkeypatch):
+    store = _guid(model_copy, STORE)
+    outside = _guid(model_copy, OUTSIDE)
+    _open(client, focus=(), policy="off")
+
+    def op(op_name, **args):
+        return client.post(f"{API}/ops", json={"op": op_name, "args": args})
+
+    local = op("create_element", package=DATA, name="Dup").json()["guid"]
+    op("create_element", package="Model::core::message", name="Dup")
+    sent = []
+    original = Workspace.run
+
+    def spy(self, op_name, args, actor=None):
+        sent.append(args.get("type"))
+        return original(self, op_name, args, actor)
+
+    monkeypatch.setattr(Workspace, "run", spy)
+    # the owner's package first
+    assert op("add_attribute", el=store, name="a", type="Dup").status_code == 200
+    assert sent[-1] == local
+    attr = client.get(f"{API}/items/{store}").json()["attributes"][-1]["guid"]
+    assert op("update_attribute", attr=attr, type=" Dup ").status_code == 200
+    assert sent[-1] == local
+    # else the one element of that name
+    assert op("update_attribute", attr=attr, type="Store").status_code == 200
+    assert sent[-1] == store
+    # ambiguous from elsewhere, a path, a GUID and a primitive go as typed
+    op("add_attribute", el=outside, name="b", type="Dup")
+    assert sent[-1] == "Dup"
+    for typed in (STORE, store, "long"):
+        assert op("update_attribute", attr=attr, type=typed).status_code == 200
+        assert sent[-1] == typed
