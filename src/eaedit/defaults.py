@@ -379,13 +379,14 @@ def _layered(session, table: str, values: dict[str, Any], kind_type: str):
 def new_row(session, table: str, values: dict[str, Any], kind_type: str = "*") -> Record:
     """A complete row for a table not keyed by GUID (diagram objects and links), layered like ``new_record``.
 
-    The key comes from ``values`` (a DUID in ObjectStyle, or the natural key columns). Not yet put.
+    The key comes from ``values`` (a DUID in ObjectStyle, or the natural key columns), the provisional row id from
+    ``session.new_rid``, so the change set inserts rows in the order they were made. Not yet put.
     """
     spec, row = _layered(session, table, values, kind_type)
     key = candidate_key(spec, row)
     if key is None:
         raise ValueError(f"{table} row has no key")
-    return Record(table, key, row)
+    return Record(table, key, row, session.new_rid(table))
 
 
 def new_record(session, table: str, values: dict[str, Any], kind_type: str = "*") -> Record:

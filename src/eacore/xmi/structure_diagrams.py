@@ -255,7 +255,7 @@ class _Diagrams:
                 ctx.add_child(ctx.index.diagram_list, "\n".join(texts), what, after=after)
             else:
                 first = next(t for t in diagrams if t not in movers)
-                self.insert_before(ctx, first, texts, what)
+                ctx.insert_before(first, texts, what)
 
     def moved_tree(
         self, ctx: Context, diagrams: list[int], packages: list[str | None]
@@ -341,7 +341,7 @@ class _Diagrams:
     @staticmethod
     def new_entries(ctx: Context, key: Key) -> list[tuple[Any, Record, int]]:
         """The objects inserted on diagram ``key``, each with its new Instance_ID (R2)."""
-        return [(None, r, ctx.next_instance()) for r in _Diagrams.inserted(ctx, _OBJECTS, key)]
+        return [(None, r, ctx.instance_of(r)) for r in _Diagrams.inserted(ctx, _OBJECTS, key)]
 
     @staticmethod
     def object_text(ctx: Context, record: Record, seqno: int) -> str:
@@ -402,9 +402,7 @@ class _Diagrams:
         if before:
             ctx.add_child(ctx.index.diagram_list, text, what, after=before[-1])
             return
-        start = element_span(ctx.doc, diagrams[0])[0]
-        pad = "\t" * ctx.doc.tags[diagrams[0]].depth
-        ctx.edits.append(TextEdit(start, start, "".join(pad + line + "\n" for line in text.split("\n")), what))
+        ctx.insert_before(diagrams[0], text.split("\n"), what)
 
     def place_among_moves(self, ctx: Context, package: Key, text: str, what: str) -> bool:
         """R3 with the change set's package moves applied (probe 5 made diagrams and moved a package in one pass):
@@ -434,9 +432,7 @@ class _Diagrams:
         first = next((t for t in diagrams if t not in movers), None)
         if first is None:
             raise Refused("every diagram of this export moves: the new one has no place among them (not evidenced)")
-        start = element_span(ctx.doc, first)[0]
-        pad = "\t" * ctx.doc.tags[first].depth
-        ctx.edits.append(TextEdit(start, start, "".join(pad + line + "\n" for line in text.split("\n")), what))
+        ctx.insert_before(first, text.split("\n"), what)
         return True
 
     def plan(self, ctx: Context, key: Key, what: str) -> None:
@@ -471,7 +467,7 @@ class _Diagrams:
                 ctx.cut(t, {(t, "seqno"): str(place)}, what) if t is not None else self.object_text(ctx, r, place)
                 for place, (t, r, _) in enumerate(order, 1)
             ]
-            self.insert_before(ctx, tags[0], pieces, what)
+            ctx.insert_before(tags[0], pieces, what)
         for text in new_links:
             ctx.add_child(elements, text, what)
         if not order and not new_links and all(ctx.is_removed(i) for i in kids):
@@ -487,7 +483,7 @@ class _Diagrams:
                 pending.append(self.object_text(ctx, record, place))
                 continue
             if pending:
-                self.insert_before(ctx, t, pending, what)
+                ctx.insert_before(t, pending, what)
                 pending = []
             if ctx.get(t, "seqno") != str(place):
                 ctx.set_attr(t, "seqno", str(place), what)
@@ -500,13 +496,7 @@ class _Diagrams:
             ctx.edits.append(TextEdit(end, end, "".join(f"{pad}{p}\n" for p in pending), what))
         else:
             # no object stays: before the first link, or where the first object was
-            self.insert_before(ctx, (links or tags)[0], pending, what)
-
-    @staticmethod
-    def insert_before(ctx: Context, anchor: int, pieces: list[str], what: str) -> None:
-        start = element_span(ctx.doc, anchor)[0]
-        pad = "\t" * ctx.doc.tags[anchor].depth
-        ctx.edits.append(TextEdit(start, start, "".join(f"{pad}{p}\n" for p in pieces), what))
+            ctx.insert_before((links or tags)[0], pending, what)
 
     @staticmethod
     def renumber(ctx: Context) -> list[str]:
@@ -585,11 +575,19 @@ class _DiagramObjects:
         element = record.values.get("attr_object_id")
         if element not in shown(ctx, diagram):
             # F4, D9: EA leaves out a link whose end is no longer shown, so such a link must go with the object
-            ends = [
-                f"{_LINKS} {key_str(r.key)}"
+            links = [
+                r
                 for r in rows_of(ctx, _LINKS, "attr_diagramid", Ref(_DIAGRAMS, diagram))
                 if (_LINKS, r.key) not in ctx.deleted and _ends_at(ctx, r, element)
             ]
+            messages = [f"{_LINKS} {key_str(r.key)}" for r in links if _is_message(ctx, r)]
+            if messages:
+                # a lifeline: its messages' links go only with the messages, which are not edited
+                raise Refused(
+                    f"its element is an end of the sequence message links {', '.join(messages)}: editing a sequence "
+                    "message is not observed in EA (R6)"
+                )
+            ends = [f"{_LINKS} {key_str(r.key)}" for r in links]
             if ends:
                 raise Refused(
                     f"its element is an end of {', '.join(ends)}, which stays on the diagram: EA leaves a link out "
@@ -644,6 +642,13 @@ class _DiagramLinks:
 
     def update(self, ctx: Context, update: Update, record: Record) -> None:
         """A link's values are the value path's."""
+
+
+def _is_message(ctx: Context, link: Record) -> bool:
+    """Whether diagram link ``link`` shows a sequence message."""
+    ref = link.values.get("attr_connectorid")
+    connector = ctx.records.get("t_connector", ref.key) if isinstance(ref, Ref) else None
+    return connector is not None and connector.values.get("attr_connector_type") == "Sequence"
 
 
 def _ends_at(ctx: Context, link: Record, element: Any) -> bool:

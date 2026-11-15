@@ -309,3 +309,22 @@ def test_rect_is_logged_as_list(nafv4_path, qea_copy):
     assert session.log[-1].args["rect"] == [10, 20, 100, 90]
     session.set_bounds(diagram, MESSAGE, rect=(0, 0, 50, 50))
     assert session.log[-1].args["rect"] == [0, 0, 50, 50]
+
+
+def test_objects_placed_together_get_instance_ids_in_placing_order(nafv4_path, qea_copy):
+    """Objects placed in one commit all get Sequence 1; EA breaks the tie by Instance_ID, so the rows are inserted in
+    the order they were placed, whatever their random DUIDs."""
+    from eacore.backends import SqlBackend
+
+    path = qea_copy(nafv4_path)
+    session = _open(path)
+    classes = [r.key for r in session.working.records("t_object") if r.values.get("attr_object_type") == "Class"]
+    placed = classes[:6][::-1]
+    diagram = session.create_diagram("Model::p2", "D").guid
+    for i, element in enumerate(placed):
+        session.place(diagram, element, rect=(10 + 150 * i, 20, 100 + 150 * i, 90))
+    session.commit()
+    ref = Ref("t_diagram", diagram)
+    backend = SqlBackend.for_file(path)
+    rows = [r for r in backend.load().records("t_diagramobjects") if r.values["attr_diagram_id"] == ref]
+    assert [r.values["attr_object_id"].key for r in sorted(rows, key=lambda r: r.rid)] == placed

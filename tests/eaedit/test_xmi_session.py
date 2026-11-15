@@ -861,3 +861,44 @@ def test_note_on_connector_refused_on_xmi(tmp_path):
     session.link_note(note, "{02798484-F527-4a81-85D0-06A185EB58DD}")  # dep, shown on canvas
     unwritable = session.preview().unwritable
     assert any(note in r and "attr_pdata4" in r and "not observed" in r for r in unwritable), unwritable
+
+
+def _diagram_named(session, name):
+    (record,) = [r for r in session.working.records("t_diagram") if r.values.get("attr_name") == name]
+    return record.key
+
+
+@pytest.mark.parametrize("placed", [[ALPHA, ZETA, MID], [MID, ALPHA, ZETA], [ZETA, MID, ALPHA]])
+def test_objects_placed_together_stack_in_placing_order_on_xmi(tmp_path, placed):
+    """Objects placed in one commit all get Sequence 1: the tie goes by Instance_ID, newest in front (R3), so they
+    stack in the order they were placed (the last placed in front), whatever their random DUIDs."""
+    path = _probe5(tmp_path)
+    session = _open(path)
+    diagram = _diagram_named(session, "dpkgDiag")
+    for i, element in enumerate(placed):
+        session.place(diagram, element, rect=(1000 + 200 * i, 50, 1100 + 200 * i, 120))
+    _commit(session, path)
+    ref = Ref("t_diagram", diagram)
+    rows = [r for r in XmiBackend(path).load().records("t_diagramobjects") if r.values["attr_diagram_id"] == ref]
+    front = [r.values["attr_object_id"].key for r in sorted(rows, key=lambda r: r.values["attr_sequence"])]
+    assert front[:3] == placed[::-1]
+
+
+def test_structural_edits_commit_on_export_without_diagrams(tmp_path):
+    """An export without the EXT diagrams section (none to place among or renumber): a stage 4 delete and a move
+    commit and verify, and the file still has no diagrams."""
+    data = (DATA / "nafv4-probe5-before.xmi").read_bytes()
+    start, end = data.index(b"\t\t<diagrams>"), data.index(b"</diagrams>") + len(b"</diagrams>\n")
+    path = tmp_path / "nodiagrams.xmi"
+    path.write_bytes(data[:start] + data[end:])
+    session = _open(path)
+    assert list(session.working.records("t_diagram")) == []
+    session.delete_element(OWNER)
+    session.move_element("{9C5D33CB-BE08-4b54-835F-039879E88170}", DATA_PKG)  # Target, end of association toTarget
+    _commit(session, path)
+    records = XmiBackend(path).load()
+    assert records.get("t_object", OWNER) is None
+    assert records.get("t_object", "{9C5D33CB-BE08-4b54-835F-039879E88170}").values["attr_package_id"] == Ref(
+        "t_package", DATA_PKG
+    )
+    assert b"<diagrams>" not in path.read_bytes()

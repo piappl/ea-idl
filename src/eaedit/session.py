@@ -202,6 +202,8 @@ class Session:
         self._baseline_issues: set[tuple] | None = None
         #: GUIDs ``new_guid`` hands out before minting fresh ones (replay seeds it per operation).
         self._guid_queue: list[str] = []
+        #: the last row id ``new_rid`` handed out, per table (from the records' largest; cleared on commit)
+        self._last_rid: dict[str, int] = {}
 
     @classmethod
     def open(
@@ -286,6 +288,19 @@ class Session:
     def new_duid(self) -> str:
         """A diagram object id: characters 1-8 of a minted GUID, so replay reproduces it. Caller retries on a clash."""
         return self.new_guid().strip("{}").replace("-", "")[:8].upper()
+
+    def new_rid(self, table: str) -> int:
+        """A provisional row id for a new ``table`` row not keyed by GUID, after every row id the session has seen.
+
+        It only orders the change set's inserts as the operations made them (``eacore.diff``): EA breaks a tie in
+        Sequence between diagram objects by Instance_ID, so objects placed together stack in the order placed.
+        Each backend allocates the real id on write."""
+        last = self._last_rid.get(table)
+        if last is None:
+            rows = [*self.original.records(table), *self.working.records(table)]
+            last = max((r.rid or 0 for r in rows), default=0)
+        self._last_rid[table] = last + 1
+        return last + 1
 
     def queue_guids(self, guids: Iterable[str]) -> None:
         """GUIDs for the next operation's ``new_guid`` calls, in order (replay reproduces an operation's GUIDs)."""
@@ -534,6 +549,7 @@ class Session:
         else:
             self.original = self.working.copy()
         self._baseline_issues = None
+        self._last_rid.clear()
         self._done.clear()
         self.log.clear()
         self.warnings.clear()

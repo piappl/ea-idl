@@ -230,7 +230,7 @@ and connectors) are built together.
 | Note | create on a diagram, delete (alone or with its package) | UML `ownedComment` with an `annotatedElement` per NoteLink, EA's `uml:Note` element |
 | package | create, delete (recursive: contents, tags, connectors and diagrams go too), move | a moved package's diagrams move into its new place in package-tree order |
 | diagram (`t_diagram`) | create, delete | EA's `diagram` element, after the last diagram of its package's group in package-tree order; `localID` is the next Diagram_ID. A diagram of an element names it as `parent`. A type the export already holds, or Logical |
-| diagram object (`t_diagramobjects`) | place, remove | objects in Sequence order (ties by `Instance_ID`, newest first) with `seqno` renumbered from 1 |
+| diagram object (`t_diagramobjects`) | place, remove | objects in Sequence order (ties by `Instance_ID`, newest first) with `seqno` renumbered from 1; objects placed in one commit take `Instance_ID`s in the order they were placed (as on a `.qea`) |
 | diagram link (`t_diagramlinks`) | show, remove | a new link after the diagram's other links; both ends must be on the diagram |
 
 Refused, with nothing written, naming the record and the reason:

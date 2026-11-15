@@ -31,7 +31,6 @@ from typing import Any
 
 from eacore.changes import Update
 from eacore.records import Key, Record, Ref, key_str
-from eacore.xmi.edits import TextEdit, element_span
 from eacore.xmi.fragments import ext_element, ext_tag, uml_class, uml_comment, uml_package
 from eacore.xmi.index import xmi_id
 from eacore.xmi.plan_context import Context, NewElement, Refused
@@ -212,9 +211,7 @@ class _Elements:
         if not kids:
             ctx.add_child(package, text, what)
             return
-        start = element_span(ctx.doc, kids[0])[0]
-        pad = "\t" * ctx.doc.tags[kids[0]].depth
-        ctx.edits.append(TextEdit(start, start, "".join(f"{pad}{line}\n" for line in text.split("\n")), what))
+        ctx.insert_before(kids[0], text.split("\n"), what)
 
     @staticmethod
     def place_ext(ctx: Context, ref: Any, text: str, what: str, *, package: bool = False) -> None:

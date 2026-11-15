@@ -274,6 +274,12 @@ class Context:
         given with ``wrap`` go together into one new ``<wrap>`` element there."""
         self._inserts.setdefault((parent, after, wrap), []).append((fragment, what))
 
+    def insert_before(self, anchor: int, lines: list[str], what: str) -> None:
+        """Insert ``lines`` right before element ``anchor``, each at its indentation."""
+        start = element_span(self.doc, anchor)[0]
+        pad = "\t" * self.doc.tags[anchor].depth
+        self.edits.append(TextEdit(start, start, "".join(f"{pad}{line}\n" for line in lines), what))
+
     def add_uml(self, place: Place, fragment: str, what: str) -> None:
         """A UML fragment as the last child of an existing element, or into a new element's fragment."""
         if isinstance(place, NewElement):
@@ -302,6 +308,14 @@ class Context:
         """A new diagram object's Instance_ID, after the records' largest (R2): it breaks Sequence ties (R3)."""
         self._instance += 1
         return self._instance
+
+    def instance_of(self, record: Record) -> int:
+        """A new diagram object's Instance_ID: its row id where the change set gives one (the order the objects were
+        made), else ``next_instance`` (R2); it breaks Sequence ties (R3)."""
+        if record.rid is None:
+            return self.next_instance()
+        self._instance = max(self._instance, record.rid)
+        return record.rid
 
     def remove(self, index: int, what: str) -> None:
         if index in self._removed:
