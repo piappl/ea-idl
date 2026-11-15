@@ -1,29 +1,27 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { getModels } from "./api/client";
+import { App } from "./App";
+import { ApiError } from "./api/client";
+import "./theme.css";
 
-const queryClient = new QueryClient();
-
-function Models() {
-  const { data, error } = useQuery({ queryKey: ["models"], queryFn: getModels });
-  if (error) return <p>{String(error)}</p>;
-  if (!data) return <p>Loading...</p>;
-  return (
-    <ul>
-      {data.map((m) => (
-        <li key={m.name}>{m.name}</li>
-      ))}
-    </ul>
-  );
-}
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // a 4xx will not change on retry
+      retry: (count, error) =>
+        !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 3,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <Models />
+        <App />
       </QueryClientProvider>
     </StrictMode>,
   );

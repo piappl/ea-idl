@@ -15,7 +15,7 @@
   "dependencies": {
     "@tanstack/react-query": "5.107.1",
     "@xyflow/react": "12.12.1",
-    "dockview": "8.9.0",
+    "dockview-react": "8.9.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zustand": "5.1.0"
