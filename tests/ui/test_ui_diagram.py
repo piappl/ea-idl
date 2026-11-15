@@ -6,8 +6,9 @@ from eacore.records import Record, Ref
 from eaedit import Session
 from eaedit.ops import OPERATIONS
 from eaedit.diagrams.render import render_working
+from eaedit.diagrams.geometry import from_ea
 from eaedit.resolve import guid_of
-from eaedit.ui.read import diagram
+from eaedit.ui.read import details, diagram
 
 IDENT = "Model::core::data::identifier"
 MESSAGE = "Model::core::message::message"
@@ -84,7 +85,11 @@ def test_dangling_object(s, monkeypatch):
     _tamper(s, monkeypatch, lambda session: session.put(changed))
     v = diagram(s, guid)
     assert len(v.objects) == 5
-    assert sum(o.element is None for o in v.objects) == 1
+    dangling = [o for o in v.objects if o.element is None]
+    assert len(dangling) == 1
+    assert dangling[0].kind == "Unknown"
+    assert dangling[0].rect == from_ea(obj.values)
+    assert dangling[0].off_diagram == 0
 
 
 def test_off_diagram_badge(s):
@@ -128,3 +133,14 @@ def test_matches_server_svg(s):
             assert ",".join(map(str, by_el[g].rect)) == r
         drawn = set(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-hidden="0"', _group(svg, "connectors")))
         assert drawn == {line.connector for line in v.lines}
+
+
+def test_stereotypes_match_details(s):
+    """Every element on every diagram lists the same stereotypes as its properties; some have two or more."""
+    multi = 0
+    for d in s.working.records("t_diagram"):
+        for o in diagram(s, guid_of(d)).objects:
+            if o.element:
+                assert o.stereotypes == details(s, o.element).stereotypes
+                multi += len(o.stereotypes) > 1
+    assert multi

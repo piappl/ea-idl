@@ -5,7 +5,7 @@ from __future__ import annotations
 from eacore.records import Key, Record, Ref
 from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.ops import query
-from eaedit.ops.common import package_twin
+from eaedit.ops.common import package_twin, stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
 from eaedit.ops.diagrams import diagram_objects, shown_element
@@ -299,20 +299,25 @@ def details(session, guid: str) -> Details:
     return result
 
 
-def _off_diagram(session, element: Record, placed: set[Ref]) -> int:
-    """Connectors of ``element`` whose other end is an element that is not on the diagram."""
-    ref = _ref(element)
-    count = 0
-    for c in session.working.records("t_connector"):
-        start, end = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
-        if ref not in (start, end):
+def _off_counts(session, placed: set[Ref]) -> dict[Ref, int]:
+    """Per placed element, the connectors that would be drawn if the other end were placed too (not Sequence) and
+    whose other end is a real element (not a package twin, not dangling) that is not on the diagram."""
+    rs = session.working
+    counts: dict[Ref, int] = {}
+    for c in rs.records("t_connector"):
+        if c.values.get("attr_connector_type") == "Sequence":
             continue
-        if (end if start == ref else start) not in placed:
-            count += 1
-    return count
+        ends = (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
+        for here, other in (ends, ends[::-1]):
+            if here not in placed or other in placed or not isinstance(other, Ref) or other.table != "t_object":
+                continue
+            target = rs.resolve(other)
+            if target is not None and not is_package_twin(target):
+                counts[here] = counts.get(here, 0) + 1
+    return counts
 
 
-def _diagram_object(session, row: Record, placed: set[Ref]) -> DiagramObject:
+def _diagram_object(session, row: Record, off: dict[Ref, int]) -> DiagramObject:
     element = shown_element(session, row)
     left, top, right, bottom = from_ea(row.values)
     base = dict(
@@ -327,11 +332,11 @@ def _diagram_object(session, row: Record, placed: set[Ref]) -> DiagramObject:
         element=guid_of(element),
         kind=values.get("attr_object_type") or "Unknown",
         name=values.get("attr_name"),
-        stereotypes=[s for s in [values.get("attr_stereotype")] if s],
+        stereotypes=[fq or name for name, fq in stereotype_names(session, element)],
         notes=values.get("attr_note"),
         attributes=attributes,
         literals=literals,
-        off_diagram=_off_diagram(session, element, placed),
+        off_diagram=off.get(_ref(element), 0),
         **base,
     )
 
@@ -342,7 +347,8 @@ def diagram(session, guid: str) -> DiagramView:
     this = Ref("t_diagram", record.key)
     rows = sorted(diagram_objects(session, this), key=lambda r: (r.values.get("attr_sequence") or 0, str(r.key)))
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
-    objects = [_diagram_object(session, r, placed) for r in rows]
+    off = _off_counts(session, placed)
+    objects = [_diagram_object(session, r, off) for r in rows]
     hidden = {
         link.values.get("attr_connectorid")
         for link in session.working.records("t_diagramlinks")
