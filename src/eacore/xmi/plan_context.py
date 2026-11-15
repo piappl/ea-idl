@@ -40,8 +40,9 @@ class StructurePlan:
     #: moved elements: the placeholder their copy was inserted as -> (start, end, depth) of the element's lines in
     #: the original text (``edits.resolve_moves`` builds the copy once every edit inside it is known)
     moves: dict[str, tuple[int, int, int]] = field(default_factory=dict)
-    #: columns of inserted records whose value in the export EA derives from other columns, with the value the
-    #: re-read must give (a new association's target role label, read back as attr_top_end_label)
+    #: columns whose value in the export EA derives, with the value the re-read must give: of inserted records (a
+    #: new association's target role label, read back as attr_top_end_label) and of existing records a change
+    #: rewrites (a restack's dense ``seqno``, read back as attr_sequence)
     derived: dict[Field, Any] = field(default_factory=dict)
     #: attribute slots (tag index, attribute) the planner writes as this change set leaves them (a moved element's
     #: ``model/@package`` and ``package_name``): the value path writes no copy there (a renamed package's name)
@@ -139,7 +140,7 @@ class Context:
         self.reconnected: set[Key] = set()
         #: columns of inserted records the export cannot hold (``StructurePlan.unheld``)
         self.unheld: set[Field] = set()
-        #: columns of inserted records the export holds as EA derives them (``StructurePlan.derived``)
+        #: columns the export holds as EA derives them (``StructurePlan.derived``)
         self.derived: dict[Field, Any] = {}
         #: elements and packages inserted in this change set, by key (``new_element``)
         self.new_elements: dict[Key, NewElement] = {}
@@ -149,6 +150,8 @@ class Context:
         self.moved: set[Key] = set()
         #: diagram ``elements`` lists a diagram object is removed from: their ``seqno`` are renumbered (F3)
         self.diagram_lists: set[int] = set()
+        #: diagrams (t_diagram keys) whose objects are restacked, with what restacks them (``structure_diagrams``)
+        self.restacked: dict[Key, list[str]] = {}
         #: moved elements' placeholders (``StructurePlan.moves``)
         self.moves: dict[str, tuple[int, int, int]] = {}
         #: slots written as the change set leaves them (``StructurePlan.owned``, ``own_attr``)

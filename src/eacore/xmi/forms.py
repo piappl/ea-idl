@@ -190,6 +190,8 @@ def _write_label_role(new: Any, text: str | None) -> str | None:
 _PATH = re.compile(r"(?:^|(?<=;))Path=(.*);\Z", re.S)
 #: ``Hidden=n;`` ending a link's style
 _HIDDEN = re.compile(r"(?:^|(?<=;))Hidden=([^;]*);\Z")
+#: a ``Hidden=`` item anywhere in a link's style
+_HIDDEN_ITEM = re.compile(r"(?:^|(?<=;))Hidden=")
 #: what EA writes for a link with no Style before ``Hidden=``
 _NO_STYLE = ";"
 
@@ -237,8 +239,13 @@ def _read_link_path(text: str | None) -> str | None:
 def _write_link_geometry(new: Any, text: str | None) -> str:
     if not new:
         raise ValueError("EA writes no empty Geometry (a NULL one is SX=0;SY=0;EX=0;EY=0;, which reads back as that)")
+    geometry = str(new)
+    if "Path=" in geometry:
+        raise ValueError(f"a Geometry cannot hold Path= (attr_path holds the bends): {geometry!r}")
+    if not geometry.endswith(";"):
+        raise ValueError(f"a Geometry ends with ';' (Path= follows it in the same attribute): {geometry!r}")
     match = _PATH.search(text or "")
-    return str(new) + (text[match.start() :] if match is not None and text is not None else "")
+    return geometry + (text[match.start() :] if match is not None and text is not None else "")
 
 
 def _write_link_path(new: Any, text: str | None) -> str:
@@ -263,7 +270,12 @@ def _write_link_style(new: Any, text: str | None) -> str:
     match = _HIDDEN.search(text or "")
     if match is None or text is None:
         raise ValueError("the style has no Hidden=")
-    return (str(new) if new else _NO_STYLE) + text[match.start() :]
+    style = str(new) if new else _NO_STYLE
+    if _HIDDEN_ITEM.search(style):
+        raise ValueError(f"a Style cannot hold Hidden= (attr_hidden holds it): {style!r}")
+    if not style.endswith(";"):
+        raise ValueError(f"a Style ends with ';' (Hidden= follows it in the same attribute): {style!r}")
+    return style + text[match.start() :]
 
 
 def _read_link_hidden(text: str | None) -> int | None:
@@ -278,6 +290,89 @@ def _write_link_hidden(new: Any, text: str | None) -> str:
     if new not in (0, 1) or isinstance(new, bool):
         raise ValueError(f"Hidden is 0 or 1, not {new!r}")
     return f"{text[: match.start(1)]}{new}{text[match.end(1) :]}"
+
+
+#: ``style1/@value`` in EA's key order: (key, t_diagram column or None, the value EA wrote for a diagram made
+#: through its API, probe 5's canvas). Keys without a column are the .qea's PDATA (``HideRelationships`` is
+#: ``HideRel``, ``PaperSize`` ``PSize``…) or its StyleEx (``ShowTests``…, which ``style2`` holds).
+STYLE1: tuple[tuple[str, str | None, str], ...] = (
+    ("ShowPrivate", "attr_attpri", "1"),
+    ("ShowProtected", "attr_attpro", "1"),
+    ("ShowPublic", "attr_attpub", "1"),
+    ("HideRelationships", None, "0"),
+    ("Locked", "attr_locked", "0"),
+    ("Border", "attr_showborder", "1"),
+    ("HighlightForeign", "attr_showforeign", "1"),
+    ("PackageContents", "attr_showpackagecontents", "1"),
+    ("SequenceNotes", None, "0"),
+    ("ScalePrintImage", None, "0"),
+    ("PPgs.cx", None, "0"),
+    ("PPgs.cy", None, "0"),
+    ("DocSize.cx", "attr_cx", "800"),
+    ("DocSize.cy", "attr_cy", "1100"),
+    ("ShowDetails", "attr_showdetails", "0"),
+    ("Orientation", "attr_orientation", "P"),
+    ("Zoom", "attr_scale", "100"),
+    ("ShowTags", None, "0"),
+    ("OpParams", None, "1"),
+    ("VisibleAttributeDetail", None, "0"),
+    ("ShowOpRetType", None, "1"),
+    ("ShowIcons", None, "1"),
+    ("CollabNums", None, "0"),
+    ("HideProps", None, "0"),
+    ("ShowReqs", None, "0"),
+    ("ShowCons", None, "0"),
+    ("PaperSize", None, "9"),
+    ("HideParents", None, "0"),
+    ("UseAlias", None, "0"),
+    ("HideAtts", None, "0"),
+    ("HideOps", None, "0"),
+    ("HideStereo", None, "0"),
+    ("HideElemStereo", None, "0"),
+    ("ShowTests", None, "0"),
+    ("ShowMaint", None, "0"),
+    ("ConnectorNotation", None, "UML 2.1"),
+    ("ExplicitNavigability", None, "0"),
+    ("ShowShape", None, "1"),
+    ("AllDockable", None, "0"),
+    ("AdvancedElementProps", None, "1"),
+    ("AdvancedFeatureProps", None, "1"),
+    ("AdvancedConnectorProps", None, "1"),
+    ("m_bElementClassifier", None, "1"),
+    ("SPT", None, "1"),
+    ("ShowNotes", None, "0"),
+    ("SuppressBrackets", None, "0"),
+    ("SuppConnectorLabels", None, "0"),
+    ("PrintPageHeadFoot", None, "0"),
+    ("ShowAsList", None, "0"),
+)
+#: ``style1`` columns held as text in the .qea; the others are integers
+TEXT_STYLE1 = frozenset({"attr_orientation"})
+
+
+def _style1_form(key: str, column: str) -> Form:
+    """``key`` of a diagram's ``style1/@value`` as its t_diagram column (an integer, or text for ``TEXT_STYLE1``)."""
+    pattern = _rect_key(key)
+    text_column = column in TEXT_STYLE1
+
+    def read(text: str | None) -> Any:
+        match = pattern.search(text or "")
+        if match is None:
+            return None
+        return match.group(1) if text_column else int(match.group(1))
+
+    def write(new: Any, text: str | None) -> str:
+        match = pattern.search(text or "")
+        if match is None or text is None:
+            raise ValueError(f"the style1 has no {key}=")
+        if text_column:
+            if new is None or ";" in str(new) or "=" in str(new):
+                raise ValueError(f"{new!r} cannot be a style1 {key} (no ';' or '=', not empty)")
+        elif isinstance(new, bool) or not isinstance(new, int):
+            raise ValueError(f"{new!r} is not a whole number")
+        return f"{text[: match.start(1)]}{new}{text[match.end(1) :]}"
+
+    return Form(f"style1_{key}", read, write)
 
 
 FORMS: dict[str, Form] = {
@@ -342,5 +437,7 @@ FORMS: dict[str, Form] = {
         Form("link_path", _read_link_path, _write_link_path),
         Form("link_style", _read_link_style, _write_link_style),
         Form("link_hidden", _read_link_hidden, _write_link_hidden),
+        # a diagram's style1 display flags, one form per key
+        *(_style1_form(key, column) for key, column, _ in STYLE1 if column is not None),
     )
 }

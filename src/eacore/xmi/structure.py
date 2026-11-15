@@ -62,6 +62,7 @@ from eacore.xmi.plan_context import (
     StructurePlan,
     Updater,
 )
+from eacore.xmi.structure_diagrams import DIAGRAM_OBJECTS
 from eacore.xmi.structure_elements import ELEMENTS
 
 __all__ = ["CUSTOM", "Context", "Field", "HANDLERS", "Refused", "StructurePlan", "UPDATERS", "plan_structure"]
@@ -1213,6 +1214,8 @@ UPDATERS: dict[str, tuple[Updater, ...]] = {
     "t_object": (_STEREO,),
     "t_attribute": (_STEREO,),
     "t_connector": (_STEREO,),
+    # a restack (Sequence): the diagram's object order and seqno (D8, R3)
+    "t_diagramobjects": (DIAGRAM_OBJECTS,),
 }
 
 

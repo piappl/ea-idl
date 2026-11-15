@@ -75,8 +75,10 @@ naming the file instead.
   ``attr_partition``, ``attr_description``, ``attr_client``, ``attr_supplier``. A diagram's
   "diagram properties" row is not among them: its XrefID is not in the file.
 - ``t_diagram``, ``t_diagramobjects`` and ``t_diagramlinks``, from EA's ``diagrams`` element: see
-  ``eacore.xmi.diagrams``, which also locates their name, notes, author and version, an object's rectangle
-  and style, and a link's geometry, path, style and hidden flag in the ``SourceMap`` (not ``EDITABLE``).
+  ``eacore.xmi.diagrams``, which also locates their name, notes, author, version, StyleEx and style1 display
+  flags, an object's rectangle and style, and a link's geometry, path, style and hidden flag in the ``SourceMap``
+  (``EDITABLE``). An object's ObjectStyle keeps its DUID, the object's key (``refusal``); its Sequence (a restack) is
+  planned (``eacore.xmi.structure_diagrams``). ``not_editable`` says why another diagram column is refused.
 - Tagged values, from the ``tags/tag`` elements of EA's extension: an element's (a package's too,
   owned by its t_object row) as ``t_objectproperties``, an attribute's as ``t_attributetag`` and a
   connector's as ``t_connectortag``; each keyed by its ``xmi:id`` as ``attr_ea_guid``, with its owner
@@ -145,11 +147,12 @@ from dataclasses import dataclass, replace
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from eacore.embedded import duid
 from eacore.records import Key, Record, RecordSet, Ref, TextRefs, key_str
 from eacore.tablemap import EA_TABLEMAP
 from eacore.xmi.codec import decode_attr, note_from_xmi
 from eacore.xmi.document import UnsupportedXmiError, XmiDocument
-from eacore.xmi.forms import FORMS
+from eacore.xmi.forms import FORMS, STYLE1
 
 #: Columns a writer may change, by table.
 EDITABLE: dict[str, frozenset[str]] = {
@@ -194,6 +197,17 @@ EDITABLE: dict[str, frozenset[str]] = {
     "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
     "t_attributetag": frozenset({"attr_value", "attr_notes"}),
     "t_connectortag": frozenset({"attr_value", "attr_notes"}),
+    # a diagram's name, notes, author, version, StyleEx and display flags (style1); an object's rectangle,
+    # ObjectStyle (its DUID kept: ``refusal``) and Sequence (a restack, planned); a link's geometry and style
+    # (probe 5, D7, D8, D10)
+    "t_diagram": frozenset(
+        {"attr_name", "attr_notes", "attr_author", "attr_version", "attr_styleex"}
+        | {column for _, column, _ in STYLE1 if column is not None}
+    ),
+    "t_diagramobjects": frozenset(
+        {"attr_rectleft", "attr_recttop", "attr_rectright", "attr_rectbottom", "attr_objectstyle", "attr_sequence"}
+    ),
+    "t_diagramlinks": frozenset({"attr_geometry", "attr_path", "attr_style", "attr_hidden"}),
     # an owner's xrefs/@value, rewritten whole by the structural planner (``eacore.xmi.structure``)
     "t_xref": frozenset(
         {
@@ -215,8 +229,34 @@ PLANNED: dict[str, frozenset[str]] = {
     "t_package": frozenset({"attr_parent_id"}),
     "t_attribute": frozenset({"attr_stereotype"}),
     "t_connector": frozenset({"attr_stereotype", "attr_start_object_id", "attr_end_object_id"}),
+    "t_diagramobjects": frozenset({"attr_sequence"}),
     "t_xref": EDITABLE["t_xref"],
 }
+
+#: why a column the reader reads is not ``EDITABLE``, where the reason is known (``not_editable``)
+_NOT_EDITABLE: dict[tuple[str, str], str] = {
+    ("t_diagram", "attr_swimlanes"): "EA's export adds SwimlaneFont=…; to it, which the .qea lacks (a parity gap)",
+    ("t_diagram", "attr_diagram_type"): "a diagram's type change is not observed in EA",
+    ("t_diagram", "attr_package_id"): "moving a diagram on its own is not observed in EA",
+    ("t_diagram", "attr_parentid"): "moving a diagram on its own is not observed in EA",
+    ("t_diagram", "attr_tpos"): "a diagram's TPos change is not observed in EA",
+    ("t_diagram", "attr_createddate"): "a diagram's created date change is not observed in EA",
+    ("t_diagram", "attr_modifieddate"): "EA left a diagram's modified date as it was for every probe 5 edit",
+    ("t_diagramobjects", "attr_diagram_id"): "it is part of the diagram object's identity: delete and insert it",
+    ("t_diagramobjects", "attr_object_id"): "it is part of the diagram object's identity: delete and insert it",
+    ("t_diagramlinks", "attr_diagramid"): "it is the diagram link's key: delete and insert it",
+    ("t_diagramlinks", "attr_connectorid"): "it is the diagram link's key: delete and insert it",
+}
+#: tables whose columns the reader does not read are not in the export at all
+_DIAGRAM_TABLES = frozenset({"t_diagram", "t_diagramobjects", "t_diagramlinks"})
+
+
+def not_editable(table: str, column: str) -> str:
+    """Why ``column`` of ``table`` cannot be edited in an XMI export (it is not ``EDITABLE``)."""
+    reason = _NOT_EDITABLE.get((table, column))
+    if reason is None and table in _DIAGRAM_TABLES and column not in READ_COLUMNS.get(table, frozenset()):
+        reason = "EA's XMI export does not hold it"
+    return "column is not editable in XMI" + (f": {reason}" if reason else "")
 
 
 def _columns(names: str) -> frozenset[str]:
@@ -1377,6 +1417,13 @@ def refusal(
     A tag's changes are not refused here: setting or clearing its effective value, or switching Value
     to or from ``<memo>``, is planned structurally (``eacore.xmi.structure``).
     """
+    if table == "t_diagramobjects" and "attr_objectstyle" in changes:
+        old, new = values.get("attr_objectstyle"), changes["attr_objectstyle"][1]
+        if duid(old) is None or duid(new) != duid(old):
+            return (
+                f"attr_objectstyle: its DUID={duid(old)} is the diagram object's key and must be kept, "
+                f"not {'dropped' if duid(new) is None else f'changed to DUID={duid(new)}'}"
+            )
     if table == "t_attribute" and {"attr_lowerbound", "attr_upperbound"} & changes.keys():
         reason = _bounds_refusal(values, changes)
         if reason is not None:

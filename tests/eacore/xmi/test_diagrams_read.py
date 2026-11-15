@@ -38,7 +38,16 @@ MESSAGES = (
 DIAGRAM_GAPS = {"attr_pdata"}
 #: diagram fields the reader locates, by table, with their form
 LOCATED = {
-    "t_diagram": {"attr_name": "text", "attr_notes": "note", "attr_author": "text", "attr_version": "text"},
+    "t_diagram": {
+        "attr_name": "text",
+        "attr_notes": "note",
+        "attr_author": "text",
+        "attr_version": "text",
+        "attr_styleex": "text",
+        "attr_cx": "style1_DocSize.cx",
+        "attr_orientation": "style1_Orientation",
+        "attr_scale": "style1_Zoom",
+    },
     "t_diagramobjects": {
         "attr_rectleft": "rect_left",
         "attr_recttop": "rect_top_negated",
@@ -240,8 +249,8 @@ def test_style1_columns():
         "attr_showborder": 1,
         "attr_showforeign": 1,
         "attr_showpackagecontents": 1,
-        "attr_cx": parse_style1(text)["attr_cx"],
-        "attr_cy": parse_style1(text)["attr_cy"],
+        "attr_cx": 776,
+        "attr_cy": 1126,
         "attr_showdetails": 0,
         "attr_orientation": "P",
         "attr_scale": 100,

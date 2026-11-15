@@ -33,7 +33,7 @@ from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, 
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
 from eacore.xmi.references import check_references, scan_references
-from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, read_records, refusal
+from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, not_editable, read_records, refusal
 from eacore.xmi.structure import NOT_WRITTEN, StructurePlan, not_written, plan_structure
 
 _BOM = "﻿"
@@ -234,7 +234,7 @@ class XmiBackend:
                 if (update.table, update.key, column) in structure.handled:
                     continue
                 if column not in EDITABLE.get(update.table, frozenset()):
-                    reasons.append(f"{what}: column is not editable in XMI")
+                    reasons.append(f"{what}: {not_editable(update.table, column)}")
                     refused_columns.add((update.table, update.key))
                     continue
                 reason = self._source.refused.get((update.table, update.key, column))
@@ -294,6 +294,10 @@ class XmiBackend:
             for column, (_, new) in update.changes.items():
                 if (update.table, update.key, column) in structure.handled:
                     intended[(update.table, update.key, column)] = new
+        # columns of existing records EA derives from the change (a restack's dense seqno), as they must read back
+        for (table, key, column), value in structure.derived.items():
+            if records.get(table, key) is not None:
+                intended[(table, key, column)] = value
         inserts = [insert.record for insert in changes.inserts if insert.record.table not in NOT_WRITTEN]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))

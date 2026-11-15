@@ -6,7 +6,8 @@
   stores a package's diagram), ``attr_tpos`` (``model/@tpos``), from ``properties`` ``attr_name``,
   ``attr_diagram_type`` (``@type``) and ``attr_notes`` (``@documentation``), from ``project`` ``attr_author``,
   ``attr_version`` and the created and modified dates, ``attr_styleex`` (``style2/@value``),
-  ``attr_swimlanes`` (``swimlanes/@value`` without its ``SwimlaneFont=…;``) and the ``style1`` columns (``STYLE1``).
+  ``attr_swimlanes`` (``swimlanes/@value`` without its ``SwimlaneFont=…;``) and the ``style1`` columns
+  (``forms.STYLE1``), each located in its own form (``style1_<key>``).
   PDATA is not read: its ``ShowRec``, ``ShowRes`` and ``FormName`` are nowhere in the file. EA's export adds
   ``SwimlaneFont=…;`` to Swimlanes, which the .qea lacks, so it is cut (equal for every diagram EA saved in the
   fixtures: 8 of 8 core, 11 of 11 model, 8 of 8 probe, 8 of 13 probe5); a diagram made through EA's API has Swimlanes NULL in the .qea and the default in the file (a gap).
@@ -34,71 +35,17 @@ from eacore.records import Ref, key_str
 from eacore.tablemap import EA_TABLEMAP
 from eacore.translate import candidate_key
 from eacore.xmi.document import UnsupportedXmiError
-from eacore.xmi.forms import FORMS
+from eacore.xmi.forms import FORMS, STYLE1, TEXT_STYLE1
 from eacore.xmi.reader import _Reader, _date, _int
 
-#: ``style1/@value`` in EA's key order: (key, t_diagram column or None, the value EA wrote for a diagram made
-#: through its API, probe 5's canvas). Keys without a column are the .qea's PDATA (``HideRelationships`` is
-#: ``HideRel``, ``PaperSize`` ``PSize``…) or its StyleEx (``ShowTests``…, which ``style2`` holds).
-STYLE1: tuple[tuple[str, str | None, str], ...] = (
-    ("ShowPrivate", "attr_attpri", "1"),
-    ("ShowProtected", "attr_attpro", "1"),
-    ("ShowPublic", "attr_attpub", "1"),
-    ("HideRelationships", None, "0"),
-    ("Locked", "attr_locked", "0"),
-    ("Border", "attr_showborder", "1"),
-    ("HighlightForeign", "attr_showforeign", "1"),
-    ("PackageContents", "attr_showpackagecontents", "1"),
-    ("SequenceNotes", None, "0"),
-    ("ScalePrintImage", None, "0"),
-    ("PPgs.cx", None, "0"),
-    ("PPgs.cy", None, "0"),
-    ("DocSize.cx", "attr_cx", "800"),
-    ("DocSize.cy", "attr_cy", "1100"),
-    ("ShowDetails", "attr_showdetails", "0"),
-    ("Orientation", "attr_orientation", "P"),
-    ("Zoom", "attr_scale", "100"),
-    ("ShowTags", None, "0"),
-    ("OpParams", None, "1"),
-    ("VisibleAttributeDetail", None, "0"),
-    ("ShowOpRetType", None, "1"),
-    ("ShowIcons", None, "1"),
-    ("CollabNums", None, "0"),
-    ("HideProps", None, "0"),
-    ("ShowReqs", None, "0"),
-    ("ShowCons", None, "0"),
-    ("PaperSize", None, "9"),
-    ("HideParents", None, "0"),
-    ("UseAlias", None, "0"),
-    ("HideAtts", None, "0"),
-    ("HideOps", None, "0"),
-    ("HideStereo", None, "0"),
-    ("HideElemStereo", None, "0"),
-    ("ShowTests", None, "0"),
-    ("ShowMaint", None, "0"),
-    ("ConnectorNotation", None, "UML 2.1"),
-    ("ExplicitNavigability", None, "0"),
-    ("ShowShape", None, "1"),
-    ("AllDockable", None, "0"),
-    ("AdvancedElementProps", None, "1"),
-    ("AdvancedFeatureProps", None, "1"),
-    ("AdvancedConnectorProps", None, "1"),
-    ("m_bElementClassifier", None, "1"),
-    ("SPT", None, "1"),
-    ("ShowNotes", None, "0"),
-    ("SuppressBrackets", None, "0"),
-    ("SuppConnectorLabels", None, "0"),
-    ("PrintPageHeadFoot", None, "0"),
-    ("ShowAsList", None, "0"),
-)
-#: ``style1`` columns held as text in the .qea; the others are integers
-_TEXT_STYLE1 = frozenset({"attr_orientation"})
 #: located t_diagram columns: (element, attribute, form)
 _DIAGRAM_FIELDS = {
     "attr_name": ("properties", "name", "text"),
     "attr_notes": ("properties", "documentation", "note"),
     "attr_author": ("project", "author", "text"),
     "attr_version": ("project", "version", "text"),
+    # an empty <style2/> is a NULL StyleEx: a value is added to it
+    "attr_styleex": ("style2", "value", "text"),
 }
 #: located columns of an object and a link: (attribute, form)
 _OBJECT_FIELDS = {
@@ -123,7 +70,7 @@ def parse_style1(text: str | None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, column, _ in STYLE1:
         if column is not None and key in items:
-            out[column] = items[key] if column in _TEXT_STYLE1 else int(items[key])
+            out[column] = items[key] if column in TEXT_STYLE1 else int(items[key])
     return out
 
 
@@ -183,14 +130,25 @@ def _read_diagram(reader: _Reader, diagram: ET.Element, numbers: dict[str, int])
         "attr_styleex": reader.attr(diagram, "style2", "value"),
         "attr_swimlanes": _swimlanes(reader.attr(diagram, "swimlanes", "value")),
     }
+    style1: dict[str, Any] | None = None
     try:
-        values.update(parse_style1(reader.attr(diagram, "style1", "value")))
+        style1 = parse_style1(reader.attr(diagram, "style1", "value"))
+        values.update(style1)
     except ValueError as error:
         warnings.warn(f"{reader.doc.path}: t_diagram {key}: unexpected style1 value ({error}), not read", stacklevel=3)
     rid = reader.strict(reader.get(model, "localID") or None, int, "diagram model/@localID")
     reader.add("t_diagram", key, {c: v for c, v in values.items() if v is not None}, rid=rid)
     for column, (child, name, form) in _DIAGRAM_FIELDS.items():
         reader.locate_in(("t_diagram", key, column), diagram, child, name, form)
+    for style_key, column, _ in STYLE1:
+        if column is None:
+            continue
+        if style1 is None:
+            reader.refuse(("t_diagram", key, column), "its style1 is not in the form EA writes")
+        elif column not in style1:
+            reader.refuse(("t_diagram", key, column), f"its style1 has no {style_key}=")
+        else:
+            reader.locate_in(("t_diagram", key, column), diagram, "style1", "value", f"style1_{style_key}")
     for element in reader.children(reader.child(diagram, "elements"), "element"):
         if reader.get(element, "seqno") is not None:
             _read_object(reader, ref, element, numbers)

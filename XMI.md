@@ -168,6 +168,10 @@ edit was made in EA and the model exported again:
 | association role (`SourceRole`, `DestRole`) | the UML end's `@name` (`ownedEnd`, or a navigable end's `ownedAttribute`); EA's `source`/`target` `role/@name`; `labels/@lt` / `@rt` with its visibility sign kept (`+owner`). `labels/@rt` is also read as the connector's top end label, which changes with it |
 | association multiplicity (`SourceCard`, `DestCard`) | EA's `source`/`target` `type/@multiplicity` and `labels/@lb` / `@rb` as written; the UML end's `lowerValue/@value`, `upperValue/@value` and `upperValue/@xmi:type`, derived from `n`, `n..m` or `n..*` |
 | tag value and notes (element, attribute and connector tags) | `tag/@value` (`value#NOTES#notes`, the other half kept) or an attribute tag's `@notes`; for element and connector tags, the profile application `<profile:NAME base_Class="…" NAME="…"/>` holding the effective value (Value, or Notes when Value is `<memo>`) |
+| diagram name and notes | `properties/@name`; `properties/@documentation` (added when set) |
+| diagram object position and size (`RectLeft`, `RectTop`, `RectRight`, `RectBottom`) | the object's `geometry` (`Left=;Top=;Right=;Bottom=;`, Top and Bottom positive where the `.qea` stores them negative) |
+| diagram object order (`Sequence`, a restack) | the order of the diagram's objects (Sequence ascending, ties by `Instance_ID` descending) and their `seqno`, numbered densely from 1: a Sequence reads back as the object's place |
+| diagram link hidden (`Hidden`) | the link's `style` (`…Hidden=1;`) |
 
 Refused, with nothing written:
 
@@ -185,6 +189,12 @@ Refused, with nothing written:
 - an attribute type and classifier that would not agree (see above);
 - the role or multiplicity of a connector other than an association, a first role on an end that has none (how EA
   labels it is not observed), and clearing a role.
+- a diagram object's `ObjectStyle` that drops or changes its `DUID` (the object's key); a link `Style` or `Geometry`
+  not ending in `;`, a `Style` holding `Hidden=` or a `Geometry` holding `Path=` (they share an attribute with
+  `Hidden` and `Path`);
+- any other diagram column: those the file does not hold (e.g. `HTMLPath`), Swimlanes (EA's export adds
+  `SwimlaneFont=…;`), and a diagram's type, package, owner, position and dates, an object's or link's diagram and
+  subject (not observed in EA).
 
 Written, but not yet checked against EA's import of the result (EA was not observed making these edits):
 
@@ -194,6 +204,9 @@ Written, but not yet checked against EA's import of the result (EA was not obser
 - a target end's role (`DestRole`), written as the source end's;
 - a change of a multiplicity's upper bound (EA's edits changed lower bounds only), written to UML `upperValue` as an
   attribute's upper bound is.
+- a diagram's author, version, StyleEx (`style2/@value`) and `style1` display flags (`ShowPrivate`, `Zoom`,
+  `Orientation`, …: one key each), a diagram object's `ObjectStyle` (`style`), and a diagram link's `Geometry`, `Path`
+  (a bend's `;` written `$`) and `Style`.
 
 Not rewritten, as EA leaves them too: an attribute's `properties/@type` naming a renamed class, diagrams, `t_xref`,
 and the profile application on a notes-only edit of a tag whose value is not `<memo>`.
