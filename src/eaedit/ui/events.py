@@ -138,5 +138,8 @@ class StaleWatcher:
 
     async def run(self) -> None:
         while True:
-            await asyncio.to_thread(self.check)
+            try:
+                await asyncio.to_thread(self.check)
+            except Exception:  # one failed look must not end the watching for good
+                log.exception("stale check failed")
             await asyncio.sleep(self.app.state.stale_interval)

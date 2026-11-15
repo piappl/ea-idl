@@ -67,6 +67,27 @@ def _item_of(session, record: Record) -> Record | None:
     return record if record is not None and record.table in ITEM_TABLES else None
 
 
+#: Where a deleted item was shown, by its table: the columns naming its container, first set one wins.
+_CONTAINER = {
+    "t_object": ("attr_parentid", "attr_package_id"),  # a nested element, else its package
+    "t_diagram": ("attr_package_id",),
+    "t_package": ("attr_parent_id",),
+    "t_connector": ("attr_start_object_id",),
+    "t_attribute": ("attr_object_id",),
+}
+
+
+def _container(session, record: Record) -> Record | None:
+    """The item a (deleted) item was shown under: its parent element or package, a connector's source element."""
+    for column in _CONTAINER.get(record.table, ()):
+        value = record.values.get(column)
+        if isinstance(value, Ref):
+            found = _lookup(session, value)
+            if found is not None:
+                return found
+    return None
+
+
 def compute_marks(session) -> dict[str, str]:
     """``guid -> "new" | "modified"`` from the session's change set against the model file."""
     marks: dict[str, str] = {}
@@ -100,8 +121,11 @@ def compute_marks(session) -> dict[str, str]:
         modified_owner(record)
     for delete in changes.deletes:
         record = delete.record or session.original.get(delete.table, delete.key)
-        if record is not None:
-            modified_owner(record)  # a deleted item has no node left to mark
+        if record is None:
+            continue
+        if record.table in ITEM_TABLES:  # it has no node left to mark: its container's content changed
+            mark(_container(session, record), "modified")
+        modified_owner(record)
     return marks
 
 
@@ -169,15 +193,30 @@ def _display(session, record: Record) -> str:
     return name or guid_of(record) or ""
 
 
-def summary(session, op: LoggedOp) -> str:
-    """``op target: field, field``: the operation, its subject's display name (as it is now) and the fields set."""
+def _subject(session, op: LoggedOp) -> tuple[str | None, Record | None]:
+    """The item an operation is about, and the argument naming it: the first item it created, else the item its
+    subject argument (``_SUBJECT_ARGS``) names, else the first argument naming an item."""
     items = arg_items(session, op.args)
     subject_key = next((k for k in _SUBJECT_ARGS if k in items), None)
     subject = items.get(subject_key) if subject_key else None
-    if op.created:  # a created item is the subject of the op that made it
+    if op.created:
         subject = _by_guid(session, op.created[0]) or subject
     if subject is None and items:
         subject_key, subject = next(iter(items.items()))
+    return subject_key, subject
+
+
+def subject_guid(session, op: LoggedOp) -> str | None:
+    """The GUID of the item ``op`` is about (see ``_subject``); the log does not keep an operation's result GUID."""
+    if op.created:
+        return op.created[0]
+    _, subject = _subject(session, op)
+    return guid_of(subject) if subject is not None else None
+
+
+def summary(session, op: LoggedOp) -> str:
+    """``op target: field, field``: the operation, its subject's display name (as it is now) and the fields set."""
+    subject_key, subject = _subject(session, op)
     fields = [k for k in op.args if k != subject_key and k != "guid" and not _is_guid(op.args[k])]
     text = op.name
     if subject is not None:

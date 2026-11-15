@@ -7,6 +7,7 @@ releasing it, so events reach the browsers in the order the edits were made.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -15,6 +16,7 @@ from sse_starlette import EventSourceResponse
 
 from eaedit.errors import EaeditError
 from eaedit.mcp.workspace import STALE, Workspace
+from eaedit.ops import OPERATIONS
 from eaedit.resolve import guid_of
 from eaedit.scope import POLICIES
 from eaedit.ui import changes
@@ -138,10 +140,16 @@ def commit_session(request: Request, model: str) -> CommitOutcome:
 def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
     def run(workspace: Workspace) -> OpOutcome:
         session = _session(workspace)
+        fn = OPERATIONS.get(body.op)
+        if fn is not None:  # an unknown name is refused by run, with eaedit's message
+            try:
+                inspect.signature(fn).bind(session, **body.args)
+            except TypeError as exc:
+                raise HTTPException(400, detail=f"{body.op}: {exc}") from None
         named = changes.arg_guids(session, body.args)  # before the op: what it deletes resolves only now
         try:
             result = workspace.run(body.op, body.args, actor=ACTOR)
-        except (EaeditError, TypeError, ValueError) as exc:  # TypeError: arguments the operation does not take
+        except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
             raise HTTPException(400, detail=str(exc)) from None
         logged = session.log[-1]
         touched = changes.merge([result.guid, *logged.created, *named])
@@ -166,10 +174,11 @@ def undo_op(request: Request, model: str) -> OpOutcome:
         if last.actor != ACTOR:
             raise HTTPException(409, detail="the last change is not yours")
         touched = changes.merge([*last.created, *changes.arg_guids(session, last.args)])
+        guid = changes.subject_guid(session, last)  # resolved before the undo takes a created item away
         index = len(session.log) - 1
         workspace.undo()
         _emit(request, model, "undo", touched)
-        return OpOutcome(index=index, guid=touched[0] if touched else None, warnings=[], touched=touched)
+        return OpOutcome(index=index, guid=guid, warnings=[], touched=touched)
 
     return with_workspace(request, model, run)
 

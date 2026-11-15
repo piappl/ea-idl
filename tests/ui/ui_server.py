@@ -19,6 +19,8 @@ def free_port() -> int:
 def serve(app) -> Iterator[str]:
     """Serve ``app`` (lifespan included) until the block ends; yields its base URL."""
     port = free_port()
+    # An open SSE stream ignores ``server.should_exit`` set from another thread (sse-starlette only notices the
+    # signal handler's exit), so uvicorn would wait on it for ever; this bounds the wait.
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=2)
     )

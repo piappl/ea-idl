@@ -84,7 +84,7 @@ def test_op_without_session_409(client, model_copy):
     assert r.json() == {"detail": "no session"}
 
 
-def test_failed_op_logs_nothing(client, model_copy):
+def test_failed_op_logs_nothing(app, client, model_copy):
     # eaedit allows duplicate sibling names, so the failure here is an unknown field (refused by the op itself)
     _open(client)
     store = _guid(model_copy, STORE)
@@ -93,6 +93,28 @@ def test_failed_op_logs_nothing(client, model_copy):
     assert r.json()["detail"].startswith("unknown field 'bogus' for t_object")
     assert client.get(f"{API}/session").json()["pending"] == 0
     assert client.get(f"{API}/changes").json() == []
+    assert not _workspace(app).working_file.exists()  # nothing saved: no op was logged
+
+
+def test_op_bug_is_500_and_rolled_back(app, model_copy, monkeypatch):
+    from eaedit.ops import OPERATIONS
+
+    store = _guid(model_copy, STORE)
+
+    def broken(session, el):
+        from eaedit.ops.elements import update_element
+
+        update_element(session, el, name="Half")
+        raise RuntimeError("bug")
+
+    monkeypatch.setitem(OPERATIONS, "test_broken", broken)
+    c = TestClient(app, raise_server_exceptions=False)
+    c.cookies.set(app.state.cookie, "t")
+    _open(c)
+    r = c.post(f"{API}/ops", json={"op": "test_broken", "args": {"el": store}})
+    assert r.status_code == 500
+    assert c.get(f"{API}/items/{store}").json()["name"] == "Store"
+    assert c.get(f"{API}/session").json()["pending"] == 0
 
 
 def test_unknown_op_and_bad_arguments_400(client, model_copy):
@@ -125,7 +147,7 @@ def test_undo_own_edit(client, model_copy):
     _rename(client, store, "Shop")
     r = client.post(f"{API}/ops/undo")
     assert r.status_code == 200, r.text
-    assert r.json()["index"] == 0 and store in r.json()["touched"]
+    assert r.json()["index"] == 0 and r.json()["guid"] == store and store in r.json()["touched"]
     assert client.get(f"{API}/items/{store}").json()["name"] == "Store"
     info = client.get(f"{API}/session").json()
     assert info["pending"] == 0 and info["undoable"] is False
@@ -183,7 +205,8 @@ def test_commit_stale_409(client, model_copy):
     r = client.post(f"{API}/session/commit")
     assert r.status_code == 409
     assert r.json() == {"detail": STALE}
-    assert client.get(f"{API}/session").json()["open"] is True  # nothing lost
+    info = client.get(f"{API}/session").json()
+    assert info["open"] is True and info["pending"] == 1  # nothing lost
 
 
 def test_discard(client, model_copy):
@@ -271,11 +294,42 @@ def test_markers(client, model_copy):
     assert client.get(f"{API}/items/{fresh}").json()["change"] == "new"
     # an attribute edit marks the attribute and its element
     attr = client.get(f"{API}/items/{measurement}").json()["attributes"][0]["guid"]
-    client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr, "notes": "n"}})
+    r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr, "notes": "n"}})
+    assert r.status_code == 200, r.text
     assert _node(client, measurement, attr)["change"] == "modified"
     assert _node(client, data, measurement)["change"] == "modified"
     client.delete(f"{API}/session")
     assert _node(client, data, store)["change"] is None
+
+
+def _delete_marks(client, op, args, node_parent, node):
+    """Run a delete in a fresh session; the mark of ``node`` (under ``node_parent``) afterwards."""
+    _open(client, focus=(), policy="off")
+    try:
+        assert _node(client, node_parent, node)["change"] is None
+        r = client.post(f"{API}/ops", json={"op": op, "args": args})
+        assert r.status_code == 200, r.text
+        return _node(client, node_parent, node)["change"]
+    finally:
+        client.delete(f"{API}/session")
+
+
+def test_delete_markers(client, model_copy):
+    """A deleted item has no node: the item it was shown under is marked modified."""
+    core = _guid(model_copy, "Model::core", ("package",))
+    data = _guid(model_copy, DATA, ("package",))
+    store = _guid(model_copy, STORE)
+    measurement = _guid(model_copy, "Model::core::data::Measurement")
+    diagram = _guid(model_copy, "Model::core::data::identifier", ("diagram",))
+    assert _delete_marks(client, "delete_element", {"el": store}, core, data) == "modified"
+    assert _delete_marks(client, "delete_diagram", {"diagram": diagram}, core, data) == "modified"
+    connector = client.get(f"{API}/items/{measurement}").json()["connectors"][0]
+    source_parent = client.get(f"{API}/items/{connector['source']}").json()["package"]
+    source_parent_guid = _guid(model_copy, source_parent, ("package",))
+    marked = _delete_marks(
+        client, "delete_connector", {"conn": connector["guid"]}, source_parent_guid, connector["source"]
+    )
+    assert marked == "modified"
 
 
 def test_diagram_object_marker(client, model_copy):

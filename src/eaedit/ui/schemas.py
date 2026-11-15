@@ -146,6 +146,8 @@ class OpRequest(BaseModel):
 class OpOutcome(BaseModel):
     #: Position of the operation in the session's log (0-based).
     index: int
+    #: The operation's result: the item it created or changed. For an undo, the undone operation's subject: the
+    #: first item it created, else the item its target argument names (the log keeps no result GUID).
     guid: str | None
     warnings: list[str]
     #: GUIDs of the model items the operation touched.
