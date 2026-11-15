@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
-export type Selection = { guid: string; kind: string };
+/**
+ * What the properties pane shows. A line picked on a diagram also carries that diagram and,
+ * when several connectors of one type join the same pair, the pair key (see `pairKey`);
+ * `kind: "bundle"` has `guid` = the drawn line's id (`b:` + its connector GUIDs).
+ */
+export type Selection = { guid: string; kind: string; diagram?: string; pair?: string };
 
 type Ui = {
   model: string | null;

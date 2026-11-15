@@ -13,6 +13,18 @@
   --ok: #2e7d32;
   --notes-bg: #fff8dc;
   --dot: #e08a00;
+  /* diagram canvas: the server SVG's palette */
+  --dg-canvas: #f7fafc;
+  --dg-node: #fbe6cf;
+  --dg-node-line: #9a8484;
+  --dg-text: #595959;
+  --dg-attr: #66413f;
+  --dg-line: #69738c;
+  --dg-note-line: #718096;
+  --dg-note: #fffde7;
+  --dg-note-border: #658a99;
+  --dg-note-fold: #dcdcdc;
+  --dg-note-text: #5d4037;
   color-scheme: light;
 }
 
@@ -32,6 +44,17 @@
     --ok: #6fcf74;
     --notes-bg: #3a3420;
     --dot: #f2a93b;
+    --dg-canvas: #161a20;
+    --dg-node: #3b2d1f;
+    --dg-node-line: #8a7a72;
+    --dg-text: #d8d2cc;
+    --dg-attr: #e2c6b8;
+    --dg-line: #96a0b8;
+    --dg-note-line: #8a96aa;
+    --dg-note: #34311f;
+    --dg-note-border: #7e9aa6;
+    --dg-note-fold: #4a4a4a;
+    --dg-note-text: #e6d6c8;
     color-scheme: dark;
   }
 }
@@ -317,4 +340,192 @@ body {
   height: 100%;
   display: flex;
   align-items: center;
+}
+
+/* diagram canvas */
+.dg-canvas {
+  position: relative;
+  overflow: hidden;
+  --xy-background-color: var(--dg-canvas);
+}
+
+.dg-svg {
+  background: var(--dg-canvas);
+}
+
+.dg-svg img {
+  display: block;
+}
+
+.dg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.dg-marker-open {
+  fill: none;
+  stroke: var(--dg-line);
+}
+
+.dg-marker-gen {
+  fill: var(--dg-canvas);
+  stroke: var(--dg-line);
+}
+
+.dg-node {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  font-family: Arial, sans-serif;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--dg-text);
+  cursor: pointer;
+}
+
+.dg-node.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dg-anchor {
+  opacity: 0;
+  pointer-events: none;
+  left: 50%;
+  top: 50%;
+}
+
+.dg-class {
+  background: var(--dg-node);
+  border: 1px solid var(--dg-node-line);
+}
+
+.dg-head {
+  height: 37px;
+  box-sizing: border-box;
+  padding: 5px 4px 0;
+  text-align: center;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--dg-node-line);
+}
+
+.dg-head.plain {
+  height: 24px;
+}
+
+.dg-head.bare {
+  border-bottom: 0;
+}
+
+/* like EA and the server SVG, a header wider than the box spills over both sides */
+.dg-stereo,
+.dg-name {
+  display: flex;
+  justify-content: center;
+}
+
+.dg-name {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dg-rows {
+  position: absolute;
+  inset: 37px 0 0;
+  /* like the server SVG, long rows spill past the right border */
+  padding: 3px 4px 0;
+  color: var(--dg-attr);
+  white-space: nowrap;
+}
+
+.dg-head.plain + .dg-rows {
+  top: 24px;
+}
+
+.dg-vis {
+  display: inline-block;
+  width: 17px;
+}
+
+.dg-note-shape {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.dg-note-body {
+  fill: var(--dg-note);
+  stroke: var(--dg-note-border);
+}
+
+.dg-note-fold {
+  fill: var(--dg-note-fold);
+  stroke: var(--dg-note-border);
+}
+
+.dg-note-text {
+  position: absolute;
+  inset: 14px 3px 2px 5px;
+  overflow: hidden;
+  color: var(--dg-note-text);
+}
+
+.dg-dangling {
+  border: 1px dashed var(--dg-node-line);
+}
+
+.dg-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--dot);
+  color: #fff;
+  font-weight: 700;
+  line-height: 15px;
+  cursor: help;
+}
+
+.dg-line .react-flow__edge-path {
+  stroke: var(--dg-line);
+  stroke-width: 1;
+}
+
+.dg-line.dg-note .react-flow__edge-path {
+  stroke: var(--dg-note-line);
+  stroke-dasharray: 4 3;
+}
+
+.dg-line.selected .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.dg-line text {
+  font-family: Arial, sans-serif;
+  font-size: 10px;
+  fill: var(--dg-text);
+  paint-order: stroke;
+  stroke: var(--dg-canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.dg-line text.dg-line-count {
+  font-weight: 700;
+  fill: var(--accent);
+}
+
+.dg-line .react-flow__edge-interaction {
+  cursor: pointer;
+}
+
+.props .toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 8px 0;
 }

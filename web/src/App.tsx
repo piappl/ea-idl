@@ -1,14 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   type DockviewApi,
   DockviewReact,
   type DockviewReadyEvent,
   type IDockviewPanelHeaderProps,
-  type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { useEffect, useRef } from "react";
-import { errorMessage, getItem } from "./api/client";
+import { DiagramPanel } from "./diagram/DiagramPanel";
 import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
@@ -22,21 +20,6 @@ function Home() {
   return <div className="panel pad muted">Double-click a diagram in the tree to open it.</div>;
 }
 
-/** Placeholder until the canvas lands: shows the opened diagram's name. */
-function DiagramPlaceholder({ api, params }: IDockviewPanelProps<{ guid: string }>) {
-  const model = useUi((s) => s.model);
-  const { data, error } = useQuery({
-    queryKey: ["item", model, params.guid],
-    queryFn: ({ signal }) => getItem(model as string, params.guid, signal),
-    enabled: model !== null,
-  });
-  useEffect(() => {
-    if (data?.name) api.setTitle(data.name);
-  }, [api, data?.name]);
-  if (error) return <div className="panel error">{errorMessage(error)}</div>;
-  return <div className="panel pad">{data ? data.name : "Loading..."}</div>;
-}
-
 /** Tab without a close button, for the panes that must stay. */
 function FixedTab({ api }: IDockviewPanelHeaderProps) {
   return <div className="fixed-tab">{api.title}</div>;
@@ -48,7 +31,7 @@ const components = {
   tree: () => <Tree />,
   properties: () => <Properties />,
   home: Home,
-  diagram: DiagramPlaceholder,
+  diagram: DiagramPanel,
 };
 
 /**
