@@ -94,6 +94,29 @@ uv run pytest tests/test_transforms.py::test_flatten_abstract -v
 
 **Coverage target**: 85%+
 
+## Web UI Development
+
+The browser UI behind `eaedit serve` is a React app in `web/` (Vite, TypeScript, Biome). The built bundle is committed
+in `src/eaedit/ui/static`, so users need no Node.
+
+```bash
+npm --prefix web ci          # install the pinned dependencies
+npm --prefix web run dev     # Vite dev server; proxies /api to 127.0.0.1:8765 (run `uv run eaedit serve` there)
+npm --prefix web run build   # rebuild the bundle into src/eaedit/ui/static
+npm --prefix web run lint    # Biome
+npm --prefix web run typecheck
+npm --prefix web test        # unit tests (Vitest)
+npm --prefix web run e2e     # Playwright against tests/data/nafv4.qea, see below
+```
+
+- `e2e` starts `uv run eaedit serve` on port 8799 against a temporary copy of the test model, with
+  `EAEDIT_UI_TOKEN` set, and stops it afterwards. It runs headless Chromium from `PW_CHROMIUM_PATH` if set, else the
+  newest `~/.cache/ms-playwright/chromium-*`; install one with `npx playwright install chromium` if there is none.
+- Three pre-commit hooks run when files under `web/` are staged: `web-lint`, `web-typecheck` and `web-bundle`, which
+  rebuilds into a temporary directory and fails if it differs from the committed bundle.
+- Commit the rebuilt bundle (`src/eaedit/ui/static`) together with the source change that caused it.
+- After an API change, regenerate `web/src/api/openapi.json` (`uv run python -m eaedit.ui.openapi > web/src/api/openapi.json`) and run `npm --prefix web run gen:api`.
+
 ## Common Tasks
 
 ### Adding a Validator

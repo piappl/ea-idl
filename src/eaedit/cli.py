@@ -249,7 +249,10 @@ def mcp(args) -> None:
 @click.option("--port", default=8765, show_default=True, type=int, help="Port to listen on.")
 @click.option("--author", help="Record this author.")
 def serve(model, catalogues, idl_configs, host, port, author) -> None:
-    """Serve MODEL to a browser UI; open the printed URL (it carries the access token)."""
+    """Serve MODEL to a browser UI; open the printed URL (it carries the access token).
+
+    The token is random unless the environment variable EAEDIT_UI_TOKEN is set.
+    """
     try:
         import uvicorn
 
@@ -258,6 +261,7 @@ def serve(model, catalogues, idl_configs, host, port, author) -> None:
         if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette"):
             raise
         raise click.ClickException("the UI needs the ui extra: pip install 'eaidl[ui]'") from None
+    import os
     import secrets
 
     from eaedit.mcp.models import Models
@@ -273,6 +277,6 @@ def serve(model, catalogues, idl_configs, host, port, author) -> None:
         ),
         default=True,
     )
-    token = secrets.token_urlsafe(16)
+    token = os.environ.get("EAEDIT_UI_TOKEN") or secrets.token_urlsafe(16)
     click.echo(f"http://{host}:{port}/?token={token}")
     uvicorn.run(create_app(models, token), host=host, port=port, log_level="warning")

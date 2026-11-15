@@ -77,6 +77,9 @@ uv run eaidl import-notes --config config/sqlite.yaml --input notes.docx   # Imp
 uv run eaidl export-model --config config/sqlite.yaml --output model.yaml              # YAML (default)
 uv run eaidl export-model --config config/sqlite.yaml --output model.md --format markdown  # Markdown
 uv run eaidl export-model --config config/sqlite.yaml --output model.md --format markdown --diagrams-dir images  # with diagram images
+
+# Browse a .qea model in the browser (read-only, needs the ui extra); see EAEDIT.md:
+uv run eaedit serve model.qea
 ```
 
 Every read-only command also runs on an EA XMI 2.1 export (`database_url: xmi://model.xmi`; no EA diagrams yet); see [XMI.md](./XMI.md).

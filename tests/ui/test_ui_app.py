@@ -44,3 +44,14 @@ def test_serve_help():
     r = CliRunner().invoke(cli, ["serve", "--help"])
     assert r.exit_code == 0
     assert "--host" in r.output
+
+
+def test_serve_token_from_environment(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(kw))
+    monkeypatch.setenv("EAEDIT_UI_TOKEN", "fixed-token")
+    model = tmp_path / "m.qea"
+    model.write_bytes(b"")
+    r = CliRunner().invoke(cli, ["serve", str(model), "--port", "8123"])
+    assert r.exit_code == 0, r.output
+    assert "http://127.0.0.1:8123/?token=fixed-token" in r.output

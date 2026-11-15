@@ -408,6 +408,30 @@ Automated tests cannot prove EA accepts the result. Check once by hand:
 `eaedit-mcp` serves a model to an agent over MCP: exploration, focused sessions, previews, commit or a reviewable
 change package. See [MCP.md](./MCP.md).
 
+## Browser UI
+
+`eaedit serve` opens a model in the browser: a lazy model tree, a properties panel and read-only diagram views.
+Editing and review come later; today nothing in the UI changes the model.
+
+```sh
+uv sync --extra ui                    # FastAPI and uvicorn (already part of the dev group)
+uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
+```
+
+- The URL carries a random access token. The first request sets it as a cookie, and every `/api` call needs it. Set
+  the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do).
+- The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
+  can read the model, so use it only on a network you trust. `--port` (default 8765), `-c/--catalogue`,
+  `--idl-config` and `--author` work as in the other commands.
+- Double-click a diagram in the tree to open it. Class, interface, enumeration, data type, primitive type and note
+  diagrams are drawn on a canvas; sequence diagrams and diagrams with other element kinds show the server-rendered
+  SVG instead.
+- Enumeration literals and attributes show a link marker: filled is linked, hollow is unlinked, blank is a primitive
+  type, red is an unknown type.
+
+The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
+[CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.
+
 ## Package boundaries
 
 `eaedit` depends on `eacore`. It does not import `eaidl`, except `eaedit.diagrams.render`, which renders diagrams
