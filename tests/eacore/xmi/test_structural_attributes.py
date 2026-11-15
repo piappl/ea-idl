@@ -433,6 +433,16 @@ def test_new_attribute_defaults_like_ea(src5, tmp_path):
     assert 'xmi:type="uml:LiteralInteger"' in _element(out, _eaid(D_NEG))
 
 
+@pytest.mark.parametrize("default", ["007", "+3", "-0", "-03"])
+def test_new_attribute_unobserved_integer_default_refused(src, default):
+    """How EA writes an integer with a plus sign, a leading zero or a negative zero is not observed: Integer or String
+    is not guessed."""
+    new = "{11111111-2222-4333-8444-555555555555}"
+    row = _attribute(new, ZETA, "n", "int", "0", 0, attr_default=default)
+    reasons = _refused(src, ChangeSet(inserts=[row]))
+    assert any(new in r and f"default {default!r}" in r and "not observed" in r for r in reasons), reasons
+
+
 def test_reorder_like_ea(src5, tmp_path):
     """Probe 5 S1: aa_second to Pos 0 and zz_last_name_first to Pos 1 change only the two
     ``containment/@position`` values."""

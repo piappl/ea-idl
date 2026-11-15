@@ -106,6 +106,8 @@ class _Elements:
         ref = values.get("attr_package_id")
         if kind == _NOTE and ("t_package", ctx.package_key(ref, "its package")) in ctx.inserted:
             raise Refused("a Note in a package inserted in the same change set is not evidenced")
+        if kind == _NOTE and values.get("attr_pdata4") not in (None, ""):
+            raise Refused("a Note on a connector (attr_pdata4 idref…) is not observed in EA's export")
         ctx.package_uml(ref)
         ctx.package_ext(ref)
         ctx.new_element(key)

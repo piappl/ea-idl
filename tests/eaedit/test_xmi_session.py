@@ -1,6 +1,7 @@
 """eaedit on an EA XMI 2.1 export: the stage 3 property edits commit in place, the rest are named in preview."""
 
 import shutil
+import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -795,3 +796,68 @@ def test_move_element_owning_diagram_refused_on_xmi(tmp_path):
     session.move_element(OWNER, DATA_PKG)
     unwritable = session.preview().unwritable
     assert any("owns diagrams" in r and "not observed in EA (R4)" in r for r in unwritable), unwritable
+
+
+def test_diagram_walk_on_xmi(tmp_path):
+    """Every diagram op on one XMI file, each committed by its own session and the file re-opened for the next: a new
+    diagram, elements placed on it, a Note linked to one, an element moved, a link hidden, the diagram renamed, an
+    element removed and the diagram deleted."""
+    path = _probe5(tmp_path)
+    found = {}
+
+    def step(op, at=FIXED):
+        session = Session.open(path, clock=lambda: at)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # create_diagram's "diagram properties" t_xref is not written
+            result = op(session)
+            _commit(session, path)
+        return result
+
+    found["diagram"] = step(lambda s: s.create_diagram(PROBE, "walk", type="Logical").guid)
+    diagram = found["diagram"]
+    step(lambda s: s.place(diagram, ALPHA, rect=(50, 50, 170, 120)))
+    step(lambda s: s.place(diagram, ZETA, rect=(250, 50, 370, 120)))  # owns Alpha -> Zeta is shown with it
+    found["note"] = step(lambda s: s.add_note(diagram, "walk note", rect=(50, 200, 200, 260)).guid)
+    found["link"] = step(lambda s: s.link_note(found["note"], ALPHA).guid)
+    step(lambda s: s.set_bounds(diagram, ALPHA, (80, 60, 230, 140)))
+    step(lambda s: s.hide_connector(diagram, OWNS))
+    later = datetime(2026, 11, 15, 10, 0, 0)
+    step(lambda s: s.update_diagram(diagram, name="walk2", notes="walk notes"), at=later)  # stamps ModifiedDate
+    records = XmiBackend(path).load()
+    shown = {
+        r.values["attr_object_id"].key: r.values
+        for r in records.records("t_diagramobjects")
+        if r.values["attr_diagram_id"] == Ref("t_diagram", diagram)
+    }
+    assert set(shown) == {ALPHA, ZETA, found["note"]}
+    assert (shown[ALPHA]["attr_rectleft"], shown[ALPHA]["attr_recttop"]) == (80, -60)
+    links = {
+        r.values["attr_connectorid"].key: r.values
+        for r in records.records("t_diagramlinks")
+        if r.values["attr_diagramid"] == Ref("t_diagram", diagram)
+    }
+    assert set(links) == {OWNS, found["link"]} and links[OWNS]["attr_hidden"] == 1
+    renamed = records.get("t_diagram", diagram).values
+    assert (renamed["attr_name"], renamed["attr_notes"], renamed["attr_modifieddate"]) == (
+        "walk2",
+        "walk notes",
+        "2026-11-15 10:00:00",
+    )
+    step(lambda s: s.remove_from_diagram(diagram, ZETA))  # owns goes with it
+    records = XmiBackend(path).load()
+    assert records.get("t_diagramlinks", (Ref("t_diagram", diagram), Ref("t_connector", OWNS))) is None
+    step(lambda s: s.delete_diagram(diagram))  # the Note shown only there goes with it
+    records = XmiBackend(path).load()
+    assert records.get("t_diagram", diagram) is None and records.get("t_object", found["note"]) is None
+    assert records.get("t_connector", found["link"]) is None
+
+
+def test_note_on_connector_refused_on_xmi(tmp_path):
+    """link_note to a connector stores the link in the Note's PDATA4 only; how EA exports that is not observed, so
+    preview names it (rather than the commit's re-read failing)."""
+    path = _probe5(tmp_path)
+    session = _open(path)
+    note = session.add_note(CANVAS, "on dep").guid
+    session.link_note(note, "{02798484-F527-4a81-85D0-06A185EB58DD}")  # dep, shown on canvas
+    unwritable = session.preview().unwritable
+    assert any(note in r and "attr_pdata4" in r and "not observed" in r for r in unwritable), unwritable

@@ -197,11 +197,11 @@ EDITABLE: dict[str, frozenset[str]] = {
     "t_objectproperties": frozenset({"attr_value", "attr_notes"}),
     "t_attributetag": frozenset({"attr_value", "attr_notes"}),
     "t_connectortag": frozenset({"attr_value", "attr_notes"}),
-    # a diagram's name, notes, author, version, StyleEx and display flags (style1); an object's rectangle,
-    # ObjectStyle (its DUID kept: ``refusal``) and Sequence (a restack, planned); a link's geometry and style
-    # (probe 5, D7, D8, D10)
+    # a diagram's name, notes, author, version, modified date, StyleEx and display flags (style1); an object's
+    # rectangle, ObjectStyle (its DUID kept: ``refusal``) and Sequence (a restack, planned); a link's geometry and
+    # style (probe 5, D7, D8, D10)
     "t_diagram": frozenset(
-        {"attr_name", "attr_notes", "attr_author", "attr_version", "attr_styleex"}
+        {"attr_name", "attr_notes", "attr_author", "attr_version", "attr_modifieddate", "attr_styleex"}
         | {column for _, column, _ in STYLE1 if column is not None}
     ),
     "t_diagramobjects": frozenset(
@@ -241,7 +241,6 @@ _NOT_EDITABLE: dict[tuple[str, str], str] = {
     ("t_diagram", "attr_parentid"): "moving a diagram on its own is not observed in EA",
     ("t_diagram", "attr_tpos"): "a diagram's TPos change is not observed in EA",
     ("t_diagram", "attr_createddate"): "a diagram's created date change is not observed in EA",
-    ("t_diagram", "attr_modifieddate"): "EA left a diagram's modified date as it was for every probe 5 edit",
     ("t_diagramobjects", "attr_diagram_id"): "it is part of the diagram object's identity: delete and insert it",
     ("t_diagramobjects", "attr_object_id"): "it is part of the diagram object's identity: delete and insert it",
     ("t_diagramlinks", "attr_diagramid"): "it is the diagram link's key: delete and insert it",

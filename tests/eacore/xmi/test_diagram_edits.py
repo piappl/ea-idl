@@ -112,6 +112,19 @@ def test_rename_and_notes_like_ea(tmp_path):
     assert got == expected
 
 
+def test_modified_date_written_at_project(tmp_path):
+    """eaedit stamps a renamed diagram's ModifiedDate, as it does an element's: ``project/@modified``, in the date
+    form every diagram (and element) of the export has."""
+    backend = _backend(tmp_path)
+    diagram = backend.load().get("t_diagram", CANVAS)
+    stamp = "2026-11-15 10:11:12"
+    got = _apply(backend, _update(diagram, attr_name="canvas2", attr_modifieddate=stamp))
+    before = _canvas(BEFORE)
+    (project,) = [i for i, line in enumerate(before) if "<project " in line]
+    assert got[project] == _with_attr(before[project], "modified", stamp)
+    assert backend.load().get("t_diagram", CANVAS).values["attr_modifieddate"] == stamp
+
+
 # D8: move, resize, restack
 
 

@@ -44,6 +44,8 @@ _DIAGRAM_FIELDS = {
     "attr_notes": ("properties", "documentation", "note"),
     "attr_author": ("project", "author", "text"),
     "attr_version": ("project", "version", "text"),
+    # as an element's ``project/@modified`` (eaedit stamps it on an edit; EA's API left it as it was)
+    "attr_modifieddate": ("project", "modified", "date"),
     # an empty <style2/> is a NULL StyleEx: a value is added to it
     "attr_styleex": ("style2", "value", "text"),
 }

@@ -253,8 +253,11 @@ def uml_attribute(values: Values, type_ref: str | None, literal_ids: Sequence[in
         if len(literal_ids) < 3:
             raise ValueError("a third literal id is needed for the default")
         # probe 5 S2: EA writes a LiteralInteger for an integer (negative too), a LiteralString for any other text
-        kind = "uml:LiteralInteger" if re.fullmatch(r"-?\d+", str(default)) else "uml:LiteralString"
-        children.append(_literal("defaultValue", kind, literal_ids[2], guid, str(default), encoding))
+        text = str(default)
+        if re.fullmatch(r"[+-]?[0-9]+", text) and not re.fullmatch(r"0|-?[1-9][0-9]*", text):
+            raise ValueError(f"default {text!r}: how EA writes an integer with a sign or leading zero is not observed")
+        kind = "uml:LiteralInteger" if re.fullmatch(r"-?[0-9]+", text) else "uml:LiteralString"
+        children.append(_literal("defaultValue", kind, literal_ids[2], guid, text, encoding))
     if type_ref is not None:
         type_ = _value_child("type", "xmi:idref", type_ref, encoding)
         children = [type_, *children] if type_ref.startswith("EAID_") else [*children, type_]

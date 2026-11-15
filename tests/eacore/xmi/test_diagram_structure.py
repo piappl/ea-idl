@@ -640,6 +640,43 @@ def test_move_package_owning_diagram(backend):
     assert index_document(open_xmi(out)).uml_package_of[pkg] == _id(DATA_PKG).replace("EAID", "EAPK")
 
 
+def test_new_diagrams_and_package_move_like_ea(backend, ea_after):
+    """Probe 5 made fresh and alphaOwned in probe and moved dpkg under data in one pass: the new diagrams go after
+    probe's last diagram, dpkgDiag into data's group, in EA's order."""
+    records = backend.load()
+    diagram, objects, links = _fresh_rows(ea_after)
+    owned = ea_after.get("t_diagram", ALPHA_OWNED)
+    changes = ChangeSet(
+        inserts=[Insert(r) for r in [diagram, owned, *objects, *links]],
+        updates=[
+            _move(records, DPKG, DATA_PKG),
+            _move(records, DPKG, DATA_PKG, table="t_package", column="attr_parent_id"),
+        ],
+    )
+    _apply(backend, changes)
+    ours, eas = _diagram_ids(backend.path), _diagram_ids(AFTER)
+    assert [i for i in ours if i in eas] == [i for i in eas if i in ours]
+    assert ours.index(_id(DPKG_DIAG)) == ours.index(_id(MEASUREMENT_DIAG)) + 4
+    assert ours[ours.index(_id(OWNER_DIAG)) + 1 :][:2] == [_id(FRESH), _id(ALPHA_OWNED)]
+    assert _diagram(backend.path, ALPHA_OWNED) == _diagram(AFTER, ALPHA_OWNED)
+
+
+def test_new_diagram_in_moved_package_refused(backend, ea_after):
+    """A new diagram of a package moved in the same change set: not evidenced."""
+    records = backend.load()
+    values = {**ea_after.get("t_diagram", ALPHA_OWNED).values, "attr_parentid": 0}
+    values["attr_package_id"] = Ref("t_package", DPKG)
+    changes = ChangeSet(
+        inserts=[Insert(Record("t_diagram", ALPHA_OWNED, values))],
+        updates=[
+            _move(records, DPKG, DATA_PKG),
+            _move(records, DPKG, DATA_PKG, table="t_package", column="attr_parent_id"),
+        ],
+    )
+    reasons = _refused(backend, changes)
+    assert any("a new diagram of a package moved in the same change set" in r for r in reasons), reasons
+
+
 def test_move_element_owning_diagram_refused(backend):
     """R4: moving an element that owns diagrams is not observed; eaedit moves the diagram's Package_ID with it."""
     records = backend.load()

@@ -242,6 +242,26 @@ class _Diagrams:
         what = "; ".join(f"move t_package {key_str(k)}" for k in ctx.package_moves)
         diagrams = self.listed(ctx)
         packages = [self.package_of(ctx, t) for t in diagrams]
+        moved = self.moved_tree(ctx, diagrams, packages)
+        if moved is None:
+            return
+        rank, movers = moved
+        new_order = [t for _, t in sorted(zip((rank[p] for p in packages), diagrams), key=lambda e: e[0])]
+        if new_order == diagrams:
+            return
+        for after, tags in self.mover_groups(new_order, movers).items():
+            texts = [ctx.cut(t, {}, what) for t in tags]
+            if after is not None:
+                ctx.add_child(ctx.index.diagram_list, "\n".join(texts), what, after=after)
+            else:
+                first = next(t for t in diagrams if t not in movers)
+                self.insert_before(ctx, first, texts, what)
+
+    def moved_tree(
+        self, ctx: Context, diagrams: list[int], packages: list[str | None]
+    ) -> tuple[dict[str, int], set[int]] | None:
+        """The change set's package moves applied: each package's rank in the new package-tree order and the
+        ``diagrams`` (owned by ``packages``) that move with a package; None when no diagram moves."""
         # a package moved into a package inserted in this change set: no diagram of its subtree has a place yet
         moves = {}
         _, before = self.package_tree(ctx, {})
@@ -251,25 +271,23 @@ class _Diagrams:
             elif any(self.within(p, {xmi_id(key, package=True)}, before) for p in packages):
                 raise Refused(f"a package with diagrams moved into a new package ({key_str(key)}) is not evidenced")
         if not moves:
-            return
+            return None
         order, parent = self.package_tree(ctx, moves)
         rank = {own: i for i, own in enumerate(order)}
         moved = {xmi_id(k, package=True) for k in moves}
-
-        def is_moved(own: str | None) -> bool:
-            return self.within(own, moved, parent)
-
         if any(p not in rank for p in packages):
             raise Refused("a diagram of this export is in no UML package of it")
-        movers = {t for t, p in zip(diagrams, packages) if is_moved(p)}
+        movers = {t for t, p in zip(diagrams, packages) if self.within(p, moved, parent)}
         if not movers:
-            return
+            return None
         stays = [rank[p] for t, p in zip(diagrams, packages) if t not in movers]
         if stays != sorted(stays):
             raise Refused("this export's diagrams are not in package-tree order")
-        new_order = [t for _, t in sorted(zip((rank[p] for p in packages), diagrams), key=lambda e: e[0])]
-        if new_order == diagrams:
-            return
+        return rank, movers
+
+    @staticmethod
+    def mover_groups(new_order: list[int], movers: set[int]) -> dict[int | None, list[int]]:
+        """The moved diagrams by the diagram that stays right before them in ``new_order`` (None: before all)."""
         groups: dict[int | None, list[int]] = {}
         anchor = None
         for tag in new_order:
@@ -277,13 +295,7 @@ class _Diagrams:
                 groups.setdefault(anchor, []).append(tag)
             else:
                 anchor = tag
-        for after, tags in groups.items():
-            texts = [ctx.cut(t, {}, what) for t in tags]
-            if after is not None:
-                ctx.add_child(ctx.index.diagram_list, "\n".join(texts), what, after=after)
-            else:
-                first = next(t for t in diagrams if t not in movers)
-                self.insert_before(ctx, first, texts, what)
+        return groups
 
     @staticmethod
     def within(own: str | None, packages: set[str], parent: dict[str, str | None]) -> bool:
@@ -361,16 +373,15 @@ class _Diagrams:
         )
         self.place(ctx, package, text, what)
 
-    @staticmethod
-    def place(ctx: Context, package: Key, text: str, what: str) -> None:
+    def place(self, ctx: Context, package: Key, text: str, what: str) -> None:
         """R3 (D6): after the last diagram of the package's group; the groups are in package-tree order (the UML
         packages' document order), so a package without diagrams starts its group after the last diagram of the
         packages before it."""
         diagrams = ctx.kids(ctx.index.diagram_list, "diagram") if ctx.index.diagram_list >= 0 else []
         if not diagrams:
             raise Refused("this export has no EXT diagrams to place it among (not evidenced)")
-        if ctx.package_moves:
-            raise Refused("a new diagram with a package moved in the same change set is not evidenced")
+        if ctx.package_moves and self.place_among_moves(ctx, package, text, what):
+            return
         packages = [
             ctx.get(t.index, "xmi:id")
             for t in ctx.doc.tags
@@ -394,6 +405,39 @@ class _Diagrams:
         start = element_span(ctx.doc, diagrams[0])[0]
         pad = "\t" * ctx.doc.tags[diagrams[0]].depth
         ctx.edits.append(TextEdit(start, start, "".join(pad + line + "\n" for line in text.split("\n")), what))
+
+    def place_among_moves(self, ctx: Context, package: Key, text: str, what: str) -> bool:
+        """R3 with the change set's package moves applied (probe 5 made diagrams and moved a package in one pass):
+        after the last diagram that stays (is not moved) and comes before the new one in the new package-tree order.
+        False when no diagram moves (the order is the file's)."""
+        own = xmi_id(package, package=True)
+        _, before = self.package_tree(ctx, {})
+        if any(self.within(own, {xmi_id(k, package=True)}, before) for k in ctx.package_moves):
+            raise Refused("a new diagram of a package moved in the same change set is not evidenced")
+        diagrams = self.listed(ctx)
+        packages = [self.package_of(ctx, t) for t in diagrams]
+        moved = self.moved_tree(ctx, diagrams, packages)
+        if moved is None:
+            return False
+        rank, movers = moved
+        if own not in rank:
+            raise Refused(f"package {own} is not a UML package of this export")
+        stays = [t for t, p in zip(diagrams, packages) if t not in movers and rank[p] <= rank[own]]
+        anchor = stays[-1] if stays else None
+        new_order = [t for _, t in sorted(zip((rank[p] for p in packages), diagrams), key=lambda e: e[0])]
+        if anchor in self.mover_groups(new_order, movers):
+            # the moved diagrams and the new one would go to one place: their order there is not evidenced
+            raise Refused("a new diagram placed where a moved package's diagrams go is not evidenced")
+        if anchor is not None:
+            ctx.add_child(ctx.index.diagram_list, text, what, after=anchor)
+            return True
+        first = next((t for t in diagrams if t not in movers), None)
+        if first is None:
+            raise Refused("every diagram of this export moves: the new one has no place among them (not evidenced)")
+        start = element_span(ctx.doc, first)[0]
+        pad = "\t" * ctx.doc.tags[first].depth
+        ctx.edits.append(TextEdit(start, start, "".join(pad + line + "\n" for line in text.split("\n")), what))
+        return True
 
     def plan(self, ctx: Context, key: Key, what: str) -> None:
         """An existing diagram's objects in R3 order with dense ``seqno``s, its new links after the others."""
