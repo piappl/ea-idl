@@ -1,0 +1,277 @@
+"""Read model of the browser UI: tree children and details, as plain pydantic values."""
+
+from __future__ import annotations
+
+from eacore.records import Key, Record, Ref
+from eaedit.errors import InvalidOperationError, NotFoundError
+from eaedit.ops import query
+from eaedit.ops.common import package_twin
+from eaedit.resolve import guid_of, is_package_twin, qualified_name
+from eaedit.ui.schemas import AttributeRow, ConnectorRef, Details, TreeNode
+
+#: Summary keys that Details carries as their own members rather than under ``fields``.
+_OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
+_KINDS = ("package", "element", "attribute", "connector", "diagram")
+
+
+def _ref(record: Record) -> Ref:
+    return Ref(record.table, record.key)
+
+
+def _by_name(records: list[Record]) -> list[Record]:
+    return sorted(records, key=lambda r: (r.values.get("attr_name") or "", str(r.key)))
+
+
+def _attr_pos(record: Record) -> int:
+    try:
+        return int(record.values.get("attr_pos"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _text(value) -> str | None:
+    return None if value is None else str(value)
+
+
+def _is_ref(value, table: str, key: Key) -> bool:
+    return isinstance(value, Ref) and value.table == table and value.key == key
+
+
+def _nested(session, element: Record) -> list[Record]:
+    return [
+        o
+        for o in session.working.records("t_object")
+        if _is_ref(o.values.get("attr_parentid"), "t_object", element.key) and not is_package_twin(o)
+    ]
+
+
+def _attributes(session, element: Record) -> list[Record]:
+    rows = [
+        a
+        for a in session.working.records("t_attribute")
+        if _is_ref(a.values.get("attr_object_id"), "t_object", element.key)
+    ]
+    return sorted(rows, key=lambda a: (_attr_pos(a), str(a.key)))
+
+
+def _subpackages(session, package: Record | None) -> list[Record]:
+    key = package.key if package is not None else None
+    found = []
+    for p in session.working.records("t_package"):
+        parent = p.values.get("attr_parent_id")
+        if (parent.key if isinstance(parent, Ref) else None) == key:
+            found.append(p)
+    return _by_name(found)
+
+
+def _diagrams(session, package: Record) -> list[Record]:
+    return _by_name(
+        [
+            d
+            for d in session.working.records("t_diagram")
+            if _is_ref(d.values.get("attr_package_id"), "t_package", package.key)
+        ]
+    )
+
+
+def _elements(session, package: Record) -> list[Record]:
+    return _by_name(
+        [
+            o
+            for o in session.working.records("t_object")
+            if _is_ref(o.values.get("attr_package_id"), "t_package", package.key)
+            and not is_package_twin(o)
+            and not isinstance(o.values.get("attr_parentid"), Ref)
+        ]
+    )
+
+
+def _twin(session, package: Record) -> Record | None:
+    """A package's t_object twin; a root package such as the model itself has none."""
+    try:
+        return package_twin(session, package)
+    except NotFoundError:
+        return None
+
+
+def _root_details(session, record: Record) -> Details:
+    """Details of a package without a twin: only the package row's own columns exist."""
+    values = record.values
+    return Details(
+        guid=guid_of(record),
+        kind="package",
+        name=values.get("attr_name"),
+        qualified_name=qualified_name(session.working, _ref(record)),
+        type="Package",
+        stereotypes=[],
+        notes=values.get("attr_notes"),
+        fields={"version": values.get("attr_version")},
+        tags={},
+        package=_package_of(session, record),
+    )
+
+
+def _node(session, record: Record) -> TreeNode:
+    values = record.values
+    if record.table == "t_package":
+        twin = _twin(session, record)
+        return TreeNode(
+            guid=guid_of(record),
+            kind="package",
+            name=values.get("attr_name"),
+            type="Package",
+            stereotype=twin.values.get("attr_stereotype") if twin else None,
+            has_notes=bool(values.get("attr_notes")),
+            has_children=bool(
+                _subpackages(session, record) or _diagrams(session, record) or _elements(session, record)
+            ),
+        )
+    if record.table == "t_diagram":
+        return TreeNode(
+            guid=guid_of(record),
+            kind="diagram",
+            name=values.get("attr_name"),
+            type=values.get("attr_diagram_type"),
+            stereotype=values.get("attr_stereotype"),
+            has_notes=bool(values.get("attr_notes")),
+            has_children=False,
+        )
+    if record.table == "t_attribute":
+        return TreeNode(
+            guid=guid_of(record),
+            kind="attribute",
+            name=values.get("attr_name"),
+            type=values.get("attr_type"),
+            stereotype=values.get("attr_stereotype"),
+            has_notes=bool(values.get("attr_notes")),
+            has_children=False,
+            link=query.attribute_link(session, record),
+        )
+    return TreeNode(
+        guid=guid_of(record),
+        kind="element",
+        name=values.get("attr_name"),
+        type=values.get("attr_object_type"),
+        stereotype=values.get("attr_stereotype"),
+        has_notes=bool(values.get("attr_note")),
+        has_children=bool(_nested(session, record) or _attributes(session, record)),
+    )
+
+
+def children(session, parent: str | None) -> list[TreeNode]:
+    """Root packages for None; else a package's packages, diagrams, elements, or an element's nested ones, attributes."""
+    if parent is None:
+        return [_node(session, p) for p in _subpackages(session, None)]
+    record = session.working.resolve(session.find(parent, kinds=("package", "element")))
+    if record.table == "t_package":
+        rows = _subpackages(session, record) + _diagrams(session, record) + _elements(session, record)
+    else:
+        rows = _by_name(_nested(session, record)) + _attributes(session, record)
+    return [_node(session, r) for r in rows]
+
+
+def _attribute_row(session, attribute: Record) -> AttributeRow:
+    values = attribute.values
+    classifier = values.get("attr_classifier")
+    target = session.working.resolve(classifier) if isinstance(classifier, Ref) else None
+    return AttributeRow(
+        guid=guid_of(attribute),
+        name=values.get("attr_name"),
+        type=values.get("attr_type"),
+        lower=_text(values.get("attr_lowerbound")),
+        upper=_text(values.get("attr_upperbound")),
+        notes=values.get("attr_notes"),
+        default=_text(values.get("attr_default")),
+        link=query.attribute_link(session, attribute),
+        classifier=guid_of(target) if target is not None else None,
+        position=_attr_pos(attribute),
+    )
+
+
+def _end_guid(session, ref) -> str:
+    record = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    return (guid_of(record) if record is not None else None) or ""
+
+
+def _connector_ref(session, conn: Record) -> ConnectorRef:
+    v = conn.values
+    return ConnectorRef(
+        guid=guid_of(conn),
+        type=v.get("attr_connector_type"),
+        name=v.get("attr_name"),
+        source=_end_guid(session, v.get("attr_start_object_id")),
+        target=_end_guid(session, v.get("attr_end_object_id")),
+        source_role=v.get("attr_sourcerole"),
+        target_role=v.get("attr_destrole"),
+        source_card=v.get("attr_sourcecard"),
+        target_card=v.get("attr_destcard"),
+    )
+
+
+def _package_of(session, record: Record) -> str | None:
+    rs = session.working
+    if record.table == "t_package":
+        parent = record.values.get("attr_parent_id")
+        return qualified_name(rs, parent) if isinstance(parent, Ref) and rs.resolve(parent) else None
+    if record.table == "t_attribute":
+        owner = rs.resolve(record.values.get("attr_object_id"))
+        if owner is None:
+            return None
+        record = owner
+    package = rs.owner_package(_ref(record))
+    return qualified_name(rs, _ref(package)) if package is not None else None
+
+
+def _diagram_details(session, record: Record) -> Details:
+    values = record.values
+    return Details(
+        guid=guid_of(record),
+        kind="diagram",
+        name=values.get("attr_name"),
+        qualified_name=qualified_name(session.working, _ref(record)),
+        type=values.get("attr_diagram_type"),
+        stereotypes=[s for s in [values.get("attr_stereotype")] if s],
+        notes=values.get("attr_notes"),
+        fields={
+            "page_width": values.get("attr_cx"),
+            "page_height": values.get("attr_cy"),
+            "orientation": values.get("attr_orientation"),
+        },
+        tags={},
+        package=_package_of(session, record),
+    )
+
+
+def details(session, guid: str) -> Details:
+    """Everything the details pane shows for one package, element, attribute, connector or diagram."""
+    record = session.working.resolve(session.find(guid, kinds=_KINDS))
+    if record.table == "t_diagram":
+        return _diagram_details(session, record)
+    if record.table not in ("t_package", "t_object", "t_attribute", "t_connector"):
+        raise InvalidOperationError(f"no details for {record.table}")
+    if record.table == "t_package" and _twin(session, record) is None:
+        return _root_details(session, record)
+    info = query.get(session, guid)
+    result = Details(
+        guid=info["guid"],
+        kind=info["kind"],
+        name=info["name"],
+        qualified_name=info["qualified_name"],
+        type=info["type"],
+        stereotypes=info["stereotypes"],
+        notes=info.get("notes"),
+        fields={k: v for k, v in info.items() if k not in _OWN},
+        tags=info["tags"],
+        package=_package_of(session, record),
+    )
+    if record.table == "t_object":
+        result.attributes = [_attribute_row(session, a) for a in _attributes(session, record)]
+        if record.values.get("attr_object_type") == "Enumeration":
+            result.literals = [a.name or "" for a in result.attributes]
+        ref = _ref(record)
+        result.connectors = [
+            _connector_ref(session, c)
+            for c in session.working.records("t_connector")
+            if ref in (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
+        ]
+    return result

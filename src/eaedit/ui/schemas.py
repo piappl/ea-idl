@@ -1,0 +1,61 @@
+"""Pydantic shapes of the browser UI's read model."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+LinkStatus = Literal["linked", "unlinked", "primitive", "unknown"]
+
+
+class TreeNode(BaseModel):
+    guid: str
+    kind: Literal["package", "element", "diagram", "attribute"]
+    name: str | None
+    type: str | None
+    stereotype: str | None
+    has_notes: bool
+    has_children: bool
+    link: LinkStatus | None = None
+
+
+class AttributeRow(BaseModel):
+    guid: str
+    name: str | None
+    type: str | None
+    lower: str | None
+    upper: str | None
+    notes: str | None
+    default: str | None
+    link: LinkStatus
+    classifier: str | None
+    position: int
+
+
+class ConnectorRef(BaseModel):
+    guid: str
+    type: str | None
+    name: str | None
+    source: str
+    target: str
+    source_role: str | None
+    target_role: str | None
+    source_card: str | None
+    target_card: str | None
+
+
+class Details(BaseModel):
+    guid: str
+    kind: str
+    name: str | None
+    qualified_name: str
+    type: str | None
+    stereotypes: list[str]
+    notes: str | None
+    fields: dict[str, Any]
+    tags: dict[str, Any]
+    package: str | None
+    attributes: list[AttributeRow] = []
+    literals: list[str] = []
+    connectors: list[ConnectorRef] = []

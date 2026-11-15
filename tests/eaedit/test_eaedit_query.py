@@ -93,3 +93,20 @@ def test_tree_of_a_deleted_focus_raises_not_found(path):
     session.delete_package(pkg="Model::core::message", recursive=True)
     with pytest.raises(NotFoundError):
         session.tree()
+
+
+def test_attribute_link_states(path):
+    from eaedit.ops.query import attribute_link
+
+    s = _open(path, focus=[], policy="off")
+    store = "Model::core::data::Store"
+
+    def link(name, type_):
+        guid = s.run("add_attribute", el=store, name=name, type=type_).guid
+        return attribute_link(s, s.working.resolve(s.find(guid, kinds=("attribute",))))
+
+    one = s.working.resolve(s.find(store + ".one", kinds=("attribute",)))
+    assert attribute_link(s, one) == "linked"
+    assert link("p", "long") == "primitive"
+    assert link("u", "NoSuchType") == "unknown"
+    assert link("n", "Identifier") == "unlinked"

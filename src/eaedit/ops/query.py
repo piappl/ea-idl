@@ -231,3 +231,58 @@ def find_connectors(
         row["target"] = _plain(session, values.get("attr_end_object_id"))
         rows.append(row)
     return _sorted(rows)
+
+
+#: Type names that need no model element: IDL and catalogue primitives.
+PRIMITIVES = frozenset(
+    {
+        "string", "wstring", "boolean", "char", "octet", "short", "long", "long long",
+        "unsigned short", "unsigned long", "unsigned long long", "float", "double",
+        "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64",
+    }
+)  # fmt: skip
+
+
+def _type_element(session, attribute: Record, owner: Record | None) -> Record | None:
+    """The element an attribute's type names: its classifier when set, else by name (own package, then unique)."""
+    classifier = attribute.values.get("attr_classifier")
+    if isinstance(classifier, Ref):
+        found = session.working.resolve(classifier)
+        if found is not None:
+            return found
+    name = attribute.values.get("attr_type")
+    if not name:
+        return None
+    named = [
+        o for o in session.working.records("t_object") if o.values.get("attr_name") == name and not is_package_twin(o)
+    ]
+    package = owner.values.get("attr_package_id") if owner is not None else None
+    local = [o for o in named if package is not None and o.values.get("attr_package_id") == package]
+    if local:
+        return local[0]
+    return named[0] if len(named) == 1 else None
+
+
+def attribute_link(session, attribute: Record) -> str:
+    """How an attribute's type is tied to the model: linked, unlinked, primitive or unknown.
+
+    Linked means an Association from the owner to the type's element whose target role is the attribute's name.
+    """
+    owner_ref = attribute.values.get("attr_object_id")
+    owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
+    target = _type_element(session, attribute, owner)
+    if target is not None:
+        end = Ref("t_object", target.key)
+        for conn in session.working.records("t_connector"):
+            values = conn.values
+            if (
+                values.get("attr_connector_type") == "Association"
+                and values.get("attr_start_object_id") == owner_ref
+                and values.get("attr_end_object_id") == end
+                and values.get("attr_destrole") == attribute.values.get("attr_name")
+            ):
+                return "linked"
+        return "unlinked"
+    if attribute.values.get("attr_type") in PRIMITIVES:
+        return "primitive"
+    return "unknown"
