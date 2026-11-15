@@ -59,3 +59,40 @@ class Details(BaseModel):
     attributes: list[AttributeRow] = []
     literals: list[str] = []
     connectors: list[ConnectorRef] = []
+
+
+class DiagramObject(BaseModel):
+    element: str | None
+    kind: str
+    name: str | None
+    stereotypes: list[str]
+    rect: tuple[int, int, int, int]
+    z: int
+    notes: str | None
+    attributes: list[AttributeRow] = []
+    literals: list[str] = []
+    off_diagram: int = 0
+
+
+class DiagramLine(BaseModel):
+    connector: str
+    type: str
+    source: str
+    target: str
+    source_role: str | None
+    target_role: str | None
+    source_card: str | None
+    target_card: str | None
+    name: str | None
+
+
+class DiagramView(BaseModel):
+    guid: str
+    name: str | None
+    type: str
+    stereotype: str | None
+    package: str
+    notes: str | None
+    objects: list[DiagramObject]
+    lines: list[DiagramLine]
+    editable: bool

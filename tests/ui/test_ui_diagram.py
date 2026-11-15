@@ -1,0 +1,130 @@
+import re
+
+import pytest
+
+from eacore.records import Record, Ref
+from eaedit import Session
+from eaedit.ops import OPERATIONS
+from eaedit.diagrams.render import render_working
+from eaedit.resolve import guid_of
+from eaedit.ui.read import diagram
+
+IDENT = "Model::core::data::identifier"
+MESSAGE = "Model::core::message::message"
+
+
+@pytest.fixture
+def s(model_copy):
+    return Session.open(model_copy, focus=[], policy="off")
+
+
+def _g(s, name):
+    return guid_of(s.working.resolve(s.find(name, kinds=("diagram",))))
+
+
+def _links(s, guid):
+    d = s.working.resolve(s.find(guid, kinds=("diagram",)))
+    return [r for r in s.working.records("t_diagramlinks") if r.values.get("attr_diagramid") == Ref("t_diagram", d.key)]
+
+
+def _tamper(s, monkeypatch, change):
+    """Apply ``change(session)`` inside a throwaway operation: put and drop only work while one runs."""
+    monkeypatch.setitem(OPERATIONS, "test_tamper", lambda session: change(session))
+    s.run("test_tamper")
+
+
+def test_identifier_diagram_objects(s):
+    v = diagram(s, _g(s, IDENT))
+    assert len(v.objects) == 5
+    assert v.type and v.editable is True
+    by_name = {o.name: o for o in v.objects}
+    assert by_name["IdentifierOrName"].rect == (142, 193, 313, 263)
+    assert sum(o.kind == "Note" for o in v.objects) == 1
+
+
+def test_message_diagram_counts(s):
+    assert len(diagram(s, _g(s, MESSAGE)).objects) == 14
+
+
+def test_sequence_diagram_not_editable(s):
+    seq = [d for d in s.working.records("t_diagram") if d.values.get("attr_diagram_type") == "Sequence"]
+    assert seq
+    v = diagram(s, guid_of(seq[0]))
+    assert v.editable is False
+    assert all(line.type != "Sequence" for line in v.lines)
+
+
+def test_hidden_link_not_drawn(s):
+    guid = _g(s, IDENT)
+    before = {line.connector for line in diagram(s, guid).lines}
+    assert len(before) >= 2
+    victim = sorted(before)[0]
+    s.run("hide_connector", diagram=guid, connector=victim)
+    after = {line.connector for line in diagram(s, guid).lines}
+    assert after == before - {victim}
+
+
+def test_unlinked_connector_still_drawn(s, monkeypatch):
+    guid = _g(s, IDENT)
+    links = _links(s, guid)
+    assert links
+    row = links[0]
+    conn = guid_of(s.working.resolve(row.values["attr_connectorid"]))
+    _tamper(s, monkeypatch, lambda session: session.drop("t_diagramlinks", row.key))
+    assert conn in {line.connector for line in diagram(s, guid).lines}
+
+
+def test_dangling_object(s, monkeypatch):
+    guid = _g(s, IDENT)
+    d = s.working.resolve(s.find(guid, kinds=("diagram",)))
+    obj = next(
+        r for r in s.working.records("t_diagramobjects") if r.values.get("attr_diagram_id") == Ref("t_diagram", d.key)
+    )
+    changed = Record(obj.table, obj.key, {**obj.values, "attr_object_id": "999999"}, obj.rid)
+    _tamper(s, monkeypatch, lambda session: session.put(changed))
+    v = diagram(s, guid)
+    assert len(v.objects) == 5
+    assert sum(o.element is None for o in v.objects) == 1
+
+
+def test_off_diagram_badge(s):
+    v = diagram(s, _g(s, MESSAGE))
+    placed = {o.element for o in v.objects if o.element}
+    conns = list(s.working.records("t_connector"))
+
+    def expected(el_guid):
+        ref = Ref("t_object", s.working.resolve(s.find(el_guid)).key)
+        n = 0
+        for c in conns:
+            a, b = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
+            if ref not in (a, b):
+                continue
+            other = b if a == ref else a
+            other_rec = s.working.resolve(other) if isinstance(other, Ref) else None
+            if other_rec is None or guid_of(other_rec) not in placed:
+                n += 1
+        return n
+
+    counts = {o.element: o.off_diagram for o in v.objects if o.element}
+    assert any(n >= 1 for n in counts.values())
+    for el, n in counts.items():
+        assert n == expected(el)
+
+
+def _group(svg, gid):
+    m = re.search(rf'<g id="{gid}".*?(?=<g id="|</svg>)', svg, re.S)
+    return m.group(0) if m else ""
+
+
+def test_matches_server_svg(s):
+    for name in (IDENT, MESSAGE):
+        guid = _g(s, name)
+        v = diagram(s, guid)
+        svg = render_working(s, [guid])[guid].svg
+        rects = dict(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-rect="([^"]+)"', _group(svg, "nodes")))
+        assert rects
+        by_el = {o.element: o for o in v.objects if o.element}
+        for g, r in rects.items():
+            assert ",".join(map(str, by_el[g].rect)) == r
+        drawn = set(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-hidden="0"', _group(svg, "connectors")))
+        assert drawn == {line.connector for line in v.lines}

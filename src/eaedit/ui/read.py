@@ -7,7 +7,17 @@ from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.ops import query
 from eaedit.ops.common import package_twin
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
-from eaedit.ui.schemas import AttributeRow, ConnectorRef, Details, TreeNode
+from eaedit.diagrams.geometry import from_ea
+from eaedit.ops.diagrams import diagram_objects, shown_element
+from eaedit.ui.schemas import (
+    AttributeRow,
+    ConnectorRef,
+    Details,
+    DiagramLine,
+    DiagramObject,
+    DiagramView,
+    TreeNode,
+)
 
 #: Summary keys that Details carries as their own members rather than under ``fields``.
 _OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
@@ -194,6 +204,14 @@ def _attribute_row(session, attribute: Record) -> AttributeRow:
     )
 
 
+def _members(session, element: Record) -> tuple[list[AttributeRow], list[str]]:
+    """An element's attribute rows, or for an Enumeration its literals alone."""
+    rows = _attributes(session, element)
+    if element.values.get("attr_object_type") == "Enumeration":
+        return [], [a.values.get("attr_name") or "" for a in rows]
+    return [_attribute_row(session, a) for a in rows], []
+
+
 def _end_guid(session, ref) -> str:
     record = session.working.resolve(ref) if isinstance(ref, Ref) else None
     return (guid_of(record) if record is not None else None) or ""
@@ -271,10 +289,7 @@ def details(session, guid: str) -> Details:
         package=_package_of(session, record),
     )
     if record.table == "t_object":
-        if record.values.get("attr_object_type") == "Enumeration":
-            result.literals = [a.values.get("attr_name") or "" for a in _attributes(session, record)]
-        else:
-            result.attributes = [_attribute_row(session, a) for a in _attributes(session, record)]
+        result.attributes, result.literals = _members(session, record)
         ref = _ref(record)
         result.connectors = [
             _connector_ref(session, c)
@@ -282,3 +297,87 @@ def details(session, guid: str) -> Details:
             if ref in (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
         ]
     return result
+
+
+def _off_diagram(session, element: Record, placed: set[Ref]) -> int:
+    """Connectors of ``element`` whose other end is an element that is not on the diagram."""
+    ref = _ref(element)
+    count = 0
+    for c in session.working.records("t_connector"):
+        start, end = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
+        if ref not in (start, end):
+            continue
+        if (end if start == ref else start) not in placed:
+            count += 1
+    return count
+
+
+def _diagram_object(session, row: Record, placed: set[Ref]) -> DiagramObject:
+    element = shown_element(session, row)
+    left, top, right, bottom = from_ea(row.values)
+    base = dict(
+        rect=(left, top, right, bottom),
+        z=int(row.values.get("attr_sequence") or 0),
+    )
+    if element is None:
+        return DiagramObject(element=None, kind="Unknown", name=None, stereotypes=[], notes=None, off_diagram=0, **base)
+    values = element.values
+    attributes, literals = _members(session, element)
+    return DiagramObject(
+        element=guid_of(element),
+        kind=values.get("attr_object_type") or "Unknown",
+        name=values.get("attr_name"),
+        stereotypes=[s for s in [values.get("attr_stereotype")] if s],
+        notes=values.get("attr_note"),
+        attributes=attributes,
+        literals=literals,
+        off_diagram=_off_diagram(session, element, placed),
+        **base,
+    )
+
+
+def diagram(session, guid: str) -> DiagramView:
+    """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
+    record = session.working.resolve(session.find(guid, kinds=("diagram",)))
+    this = Ref("t_diagram", record.key)
+    rows = sorted(diagram_objects(session, this), key=lambda r: (r.values.get("attr_sequence") or 0, str(r.key)))
+    placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
+    objects = [_diagram_object(session, r, placed) for r in rows]
+    hidden = {
+        link.values.get("attr_connectorid")
+        for link in session.working.records("t_diagramlinks")
+        if link.values.get("attr_diagramid") == this and link.values.get("attr_hidden")
+    }
+    lines = []
+    for c in session.working.records("t_connector"):
+        v = c.values
+        if v.get("attr_connector_type") == "Sequence" or _ref(c) in hidden:
+            continue
+        if v.get("attr_start_object_id") not in placed or v.get("attr_end_object_id") not in placed:
+            continue
+        ref = _connector_ref(session, c)
+        lines.append(
+            DiagramLine(
+                connector=ref.guid,
+                type=ref.type or "",
+                source=ref.source,
+                target=ref.target,
+                source_role=ref.source_role,
+                target_role=ref.target_role,
+                source_card=ref.source_card,
+                target_card=ref.target_card,
+                name=ref.name,
+            )
+        )
+    kind = record.values.get("attr_diagram_type") or ""
+    return DiagramView(
+        guid=guid_of(record),
+        name=record.values.get("attr_name"),
+        type=kind,
+        stereotype=record.values.get("attr_stereotype"),
+        package=_package_of(session, record) or "",
+        notes=record.values.get("attr_notes"),
+        objects=objects,
+        lines=lines,
+        editable=kind != "Sequence",
+    )
