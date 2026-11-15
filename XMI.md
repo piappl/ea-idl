@@ -169,6 +169,7 @@ edit was made in EA and the model exported again:
 | association multiplicity (`SourceCard`, `DestCard`) | EA's `source`/`target` `type/@multiplicity` and `labels/@lb` / `@rb` as written; the UML end's `lowerValue/@value`, `upperValue/@value` and `upperValue/@xmi:type`, derived from `n`, `n..m` or `n..*` |
 | tag value and notes (element, attribute and connector tags) | `tag/@value` (`value#NOTES#notes`, the other half kept) or an attribute tag's `@notes`; for element and connector tags, the profile application `<profile:NAME base_Class="…" NAME="…"/>` holding the effective value (Value, or Notes when Value is `<memo>`) |
 | diagram name and notes | `properties/@name`; `properties/@documentation` (added when set) |
+| diagram modified date | `project/@modified`, as an element's. `eaedit` stamps it on `update_diagram`; EA's API left it as it was |
 | diagram object position and size (`RectLeft`, `RectTop`, `RectRight`, `RectBottom`) | the object's `geometry` (`Left=;Top=;Right=;Bottom=;`, Top and Bottom positive where the `.qea` stores them negative) |
 | diagram object order (`Sequence`, a restack) | the order of the diagram's objects (Sequence ascending, ties by `Instance_ID` descending) and their `seqno`, numbered densely from 1: a Sequence reads back as the object's place |
 | diagram link hidden (`Hidden`) | the link's `style` (`…Hidden=1;`) |
@@ -193,8 +194,8 @@ Refused, with nothing written:
   not ending in `;`, a `Style` holding `Hidden=` or a `Geometry` holding `Path=` (they share an attribute with
   `Hidden` and `Path`);
 - any other diagram column: those the file does not hold (e.g. `HTMLPath`), Swimlanes (EA's export adds
-  `SwimlaneFont=…;`), and a diagram's type, package, owner, position and dates, an object's or link's diagram and
-  subject (not observed in EA).
+  `SwimlaneFont=…;`), and a diagram's type, package, owner, position and created date, an object's or link's diagram
+  and subject (not observed in EA).
 
 Written, but not yet checked against EA's import of the result (EA was not observed making these edits):
 
@@ -204,9 +205,9 @@ Written, but not yet checked against EA's import of the result (EA was not obser
 - a target end's role (`DestRole`), written as the source end's;
 - a change of a multiplicity's upper bound (EA's edits changed lower bounds only), written to UML `upperValue` as an
   attribute's upper bound is.
-- a diagram's author, version, StyleEx (`style2/@value`) and `style1` display flags (`ShowPrivate`, `Zoom`,
-  `Orientation`, …: one key each), a diagram object's `ObjectStyle` (`style`), and a diagram link's `Geometry`, `Path`
-  (a bend's `;` written `$`) and `Style`.
+- a diagram's author, version, modified date, StyleEx (`style2/@value`) and `style1` display flags (`ShowPrivate`,
+  `Zoom`, `Orientation`, …: one key each), a diagram object's `ObjectStyle` (`style`), and a diagram link's
+  `Geometry`, `Path` (a bend's `;` written `$`) and `Style`.
 
 Not rewritten, as EA leaves them too: an attribute's `properties/@type` naming a renamed class, diagrams, `t_xref`,
 and the profile application on a notes-only edit of a tag whose value is not `<memo>`.
@@ -225,15 +226,19 @@ and connectors) are built together.
 | stereotype on a class, package, attribute or Association | add, remove | from a profile embedded in the export, or the export's custom profile. On an association the label `«name»` is written too |
 | attribute | add, delete, reorder | a new primitive type adds its `EAJava_<Type>` element |
 | connector: Association, Generalization, Dependency, NoteLink | add, delete, reconnect an end | an association lives in its target's package |
-| element: Class, Enumeration, Requirement, Package | create, delete, move | a Note or a Part is deleted with its owner (a Note with its package, a Part with the element that owns it) |
-| package | create, delete (recursive: contents, tags and connectors go too), move | |
+| element: Class, Enumeration, Requirement, Package | create, delete, move | a Part is deleted with the element that owns it; deleting an element deletes the diagrams it owns |
+| Note | create on a diagram, delete (alone or with its package) | UML `ownedComment` with an `annotatedElement` per NoteLink, EA's `uml:Note` element |
+| package | create, delete (recursive: contents, tags, connectors and diagrams go too), move | a moved package's diagrams move into its new place in package-tree order |
+| diagram (`t_diagram`) | create, delete | EA's `diagram` element, after the last diagram of its package's group in package-tree order; `localID` is the next Diagram_ID. A diagram of an element names it as `parent`. A type the export already holds, or Logical |
+| diagram object (`t_diagramobjects`) | place, remove | objects in Sequence order (ties by `Instance_ID`, newest first) with `seqno` renumbered from 1 |
+| diagram link (`t_diagramlinks`) | show, remove | a new link after the diagram's other links; both ends must be on the diagram |
 
 Refused, with nothing written, naming the record and the reason:
 
-- a kind EA was not observed writing: an element of another type (Activity, ...), an operation, a constraint, a
-  Note (`cannot insert ... into XMI: not observed in EA`; eaedit creates notes only on a diagram, which a Session on
-  XMI cannot do yet); a Requirement created through eaedit, which leaves its PDATA1 empty while EA mirrors the status
-  there (the change is refused naming the column);
+- a kind EA was not observed writing: an element of another type (Activity, ...), an operation, a constraint
+  (`cannot insert ... into XMI: not observed in EA`); a Requirement created through eaedit, which leaves its PDATA1
+  empty while EA mirrors the status there (the change is refused naming the column); a Note in a package created in
+  the same change set, and a Note on a connector (`link_note` to a connector sets only the Note's PDATA4);
 - a tag with a value on an Enumeration, a Note, a Part or a connector other than an Association (its profile
   application is not evidenced; a tag without a value has none and is written);
 - a stereotype on a connector other than an Association (a Generalization, Dependency or NoteLink; the profile
@@ -241,15 +246,36 @@ Refused, with nothing written, naming the record and the reason:
 - a stereotype from an MDG profile the export does not embed (`profile P is not embedded in this export`); a
   stereotype on an Enumeration or a Requirement;
 - a connector's navigable source end, aggregate ends, and connector types other than the four above;
-- a new attribute's default that is not a whole number (an empty one is no default);
+- a new attribute's default written as an integer with a plus sign, a leading zero or as `-0` (`+3`, `007`): whether
+  EA writes it as a `uml:LiteralInteger` or a `uml:LiteralString` is not observed;
 - deleting an element that has operations, constraints or requirements;
-- deleting or moving an element or package that owns diagrams (diagrams are read in stage 5);
-- deleting a Note or a Part without its owner (they go with their owner);
-- moving into a package with no name.
+- deleting an element or package without the diagrams it owns, and moving an element that owns diagrams (not
+  observed in EA);
+- deleting a Part without its owner;
+- moving into a package with no name;
+- a diagram of a type the export does not hold (other than Logical), of a package created in the same change set, or
+  of a package moved in the same change set; a new diagram that would go where a moved package's diagrams go;
+- a diagram object without a `DUID`, one showing a package, or one whose element is not in the export; removing an
+  object while a kept link still has it as an end;
+- a diagram link whose end is not on the diagram as the change set leaves it;
+- deleting a diagram that a kept connector or element still names (a sequence diagram: its messages and
+  interaction fragments name it);
+- editing a sequence message (`show_message`, `set_message_order`): a package export does not hold the message
+  connectors (`message … is not in this export`), and in a whole-model export it is not observed in EA;
+- a diagram's PDATA with a key the file has no place for (`SuppCN`, `ShowRec`, `ShowRes`, `FormName`) set to other
+  than the value every diagram in the test fixtures has.
 
-Written with a warning, not into the file: stereotype definitions (`t_stereotypes` rows). A package export holds none;
-the stereotype applied to the element is written. `preview` lists the warning (`xmi-not-written`) and `commit` warns
-of it too (a Python `UserWarning`, as for a provisional exporter).
+Written with a warning, not into the file: stereotype definitions (`t_stereotypes` rows), and the "diagram properties"
+`t_xref` row `eaedit`'s `create_diagram` adds. A package export holds neither; the stereotype applied to the element
+is written. `preview` lists the warning (`xmi-not-written`) and `commit` warns of it too (a Python `UserWarning`, as
+for a provisional exporter). A new diagram's PDATA is not read back: its keys go into `style1` (`HideRel` as
+`HideRelationships`, `ShowSN` as `SequenceNotes`, `PSize` as `PaperSize`, …).
+
+What the file cannot carry for diagrams, so it differs from a `.qea` and is never guessed: object `Sequence` values
+beyond their order, `Instance_ID`s, the DUID EA invents anew on every export for an object made through its API, the
+"diagram properties" `t_xref` row, and a package export's sequence-message connectors. Two diagrams created in one
+commit are written in the order of their GUIDs (as `eaedit`'s change set lists them), not in the order they were
+made.
 
 Known difference from EA: deleting an element clears the references to it as `eaedit` does on a `.qea`: a Part's
 property type and the suppliers in `t_xref`. EA keeps them.
@@ -263,20 +289,30 @@ covers:
 - a package move that leaves its contents' extension entries in place;
 - a navigable end with a multiplicity.
 
-Not done: when EA reconnects an association it also rewrites the order of its ends (`memberEnd`/`ownedEnd` of the
-target end first). The content is the same, and we rewrite the `type` only.
+Written, but not yet confirmed by EA's import of the result. EA's diagram edits of a test model (probe 5) replayed
+through `eaedit` on EA's export from before them give EA's own export from after them, except for the differences
+between `eaedit`'s defaults and EA's API listed in `tests/eaedit/test_xmi_diagram_parity.py`. EA's import of that
+result has yet to confirm:
 
-Written, but not yet confirmed by EA's import of the result:
-
+- new diagrams (one owned by an element), with their objects, a Note, its NoteLink and its diagram link; their
+  `style1` written from `eaedit`'s PDATA;
+- a diagram renamed and given notes and a new modified date; objects moved, resized, restacked and removed; a link
+  hidden and one shown; a diagram deleted;
+- an element and a package deleted with the diagrams they own, a package moved with its diagram, a lone Note
+  deleted;
+- a profile-less stereotype the model has no definition of (`brandNew5`): EA's API adds a `t_stereotypes` row, which
+  the export does not hold; whether EA's import makes one is not yet known;
 - an attribute reorder (matches EA 16.1's own export): only `containment/@position` changes; the UML and EXT
   attributes stay sorted by name;
 - associations and dependencies that move with a moved end (matches EA 16.1's own export): the connector moves into
   its new group, UML and EXT;
 - a new attribute's non-integer default (matches EA 16.1's own export): `uml:LiteralString` for `1.5` and `abc`,
   `uml:LiteralInteger` for `-3`, the literal id after lower and upper, the text in the EXT `initial body`;
-- `link_note` on an existing note (the NoteLink is written, but a `Session` cannot stage `link_note` on an XMI yet:
-  it needs the note on a diagram);
+- `link_note` from an element to a Note (EA's API made the probe's NoteLink from the Note);
 - reconnecting a connector that a kept diagram shows (its diagram link is rewritten).
+
+Not done: when EA reconnects an association it also rewrites the order of its ends (`memberEnd`/`ownedEnd` of the
+target end first). The content is the same, and we rewrite the `type` only.
 
 ### Confirmed against EA 16.1
 

@@ -58,14 +58,15 @@ by the OS path separator (`:` on Linux), except `EAEDIT_MCP_FOCUS`, which uses `
 `MODEL` (and `open_model`) can also be an EA XMI 2.1 export; the file's content decides, not its extension. Everything
 reads as for a `.qea`. A commit writes the XMI in place: property edits (names, aliases, tags, notes, attribute
 types and multiplicities, connector ends, dates) and structural ones (creating, deleting and moving elements, packages,
-attributes and connectors, adding and removing tags and stereotypes), as far as eacore can place them exactly; kinds
-EA was not observed writing and diagram operations (creating and editing diagrams, placing elements, notes on
-diagrams) are refused; deletes and reconnects edit the diagram objects they affect. `preview` lists every staged change
+attributes and connectors, adding and removing tags and stereotypes) and diagram ones (creating, editing and
+deleting diagrams, placing, moving and removing elements, hiding and showing connectors, notes on diagrams), as far as
+eacore can place them exactly; kinds EA was not observed writing, and sequence-message edits, are refused (see
+[EAEDIT.md](./EAEDIT.md#xmi-exports)); deletes and reconnects edit the diagram objects and links they affect. `preview` lists every staged change
 that cannot be written under an `Unwritable` heading, and `commit` refuses until they are undone. A provisional EA15
 exporter adds a `provisional-exporter` warning. On a file from an exporter eacore has not verified, edits can still
 be staged and previewed, and `preview` lists the exporter gate under `Unwritable`; only `commit` refuses, unless
 `--allow-unverified` (or `allow_unverified=true` on `open_model`) is given. `idl`, `idl_diff` and IDL in `preview`
-work on a temporary `.qea` built from the XMI. Diagrams are not read from XMI, so the diagram tools see none.
+work on a temporary `.qea` built from the XMI. Diagrams are read from XMI too.
 
 ## Tools
 

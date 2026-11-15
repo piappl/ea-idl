@@ -370,16 +370,22 @@ dates the operations stamp. In operation terms: `update_element` (name, alias, n
 `update_attribute` (name, alias, notes, type, lower, upper), `set_classifier` on an attribute, `set_tag` on an
 tag, `update_connector` (name, notes, roles, cards) and `set_note_text`. Structural operations are written too:
 `create_element`, `create_package`, `add_attribute`, `connect`, `set_tag` and `delete_tag`, `add_stereotype` and
-`remove_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. Kinds
-EA was not observed writing, and diagram operations (creating and editing diagrams, placing elements, notes on
-diagrams), are refused (the list is in XMI.md); `preview()` names each. Deletes and reconnects do edit the diagram
-objects they leave dangling, as EA does.
+`remove_stereotype`, `move_element`, `move_package`, `move_attribute`, `reconnect` and the `delete_*` operations. So
+are the diagram operations: `create_diagram`, `update_diagram`, `delete_diagram`, `place`, `set_bounds`,
+`set_stacking`, `remove_from_diagram`, `hide_connector`, `show_connector`, `add_note`, `set_note_text` and
+`link_note` to an element. Deleting an element or package deletes the
+diagrams it owns; moving a package moves its diagrams. Kinds EA was not observed writing are refused (the list is in
+XMI.md); `preview()` names each. Among them: the sequence-message operations (`show_message`, `set_message_order`: a
+package export does not hold the message connectors), `link_note` to a connector, moving an element that owns
+diagrams, and a new diagram in a package moved in the same commit. Deletes and reconnects edit the diagram objects
+and links they affect, as EA does.
 
 `preview()` lists in `Preview.unwritable` why `commit()` would refuse (the CLI prints it as `cannot write: ...`):
 one reason per added or removed record and per column that cannot be written, and the exporter gate; when all of
 those pass, the first reason a value cannot be placed in the file. `commit()` then raises `XmiPatchError` and writes
 nothing. An EA15 export (provisional exporter) is written, with a `provisional-exporter` warning in
-`Preview.warnings`; a stereotype definition an export cannot hold gets an `xmi-not-written` warning there. `commit()`
+`Preview.warnings`; a stereotype definition an export cannot hold, and the "diagram properties" row of a new
+diagram, get an `xmi-not-written` warning there. `commit()`
 warns of both as a Python `UserWarning`. After a commit the session's baseline is the file as re-read, so the columns EA derives from an
 edit (a connector end's label from its role) are current for the next commit. A file from an exporter eaedit has not verified (see [XMI.md](./XMI.md#exporter-gate)) is written only with
 `Session.open(..., allow_unverified=True)` or `--allow-unverified` on `eaedit preview`/`eaedit apply`.
