@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getModels } from "../api/client";
+import { errorMessage, getModels } from "../api/client";
 import { useUi } from "../state";
 
 export function TopBar() {
@@ -30,7 +30,12 @@ export function TopBar() {
           ))}
         </select>
       )}
-      {error && <span className="error">{String(error)}</span>}
+      {error && <span className="error">{errorMessage(error)}</span>}
+      {current && (
+        <span className="muted" title={current.path}>
+          {current.path.split(/[\\/]/).pop()}
+        </span>
+      )}
       {current?.layers.map((l) => (
         <span key={l} className="chip">
           {l}

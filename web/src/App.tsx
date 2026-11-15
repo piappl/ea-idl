@@ -8,7 +8,7 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { useEffect, useRef } from "react";
-import { getItem } from "./api/client";
+import { errorMessage, getItem } from "./api/client";
 import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
@@ -33,7 +33,7 @@ function DiagramPlaceholder({ api, params }: IDockviewPanelProps<{ guid: string 
   useEffect(() => {
     if (data?.name) api.setTitle(data.name);
   }, [api, data?.name]);
-  if (error) return <div className="panel error">{String(error)}</div>;
+  if (error) return <div className="panel error">{errorMessage(error)}</div>;
   return <div className="panel pad">{data ? data.name : "Loading..."}</div>;
 }
 
@@ -51,36 +51,29 @@ const components = {
   diagram: DiagramPlaceholder,
 };
 
-/** Keep dockview's centre group in step with the store's open diagrams. */
+/**
+ * Keep dockview's centre group in step with the store's open diagrams. The fixed
+ * "Diagrams" home panel always stays, so the centre group never disappears and
+ * new diagram tabs always have a reference inside it.
+ */
 function sync(api: DockviewApi, open: string[], active: string | null) {
+  const home = api.getPanel(HOME);
   for (const guid of open) {
     if (api.getPanel(diagramPanelId(guid))) continue;
-    const reference = api.getPanel(HOME) ?? api.panels.find((p) => p.id.startsWith("diagram:"));
     api.addPanel({
       id: diagramPanelId(guid),
       component: "diagram",
       title: "Diagram",
       params: { guid },
-      position: reference ? { referencePanel: reference, direction: "within" } : undefined,
+      position: home ? { referencePanel: home, direction: "within" } : undefined,
     });
   }
-  const home = api.getPanel(HOME);
-  if (open.length > 0 && home) api.removePanel(home);
   for (const panel of [...api.panels]) {
     if (panel.id.startsWith("diagram:") && !open.includes(panel.id.slice("diagram:".length))) {
-      if (open.length === 0 && !api.getPanel(HOME)) {
-        api.addPanel({
-          id: HOME,
-          component: "home",
-          title: "Diagrams",
-          tabComponent: "fixed",
-          position: { referencePanel: panel, direction: "within" },
-        });
-      }
       api.removePanel(panel);
     }
   }
-  if (active) api.getPanel(diagramPanelId(active))?.api.setActive();
+  (active ? api.getPanel(diagramPanelId(active)) : home)?.api.setActive();
 }
 
 export function App() {

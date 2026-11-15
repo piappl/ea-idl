@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { type Details, getItem } from "../api/client";
+import { type Details, errorMessage, getItem } from "../api/client";
 import { useUi } from "../state";
 import { LinkMarker } from "./LinkMarker";
 
@@ -76,7 +76,9 @@ function AttributeTable({ rows }: { rows: Attr[] }) {
           <tr
             key={a.guid}
             className="click"
+            tabIndex={0}
             onClick={() => select({ guid: a.guid, kind: "attribute" })}
+            onKeyDown={(e) => e.key === "Enter" && select({ guid: a.guid, kind: "attribute" })}
           >
             <td>
               <LinkMarker link={a.link} />
@@ -114,7 +116,9 @@ function Connectors({ rows }: { rows: Details["connectors"] }) {
             <tr
               key={c.guid}
               className="click"
+              tabIndex={0}
               onClick={() => select({ guid: c.guid, kind: "connector" })}
+              onKeyDown={(e) => e.key === "Enter" && select({ guid: c.guid, kind: "connector" })}
             >
               <td>{c.type}</td>
               <td>{c.name}</td>
@@ -130,6 +134,7 @@ function Connectors({ rows }: { rows: Details["connectors"] }) {
 
 function Body({ d }: { d: Details }) {
   const link = d.link;
+  const isEnum = d.type === "Enumeration" || d.literals.length > 0;
   const f = d.fields;
   switch (d.kind) {
     case "element":
@@ -143,8 +148,8 @@ function Body({ d }: { d: Details }) {
               ["Package", d.package],
             ]}
           />
-          <h2>{d.literals.length > 0 ? "Literals" : "Attributes"}</h2>
-          {d.literals.length > 0 ? (
+          <h2>{isEnum ? "Literals" : "Attributes"}</h2>
+          {isEnum ? (
             <ul style={{ margin: 0, paddingLeft: 16 }}>
               {d.literals.map((l, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: literal names may repeat
@@ -203,6 +208,7 @@ function Body({ d }: { d: Details }) {
               ["Package", d.package],
               ["Type", d.type],
               ["Stereotypes", <Chips key="s" names={d.stereotypes} />],
+              ["Objects", text(f.objects)],
               ["Page", `${text(f.page_width)} x ${text(f.page_height)}`],
             ]}
           />
@@ -243,7 +249,7 @@ export function Properties() {
   });
 
   if (!selection) return <div className="panel pad muted">Select an item in the tree.</div>;
-  if (error) return <div className="panel error">{String(error)}</div>;
+  if (error) return <div className="panel error">{errorMessage(error)}</div>;
   if (isPending || !data) return <div className="panel pad muted">Loading...</div>;
 
   return (

@@ -2,7 +2,7 @@ import pytest
 
 from eaedit import Session
 from eaedit.resolve import guid_of
-from eaedit.ui.read import children, details
+from eaedit.ui.read import children, details, diagram
 
 STORE = "Model::core::data::Store"
 
@@ -106,6 +106,7 @@ def test_diagram_details(s):
     assert d.kind == "diagram"
     assert d.name == "identifier"
     assert d.package == "Model::core::data"
+    assert d.fields["objects"] == len(diagram(s, d.guid).objects) > 0
 
 
 def _g_diagram(s, name):

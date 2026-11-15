@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { getDiagram, getTree, type TreeNode } from "../api/client";
+import { useEffect, useMemo, useState } from "react";
+import { errorMessage, getDiagram, getTree, type TreeNode } from "../api/client";
 import { useUi } from "../state";
 import { LinkMarker } from "./LinkMarker";
 
@@ -17,7 +17,20 @@ type Ctx = {
   expanded: Set<string>;
   toggle: (guid: string) => void;
   onDiagram: Set<string>;
+  tabbable: string | undefined;
+  setFocus: (guid: string) => void;
 };
+
+/** Move focus among the tree's rows as currently rendered. */
+function focusRow(
+  from: HTMLElement,
+  pick: (rows: HTMLElement[], index: number) => HTMLElement | undefined,
+) {
+  const tree = from.closest<HTMLElement>('[role="tree"]');
+  if (!tree) return;
+  const rows = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  pick(rows, rows.indexOf(from))?.focus();
+}
 
 function useChildren(model: string, parent: string | undefined, enabled: boolean) {
   return useQuery({
@@ -37,7 +50,17 @@ function matches(
   return (read(node.guid) ?? []).some((c) => matches(c, filter, read));
 }
 
-function Row({ node, depth, ctx }: { node: TreeNode; depth: number; ctx: Ctx }) {
+function Row({
+  node,
+  depth,
+  parent,
+  ctx,
+}: {
+  node: TreeNode;
+  depth: number;
+  parent: string | null;
+  ctx: Ctx;
+}) {
   const queryClient = useQueryClient();
   const selection = useUi((s) => s.selection);
   const select = useUi((s) => s.select);
@@ -53,19 +76,52 @@ function Row({ node, depth, ctx }: { node: TreeNode; depth: number; ctx: Ctx }) 
       <div
         role="treeitem"
         aria-selected={selected}
-        tabIndex={0}
+        aria-expanded={node.has_children ? showKids : undefined}
+        aria-level={depth + 1}
+        data-guid={node.guid}
+        tabIndex={ctx.tabbable === node.guid ? 0 : -1}
+        onFocus={() => ctx.setFocus(node.guid)}
         className={`row${selected ? " selected" : ""}`}
         style={{ paddingLeft: 4 + depth * 14 }}
         onClick={() => select({ guid: node.guid, kind: node.kind })}
         onDoubleClick={() => node.kind === "diagram" && openDiagram(node.guid)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            if (node.kind === "diagram") openDiagram(node.guid);
-            else select({ guid: node.guid, kind: node.kind });
-          } else if (e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft") {
-            if (node.has_children) ctx.toggle(node.guid);
-            e.preventDefault();
+          if (e.target !== e.currentTarget) return;
+          const row = e.currentTarget;
+          switch (e.key) {
+            case "Enter":
+              select({ guid: node.guid, kind: node.kind });
+              if (node.kind === "diagram") openDiagram(node.guid);
+              break;
+            case " ":
+              select({ guid: node.guid, kind: node.kind });
+              break;
+            case "ArrowDown":
+              focusRow(row, (rows, i) => rows[i + 1]);
+              break;
+            case "ArrowUp":
+              focusRow(row, (rows, i) => rows[i - 1]);
+              break;
+            case "ArrowRight":
+              if (node.has_children && !showKids) ctx.toggle(node.guid);
+              else if (showKids) focusRow(row, (rows, i) => rows[i + 1]);
+              break;
+            case "ArrowLeft":
+              if (node.has_children && showKids) ctx.toggle(node.guid);
+              else if (parent) {
+                focusRow(row, (rows) => rows.find((r) => r.dataset.guid === parent));
+              }
+              break;
+            case "Home":
+              focusRow(row, (rows) => rows[0]);
+              break;
+            case "End":
+              focusRow(row, (rows) => rows[rows.length - 1]);
+              break;
+            default:
+              return;
           }
+          e.preventDefault();
         }}
       >
         <span
@@ -101,19 +157,25 @@ function Row({ node, depth, ctx }: { node: TreeNode; depth: number; ctx: Ctx }) 
       </div>
       {error && (
         <div className="error" style={{ paddingLeft: 18 + depth * 14 }}>
-          {String(error)}
+          {errorMessage(error)}
         </div>
       )}
-      {showKids &&
-        kids
-          ?.filter(
-            (c) =>
-              !filtering ||
-              matches(c, ctx.filter, (g) =>
-                queryClient.getQueryData<TreeNode[]>(["tree", ctx.model, g]),
-              ),
-          )
-          .map((c) => <Row key={c.guid} node={c} depth={depth + 1} ctx={ctx} />)}
+      {showKids && (
+        // biome-ignore lint/a11y/useSemanticElements: ARIA tree group, a fieldset is not a tree child
+        <div role="group">
+          {kids
+            ?.filter(
+              (c) =>
+                !filtering ||
+                matches(c, ctx.filter, (g) =>
+                  queryClient.getQueryData<TreeNode[]>(["tree", ctx.model, g]),
+                ),
+            )
+            .map((c) => (
+              <Row key={c.guid} node={c} depth={depth + 1} parent={node.guid} ctx={ctx} />
+            ))}
+        </div>
+      )}
     </>
   );
 }
@@ -124,6 +186,14 @@ export function Tree() {
   const queryClient = useQueryClient();
   const [filterText, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [focusGuid, setFocusGuid] = useState<string | null>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the model changes
+  useEffect(() => {
+    setFilter("");
+    setExpanded(new Set());
+    setFocusGuid(null);
+  }, [model]);
   const roots = useChildren(model ?? "", undefined, model !== null);
   const diagram = useQuery({
     queryKey: ["diagram", model, active],
@@ -141,11 +211,18 @@ export function Tree() {
     [active, diagram.data],
   );
   const filter = filterText.trim().toLowerCase();
+  const visible = (roots.data ?? []).filter(
+    (n) =>
+      !filter ||
+      matches(n, filter, (g) => queryClient.getQueryData<TreeNode[]>(["tree", model, g])),
+  );
   const ctx: Ctx = {
     model: model ?? "",
     filter,
     expanded,
     onDiagram,
+    tabbable: focusGuid ?? visible[0]?.guid,
+    setFocus: setFocusGuid,
     toggle: (guid) =>
       setExpanded((prev) => {
         const next = new Set(prev);
@@ -154,26 +231,24 @@ export function Tree() {
       }),
   };
 
-  const visible = (roots.data ?? []).filter(
-    (n) =>
-      !filter ||
-      matches(n, filter, (g) => queryClient.getQueryData<TreeNode[]>(["tree", model, g])),
-  );
   return (
     <div className="panel">
       <div className="tree-filter">
         <input
           type="search"
+          aria-label="Filter loaded nodes"
           placeholder="Filter loaded nodes"
           value={filterText}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       {roots.isPending && model !== null && <div className="pad muted">Loading...</div>}
-      {roots.error && <div className="error">{String(roots.error)}</div>}
-      {visible.map((n) => (
-        <Row key={n.guid} node={n} depth={0} ctx={ctx} />
-      ))}
+      {roots.error && <div className="error">{errorMessage(roots.error)}</div>}
+      <div role="tree" aria-label="Model">
+        {visible.map((n) => (
+          <Row key={n.guid} node={n} depth={0} parent={null} ctx={ctx} />
+        ))}
+      </div>
     </div>
   );
 }

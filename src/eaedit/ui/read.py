@@ -260,6 +260,7 @@ def _diagram_details(session, record: Record) -> Details:
             "page_width": values.get("attr_cx"),
             "page_height": values.get("attr_cy"),
             "orientation": values.get("attr_orientation"),
+            "objects": len(diagram_objects(session, _ref(record))),
         },
         tags={},
         package=_package_of(session, record),

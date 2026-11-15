@@ -51,3 +51,5 @@ export const getItem = (model: string, guid: string, signal?: AbortSignal) =>
 
 export const getDiagram = (model: string, guid: string, signal?: AbortSignal) =>
   api<DiagramView>(`${m(model)}/diagrams/${encodeURIComponent(guid)}`, signal);
+
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
