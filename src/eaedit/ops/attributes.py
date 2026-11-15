@@ -69,7 +69,8 @@ def _follow_update(session, before: Record, after: Record, fields: dict) -> None
     if "name" in fields:
         update_connector(session, guid, target_role=after.values.get("attr_name"))
         _follow(session, connector, f"role renamed to {after.values.get('attr_name')!r}")
-    if "lower" in fields or "upper" in fields:
+    # EA leaves a link's DestCard NULL; only a card the connector already has is kept in step.
+    if ("lower" in fields or "upper" in fields) and connector.values.get("attr_destcard"):
         card = card_text(after.values.get("attr_lowerbound"), after.values.get("attr_upperbound"))
         update_connector(session, guid, target_card=card)
         _follow(session, connector, f"multiplicity set to {card}")

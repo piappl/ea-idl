@@ -5,7 +5,7 @@ from __future__ import annotations
 from eacore.records import Record, Ref
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
-from eaedit.ops.attributes import _attribute, card_text
+from eaedit.ops.attributes import _attribute
 from eaedit.ops.connectors import connect, delete_connector
 from eaedit.ops.query import PRIMITIVES, _type_element, linked_association
 from eaedit.resolve import guid_of, is_package_twin
@@ -51,7 +51,6 @@ def link_attribute(session, attr: str, guid: str | None = None) -> str:
         direction=DIRECTION,
         guid=guid,
         target_role=values.get("attr_name"),
-        target_card=card_text(values.get("attr_lowerbound"), values.get("attr_upperbound")),
     )
 
 

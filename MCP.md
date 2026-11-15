@@ -108,7 +108,7 @@ Session:
 - `operations`: the edit operations with their parameters. `edit(op, args)` runs one.
 - Attribute links: `edit` accepts `link_attribute` (create the Association behind a typed attribute, never the
   attribute itself) and `unlink_attribute`. Behaviour change: `update_attribute` (name, type, lower, upper) and
-  `delete_attribute` now also change the Association linked to the attribute (target role, target, cardinality,
+  `delete_attribute` now also change the Association linked to the attribute (target role, target, an existing cardinality,
   deletion) within the same operation and report each as a `link-followed` warning; `delete_attribute` takes
   `keep_association=true` to leave the Association. Unlinked attributes behave as before. See
   [EAEDIT.md](./EAEDIT.md).

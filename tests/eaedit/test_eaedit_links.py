@@ -69,19 +69,10 @@ def test_link_creates_association(session):
     assert _link(session, MESSAGE, "ref") == "linked"
     conn = _conn(session, guid)
     assert conn["attr_connector_type"] == "Association"
-    assert (conn["attr_destrole"], conn["attr_destcard"]) == ("ref", "1")
+    assert (conn["attr_destrole"], conn["attr_destcard"]) == ("ref", None)
     assert conn["attr_start_object_id"] == _key(session, MESSAGE)
     assert conn["attr_end_object_id"] == _key(session, IDENTIFIER)
     assert guid_of(_linked(session, MESSAGE, "ref")) == guid
-
-
-@pytest.mark.parametrize(
-    ("lower", "upper", "card"), [("0", "1", "0..1"), ("0", "*", "0..*"), ("1", "5", "1..5"), ("1", "*", "1..*")]
-)
-def test_link_card_form(session, lower, upper, card):
-    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER, lower=lower, upper=upper)
-    guid = session.link_attribute(attr=f"{MESSAGE}.ref").guid
-    assert _conn(session, guid)["attr_destcard"] == card
 
 
 def test_link_refuses_primitive_and_linked(session):
@@ -139,11 +130,22 @@ def test_retype_retargets_and_drops(session):
 
 def test_mult_follows(session):
     conn = guid_of(_linked(session, STORE, "one"))
+    session.update_connector(conn=conn, target_card="1")
     result = session.update_attribute(attr=f"{STORE}.one", lower="0", upper="*")
     assert _conn(session, conn)["attr_destcard"] == "0..*"
     assert len(_codes(result, "link-followed")) == 1
     session.update_attribute(attr=f"{STORE}.one", upper="1")
     assert _conn(session, conn)["attr_destcard"] == "0..1"
+    session.update_attribute(attr=f"{STORE}.one", lower="1", upper="5")
+    assert _conn(session, conn)["attr_destcard"] == "1..5"
+
+
+def test_mult_leaves_null_card_null(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    assert _conn(session, conn)["attr_destcard"] is None
+    result = session.update_attribute(attr=f"{STORE}.one", lower="0", upper="*")
+    assert _conn(session, conn)["attr_destcard"] is None
+    assert not _codes(result, "link-followed")
 
 
 def test_rename_and_retype_together(session):
