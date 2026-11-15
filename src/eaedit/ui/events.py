@@ -59,20 +59,38 @@ class EventBus:
         with self._lock:
             return len(self._subscribers.get(model, ()))
 
-    async def subscribe(self, model: str) -> AsyncIterator[Event]:
-        """``model``'s events from now on, until the consumer stops (or falls ``QUEUE_LIMIT`` events behind)."""
+    def subscribe(self, model: str) -> Subscription:
+        """``model``'s events from this call on: registered before it returns (call it on the event loop that
+        consumes it), so nothing published after it is missed; iterate it, and ``close`` it when done."""
         sub = _Subscriber(asyncio.get_running_loop(), asyncio.Queue(QUEUE_LIMIT + 1))
         with self._lock:
             self._subscribers.setdefault(model, set()).add(sub)
+        return Subscription(self, model, sub)
+
+    def _unsubscribe(self, model: str, sub: _Subscriber) -> None:
+        with self._lock:
+            self._subscribers.get(model, set()).discard(sub)
+
+
+class Subscription:
+    """One consumer's events; ends when closed or when it falls ``QUEUE_LIMIT`` events behind."""
+
+    def __init__(self, bus: EventBus, model: str, sub: _Subscriber) -> None:
+        self._bus, self._model, self._sub = bus, model, sub
+
+    async def __aiter__(self) -> AsyncIterator[Event]:
         try:
             while True:
-                item = await sub.queue.get()
+                item = await self._sub.queue.get()
                 if isinstance(item, _Overflow):
                     return
                 yield item
         finally:
-            with self._lock:
-                self._subscribers.get(model, set()).discard(sub)
+            self.close()
+
+    def close(self) -> None:
+        """Stop receiving (idempotent)."""
+        self._bus._unsubscribe(self._model, self._sub)
 
 
 def _offer(queue: asyncio.Queue, event: Event) -> None:
@@ -105,6 +123,8 @@ class StaleWatcher:
         self.app = app
         self._stale: dict[str, bool] = {}
         self._seen: dict[str, tuple] = {}
+        #: Completed looks at all models (lets a caller wait until the watcher has seen the files as they are).
+        self.looks = 0
 
     def forget(self, name: str) -> None:
         """Start ``name`` afresh, after the UI itself opened, committed or discarded its session (call under the app
@@ -121,6 +141,7 @@ class StaleWatcher:
                     self._check(name, state.models.get(name))
                 except Exception:  # a broken file must not stop the watcher for the others
                     log.exception("stale check of %s failed", name)
+            self.looks += 1
 
     def _check(self, name: str, workspace) -> None:
         if workspace.session is not None:

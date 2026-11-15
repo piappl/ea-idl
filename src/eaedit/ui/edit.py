@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from fastapi import APIRouter, HTTPException, Request
+from starlette.background import BackgroundTask
 from sse_starlette import EventSourceResponse
 
 from eaedit.errors import EaeditError
@@ -212,10 +213,12 @@ def list_changes(request: Request, model: str) -> list[ChangeEntry]:
 async def events(request: Request, model: str) -> EventStream:
     if model not in request.app.state.models.names():
         raise HTTPException(404, detail=f"no open model {model!r}")
-    bus = request.app.state.events
+    # Subscribed before the response starts: once the browser sees the stream open (and reloads what it shows),
+    # no later event can be missed. Closed by the stream's end, or after the response if it never started.
+    subscription = request.app.state.events.subscribe(model)
 
     async def stream():
-        async for event in bus.subscribe(model):
+        async for event in subscription:
             yield {"event": "change", "id": str(event.seq), "data": event.model_dump_json()}
 
-    return EventStream(stream(), ping=PING)
+    return EventStream(stream(), ping=PING, background=BackgroundTask(subscription.close))

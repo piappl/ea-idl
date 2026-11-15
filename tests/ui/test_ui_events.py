@@ -41,18 +41,17 @@ class Listener:
             f"GET /api/models/{model}/events?token=t HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n"
         )
         self.sock.sendall(request.encode())
-        before = app.state.events.subscribers(model)
+        # The server subscribes before it answers, so once the headers are in, every later event will arrive.
+        self.stream = self.sock.makefile("rb")
+        self.status = int(self.stream.readline().split()[1])
+        while self.stream.readline() not in (b"\r\n", b""):
+            pass
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
-        deadline = time.monotonic() + 10
-        while app.state.events.subscribers(model) <= before:
-            assert time.monotonic() < deadline, "the stream did not subscribe"
-            time.sleep(0.02)
 
     def _run(self) -> None:
         kind = None
-        with contextlib.suppress(OSError), self.sock.makefile("rb") as stream:
-            self.status = int(stream.readline().split()[1])
+        with contextlib.suppress(OSError), self.stream as stream:
             for raw in stream:  # chunk-size lines of the chunked body are neither ``event:`` nor ``data:``
                 line = raw.decode().rstrip("\r\n")
                 if line.startswith("event:"):
@@ -89,8 +88,8 @@ def test_events_stream(app, model_copy):
                 event = listener.next()
                 assert event["type"] == "op" and event["actor"] == "ui" and event["model"] == "nafv4"
                 assert store in event["touched"]
-            assert http.post(f"{API}/ops/undo").status_code == 200
             assert first.status == second.status == 200
+            assert http.post(f"{API}/ops/undo").status_code == 200
             undo = first.next()
             assert undo["type"] == "undo" and store in undo["touched"] and undo["seq"] > event["seq"]
             assert http.delete(f"{API}/session").status_code == 200
@@ -142,6 +141,15 @@ def _commit_elsewhere(model_copy, store):
     other.backend.close()
 
 
+def _wait_looks(app, count: int) -> None:
+    """Until the stale watcher has completed ``count`` more full looks at the model files."""
+    target = app.state.watcher.looks + count
+    deadline = time.monotonic() + 10
+    while app.state.watcher.looks < target:
+        assert time.monotonic() < deadline, "the stale watcher stopped looking"
+        time.sleep(0.02)
+
+
 def test_stale_event_with_session(app, model_copy):
     app.state.stale_interval = 0.1
     store = _guid(model_copy, STORE)
@@ -152,7 +160,7 @@ def test_stale_event_with_session(app, model_copy):
             _commit_elsewhere(model_copy, store)
             event = listener.next()
             assert event["type"] == "stale" and event["actor"] is None
-            time.sleep(0.5)
+            _wait_looks(app, 3)
             assert listener.events.empty()  # sent once, when it flips
         finally:
             listener.close()
@@ -165,7 +173,7 @@ def test_stale_event_without_session(app, model_copy):
         http.get(f"{API}/tree")
         listener = Listener(app, base)
         try:
-            time.sleep(0.3)  # the watcher has seen the file as it is
+            _wait_looks(app, 2)  # one full look began after the listener: it has seen the file as it is
             _commit_elsewhere(model_copy, store)
             assert listener.next()["type"] == "stale"
             assert http.get(f"{API}/items/{store}").json()["notes"] == "changed elsewhere"
