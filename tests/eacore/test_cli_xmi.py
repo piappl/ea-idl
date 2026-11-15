@@ -37,8 +37,10 @@ def test_eacore_diff_on_xmi_shows_no_note_changes():
     changed = set(re.findall(r"^\s+(attr_\w+):", result.output, re.M))
     # EA's import stamps dates (load and save dates too), fills NULL package columns and stores a
     # connector's display label and VirtualInheritance (as in its own .qea baseline); notes round-trip. It also fills an attribute's
-    # NULL Derived/Length/Precision/Scale with 0 (baseline: derived None -> '0'), which its export then writes
+    # NULL Derived/Length/Precision/Scale with 0 (baseline: derived None -> '0'), which its export then writes.
+    # Diagrams are read since stage 5: EA's import prepends a SaveTag to each diagram's StyleEx
     assert changed == {
+        "attr_styleex",
         "attr_derived",
         "attr_length",
         "attr_precision",
