@@ -205,7 +205,7 @@ Written, but not yet checked against EA's import of the result (EA was not obser
 - a target end's role (`DestRole`), written as the source end's;
 - a change of a multiplicity's upper bound (EA's edits changed lower bounds only), written to UML `upperValue` as an
   attribute's upper bound is.
-- a diagram's author, version, modified date, StyleEx (`style2/@value`) and `style1` display flags (`ShowPrivate`,
+- a diagram's author, version, StyleEx (`style2/@value`) and `style1` display flags (`ShowPrivate`,
   `Zoom`, `Orientation`, …: one key each), a diagram object's `ObjectStyle` (`style`), and a diagram link's
   `Geometry`, `Path` (a bend's `;` written `$`) and `Style`.
 
@@ -289,27 +289,30 @@ covers:
 - a package move that leaves its contents' extension entries in place;
 - a navigable end with a multiplicity.
 
-Written, but not yet confirmed by EA's import of the result. EA's diagram edits of a test model (probe 5) replayed
-through `eaedit` on EA's export from before them give EA's own export from after them, except for the differences
-between `eaedit`'s defaults and EA's API listed in `tests/eaedit/test_xmi_diagram_parity.py`. EA's import of that
-result has yet to confirm:
+Confirmed by EA 16.1's import (build 1628) as well: EA's diagram edits of a second test model were replayed through
+`eaedit` on EA's export from before them, and EA imported the result and its own export from after them into two
+copies of that model. `eacore diff` of the two, with diagram objects compared by element, showed only EA's usual
+import changes, the DUIDs EA invents for objects made through its API, new GUIDs of new rows, and the differences
+between `eaedit`'s defaults and EA's API listed in `tests/eaedit/test_xmi_diagram_parity.py`. Every diagram object
+had the same place, size and stacking, and every diagram link the same diagram and `Hidden`. That covers:
 
 - new diagrams (one owned by an element), with their objects, a Note, its NoteLink and its diagram link; their
   `style1` written from `eaedit`'s PDATA;
-- a diagram renamed and given notes and a new modified date; objects moved, resized, restacked and removed; a link
-  hidden and one shown; a diagram deleted;
-- an element and a package deleted with the diagrams they own, a package moved with its diagram, a lone Note
-  deleted;
-- a profile-less stereotype the model has no definition of (`brandNew5`): EA's API adds a `t_stereotypes` row, which
-  the export does not hold; whether EA's import makes one is not yet known;
-- an attribute reorder (matches EA 16.1's own export): only `containment/@position` changes; the UML and EXT
-  attributes stay sorted by name;
-- associations and dependencies that move with a moved end (matches EA 16.1's own export): the connector moves into
-  its new group, UML and EXT;
-- a new attribute's non-integer default (matches EA 16.1's own export): `uml:LiteralString` for `1.5` and `abc`,
-  `uml:LiteralInteger` for `-3`, the literal id after lower and upper, the text in the EXT `initial body`;
-- `link_note` from an element to a Note (EA's API made the probe's NoteLink from the Note);
-- reconnecting a connector that a kept diagram shows (its diagram link is rewritten).
+- a diagram renamed and given notes and a new modified date (EA's import stores the written date); objects moved,
+  resized, restacked and removed; objects placed in one commit stacked in the order they were placed; a link hidden
+  and one shown; a diagram deleted;
+- an element and a package deleted with the diagrams they own, a package moved with its diagram, a lone Note deleted;
+- an attribute reorder; associations and dependencies that move with a moved end; a new attribute's non-integer
+  default (`uml:LiteralString` for `1.5` and `abc`, `uml:LiteralInteger` for `-3`);
+- `link_note` from an element to a Note (EA's API made the probe's NoteLink from the Note: a known difference);
+- reconnecting a connector that a kept diagram shows (its diagram link stays).
+
+A profile-less stereotype the model has no definition of (`brandNew5`): EA's API adds a `t_stereotypes` row, which the
+export does not hold, and EA's import does not make one, from its own export or from ours. The element keeps the
+stereotype by name.
+
+Still not checked against EA's import: the edits of the diagram properties listed above as not checked against EA
+(author, version, StyleEx, `style1` flags, `ObjectStyle`, a link's `Geometry`, `Path` and `Style`).
 
 Not done: when EA reconnects an association it also rewrites the order of its ends (`memberEnd`/`ownedEnd` of the
 target end first). The content is the same, and we rewrite the `type` only.
