@@ -219,6 +219,20 @@ def test_discard(client, model_copy):
     assert client.get(f"{API}/items/{store}").json()["name"] == "Store"
 
 
+def test_discard_expected_pending_guard(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    r = client.delete(f"{API}/session", params={"expected_pending": 0})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the session has 1 change(s), not 0; reload first"
+    info = client.get(f"{API}/session").json()
+    assert info["open"] and info["pending"] == 1
+    assert client.get(f"{API}/items/{store}").json()["name"] == "Shop"
+    r = client.delete(f"{API}/session", params={"expected_pending": 1})
+    assert r.status_code == 200 and r.json()["open"] is False
+
+
 def test_saved_session_needs_resume(model_copy, client):
     store = _guid(model_copy, STORE)
     _open(client)

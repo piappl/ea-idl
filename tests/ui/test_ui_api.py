@@ -106,7 +106,11 @@ def test_diagram_list(client, model_copy):
     assert len(rows) == 11
     ident = next(d for d in rows if d["guid"] == _guid(model_copy, IDENT, ("diagram",)))
     assert ident["name"] == "identifier" and ident["package"] == "Model::core::data"
-    assert isinstance(ident["editable"], bool)
-    assert [(d["package"].lower(), (d["name"] or "").lower()) for d in rows] == sorted(
-        (d["package"].lower(), (d["name"] or "").lower()) for d in rows
-    )
+    keys = [(d["package"].lower(), (d["name"] or "").lower()) for d in rows]
+    assert keys == sorted(keys)
+    by_name = {d["name"]: d["editable"] for d in rows}
+    for name in ("identifier", "header", "L7", "flexible"):
+        assert by_name[name] is True, name
+    # the list's flag is the one the diagram view carries
+    for d in rows:
+        assert client.get(f"/api/models/nafv4/diagrams/{d['guid']}").json()["editable"] is d["editable"], d["name"]

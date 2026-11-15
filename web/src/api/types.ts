@@ -169,7 +169,11 @@ export interface paths {
         put?: never;
         /** Open Session */
         post: operations["open_session_api_models__model__session_post"];
-        /** Discard Session */
+        /**
+         * Discard Session
+         * @description Throw the session away. ``expected_pending``: the change count the caller showed its user; a different
+         *     count (an op arrived meanwhile) is a 409 and nothing is discarded.
+         */
         delete: operations["discard_session_api_models__model__session_delete"];
         options?: never;
         head?: never;
@@ -949,7 +953,9 @@ export interface operations {
     };
     discard_session_api_models__model__session_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                expected_pending?: number | null;
+            };
             header?: never;
             path: {
                 model: string;

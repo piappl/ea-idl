@@ -281,17 +281,17 @@ def _diagram_details(session, record: Record) -> Details:
 
 def details(session, guid: str) -> Details:
     """Everything the details pane shows for one package, element, attribute, connector or diagram."""
-    result = _details(session, guid)
+    record = session.working.resolve(session.find(guid, kinds=_KINDS))
+    result = _details(session, guid, record)
     result.change = marks_for(session).get(result.guid)
     if result.kind in ("package", "diagram"):
         result.icon = result.kind
     elif result.kind == "element":
-        result.icon = icon_of(session, session.working.resolve(session.find(guid, kinds=("element",))))
+        result.icon = icon_of(session, record)
     return result
 
 
-def _details(session, guid: str) -> Details:
-    record = session.working.resolve(session.find(guid, kinds=_KINDS))
+def _details(session, guid: str, record: Record) -> Details:
     if record.table == "t_diagram":
         return _diagram_details(session, record)
     if record.table not in ("t_package", "t_object", "t_attribute", "t_connector"):
@@ -453,12 +453,29 @@ def _plain_attributes(session, rows: list[Record]) -> bool:
     return True
 
 
+def _editable(session, record: Record, rows: list[Record]) -> bool:
+    """Whether the canvas draws the diagram (``rows``: its objects); else the client shows the server SVG."""
+    kinds = [
+        (e.values.get("attr_object_type") or "Unknown")
+        for e in (shown_element(session, r) for r in rows)
+        if e is not None  # dangling objects (element None) have their own empty box on the canvas
+    ]
+    return (
+        record.values.get("attr_diagram_type") != "Sequence"
+        and all(k in CANVAS_KINDS for k in kinds)
+        # stopgap until the canvas draws compartments the way EA does: hidden or filtered attributes, non-public
+        # attributes and stereotyped ones send the client to the server SVG
+        and not hides_attributes(record.values.get("attr_pdata"))
+        and _plain_attributes(session, rows)
+    )
+
+
 def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
     this = Ref("t_diagram", record.key)
     index = index_for(session)
-    rows = sorted(index.objects_by_diagram.get(this, []), key=lambda r: (_int(r, "attr_sequence"), str(r.key)))
+    rows = sorted_rows(index, record)
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer
@@ -508,24 +525,27 @@ def diagram(session, guid: str) -> DiagramView:
         objects=objects,
         lines=lines,
         # dangling objects (element None) have their own empty box on the canvas
-        editable=kind != "Sequence"
-        and all(o.element is None or o.kind in CANVAS_KINDS for o in objects)
-        # stopgap until the canvas draws compartments the way EA does: hidden or filtered attributes, non-public
-        # attributes and stereotyped ones send the client to the server SVG
-        and not hides_attributes(record.values.get("attr_pdata"))
-        and _plain_attributes(session, rows),
+        editable=_editable(session, record, rows),
     )
+
+
+def sorted_rows(index, record: Record) -> list[Record]:
+    """A diagram's object rows in drawing order."""
+    rows = index.objects_by_diagram.get(Ref("t_diagram", record.key), [])
+    return sorted(rows, key=lambda r: (_int(r, "attr_sequence"), str(r.key)))
 
 
 def diagram_list(session) -> list[DiagramEntry]:
     """Every diagram of the model, by package then name."""
+    index = index_for(session)
+    marks = marks_for(session)
     entries = [
         DiagramEntry(
             guid=guid_of(d),
             name=d.values.get("attr_name"),
             package=_package_of(session, d) or "",
-            editable=diagram(session, guid_of(d)).editable,
-            change=marks_for(session).get(guid_of(d)),
+            editable=_editable(session, d, sorted_rows(index, d)),
+            change=marks.get(guid_of(d)),
         )
         for d in session.working.records("t_diagram")
     ]

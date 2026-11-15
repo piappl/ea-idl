@@ -21,7 +21,7 @@ export const MARKERS: Marker[] = [
     meaning: "red type: the name matches no known class or primitive",
   },
   { sample: "¶", className: "hasnote", meaning: "has notes" },
-  { sample: "•", className: "ondia", meaning: "on the open diagram" },
+  { sample: "", className: "ondia", meaning: "on the open diagram" },
   { sample: "name", className: "lbl-new", meaning: "green label: new in this session" },
   { sample: "name", className: "lbl-mod", meaning: "amber label: changed in this session" },
   {
@@ -46,9 +46,11 @@ export function LegendList() {
   return (
     <dl className="legend-list">
       {MARKERS.map((m) => (
-        <div key={m.meaning} className="legend-row">
+        <div key={m.meaning} className="legend-row" title={m.meaning}>
           <dt>
-            <span className={m.className}>{m.sample}</span>
+            <span className={m.className} title={m.meaning}>
+              {m.sample}
+            </span>
           </dt>
           <dd>{m.meaning}</dd>
         </div>

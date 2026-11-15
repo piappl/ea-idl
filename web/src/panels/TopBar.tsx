@@ -7,9 +7,9 @@ import {
   getItem,
   getModels,
   getSession,
-  openSession,
 } from "../api/client";
 import { useUi } from "../state";
+import { widenFocus } from "./widen";
 
 const LAYER_TIPS: Record<string, string> = {
   NAFv4: "NAFv4 MDG detected in model",
@@ -64,23 +64,22 @@ export function TopBar() {
     if (model === null || pending === 0) return;
     if (!window.confirm(`Discard ${pending} ${pending === 1 ? "change" : "changes"}?`)) return;
     try {
-      await discardSession(model);
+      await discardSession(model, pending);
     } catch (e) {
       fail(e);
     }
     refresh();
   };
-  // A session's scope is fixed when it opens, so widening re-opens it: only possible with nothing pending.
+  // A session's scope is fixed when it opens, so widening re-opens it (see widenFocus).
   const widen = async () => {
-    if (model === null || !session?.open || session.focus.length === 0) return;
-    if (pending > 0) {
-      return window.alert(
-        `Commit or discard the ${pending} pending change(s) before widening the focus.`,
-      );
-    }
+    if (model === null) return;
     try {
-      await discardSession(model);
-      await openSession(model, [], "connected");
+      const r = await widenFocus(model);
+      if (r.kind === "pending") {
+        window.alert(
+          `Commit or discard the ${r.pending} pending change(s) before widening the focus.`,
+        );
+      }
     } catch (e) {
       fail(e);
     }

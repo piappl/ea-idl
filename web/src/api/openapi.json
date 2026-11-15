@@ -1660,6 +1660,7 @@
     },
     "/api/models/{model}/session": {
       "delete": {
+        "description": "Throw the session away. ``expected_pending``: the change count the caller showed its user; a different\ncount (an op arrived meanwhile) is a 409 and nothing is discarded.",
         "operationId": "discard_session_api_models__model__session_delete",
         "parameters": [
           {
@@ -1669,6 +1670,22 @@
             "schema": {
               "title": "Model",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_pending",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Pending"
             }
           }
         ],

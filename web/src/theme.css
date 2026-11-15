@@ -568,12 +568,14 @@ body {
   font-size: 11px;
 }
 
-.row .hasnote {
+.hasnote {
   color: var(--warn);
   font-size: 10px;
 }
 
-.row .ondia {
+.ondia {
+  display: inline-block;
+  vertical-align: middle;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -700,19 +702,6 @@ button.chip.focus {
 
 .legend-row dd {
   margin: 0;
-}
-
-.legend .hasnote {
-  color: var(--warn);
-}
-
-.legend .ondia {
-  vertical-align: middle;
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 
 .legend .type.unknown {

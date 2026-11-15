@@ -91,7 +91,12 @@ export const getSession = (model: string, signal?: AbortSignal) =>
 export const openSession = (model: string, focus: string[], policy = "connected") =>
   send<SessionInfo>("POST", `${m(model)}/session`, { focus, policy });
 
-export const discardSession = (model: string) => send<SessionInfo>("DELETE", `${m(model)}/session`);
+/** `expectedPending`: the change count the user was shown; the server refuses (409) when it differs. */
+export const discardSession = (model: string, expectedPending?: number) =>
+  send<SessionInfo>(
+    "DELETE",
+    `${m(model)}/session${expectedPending === undefined ? "" : `?expected_pending=${expectedPending}`}`,
+  );
 
 export const commitSession = (model: string) =>
   send<CommitOutcome>("POST", `${m(model)}/session/commit`);

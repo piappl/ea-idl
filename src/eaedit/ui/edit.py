@@ -112,8 +112,17 @@ def open_session(request: Request, model: str, body: SessionOpen) -> SessionInfo
 
 
 @router.delete("/session", response_model=SessionInfo)
-def discard_session(request: Request, model: str) -> SessionInfo:
+def discard_session(request: Request, model: str, expected_pending: int | None = None) -> SessionInfo:
+    """Throw the session away. ``expected_pending``: the change count the caller showed its user; a different
+    count (an op arrived meanwhile) is a 409 and nothing is discarded."""
+
     def run(workspace: Workspace) -> SessionInfo:
+        if expected_pending is not None:
+            actual = _info(workspace).pending
+            if actual != expected_pending:
+                raise HTTPException(
+                    409, detail=f"the session has {actual} change(s), not {expected_pending}; reload first"
+                )
         workspace.discard()
         request.app.state.watcher.forget(model)
         _emit(request, model, "discard")
