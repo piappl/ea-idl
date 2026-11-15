@@ -169,23 +169,27 @@ def test_large_model_tree_is_fast(s, monkeypatch):
     index_for(s)
     build = time.perf_counter() - start
     print(f"index build: {build:.3f} s")
-    assert build < 2
+    assert build < 10
 
+    # Limits are about 5x what a quiet machine needs: they only have to separate "indexed" from "scans the model"
+    # (seconds on 5 000 classes), and must hold under a loaded full-suite run. Best of three damps scheduler noise.
     def timed(what, limit, fn):
-        start = time.perf_counter()
-        result = fn()
-        took = time.perf_counter() - start
+        took = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            result = fn()
+            took = min(took, time.perf_counter() - start)
         print(f"{what}: {took:.4f} s")
         assert took < limit, (what, took)
         return result
 
-    rows = timed("children of the package", 0.5, lambda: read.children(s, "Model::core::data"))
+    rows = timed("children of the package", 2.5, lambda: read.children(s, "Model::core::data"))
     assert len(rows) >= 5000
     diagram = guid_of(s.working.resolve(s.find("Model::core::data::identifier", kinds=("diagram",))))
-    timed("diagram", 0.2, lambda: read.diagram(s, diagram))
+    timed("diagram", 1.0, lambda: read.diagram(s, diagram))
     first = guid_of(s.working.resolve(s.find("Model::core::data::Bulk00000", kinds=("element",))))
-    assert len(timed("children of a class", 0.2, lambda: read.children(s, first))) == 4
-    info = timed("details of a class", 0.05, lambda: read.details(s, first))
+    assert len(timed("children of a class", 1.0, lambda: read.children(s, first))) == 4
+    info = timed("details of a class", 0.25, lambda: read.details(s, first))
     assert len(info.attributes) == 4
     attribute = info.attributes[0].guid
-    timed("details of an attribute", 0.05, lambda: read.details(s, attribute))
+    timed("details of an attribute", 0.25, lambda: read.details(s, attribute))

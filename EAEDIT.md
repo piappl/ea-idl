@@ -116,6 +116,10 @@ Notes:
   keep_association=False)` deletes the Association with the attribute unless `keep_association=True`. Unlinked
   attributes touch no connector. The follow-on edits a connector that the type's package also owns, so under policy
   `package` it can be refused with a `ScopeError` naming the connector; policy `connected` allows it.
+- These follow-on rules change what existing calls do for every client, not only the browser: an agent or a script
+  that renamed, retyped or deleted a linked attribute before and left its Association behind now gets it moved or
+  deleted too. Replaying an older change file onto a model with linked attributes can therefore produce more
+  changes than it did when recorded. Pass `keep_association=True` to `delete_attribute` for the old behaviour.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
 
 ## Catalogues
@@ -356,7 +360,8 @@ save(s, "changes.yaml")
 replay(Session.open("other.qea"), "changes.yaml")
 ```
 
-The file is YAML (`eaedit: 1`, `author`, then `ops` with `op`, `at`, `args`, `created`). Each operation stores the
+The file is YAML (`eaedit: 1`, `author`, then `ops` with `op`, `at`, `args`, `created`, and `actor` when the
+operation was run by a named client such as the browser UI, `ui`; replay carries it over). Each operation stores the
 timestamp it ran at and the GUIDs it created, so replaying onto the same starting model gives identical rows.
 Arguments are logged as plain values (tuples and sets as lists, paths as text, enums by value); an operation called
 with anything else is refused before it runs. Replay
@@ -430,8 +435,8 @@ change package. See [MCP.md](./MCP.md).
 
 ## Browser UI
 
-`eaedit serve` opens a model in the browser: a lazy model tree, a properties panel and read-only diagram views.
-Editing and review come later; today nothing in the UI changes the model.
+`eaedit serve` opens a model in the browser: a lazy model tree, a properties panel, diagram views and editing of the
+model through the same operations the library and the agents use.
 
 ```sh
 uv sync --extra ui                    # FastAPI and uvicorn (already part of the dev group)
@@ -442,14 +447,53 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   two servers on one host do not log each other out), and every `/api` call needs it. Set
   the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
-  can read the model, so use it only on a network you trust. `--port` (default 8765), `-c/--catalogue`,
+  can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
+  URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
   `--idl-config` and `--author` work as in the other commands.
-- Double-click a diagram in the tree to open it. Class, interface, enumeration, data type, primitive type and note
-  diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and diagrams whose attribute
-  compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones, non-public or stereotyped
-  attributes) show the server-rendered SVG instead.
-- Attributes show a link marker: filled is linked, hollow is unlinked, blank is a primitive type, red is an unknown
-  type. Enumeration literals have no type, so they have none.
+
+### Reading
+
+- The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
+  legend in the top bar explains every marker the tree, the diagrams and the status chrome use.
+- Double-click a diagram in the tree, or click it in the list, to open it. Class, interface, enumeration, data type,
+  primitive type and note diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and
+  diagrams whose attribute compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones,
+  non-public or stereotyped attributes) show the server-rendered SVG instead. Diagrams are not edited on the canvas.
+- Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
+  unknown type. Enumeration literals have no type, so they have none.
+
+### Editing
+
+Every selection kind has editable properties. A field commits on Enter or when it loses focus, and Esc reverts it;
+notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new line there. Each commit is one operation.
+
+- **Sessions.** There is no "start editing" step. The first edit opens a session with policy `connected`, focused on
+  the package of the edited item, so edits and what they follow into stay in that package or reach out through its
+  connectors (see [Sessions, focus and policies](#sessions-focus-and-policies)). A focus chip in the top bar shows
+  it; clicking it widens the session to the whole model. The scope is fixed when a session opens, so widening
+  re-opens it, and is only possible with nothing pending (commit or discard first). A session an agent or the CLI
+  already opened is used as it is.
+- **Pending, commit, discard.** The top bar counts pending changes. Commit asks with the count, then writes the
+  model; Discard asks with the count, then drops the session. Discard is checked against the server: if operations
+  arrived since the page last looked (an agent's, say) it is refused until you have seen the new count. A commit is
+  refused when the file changed underneath, and a stale alert says so.
+- **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
+  operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
+  refused with a message and nothing is taken back.
+- **Live updates.** The server pushes an event for every operation, undo, session open, commit and discard, so other
+  tabs, and operations an agent runs in the same session over [MCP](./MCP.md), show up without a reload. Items that
+  are new or changed in the session are labelled green or amber.
+- **Attribute grid.** An owner's attributes are a grid: name, type, multiplicity, link, notes. Enter commits a cell
+  and moves down, and Enter on the last row adds a row; Esc reverts a cell, and in the name of a new row that is
+  still empty it removes the row (one operation). Pasting rows copied from a spreadsheet adds one attribute per
+  line: tab-separated `name`, `type`, `multiplicity`, `notes`, extra columns ignored, a missing name becoming
+  `(unnamed)`; a multiplicity that does not parse refuses the whole paste before anything is added. Enumeration
+  literals take name and notes only. The link column is a toggle: clicking a hollow ○ runs `link_attribute`, clicking
+  a filled ● runs `unlink_attribute`. The "link N" button above the grid links every unlinked attribute that can be.
+  Renaming, retyping, changing the multiplicity of or deleting a linked attribute moves its Association too (see the
+  follow-on rules under [Operations](#operations)); the operation's `link-followed` warnings come back with it.
+- The UI never creates an attribute or an association by itself: an association comes from the link toggle, and an
+  attribute from the grid.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.
