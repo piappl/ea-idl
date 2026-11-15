@@ -821,3 +821,51 @@ def test_diagram_properties_xref_not_written(backend, ea_after):
     ]
     reread = _apply(backend, changes)
     assert reread.get("t_xref", key) is None and reread.get("t_diagram", ALPHA_OWNED) is not None
+
+
+def test_remove_one_of_two_objects_of_an_element(tmp_path):
+    """An element shown twice on a diagram: removing one of its objects keeps the other (and renumbers seqno)."""
+    measurement = "{DF6FF28D-89B1-4165-AD65-040096D438B0}"
+    data_note = "{145A428A-6EBC-4dc8-80B3-3CF43A35FAE8}"
+    text = (DATA / "nafv4-probe-core.xmi").read_bytes()
+    shown_twice = text.replace(
+        b'subject="EAID_36EEA3C1_759D_4fa0_8719_20CE3C0B2E7B" seqno="2"',
+        f'subject="{_id(data_note)}" seqno="2"'.encode(),
+        1,
+    )
+    assert shown_twice != text
+    path = tmp_path / "twice.xmi"
+    path.write_bytes(shown_twice)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        records = backend.load()
+    rows = _rows(records, "t_diagramobjects", "attr_diagram_id", measurement)
+    twins = [r for r in rows if r.values["attr_object_id"] == Ref("t_object", data_note)]
+    assert len(twins) == 2
+    second = max(twins, key=lambda r: r.values["attr_sequence"])
+    got = _apply(backend, ChangeSet(deletes=[Delete(second.table, second.key)]))
+    after = _rows(got, "t_diagramobjects", "attr_diagram_id", measurement)
+    assert {r.key for r in after} == {r.key for r in rows} - {second.key}
+    assert sorted(r.values["attr_sequence"] for r in after) == [1, 2, 3]
+    assert _subjects(_diagram(path, measurement))[0] == (_id(data_note), "1")
+
+
+def test_remove_lifeline_names_r6(tmp_path):
+    """In a whole-model export a lifeline's object cannot go while its sequence message links stay: they go only with
+    the messages, which are not edited (R6), so the refusal names R6 rather than F4."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        records = backend.load()
+    p6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"
+    messages = [r for r in records.records("t_connector") if r.values.get("attr_connector_type") == "Sequence"]
+    lifeline = messages[0].values["attr_start_object_id"]
+    (row,) = [
+        r for r in _rows(records, "t_diagramobjects", "attr_diagram_id", p6) if r.values["attr_object_id"] == lifeline
+    ]
+    reasons = _refused(backend, ChangeSet(deletes=[Delete(row.table, row.key)]))
+    (reason,) = [r for r in reasons if "t_diagramobjects" in r]
+    assert "sequence message" in reason and "(R6)" in reason and "(F4)" not in reason, reason

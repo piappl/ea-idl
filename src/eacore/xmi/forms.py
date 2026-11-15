@@ -366,7 +366,7 @@ def _style1_form(key: str, column: str) -> Form:
         if match is None or text is None:
             raise ValueError(f"the style1 has no {key}=")
         if text_column:
-            if new is None or ";" in str(new) or "=" in str(new):
+            if new is None or new == "" or ";" in str(new) or "=" in str(new):
                 raise ValueError(f"{new!r} cannot be a style1 {key} (no ';' or '=', not empty)")
         elif isinstance(new, bool) or not isinstance(new, int):
             raise ValueError(f"{new!r} is not a whole number")

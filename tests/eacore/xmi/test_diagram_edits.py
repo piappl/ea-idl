@@ -304,3 +304,45 @@ def test_restack_needs_a_whole_number(tmp_path):
     mid = _object(backend, MID)
     with pytest.raises(XmiPatchError, match="attr_sequence"):
         backend.apply(ChangeSet(updates=[Update(mid.table, mid.key, {"attr_sequence": (2, "first")})]))
+
+
+def _reordered_style1(tmp_path):
+    """A copy of the before export whose canvas has its style1 keys in reverse order (not EA's usual order)."""
+    text = BEFORE.read_bytes()
+    match = re.compile(rb'<style1 value="([^"]*)"').search(text, text.index(f'<diagram xmi:id="{CANVAS_ID}">'.encode()))
+    items = [item for item in match.group(1).split(b";") if item]
+    reordered = b";".join(reversed(items)) + b";"
+    path = tmp_path / "edit.xmi"
+    path.write_bytes(text[: match.start(1)] + reordered + text[match.end(1) :])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        backend.load()
+    return backend, reordered.decode("cp1252")
+
+
+def test_style1_out_of_order_kept_by_unrelated_edit(tmp_path):
+    backend, style1 = _reordered_style1(tmp_path)
+    diagram = backend.load().get("t_diagram", CANVAS)
+    got = _apply(backend, _update(diagram, attr_name="renamed"))
+    (line,) = [line for line in got if "<style1 " in line]
+    assert _attr(line, "value") == style1
+
+
+def test_style1_out_of_order_key_edit_in_place(tmp_path):
+    backend, style1 = _reordered_style1(tmp_path)
+    diagram = backend.load().get("t_diagram", CANVAS)
+    got = _apply(backend, _update(diagram, attr_scale=150, attr_orientation="L"))
+    (line,) = [line for line in got if "<style1 " in line]
+    assert _attr(line, "value") == style1.replace("Zoom=100;", "Zoom=150;").replace("Orientation=P;", "Orientation=L;")
+
+
+def test_style1_text_key_cannot_be_empty(tmp_path):
+    backend = _backend(tmp_path)
+    diagram = backend.load().get("t_diagram", CANVAS)
+    before = backend.path.read_bytes()
+    with pytest.raises(XmiPatchError, match="attr_orientation"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            backend.apply(ChangeSet(updates=[_update(diagram, attr_orientation="")]))
+    assert backend.path.read_bytes() == before
