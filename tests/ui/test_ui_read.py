@@ -81,6 +81,7 @@ def test_attribute_details_and_connector_details(s):
     attr = details(s, d.attributes[0].guid)
     assert attr.kind == "attribute"
     assert attr.fields["lower"] == "1"
+    assert attr.link == "linked"
     conn = next(c for c in d.connectors if c.target_role == "one")
     assert conn.source == store
     cd = details(s, conn.guid)
@@ -97,6 +98,7 @@ def test_enumeration_shows_literals_only(s):
     nodes = children(s, en)
     assert [n.name for n in nodes] == ["RED", "GREEN", "BLUE"]
     assert all(n.kind == "attribute" and n.link is None for n in nodes)
+    assert details(s, nodes[0].guid).link is None
 
 
 def test_diagram_details(s):

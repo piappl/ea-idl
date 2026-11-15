@@ -296,6 +296,8 @@ def details(session, guid: str) -> Details:
             for c in session.working.records("t_connector")
             if ref in (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
         ]
+    if record.table == "t_attribute" and not _is_literal(session, record):
+        result.link = query.attribute_link(session, record)
     return result
 
 

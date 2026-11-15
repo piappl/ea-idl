@@ -3,6 +3,7 @@ import {
   type DockviewApi,
   DockviewReact,
   type DockviewReadyEvent,
+  type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
@@ -36,6 +37,13 @@ function DiagramPlaceholder({ api, params }: IDockviewPanelProps<{ guid: string 
   return <div className="panel pad">{data ? data.name : "Loading..."}</div>;
 }
 
+/** Tab without a close button, for the panes that must stay. */
+function FixedTab({ api }: IDockviewPanelHeaderProps) {
+  return <div className="fixed-tab">{api.title}</div>;
+}
+
+const tabComponents = { fixed: FixedTab };
+
 const components = {
   tree: () => <Tree />,
   properties: () => <Properties />,
@@ -65,6 +73,7 @@ function sync(api: DockviewApi, open: string[], active: string | null) {
           id: HOME,
           component: "home",
           title: "Diagrams",
+          tabComponent: "fixed",
           position: { referencePanel: panel, direction: "within" },
         });
       }
@@ -86,17 +95,19 @@ export function App() {
   const onReady = (event: DockviewReadyEvent) => {
     const api = event.api;
     apiRef.current = api;
-    api.addPanel({ id: "tree", component: "tree", title: "Model" });
+    api.addPanel({ id: "tree", component: "tree", title: "Model", tabComponent: "fixed" });
     api.addPanel({
       id: HOME,
       component: "home",
       title: "Diagrams",
+      tabComponent: "fixed",
       position: { referencePanel: "tree", direction: "right" },
     });
     api.addPanel({
       id: "properties",
       component: "properties",
       title: "Properties",
+      tabComponent: "fixed",
       position: { referencePanel: HOME, direction: "right" },
     });
     api.getPanel("tree")?.api.setSize({ width: 300 });
@@ -119,6 +130,7 @@ export function App() {
       <DockviewReact
         className="dock dockview-theme-eaedit"
         components={components}
+        tabComponents={tabComponents}
         onReady={onReady}
       />
       <StatusBar />

@@ -160,6 +160,8 @@ export interface components {
             guid: string;
             /** Kind */
             kind: string;
+            /** Link */
+            link?: ("linked" | "unlinked" | "primitive" | "unknown") | null;
             /**
              * Literals
              * @default []

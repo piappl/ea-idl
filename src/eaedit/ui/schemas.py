@@ -59,6 +59,7 @@ class Details(BaseModel):
     attributes: list[AttributeRow] = []
     literals: list[str] = []
     connectors: list[ConnectorRef] = []
+    link: LinkStatus | None = None
 
 
 class DiagramObject(BaseModel):

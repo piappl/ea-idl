@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { type Details, getItem, type TreeNode } from "../api/client";
+import { type Details, getItem } from "../api/client";
 import { useUi } from "../state";
 import { LinkMarker } from "./LinkMarker";
 
@@ -128,7 +128,8 @@ function Connectors({ rows }: { rows: Details["connectors"] }) {
   );
 }
 
-function Body({ d, link }: { d: Details; link: TreeNode["link"] }) {
+function Body({ d }: { d: Details }) {
+  const link = d.link;
   const f = d.fields;
   switch (d.kind) {
     case "element":
@@ -235,7 +236,6 @@ function Body({ d, link }: { d: Details; link: TreeNode["link"] }) {
 export function Properties() {
   const model = useUi((s) => s.model);
   const selection = useUi((s) => s.selection);
-  const queryClient = useQueryClient();
   const { data, error, isPending } = useQuery({
     queryKey: ["item", model, selection?.guid],
     queryFn: ({ signal }) => getItem(model as string, (selection as { guid: string }).guid, signal),
@@ -246,22 +246,10 @@ export function Properties() {
   if (error) return <div className="panel error">{String(error)}</div>;
   if (isPending || !data) return <div className="panel pad muted">Loading...</div>;
 
-  // Details carries no link state; the loaded tree node of the attribute does.
-  let link: TreeNode["link"] = null;
-  if (data.kind === "attribute") {
-    for (const [, nodes] of queryClient.getQueriesData<TreeNode[]>({ queryKey: ["tree", model] })) {
-      const hit = nodes?.find((n) => n.guid === data.guid);
-      if (hit) {
-        link = hit.link;
-        break;
-      }
-    }
-  }
-
   return (
     <div className="panel props pad">
       <h1>{data.name ?? "(unnamed)"}</h1>
-      <Body d={data} link={link} />
+      <Body d={data} />
     </div>
   );
 }
