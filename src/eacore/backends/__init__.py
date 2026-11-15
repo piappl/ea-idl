@@ -16,14 +16,16 @@ _SNIFF = 4096
 
 
 def is_xmi(path: str | Path) -> bool:
-    """Whether ``path`` holds an XMI document: ``<xmi:XMI`` in its first 4 KiB, decoded leniently."""
+    """Whether ``path`` holds an XML document (an XMI export, or another XML format ``XmiBackend`` names when it
+    refuses it): its first bytes, after an optional UTF-8 BOM and whitespace, are ``<``. A repository starts with
+    ``SQLite format 3``."""
     with open(path, "rb") as fh:
         head = fh.read(_SNIFF)
-    return "<xmi:XMI" in head.decode("latin-1")
+    return head.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<")
 
 
 def open_backend(path: str | Path, *, allow_unverified: bool = False) -> SqlBackend | XmiBackend:
-    """The backend for the model at ``path``: ``XmiBackend`` for an XMI export (by content, not extension),
+    """The backend for the model at ``path``: ``XmiBackend`` for an XML file (by content, not extension),
     else ``SqlBackend``. ``allow_unverified`` lets an XMI backend write a file from an unverified exporter."""
     if Path(path).is_file() and is_xmi(path):
         return XmiBackend(path, allow_unverified=allow_unverified)

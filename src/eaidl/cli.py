@@ -1,6 +1,7 @@
 import click
 import json
 import logging
+import re
 import warnings
 from pathlib import Path
 from functools import wraps
@@ -14,7 +15,7 @@ from eaidl.html_export import export_html
 from eaidl.transforms import flatten_abstract_classes, apply_transforms
 from eaidl.json_schema_importer import JsonSchemaImporter
 from eaidl.xmi_source import is_xmi, materialised, write_back, xmi_path
-from eacore.backends.xmi import XmiPatchError, provisional_warning
+from eacore.backends.xmi import XmiPatchError, format_warnings, provisional_warning
 
 log = logging.getLogger(__name__)
 
@@ -391,7 +392,11 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
         click.echo(f"\n📄 Detailed report saved to {report}")
 
     # An XMI source is imported into a temporary .qea, then patched back into the XMI
-    with materialised(config_obj) as (model_config, xmi):
+    with materialised(config_obj, warn_formats=False) as (model_config, xmi):
+        # an XMI's format warnings, shown once here (dry run or not) and not repeated as Python warnings
+        shown = format_warnings(xmi.backend.info) if xmi is not None else []
+        for warning in shown:
+            click.echo(warning, err=True)
         # Load model parser (for database access)
         parser = ModelParser(model_config)
         try:
@@ -410,17 +415,21 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
 
         if xmi is not None and not dry_run:
             if xmi.backend.info.status == "provisional":
-                click.echo(provisional_warning(xmi.backend.info), err=True)
+                shown.insert(0, provisional_warning(xmi.backend.info))
+                click.echo(shown[0], err=True)
             written = dest if dest is not None else xmi.backend.path
             try:
                 with warnings.catch_warnings():
-                    # shown above through click; not repeated as a Python warning
-                    warnings.filterwarnings("ignore", message="WARNING: EA15 exporter")
+                    # shown above through click; not repeated as Python warnings
+                    for warning in shown:
+                        warnings.filterwarnings("ignore", message=re.escape(warning))
                     changes = write_back(xmi, dest, allow_unverified=allow_unverified)
             except XmiPatchError as exc:
                 click.echo("\nThe import above was not applied: nothing was written to the XMI.", err=True)
                 save_report(summary)
-                hint = " (pass --allow-unverified to write anyway)" if "not verified" in str(exc) else ""
+                # the flag lifts the exporter gate only: no hint when a format refusal stands either way
+                unverified = "not verified" in str(exc) and "edits are refused" not in str(exc)
+                hint = " (pass --allow-unverified to write anyway)" if unverified else ""
                 raise click.ClickException(f"{exc}{hint}") from exc
             if changes.is_empty():
                 click.echo("\nNo note changed; no XMI file written.")

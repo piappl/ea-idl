@@ -41,7 +41,8 @@ def test_unknown_exporter(tmp_path):
 def test_bom_and_missing_declaration(tmp_path):
     p = tmp_path / "u.xmi"
     p.write_bytes(
-        b'\xef\xbb\xbf<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmi:version="2.1">'
+        b'\xef\xbb\xbf<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmi:version="2.1"'
+        b' xmlns:uml="http://schema.omg.org/spec/UML/2.1">'
         b'<xmi:Documentation exporter="Enterprise Architect" exporterVersion="6.5" exporterID="1628"/></xmi:XMI>'
     )
     doc = open_xmi(p)

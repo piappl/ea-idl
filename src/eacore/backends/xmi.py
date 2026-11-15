@@ -2,7 +2,8 @@
 
 The file is never regenerated. A write replaces only the value spans of every copy EA keeps of the
 values it changes (or inserts the attribute where EA left an empty value out), so every other byte
-stays as EA wrote it. Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
+stays as EA wrote it (an unformatted export is planned against an indented copy and written back on its one
+line: ``eacore.xmi.layout``). Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
 text edits, for the tables it has a handler for; the rest are refused.
 Each write is checked before it lands: the output is re-read, its records must differ from the
 original by exactly the intended changes (updates, inserts and deletes), its bytes outside the
@@ -33,7 +34,9 @@ from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits, resolve_moves
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
+from eacore.xmi.layout import compact, indent, is_unformatted
 from eacore.xmi.references import check_references, scan_references
+from eacore.xmi.scan import scan_tags
 from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, not_editable, read_records, refusal
 from eacore.xmi.structure import StructurePlan, not_written, not_written_reason, plan_structure
 
@@ -42,6 +45,23 @@ _BOM = "﻿"
 Field = tuple[str, Key, str]
 #: an attribute of a tag in the document: (tag index, attribute name)
 Slot = tuple[int, str]
+
+
+def _indented(doc: XmiDocument) -> XmiDocument:
+    """An unformatted export (``eacore.xmi.layout``) as an indented copy whose ``raw`` is its encoded text, for
+    whole-element edits to plan against; any other document, or one ``compact`` would not give back, as it is."""
+    if not is_unformatted(doc.text, doc.tags):
+        return doc
+    text = indent(doc.text, doc.tags)
+    if compact(text, doc.tags[0].start) != doc.text:
+        return doc
+    prefix = _BOM.encode("utf-8") if doc.raw.startswith(_BOM.encode("utf-8")) else b""
+    try:
+        if doc.raw[len(prefix) :] != doc.text.encode(doc.encoding):
+            return doc  # the text does not re-encode to the file's bytes: no copy to plan against
+    except UnicodeEncodeError:
+        return doc
+    return dataclasses.replace(doc, text=text, tags=scan_tags(text), raw=prefix + text.encode(doc.encoding))
 
 
 def _same_value(a: Any, b: Any) -> bool:
@@ -103,6 +123,56 @@ def provisional_warning(info: ExporterInfo) -> str:
     )
 
 
+def _lossy(info: ExporterInfo) -> bool:
+    """Whether EA's import of ``info``'s format loses data: anything but XMI 2.1 with UML 2.1 (EA's type 11)."""
+    return (info.xmi_version, info.uml_version) != ("2.1", "2.1")
+
+
+def format_warnings(info: ExporterInfo) -> list[str]:
+    """Warnings for an export in a lossy format or made with a lossy option: lossy format, stubs, no extensions,
+    no diagrams, in that order. Empty for a full XMI 2.1 (type 11) export."""
+    found = []
+    if _lossy(info):
+        found.append(
+            f"WARNING: XMI {info.xmi_version} with UML {info.uml_version}: EA's import of this format loses data "
+            "(parameter directions, note links, constraints); edits are refused. "
+            "Export the package as XMI 2.1 (type 11)."
+        )
+    if "stubs" in info.options:
+        found.append(
+            "WARNING: this export holds stubs of its sub-packages; importing it deletes their contents; "
+            "edits are refused."
+        )
+    if "no-extensions" in info.options:
+        found.append(
+            "WARNING: this export was made without EA's extensions: tagged values, stereotypes and most element data "
+            "are missing; edits are refused."
+        )
+    if "no-diagrams" in info.options:
+        found.append(
+            "WARNING: this export has no diagrams; if it was exported without them, EA's import deletes the "
+            "package's diagrams."
+        )
+    return found
+
+
+def write_refusal(info: ExporterInfo) -> str | None:
+    """Why no edit is written to an export of ``info``'s format or options (the first of lossy format, stubs, no
+    extensions), else ``None``. Not overridable: unlike the exporter gate, ``allow_unverified`` does not lift it."""
+    if _lossy(info):
+        reason = (
+            f"XMI {info.xmi_version} with UML {info.uml_version} loses data on EA's import "
+            "(export the package as XMI 2.1, type 11)"
+        )
+    elif "stubs" in info.options:
+        reason = "the export holds stubs of its sub-packages (export the package as XMI 2.1 without stubs)"
+    elif "no-extensions" in info.options:
+        reason = "the export was made without EA's extensions (export the package as XMI 2.1, type 11)"
+    else:
+        return None
+    return f"{reason}: edits are refused"
+
+
 class XmiBackend:
     def __init__(self, path: str | Path, *, allow_unverified: bool = False) -> None:
         self.path = Path(path)
@@ -114,6 +184,9 @@ class XmiBackend:
         self._index: XmiIndex | None = None
         self._records: RecordSet | None = None
         self._source: SourceMap = SourceMap()
+        #: the file's bytes as read; ``_doc`` holds an indented copy of an unformatted export (``_indented``)
+        self._on_disk = b""
+        self._unformatted = False
 
     @classmethod
     def for_file(cls, path: str | Path, *, allow_unverified: bool = False) -> XmiBackend:
@@ -124,7 +197,11 @@ class XmiBackend:
 
     def _open(self) -> XmiDocument:
         if self._doc is None:
-            self._doc = open_xmi(self.path)
+            doc = open_xmi(self.path)
+            self._on_disk = doc.raw
+            indented = _indented(doc)
+            self._unformatted = indented is not doc
+            self._doc = indented
             self._records, self._source = read_records(self._doc)
         return self._doc
 
@@ -157,8 +234,9 @@ class XmiBackend:
         return self._open().info
 
     def check(self, changes: ChangeSet, *, allow_unverified: bool = False) -> list[str]:
-        """Why ``apply`` would refuse ``changes``: every structural or non-editable change and the exporter gate,
-        else the first reason the patches cannot be placed (empty: it would write them). Nothing is written."""
+        """Why ``apply`` would refuse ``changes``: every structural or non-editable change, the exporter gate and
+        the format gate (``write_refusal``), else the first reason the patches cannot be placed (empty: it would
+        write them). Nothing is written."""
         return self._plan(changes, allow_unverified)[0]
 
     def not_written(self, changes: ChangeSet) -> list[str]:
@@ -177,8 +255,8 @@ class XmiBackend:
         """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path.
 
         ``edits`` are whole-element text edits planned against this file's document; they are merged with the
-        value patches and applied in the same pass. Warns (``UserWarning``) of a provisional exporter and of each
-        insert accepted but not written (``not_written``)."""
+        value patches and applied in the same pass. Warns (``UserWarning``) of a provisional exporter, of each
+        ``format_warnings`` entry and of each insert accepted but not written (``not_written``)."""
         reasons, plan = self._plan(changes, allow_unverified)
         if reasons:
             raise XmiPatchError("; ".join(reasons))
@@ -188,21 +266,21 @@ class XmiBackend:
         dest = self.path if dest is None else Path(dest)
         if doc.info.status == "provisional":
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
+        for warning in format_warnings(doc.info):
+            warnings.warn(warning, UserWarning, stacklevel=2)
         for reason in not_written(changes):
             warnings.warn(f"WARNING: {reason}", UserWarning, stacklevel=2)
 
         # 4. Patch back to front, 5. encode.
         patches = merge_edits([*plan.edits, *edits])
-        text = doc.text
-        for patch in reversed(patches):
-            text = text[: patch.start] + patch.value + text[patch.end :]
+        text = self._written_text(doc, patches)
         bom = doc.raw.startswith(_BOM.encode("utf-8"))
         try:
             data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
         except UnicodeEncodeError as exc:
             raise XmiPatchError(f"cannot encode the patched file as {doc.encoding}: {exc}") from exc
 
-        if Path(self.path).read_bytes() != doc.raw:
+        if Path(self.path).read_bytes() != self._on_disk:
             raise XmiPatchError(f"{self.path} changed on disk since it was loaded; nothing was written")
 
         # 5. Temp file next to dest, 6. verify, rename.
@@ -283,11 +361,17 @@ class XmiBackend:
                 f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
                 "pass allow_unverified=True to write anyway"
             )
+        # 2b. Format gate: a lossy format or option; allow_unverified does not lift it.
+        refused = write_refusal(doc.info)
+        if refused is not None:
+            reasons.append(f"{self.path}: {refused}")
         if reasons:
             return reasons, None
         try:
             patches, intended = self._patches(doc, records, changes, structure.handled, structure.owned)
             edits = merge_edits(resolve_moves(doc.text, [*patches, *structure.edits], structure.moves))
+            if self._unformatted:
+                self._written_text(doc, edits)  # 4b. an unformatted export takes it back on one line
         except XmiPatchError as exc:
             return [str(exc)], None
         # the columns the planner wrote read back as the change set has them
@@ -302,6 +386,19 @@ class XmiBackend:
         inserts = [insert.record for insert in changes.inserts if not_written_reason(insert.record) is None]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))
+
+    def _written_text(self, doc: XmiDocument, patches: Sequence[_Patch | TextEdit]) -> str:
+        """4. ``doc``'s text with ``patches`` applied (merged, back to front); an unformatted export's compacted back
+        to its one line (``XmiPatchError`` if a line break would remain)."""
+        text = doc.text
+        for patch in reversed(patches):
+            text = text[: patch.start] + patch.value + text[patch.end :]
+        if not self._unformatted:
+            return text
+        written = compact(text, doc.tags[0].start)
+        if written is None:
+            raise XmiPatchError("the change set writes a line break into an unformatted export where EA writes none")
+        return written
 
     def _patches(
         self,
@@ -468,8 +565,13 @@ class XmiBackend:
         def fail(reason: str) -> XmiPatchError:
             return XmiPatchError(f"verification of the patched file failed: {reason}; nothing was written")
 
-        # Bytes outside the patched spans are the original's.
+        # Bytes outside the patched spans are the original's (an unformatted export's compared indented, as planned).
         written = tmp.read_bytes()
+        if self._unformatted:
+            try:
+                written = _indented(open_xmi(tmp)).raw
+            except UnsupportedXmiError as exc:
+                raise fail(f"output does not re-read: {exc}") from exc
         prefix = b"\xef\xbb\xbf" if bom else b""
         if not written.startswith(prefix) or not doc.raw.startswith(prefix):
             raise fail("byte order mark changed")

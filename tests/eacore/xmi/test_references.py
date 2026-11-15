@@ -117,7 +117,9 @@ def _ext_connectors(tmp_path, *connectors):
     path = tmp_path / "c.xmi"
     path.write_text(
         '<?xml version="1.0" encoding="windows-1252"?>\n'
-        '<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmi:version="2.1"><xmi:Documentation exporter="Enterprise Architect"/><xmi:Extension><connectors>'
+        '<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmi:version="2.1"'
+        ' xmlns:uml="http://schema.omg.org/spec/UML/2.1">'
+        '<xmi:Documentation exporter="Enterprise Architect"/><xmi:Extension><connectors>'
         f"{body}</connectors></xmi:Extension></xmi:XMI>\n",
         encoding="cp1252",
     )

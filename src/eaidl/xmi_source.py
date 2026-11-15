@@ -19,7 +19,7 @@ from pathlib import Path
 import click
 
 from eacore.backends.sql import load_file
-from eacore.backends.xmi import XmiBackend, XmiPatchError
+from eacore.backends.xmi import XmiBackend, XmiPatchError, format_warnings
 from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import RecordSet
@@ -65,11 +65,14 @@ def _unreadable(path: Path, error: Exception) -> click.ClickException:
 
 
 @contextmanager
-def materialised(config: Configuration) -> Iterator[tuple[Configuration, MaterialisedXmi | None]]:
+def materialised(
+    config: Configuration, *, warn_formats: bool = True
+) -> Iterator[tuple[Configuration, MaterialisedXmi | None]]:
     """Yield ``config`` pointed at a temporary ``.qea`` built from its XMI, or ``(config, None)``.
 
     The temporary directory is removed on exit. An XMI eacore cannot read or materialise raises
-    ``click.ClickException`` naming the file.
+    ``click.ClickException`` naming the file. Each ``format_warnings`` entry of the XMI is warned
+    (``UserWarning``) unless ``warn_formats`` is false: the caller shows them itself.
     """
     if not is_xmi(config.database_url):
         yield config, None
@@ -87,6 +90,8 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
             UserWarning,
             stacklevel=3,
         )
+    for warning in format_warnings(backend.info) if warn_formats else []:
+        warnings.warn(f"{backend.path}: {warning}", UserWarning, stacklevel=3)
     # ignore_cleanup_errors: a file still held open (Windows) must not fail a finished command
     with tempfile.TemporaryDirectory(prefix="eaidl-xmi-", ignore_cleanup_errors=True) as tmp:
         qea = Path(tmp) / f"{backend.path.stem}.qea"

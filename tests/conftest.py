@@ -1,5 +1,6 @@
 """Shared pytest fixtures for EA-IDL tests."""
 
+import gzip
 import pytest
 import uuid
 from pathlib import Path
@@ -12,6 +13,23 @@ from eaidl.load import ModelParser
 def test_db_path():
     """Path to the test SQLite database."""
     return Path(__file__).parent / "data" / "nafv4.qea"
+
+
+@pytest.fixture
+def xmi_format(tmp_path):
+    """Factory: decompress ``tests/data/xmi-formats/<name>.xmi.gz`` into ``tmp_path``.
+
+    Usage:
+        path = xmi_format("t17-xmi241")
+    """
+
+    def _gunzip(name: str) -> Path:
+        source = Path(__file__).parent / "data" / "xmi-formats" / f"{name}.xmi.gz"
+        target = tmp_path / f"{name}.xmi"
+        target.write_bytes(gzip.decompress(source.read_bytes()))
+        return target
+
+    return _gunzip
 
 
 @pytest.fixture

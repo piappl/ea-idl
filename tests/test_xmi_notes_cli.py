@@ -3,6 +3,8 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import warnings
 from pathlib import Path
@@ -465,3 +467,68 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
     assert f"update t_object {TIME} attr_stereotype: attr_stereotype 'Fresh'" in message and "must agree" in message
     assert f"t_object {TIME} attr_author: column is not editable in XMI" in message
     assert xmi.read_bytes() == before
+
+
+def _format_copy(tmp_path: Path, name: str) -> Path:
+    import gzip
+
+    dest = tmp_path / f"{name}.xmi"
+    dest.write_bytes(gzip.decompress((DATA / "xmi-formats" / f"{name}.xmi.gz").read_bytes()))
+    return dest
+
+
+def _import_refused(tmp_path: Path, source: Path, *flags: str):
+    """import-notes of an edited Time note into ``source``: the result, after checking the format warning is shown
+    once on stderr and is not repeated as a Python warning."""
+    with pytest.warns(UserWarning, match="XMI 2.4.1"):  # export-notes, a read-only command, warns on read
+        data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Lossy")
+    edited = _write(tmp_path, data)
+    config = _config(tmp_path, f"xmi://{source}")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = CliRunner().invoke(
+            cli, ["import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", *flags]
+        )
+    assert [str(w.message) for w in caught if "XMI 2.4.1" in str(w.message)] == []
+    assert result.stderr.count("WARNING: XMI 2.4.1 with UML 2.4.1") == 1, result.stderr
+    return result
+
+
+def test_import_into_lossy_format_refused(tmp_path):
+    source = _format_copy(tmp_path, "t17-xmi241")
+    original = source.read_bytes()
+
+    result = _import_refused(tmp_path, source, "--allow-unverified")
+
+    assert result.exit_code != 0
+    assert "edits are refused" in result.output
+    assert "--allow-unverified" not in result.output.split("edits are refused")[-1]
+    assert source.read_bytes() == original
+    assert not (tmp_path / "t17-xmi241.notes-imported.xmi").exists()
+
+
+def test_no_allow_unverified_hint_when_format_refused(tmp_path):
+    # an unverified exporter and a lossy format: --allow-unverified cannot help, so it is not suggested
+    source = _format_copy(tmp_path, "t17-xmi241")
+    source.write_bytes(source.read_bytes().replace(b'exporterID="1628"', b'exporterID="9999"', 1))
+    original = source.read_bytes()
+
+    with pytest.warns(UserWarning, match="'9999' is not verified"):
+        result = _import_refused(tmp_path, source)
+
+    assert result.exit_code != 0
+    assert "not verified" in result.output and "edits are refused" in result.output
+    assert "pass --allow-unverified" not in result.output
+    assert source.read_bytes() == original
+
+
+def test_xmi_source_warns_no_extensions(tmp_path):
+    source = _format_copy(tmp_path, "t11-noext")
+    config = _config(tmp_path, f"xmi://{source}")
+    # a real process: pytest records Python warnings instead of showing them, the CLI user sees them on stderr
+    command = [sys.executable, "-c", "from eaidl.cli import cli; cli()", "export-notes", "--config", str(config)]
+    result = subprocess.run([*command, "--output", str(tmp_path / "n.yaml")], capture_output=True, text=True)
+    # the warning comes first; the read then fails, named, on a diagram whose package a no-extensions export lacks
+    assert result.returncode in (0, 1) and "Traceback" not in result.stderr, result.stderr
+    assert result.stderr.count("WARNING: this export was made without EA's extensions") == 1, result.stderr
