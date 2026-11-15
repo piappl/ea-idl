@@ -12,11 +12,12 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from eaedit.errors import EaeditError
 from eaedit.mcp.models import Models
 from eaedit.ops.common import stereotype_names
 
@@ -35,11 +36,17 @@ def _valid(given: str | None, token: str) -> bool:
     return given is not None and secrets.compare_digest(given.encode(), token.encode())
 
 
-def reader(request: Request, model: str | None = None) -> Iterator:
-    """A read-only session over ``model`` (the default when omitted), held under the app lock for the request."""
+def reader(request: Request, model: str) -> Iterator:
+    """A read-only session over ``model`` (the ``{model}`` path segment), held under the app lock for the request.
+
+    An unknown model is a 404 carrying the eaedit message.
+    """
     state = request.app.state
     with state.lock:
-        workspace = state.models.get(model)
+        try:
+            workspace = state.models.get(model)
+        except EaeditError as exc:
+            raise HTTPException(404, detail=str(exc)) from None
         yield workspace.session or workspace.snapshot()
 
 
