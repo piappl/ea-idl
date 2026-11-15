@@ -109,8 +109,8 @@ Session:
 - Attribute links: `edit` accepts `link_attribute` (create the Association behind a typed attribute, never the
   attribute itself) and `unlink_attribute`. Behaviour change: `update_attribute` (name, type, lower, upper) and
   `delete_attribute` now also change the Association linked to the attribute (target role, target, an existing
-  cardinality, deletion) within the same operation and report each as a `link-followed` warning; `delete_attribute`
-  takes `keep_association=true` to leave the Association. Unlinked attributes behave as before. Working files and
+  cardinality, deletion) within the same operation and report each as a `link-followed` warning (a deletion as
+  `link-deleted`); `delete_attribute` takes `keep_association=true` to leave the Association. Unlinked attributes behave as before. Working files and
   change packages written before this (no `follow_ons: 1` in the header) are resumed and applied without the
   follow-ons, exactly as recorded; new ones carry the flag. See [EAEDIT.md](./EAEDIT.md).
 - Stereotypes: `edit` accepts `replace_stereotype` (`target`, `old`, `new`) to swap one stereotype for another in a

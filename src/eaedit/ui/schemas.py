@@ -252,6 +252,8 @@ class OpPreview(BaseModel):
     warnings: list[str]
     #: As ``OpOutcome.touched``.
     touched: list[str]
+    #: GUIDs of the model items the operation would delete (an attribute's linked association, say).
+    deletes: list[str]
 
 
 class CommitOutcome(BaseModel):
@@ -294,8 +296,6 @@ class TypeOption(BaseModel):
     name: str
     guid: str | None
     qualified_name: str | None
-    #: GUID of the classifier's package: a name is looked up in the attribute owner's package first.
-    package: str | None
 
 
 class Catalogue(BaseModel):

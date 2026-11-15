@@ -128,7 +128,7 @@ def test_retype_retargets_and_drops(session):
     result = session.update_attribute(attr=f"{STORE}.one", type="long")
     assert _gone(session, conn)
     assert _link(session, STORE, "one") == "primitive"
-    assert len(_codes(result, "link-followed")) == 1
+    assert len(_codes(result, "link-deleted")) == 1
 
 
 def test_retype_by_bare_unique_name_retargets(session):
@@ -145,13 +145,13 @@ def test_retype_by_ambiguous_bare_name_deletes(session):
     conn = guid_of(_linked(session, STORE, "one"))
     result = session.update_attribute(attr=f"{STORE}.one", type="Message")
     assert _gone(session, conn)
-    [warning] = _codes(result, "link-followed")
+    [warning] = _codes(result, "link-deleted")
     assert "ambiguous" in warning.message and "elements named 'Message'" in warning.message
 
 
 def test_retype_to_unknown_name_says_so(session):
     result = session.update_attribute(attr=f"{STORE}.one", type="NoSuchThing")
-    [warning] = _codes(result, "link-followed")
+    [warning] = _codes(result, "link-deleted")
     assert "not a model element" in warning.message
 
 
@@ -208,7 +208,8 @@ def test_delete_removes_link_unless_kept(session):
     other = guid_of(_linked(session, STORE, "optional_one"))
     result = session.delete_attribute(attr=f"{STORE}.one")
     assert _gone(session, conn)
-    assert len(_codes(result, "link-followed")) == 1
+    assert len(_codes(result, "link-deleted")) == 1
+    assert not _codes(result, "link-followed")  # a deletion has its own code
     session.delete_attribute(attr=f"{STORE}.optional_one", keep_association=True)
     assert not _gone(session, other)
 

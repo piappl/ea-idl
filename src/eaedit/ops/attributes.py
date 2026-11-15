@@ -50,6 +50,11 @@ def _follow(session, connector: Record, what: str) -> None:
     session.warn("link-followed", f"linked association {what}", guid_of(connector))
 
 
+def _deleted(session, connector: Record, what: str) -> None:
+    """The linked association went with its attribute's change: a code of its own, so a caller can ask first."""
+    session.warn("link-deleted", f"linked association {what}", guid_of(connector))
+
+
 def _follow_update(session, before: Record, after: Record, fields: dict) -> None:
     """Keep the association linked to ``before`` in step with the attribute's new state ``after``."""
     connector = linked_association(session, before) if session.follow_ons else None
@@ -60,7 +65,7 @@ def _follow_update(session, before: Record, after: Record, fields: dict) -> None
         target, problem = type_target(session, after)
         if target is None:
             delete_connector(session, guid)
-            _follow(session, connector, f"deleted: {problem}")
+            _deleted(session, connector, f"deleted: {problem}")
             return
         if connector.values.get("attr_end_object_id") != Ref("t_object", target.key):
             reconnect(session, guid, target=guid_of(target))
@@ -153,7 +158,7 @@ def delete_attribute(session, attr: str, keep_association: bool = False) -> str:
     connector = None if keep_association or not session.follow_ons else linked_association(session, record)
     if connector is not None:
         delete_connector(session, guid_of(connector))
-        _follow(session, connector, "deleted with its attribute")
+        _deleted(session, connector, "deleted with its attribute")
     ref = Ref("t_attribute", record.key)
     rows = {("t_attribute", record.key): record}
     for detail in attribute_details(session, {ref}):

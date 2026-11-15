@@ -2,11 +2,12 @@ import os
 import re
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 import yaml
 
-from eacore.backends.sql import load_file
+from eacore.backends.sql import file_hash, load_file
 from eaedit.errors import EaeditError
 from eaedit.mcp.workspace import STALE, Config, ResumePreview, Workspace
 
@@ -483,22 +484,51 @@ def test_preview_runs_and_undoes(qea_copy, nafv4_path, tmp_path):
     assert sorted(r.key for r in session.working.records("t_object")) == keys
 
 
-def test_preview_whose_undo_fails_restores_the_session(qea_copy, nafv4_path, tmp_path, monkeypatch):
-    _, config = _make(qea_copy, nafv4_path, tmp_path)
+def test_preview_whose_undo_fails_closes_the_session_and_keeps_the_log(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
     ws = Workspace(config)
     ws.open_session()
-    _create(ws, "A")
-    session = ws.session
+    _create(ws, "Theirs")
+    ws.run("delete_element", {"el": f"{MSG}::Theirs"})  # would not replay onto the changed file
+    saved = ws.working_file.read_bytes()
+    _make_stale(qea_copy, nafv4_path, tmp_path, path)
 
     def broken(self):
         raise RuntimeError("undo broke")
 
-    monkeypatch.setattr(type(session), "undo", broken)
+    monkeypatch.setattr(type(ws.session), "undo", broken)
     with pytest.raises(RuntimeError, match="undo broke"):
         ws.preview("create_element", {"package": MSG, "name": "B"})
     monkeypatch.undo()
-    assert ws.session is not session and len(ws.session.log) == 1
-    assert ws.session.find(f"{MSG}::A")
-    with pytest.raises(EaeditError):
-        ws.session.find(f"{MSG}::B")
-    assert not ws.stale()
+    # nothing replayed behind the caller's back: closed, the full log saved as it was, no rejected file
+    assert ws.session is None
+    assert ws.working_file.read_bytes() == saved and len(ws.saved_ops()) == 2
+    assert not list(config.out_dir.glob("working.rejected*"))
+    assert ws.resume_preview().kept == 1  # the resume path, with its dry run, takes over
+
+
+def test_resume_preview_leaves_an_open_session_alone(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    digest = file_hash(path)
+    assert ws.resume_preview() == ResumePreview(1, 1, None, None)
+    assert not ws.stale() and file_hash(path) == digest and len(ws.session.log) == 1
+
+
+def test_rejected_file_is_created_exclusively(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    """A rejected file that appears between choosing a name and writing it is not overwritten."""
+    _, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    _create(ws, "A")
+    ws.close()
+    first = config.out_dir / "working.rejected.yaml"
+    real_exists = Path.exists
+    # the race: the name looks free, yet the file is there when written
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == first else real_exists(self))
+    first.write_text("someone else's")
+    again, result, _ = _break_and_resume(config, "nope")
+    assert first.read_text() == "someone else's"
+    assert result.rejected == config.out_dir / "working.rejected-1.yaml"

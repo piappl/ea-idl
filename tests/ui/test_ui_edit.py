@@ -634,13 +634,31 @@ def test_op_preview_reports_the_follow_on_and_changes_nothing(client, model_copy
     r = client.post(f"{API}/ops/preview", json=body)
     assert r.status_code == 200, r.text
     preview = r.json()
-    assert any("deleted" in w for w in preview["warnings"]), preview
+    assert any(w.startswith("link-deleted: ") for w in preview["warnings"]), preview
+    assert preview["deletes"] == [association]
     assert attr in preview["touched"] and association in preview["touched"]
     assert events == []
     assert client.get(f"{API}/session").json() == info
     assert (working.read_text() if working.exists() else None) == saved
     after = client.get(f"{API}/items/{attr}").json()
     assert after["type"] == item["type"] and after["refs"]["association"] == association
+
+
+def test_op_preview_deletes(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client, policy="connected")
+    attr = _linked_attribute(client, store)
+    association = client.get(f"{API}/items/{attr}").json()["refs"]["association"]
+
+    def preview(op, **args):
+        r = client.post(f"{API}/ops/preview", json={"op": op, "args": args})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert preview("update_attribute", attr=attr, notes="n")["deletes"] == []
+    assert set(preview("delete_attribute", attr=attr)["deletes"]) == {attr, association}
+    assert preview("delete_attribute", attr=attr, keep_association=True)["deletes"] == [attr]
+    assert client.get(f"{API}/items/{attr}").json()["refs"]["association"] == association
 
 
 def test_op_preview_refusal_400(client, model_copy):

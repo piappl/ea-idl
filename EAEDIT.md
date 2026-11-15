@@ -109,9 +109,9 @@ Notes:
   not a model element, or ambiguous (the message says which). `unlink_attribute(attr)` deletes the Association and
   keeps the attribute; it refuses when the attribute is not linked. Neither, nor `connect`, ever creates an attribute.
 - Linked attributes keep their Association in step, inside the same logged operation (one undo step) and reported as
-  `link-followed` warnings: `update_attribute(name=)` renames the target role; `update_attribute(type=)` retargets the
-  Association to the new type element (same rule as above), or deletes it when the new type is primitive, not a model
-  element or ambiguous; `update_attribute(lower=/upper=)` rewrites the target cardinality only when the Association
+  warnings, `link-followed` for a change and `link-deleted` for a deletion: `update_attribute(name=)` renames the
+  target role; `update_attribute(type=)` retargets the Association to the new type element (same rule as above), or
+  deletes it when the new type is primitive, not a model element or ambiguous; `update_attribute(lower=/upper=)` rewrites the target cardinality only when the Association
   already has one (EA form: `1`, `0..1`, `0..*`, `1..5`), a NULL cardinality stays NULL. `delete_attribute(attr,
   keep_association=False)` deletes the Association with the attribute unless `keep_association=True`. Unlinked
   attributes touch no connector. The follow-on edits a connector that the type's package also owns, so under policy
@@ -514,10 +514,12 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   literals take name and notes only. The link column is a toggle: clicking a hollow ○ runs `link_attribute`, clicking
   a filled ● runs `unlink_attribute`. The "link N" button above the grid links every unlinked attribute that can be.
   Renaming, retyping, changing the multiplicity of or deleting a linked attribute moves its Association too (see the
-  follow-on rules under [Operations](#operations)); the operation's `link-followed` warnings come back with it. A
-  retype that would delete the association (the new type is a primitive, say) asks first: the server tries it and
-  takes it back (`POST /ops/preview`), and only on OK is it sent. A type is sent as typed; the server links a plain
-  name by eaedit's rule (the owner's package first, else the one element of that name) and sets the classifier.
+  follow-on rules under [Operations](#operations)); the operation's `link-followed` and `link-deleted` warnings come
+  back with it. A retype that would delete the association (the new type is a primitive, say) asks first: the server
+  tries it and takes it back (`POST /ops/preview`, which lists what the operation would delete), and only on OK is it
+  sent; on Cancel a session opened just for the preview is discarded again. A type is sent as typed; the server links
+  a plain name by eaedit's rule (the owner's package first, else the one element of that name) and sets the
+  classifier.
 - The UI never creates an attribute or an association by itself: an association comes from the link toggle, and an
   attribute from the grid.
 

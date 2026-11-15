@@ -270,6 +270,20 @@ def _checked(session, body: OpRequest) -> dict:
     return _typed(session, body.op, body.args)
 
 
+#: The tables of the model items the browser shows, by GUID.
+_ITEM_TABLES = ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram")
+
+
+def _items(session) -> dict[tuple, str]:
+    """``(table, key) -> GUID`` of every model item in the session's working copy."""
+    return {
+        (table, record.key): guid
+        for table in _ITEM_TABLES
+        for record in session.working.records(table)
+        if (guid := guid_of(record))
+    }
+
+
 def _refused(session, exc: EaeditError) -> HTTPException:
     hint = WIDEN_HINT if isinstance(exc, ScopeError) and session.scope.focus else ""
     return HTTPException(400, detail=str(exc) + hint)
@@ -308,15 +322,20 @@ def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
         session = _session(workspace)
         args = _checked(session, body)
         named = changes.with_neighbours(session, changes.arg_guids(session, args))
+        before = _items(session)
 
-        def touched(s, result) -> list[str]:
-            return changes.with_neighbours(s, [result.guid, *s.log[-1].created])
+        def observe(s, result) -> tuple[list[str], list[str]]:
+            touched = changes.with_neighbours(s, [result.guid, *s.log[-1].created])
+            after = _items(s)
+            return touched, changes.merge(guid for item, guid in before.items() if item not in after)
 
         try:
-            result, done = workspace.preview(body.op, args, actor=ACTOR, observe=touched)
+            result, (touched, deletes) = workspace.preview(body.op, args, actor=ACTOR, observe=observe)
         except EaeditError as exc:
             raise _refused(session, exc) from None
-        return OpPreview(warnings=[str(w) for w in result.warnings], touched=changes.merge([*done, *named]))
+        return OpPreview(
+            warnings=[str(w) for w in result.warnings], touched=changes.merge([*touched, *named]), deletes=deletes
+        )
 
     return with_workspace(request, model, run)
 

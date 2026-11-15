@@ -653,6 +653,8 @@ export interface components {
          * @description What an operation would do, from running it and undoing it: nothing is kept, logged or announced.
          */
         OpPreview: {
+            /** Deletes */
+            deletes: string[];
             /** Touched */
             touched: string[];
             /** Warnings */
@@ -788,8 +790,6 @@ export interface components {
             guid: string | null;
             /** Name */
             name: string;
-            /** Package */
-            package: string | null;
             /** Qualified Name */
             qualified_name: string | null;
         };

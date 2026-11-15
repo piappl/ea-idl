@@ -128,12 +128,27 @@ class Workspace:
 
     @property
     def rejected_file(self) -> Path:
-        """Where the next partial resume keeps its full log: the first of the rejected file names not taken."""
-        path, n = self.config.out_dir / REJECTED_FILE, 0
-        while path.exists():
+        """Where the next partial resume would keep its full log: the first of the rejected file names not taken."""
+        return next(path for path in self._rejected_names() if not path.exists())
+
+    def _rejected_names(self):
+        yield self.config.out_dir / REJECTED_FILE
+        n = 0
+        while True:
             n += 1
-            path = self.config.out_dir / REJECTED_N.format(n=n)
-        return path
+            yield self.config.out_dir / REJECTED_N.format(n=n)
+
+    def _keep_rejected(self) -> Path:
+        """Copy the working file to the first free rejected file name, created exclusively: never over another."""
+        data = self.working_file.read_bytes()
+        for path in self._rejected_names():
+            try:
+                with path.open("xb") as out:
+                    out.write(data)
+            except FileExistsError:
+                continue
+            return path
+        raise AssertionError("unreachable")  # the names never run out
 
     @property
     def session(self) -> Session | None:
@@ -269,8 +284,7 @@ class Workspace:
         if failure is None:
             return OpenResult(f"resumed {kept} of {len(ops)}", kept, len(ops))
         # run() rolled the failing operation back; the session keeps the prefix, the full log is kept aside
-        rejected = self.rejected_file
-        rejected.write_bytes(self.working_file.read_bytes())
+        rejected = self._keep_rejected()
         later = len(ops) - kept - 1
         failing = f"op {kept + 1} {failure[0]} failed: {failure[1]}"
         msg = (
@@ -314,8 +328,9 @@ class Workspace:
         self, op: str, args: dict, actor: str | None = None, observe: Callable[[Session, OpResult], Any] | None = None
     ) -> tuple[OpResult, Any]:
         """Run ``op`` and undo it: its result (warnings included), and what ``observe`` returns, called between the
-        two. Nothing is saved; if the undo fails, the session is reopened from the working file (which still holds
-        the log as it was before) and the error raised."""
+        two. Nothing is saved. If the undo fails, the session is closed and the error raised: the working file still
+        holds the log as it was before, so it is a saved session to resume (with its dry run) or discard; nothing
+        is replayed behind the caller's back."""
         session = self.require_session()
         result = session.run(op, actor=actor, **args)
         try:
@@ -324,18 +339,9 @@ class Workspace:
             try:
                 session.undo()
             except BaseException:
-                self._reopen()
+                self._close(keep_working_file=True)
                 raise
         return result, observed
-
-    def _reopen(self) -> None:
-        """Replace the open session by the one the working file holds, keeping what it was opened over."""
-        session, digest, stat = self._session, self._session_hash, self._session_stat
-        focus, policy = self.focus_guids(session), session.scope.policy
-        self._close(keep_working_file=True)
-        self.open_session(focus, policy, resume=True)
-        # opened over the file as it is now: a change on disk since the old session opened still shows as stale
-        self._session_hash, self._session_stat = digest, stat
 
     def undo(self) -> str:
         undone = self.require_session().undo()

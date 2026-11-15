@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { ApiError, api, errorMessage } from "../api/client";
-import { type OpPreview, previewOp, runOp } from "../api/edit";
+import { type Previewed, previewOp, runOp } from "../api/edit";
 import type { components } from "../api/types";
 import { useUi } from "../state";
 
@@ -141,29 +141,27 @@ export function formatMultiplicity(lower: unknown, upper: unknown): string {
   return `${lower ?? ""}..${upper ?? ""}`;
 }
 
-/** eaedit's warning for a linked association that an attribute change deletes. */
-const DELETES_ASSOCIATION = /^link-followed: linked association deleted/;
-
 /**
- * Retype attribute `a` to the text typed (eaedit links it: the server resolves a plain name). A linked
- * attribute's retype is previewed first; when it would delete the association, the user confirms (Cancel throws
- * `Cancelled`, and nothing is sent).
+ * Retype attribute `a` (as the server shows it) to the text typed (eaedit links it: the server resolves a plain
+ * name). A linked attribute's retype is previewed first; when it would delete anything (the association), the user
+ * confirms. Cancel lets go of the preview (a session it opened) and throws `Cancelled`; nothing is sent.
  */
 export async function retype<T>(
   a: { guid: string; name: string | null; type?: string | null; link?: string | null },
   typed: string,
-  preview: (args: Record<string, unknown>) => Promise<OpPreview>,
+  preview: (args: Record<string, unknown>) => Promise<Previewed>,
   update: (fields: Record<string, unknown>) => Promise<T>,
 ): Promise<T> {
   const type = typed.trim();
   if (a.link === "linked") {
-    const { warnings } = await preview({ attr: a.guid, type });
+    const p = await preview({ attr: a.guid, type });
+    const name = a.name || "the attribute";
+    const target = a.type || "its type";
     if (
-      warnings.some((w) => DELETES_ASSOCIATION.test(w)) &&
-      !window.confirm(
-        `Retyping ${a.name} to ${type} deletes its association to ${a.type}. Continue?`,
-      )
+      p.deletes.length > 0 &&
+      !window.confirm(`Retyping ${name} to ${type} deletes its association to ${target}. Continue?`)
     ) {
+      await p.cancel();
       throw new Cancelled();
     }
   }

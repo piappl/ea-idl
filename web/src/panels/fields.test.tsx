@@ -115,12 +115,12 @@ describe("field commit", () => {
 
 describe("retype", () => {
   const linked = { guid: "{A}", name: "store", type: "Store", link: "linked" as const };
-  const deletes = {
-    warnings: ["link-followed: linked association deleted: type 'long' is primitive [{C}]"],
-    touched: [],
+  const answer = (deletes: string[]) => {
+    const cancel = vi.fn(async () => undefined);
+    return { cancel, preview: vi.fn(async () => ({ warnings: [], touched: [], deletes, cancel })) };
   };
-  const setup = (answer = true) => {
-    const confirm = vi.fn(() => answer);
+  const setup = (ok = true) => {
+    const confirm = vi.fn(() => ok);
     vi.stubGlobal("window", { confirm, alert: vi.fn() });
     const update = vi.fn(async (_: Record<string, unknown>) => "ok");
     return { confirm, update };
@@ -129,7 +129,7 @@ describe("retype", () => {
 
   it("sends the typed text (trimmed): the server resolves it", async () => {
     const { confirm, update } = setup();
-    const preview = vi.fn();
+    const { preview } = answer([]);
     await retype({ ...linked, link: "unlinked" }, " Identifier ", preview, update);
     expect(preview).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
@@ -138,30 +138,35 @@ describe("retype", () => {
 
   it("asks before a retype that deletes the association", async () => {
     const { confirm, update } = setup();
-    const preview = vi.fn(async () => deletes);
+    const { preview, cancel } = answer(["{C}"]);
     await retype(linked, "long", preview, update);
     expect(preview).toHaveBeenCalledWith({ attr: "{A}", type: "long" });
     expect(confirm).toHaveBeenCalledWith(
       "Retyping store to long deletes its association to Store. Continue?",
     );
     expect(update).toHaveBeenCalledWith({ type: "long" });
+    expect(cancel).not.toHaveBeenCalled();
   });
 
-  it("does nothing when the user cancels", async () => {
-    const { update } = setup(false);
-    await expect(retype(linked, "long", async () => deletes, update)).rejects.toBeInstanceOf(
-      Cancelled,
+  it("names what the server knows, never null", async () => {
+    const { confirm } = setup();
+    await retype({ ...linked, name: null, type: null }, "long", answer(["{C}"]).preview, vi.fn());
+    expect(confirm).toHaveBeenCalledWith(
+      "Retyping the attribute to long deletes its association to its type. Continue?",
     );
-    expect(update).not.toHaveBeenCalled();
   });
 
-  it("does not ask when the association follows", async () => {
+  it("does nothing when the user cancels, and lets go of a session the preview opened", async () => {
+    const { update } = setup(false);
+    const { preview, cancel } = answer(["{C}"]);
+    await expect(retype(linked, "long", preview, update)).rejects.toBeInstanceOf(Cancelled);
+    expect(update).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("does not ask when nothing would be deleted", async () => {
     const { confirm, update } = setup();
-    const follows = {
-      warnings: ["link-followed: linked association retargeted to 'X'"],
-      touched: [],
-    };
-    await retype(linked, "X", async () => follows, update);
+    await retype(linked, "X", answer([]).preview, update);
     expect(confirm).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith({ type: "X" });
   });

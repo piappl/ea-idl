@@ -47,24 +47,43 @@ export const runOp = (
   defaultFocus: string,
 ): Promise<OpOutcome> => inSession(model, defaultFocus, () => post(model, op, args));
 
+/** A preview, and `cancel` to call when the op will not be run after all. */
+export type Previewed = OpPreview & { cancel: () => Promise<void> };
+
 /**
- * What one op would do (its warnings: a linked association it would delete, say): the server runs it and undoes
- * it at once, logging and announcing nothing. A session is opened first when none is, as for `runOp`.
+ * What one op would do (its warnings, and what it would delete: a linked association, say): the server runs it and
+ * undoes it at once, logging and announcing nothing. A session is opened first when none is, as for `runOp`;
+ * `cancel` discards a session opened for the preview (checked against 0 changes, so nothing else is lost).
  */
-export const previewOp = (
+export async function previewOp(
   model: string,
   op: string,
   args: Record<string, unknown>,
   defaultFocus: string,
-): Promise<OpPreview> =>
-  inSession(model, defaultFocus, () =>
-    send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
+): Promise<Previewed> {
+  let opened = false;
+  const preview = await inSession(
+    model,
+    defaultFocus,
+    () => send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
+    () => {
+      opened = true;
+    },
   );
+  return {
+    ...preview,
+    cancel: async () => {
+      if (opened) await discardSession(model, 0);
+    },
+  };
+}
 
+/** `call`, opening a session first when there is none (`onOpen` is told when this call opened it). */
 async function inSession<T>(
   model: string,
   defaultFocus: string,
   call: () => Promise<T>,
+  onOpen: () => void = () => {},
 ): Promise<T> {
   try {
     return await call();
@@ -83,5 +102,6 @@ async function inSession<T>(
       throw noSession(e) ? openError : e;
     }
   }
+  onOpen();
   return call();
 }

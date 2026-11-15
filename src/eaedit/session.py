@@ -180,8 +180,9 @@ class Session:
     warnings: list[EditWarning]
     #: Counts every change to ``working`` (operations, undos, rollbacks, commits): caches of derived views key on it.
     version: int
-    #: Whether linked associations follow their attribute (``link-followed``). Off only for a session that replays a
-    #: change file recorded before the rule existed, so that file keeps producing what it produced.
+    #: Whether linked associations follow their attribute (``link-followed``, ``link-deleted``). Off only for a
+    #: session that replays a change file recorded before the rule existed, so that file keeps producing what it
+    #: produced.
     follow_ons: bool
 
     def __init__(

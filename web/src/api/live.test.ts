@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./client";
-import { runOp } from "./edit";
+import { previewOp, runOp } from "./edit";
 import { backoffMs, keysFor } from "./live";
 
 type Call = { method: string; url: string; body?: unknown };
@@ -118,5 +118,30 @@ describe("runOp", () => {
     ]);
     await expect(runOp("m", "rename", {}, "{P}")).resolves.toEqual(outcome);
     expect(calls).toHaveLength(3);
+  });
+});
+
+describe("previewOp", () => {
+  const preview = { warnings: [], touched: [], deletes: ["{C}"] };
+  it("cancelling a preview that opened the session discards it, checked against 0 changes", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [200, { open: true }],
+      [200, preview],
+      [200, { open: false }],
+    ]);
+    const p = await previewOp("m", "update_attribute", { attr: "{A}" }, "{P}");
+    expect(p.deletes).toEqual(["{C}"]);
+    expect(calls[2].url).toBe("/api/models/m/ops/preview");
+    await p.cancel();
+    expect(`${calls[3].method} ${calls[3].url}`).toBe(
+      "DELETE /api/models/m/session?expected_pending=0",
+    );
+  });
+  it("cancelling a preview in an open session leaves it alone", async () => {
+    const calls = mockFetch([[200, preview]]);
+    const p = await previewOp("m", "update_attribute", { attr: "{A}" }, "{P}");
+    await p.cancel();
+    expect(calls).toHaveLength(1);
   });
 });

@@ -57,25 +57,17 @@ def _types(session) -> list[TypeOption]:
             if obj.values.get("attr_object_type") not in CLASSIFIERS or not name:
                 continue
             if package_key not in paths:
-                package = rs.get("t_package", package_key)
-                paths[package_key] = (qualified_name(rs, Ref("t_package", package_key)), guid_of(package))
-            path, package_guid = paths[package_key]
-            options.append(
-                TypeOption(name=name, guid=guid_of(obj), qualified_name=f"{path}::{name}", package=package_guid)
-            )
+                paths[package_key] = qualified_name(rs, Ref("t_package", package_key))
+            options.append(TypeOption(name=name, guid=guid_of(obj), qualified_name=f"{paths[package_key]}::{name}"))
     for nested in index.nested_by_parent.values():
         for obj in nested:
             name = obj.values.get("attr_name")
             if obj.values.get("attr_object_type") not in CLASSIFIERS or not name:
                 continue
             ref = Ref("t_object", obj.key)
-            package = rs.owner_package(ref)
-            package_guid = guid_of(rs.resolve(Ref(package.table, package.key))) if package is not None else None
-            options.append(
-                TypeOption(name=name, guid=guid_of(obj), qualified_name=qualified_name(rs, ref), package=package_guid)
-            )
+            options.append(TypeOption(name=name, guid=guid_of(obj), qualified_name=qualified_name(rs, ref)))
     options.sort(key=lambda o: (o.name, o.qualified_name or ""))
-    options.extend(TypeOption(name=p, guid=None, qualified_name=None, package=None) for p in sorted(PRIMITIVES))
+    options.extend(TypeOption(name=p, guid=None, qualified_name=None) for p in sorted(PRIMITIVES))
     return options
 
 

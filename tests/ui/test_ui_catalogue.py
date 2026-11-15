@@ -116,11 +116,13 @@ def test_kind_options_through_the_api(client, model_copy):
     assert d["kind"] == "element" and d["idl_kind"] == "IDL::idlStruct" and len(d["kind_options"]) == 5
 
 
-def test_types_carry_their_package(client, model_copy):
+def test_types_name_their_element(client, model_copy):
+    """The type list feeds the datalist only: the server links a typed name (no package needed by the client)."""
     cat = client.get(f"{API}/catalogue").json()
     ident = next(t for t in cat["types"] if t["name"] == "Identifier")
-    assert ident["package"] == _guid(model_copy, "Model::core::common::types", kinds=("package",))
-    assert next(t for t in cat["types"] if t["name"] == "long")["package"] is None
+    assert set(ident) == {"name", "guid", "qualified_name"}
+    assert ident["qualified_name"] == "Model::core::common::types::Identifier"
+    assert next(t for t in cat["types"] if t["name"] == "long")["guid"] is None
 
 
 def test_catalogue_is_cached_per_version(s):

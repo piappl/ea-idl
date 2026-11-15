@@ -1210,6 +1210,13 @@
       "OpPreview": {
         "description": "What an operation would do, from running it and undoing it: nothing is kept, logged or announced.",
         "properties": {
+          "deletes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deletes",
+            "type": "array"
+          },
           "touched": {
             "items": {
               "type": "string"
@@ -1227,7 +1234,8 @@
         },
         "required": [
           "warnings",
-          "touched"
+          "touched",
+          "deletes"
         ],
         "title": "OpPreview",
         "type": "object"
@@ -1642,17 +1650,6 @@
             "title": "Name",
             "type": "string"
           },
-          "package": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package"
-          },
           "qualified_name": {
             "anyOf": [
               {
@@ -1668,8 +1665,7 @@
         "required": [
           "name",
           "guid",
-          "qualified_name",
-          "package"
+          "qualified_name"
         ],
         "title": "TypeOption",
         "type": "object"
