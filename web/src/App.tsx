@@ -3,15 +3,28 @@ import {
   DockviewReact,
   type DockviewReadyEvent,
   type IDockviewPanelHeaderProps,
+  type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { useEffect, useRef } from "react";
-import { DiagramPanel } from "./diagram/DiagramPanel";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
 import { Tree } from "./panels/Tree";
 import { useUi } from "./state";
+
+// The canvas (React Flow) loads with the first diagram opened, keeping it out of the initial chunk.
+const DiagramPanel = lazy(() =>
+  import("./diagram/DiagramPanel").then((m) => ({ default: m.DiagramPanel })),
+);
+
+function LazyDiagram(props: IDockviewPanelProps<{ guid: string }>) {
+  return (
+    <Suspense fallback={<div className="panel pad muted">Loading...</div>}>
+      <DiagramPanel {...props} />
+    </Suspense>
+  );
+}
 
 const HOME = "home";
 const diagramPanelId = (guid: string) => `diagram:${guid}`;
@@ -31,7 +44,7 @@ const components = {
   tree: () => <Tree />,
   properties: () => <Properties />,
   home: Home,
-  diagram: DiagramPanel,
+  diagram: LazyDiagram,
 };
 
 /**

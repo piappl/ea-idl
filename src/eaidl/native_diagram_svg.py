@@ -367,32 +367,35 @@ def _colorref_to_css(colorref: int, fallback: Optional[str] = None) -> Optional[
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+#: Fills EA's detail rendering uses for these stereotypes when neither the object nor a catalogue sets one.
+EA_STEREOTYPE_FILLS = {
+    "InformationElement": "#66b2e4",
+    "DataElement": "#ef7d00",
+    "idlStruct": "#ef7d00",
+    "idlUnion": "#ef7d00",
+    "idlTypedef": "#ef7d00",
+    "ResourceArchitecture": "#ef7d00",
+    "ResourceRole": "#ff9b37",
+    "ResourceArtifact": "#ef7d00",
+    "ResourceInterface": "#ef7d00",
+    "ResourceConstraint": "#ef7d00",
+    "System": "#ef7d00",
+    "Standard": "#ffd618",
+}
+
+
+def node_fill(stereotype: Optional[str], background_color: int, style) -> str:
+    """A class node's fill: an explicit EA fill (``BCol``), then a stereotype fill, then the default."""
+    ea_stereotype_fills = EA_STEREOTYPE_FILLS if style.ea_detail_nodes else {}
+    fallback = style.stereotype_bg_colors.get(stereotype, ea_stereotype_fills.get(stereotype, style.node_bg_color))
+    if style.respect_ea_colors:
+        return _colorref_to_css(background_color, fallback)
+    return fallback
+
+
 def _node_background(node: NativeDiagramNode, style) -> str:
     """Use an explicit EA fill, then a stereotype fill, then the default."""
-    ea_stereotype_fills = (
-        {
-            "InformationElement": "#66b2e4",
-            "DataElement": "#ef7d00",
-            "idlStruct": "#ef7d00",
-            "idlUnion": "#ef7d00",
-            "idlTypedef": "#ef7d00",
-            "ResourceArchitecture": "#ef7d00",
-            "ResourceRole": "#ff9b37",
-            "ResourceArtifact": "#ef7d00",
-            "ResourceInterface": "#ef7d00",
-            "ResourceConstraint": "#ef7d00",
-            "System": "#ef7d00",
-            "Standard": "#ffd618",
-        }
-        if style.ea_detail_nodes
-        else {}
-    )
-    fallback = style.stereotype_bg_colors.get(
-        node.stereotype, ea_stereotype_fills.get(node.stereotype, style.node_bg_color)
-    )
-    if style.respect_ea_colors:
-        return _colorref_to_css(node.style.background_color, fallback)
-    return fallback
+    return node_fill(node.stereotype, node.style.background_color, style)
 
 
 def _compact_label_lines(name: str, width: float, height: float, style, has_context: bool) -> Tuple[int, List[str]]:

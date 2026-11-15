@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { attributeLabel, compartmentOrder, stereotypeLabel } from "./labels";
+import { attributeLabel, compartmentOrder, lineStyle, stereotypeLabel } from "./labels";
 
 const attr = (name: string, type: string | null, lower: string | null, upper: string | null) => ({
   guid: name,
@@ -30,4 +30,28 @@ test("attribute label omits 1..1 multiplicity", () => {
 test("compartment is alphabetic, case-insensitive", () => {
   const rows = compartmentOrder([attr("b", null, null, null), attr("A", null, null, null)]);
   expect(rows.map((r) => r.name)).toEqual(["A", "b"]);
+});
+
+test("arrowheads follow EA's direction; generalization and note links keep their own look", () => {
+  const plain = { start: null, end: null, dash: null };
+  expect(lineStyle("Association", "Source -> Destination")).toEqual({ ...plain, end: "open" });
+  expect(lineStyle("Association", "Destination -> Source")).toEqual({ ...plain, start: "open" });
+  expect(lineStyle("Association", "Bi-Directional")).toEqual({
+    ...plain,
+    start: "open",
+    end: "open",
+  });
+  expect(lineStyle("Association", "Unspecified")).toEqual(plain);
+  expect(lineStyle("Association", null)).toEqual(plain);
+  expect(lineStyle("Generalization", "Source -> Destination")).toEqual({
+    ...plain,
+    end: "triangle",
+  });
+  expect(lineStyle("Realisation", "Unspecified")).toEqual({
+    ...plain,
+    end: "triangle",
+    dash: "5 3",
+  });
+  expect(lineStyle("NoteLink", "Source -> Destination")).toEqual({ ...plain, dash: "4 3" });
+  expect(lineStyle("Dependency", "Unspecified")).toEqual({ ...plain, end: "open", dash: "5 3" });
 });

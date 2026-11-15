@@ -27,3 +27,31 @@ export const compartmentOrder = (attrs: Attr[]) =>
     const ci = a.toLowerCase().localeCompare(b.toLowerCase());
     return ci || (a < b ? -1 : a > b ? 1 : 0);
   });
+
+export type LineStyle = {
+  start: "open" | null;
+  end: "open" | "triangle" | null;
+  /** SVG dash array, or null for a solid line. */
+  dash: string | null;
+};
+
+const DASHED = new Set(["Usage", "Dependency", "Abstraction", "Realisation", "Realization"]);
+const TRIANGLE = new Set(["Generalization", "Realisation", "Realization"]);
+
+/**
+ * Arrowheads and dashing as the server renderer draws them: generalizations and realisations get a
+ * hollow triangle at the target, dependencies an open arrow, note links a dashed line, and the rest
+ * (associations…) open arrows by EA's direction; "Unspecified" has none.
+ */
+export function lineStyle(type: string, direction: string | null | undefined): LineStyle {
+  if (type === "NoteLink") return { start: null, end: null, dash: "4 3" };
+  const dash = DASHED.has(type) ? "5 3" : null;
+  if (TRIANGLE.has(type)) return { start: null, end: "triangle", dash };
+  if (dash) return { start: null, end: "open", dash };
+  const both = direction === "Bi-Directional";
+  return {
+    start: both || direction === "Destination -> Source" ? "open" : null,
+    end: both || direction === "Source -> Destination" ? "open" : null,
+    dash,
+  };
+}

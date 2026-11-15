@@ -347,6 +347,17 @@
             "title": "Connector",
             "type": "string"
           },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
           "name": {
             "anyOf": [
               {
@@ -439,6 +450,17 @@
             "title": "Attributes",
             "type": "array"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
           "element": {
             "anyOf": [
               {
@@ -449,6 +471,17 @@
               }
             ],
             "title": "Element"
+          },
+          "fill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill"
           },
           "kind": {
             "title": "Kind",

@@ -8,6 +8,10 @@ from eaedit.ops import query
 from eaedit.ops.common import package_twin, stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
+from eaedit.diagrams.render import colorref_css, stereotype_colors
+from eacore.embedded import parse_kv
+from eaidl.config import NativeDiagramStyleConfig
+from eaidl.native_diagram_svg import node_fill
 from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ui.schemas import (
     AttributeRow,
@@ -320,26 +324,78 @@ def _off_counts(session, placed: set[Ref]) -> dict[Ref, int]:
     return counts
 
 
-def _diagram_object(session, row: Record, off: dict[Ref, int]) -> DiagramObject:
+def _name_of(session, ref) -> str | None:
+    record = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    return record.values.get("attr_name") if record is not None else None
+
+
+def _display_name(session, element: Record, diagram: Record) -> str | None:
+    """The header name the server renderer writes: ``context::name`` where the context is a nesting class, or the
+    package of an element from another package when the diagram shows foreign elements (unless it shows full
+    package paths, which go in a footer instead)."""
+    values = element.values
+    name = values.get("attr_name")
+    kind = values.get("attr_object_type")
+    context = None
+    if kind == "Class":
+        parent = values.get("attr_parentid")
+        owner = session.working.resolve(parent) if isinstance(parent, Ref) and parent.table == "t_object" else None
+        if owner is not None and owner.values.get("attr_object_type") == "Class":
+            context = owner.values.get("attr_name") or None
+    dv = diagram.values
+    foreign = (
+        bool(int(dv.get("attr_showforeign") or 0))
+        and values.get("attr_package_id") != dv.get("attr_package_id")
+        and kind in ("Class", "Part")
+    )
+    if context is None and foreign:
+        context = _name_of(session, values.get("attr_package_id"))
+    fqn = foreign and parse_kv(dv.get("attr_styleex")).get("ShowFQN") == "1"
+    return f"{context}::{name}" if context and not fqn else name
+
+
+def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, style) -> DiagramObject:
     element = shown_element(session, row)
     left, top, right, bottom = from_ea(row.values)
+    try:  # EA's own fill for this placement (BCol, a COLORREF; -1 = none)
+        background = int(parse_kv(row.values.get("attr_objectstyle")).get("BCol", -1))
+    except ValueError:
+        background = -1
     base = dict(
         rect=(left, top, right, bottom),
         z=int(row.values.get("attr_sequence") or 0),
     )
     if element is None:
-        return DiagramObject(element=None, kind="Unknown", name=None, stereotypes=[], notes=None, off_diagram=0, **base)
+        return DiagramObject(
+            element=None,
+            kind="Unknown",
+            name=None,
+            stereotypes=[],
+            notes=None,
+            off_diagram=0,
+            fill=colorref_css(background),
+            **base,
+        )
     values = element.values
+    kind = values.get("attr_object_type") or "Unknown"
     attributes, literals = _members(session, element)
+    # as the server renderer: notes keep the note colour unless EA sets one, other shapes go through node_fill
+    fill = (
+        colorref_css(background)
+        if kind in ("Note", "Text")
+        else node_fill(values.get("attr_stereotype"), background, style)
+    )
     return DiagramObject(
         element=guid_of(element),
-        kind=values.get("attr_object_type") or "Unknown",
+        kind=kind,
         name=values.get("attr_name"),
         stereotypes=[fq or name for name, fq in stereotype_names(session, element)],
         notes=values.get("attr_note"),
         attributes=attributes,
         literals=literals,
         off_diagram=off.get(_ref(element), 0),
+        fill=fill,
+        display_name=_display_name(session, element, diagram),
         **base,
     )
 
@@ -351,7 +407,9 @@ def diagram(session, guid: str) -> DiagramView:
     rows = sorted(diagram_objects(session, this), key=lambda r: (r.values.get("attr_sequence") or 0, str(r.key)))
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
     off = _off_counts(session, placed)
-    objects = [_diagram_object(session, r, off) for r in rows]
+    # the same style render_working gives the server renderer
+    style = NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
+    objects = [_diagram_object(session, r, off, record, style) for r in rows]
     hidden = {
         link.values.get("attr_connectorid")
         for link in session.working.records("t_diagramlinks")
@@ -376,6 +434,7 @@ def diagram(session, guid: str) -> DiagramView:
                 source_card=ref.source_card,
                 target_card=ref.target_card,
                 name=ref.name,
+                direction=v.get("attr_direction"),
             )
         )
     kind = record.values.get("attr_diagram_type") or ""

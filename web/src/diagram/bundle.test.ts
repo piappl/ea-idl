@@ -21,6 +21,7 @@ const line = (
   source_card: null,
   target_card: null,
   name: null,
+  direction: "Source -> Destination",
 });
 
 const lines = [
@@ -40,6 +41,7 @@ test("same-type lines between one pair bundle into one with a count label", () =
     target: IDENT,
     connectors: ["{c1}", "{c2}", "{c3}"],
     label: "×3",
+    direction: "Source -> Destination",
   });
   expect(drawn[1]).toMatchObject({ type: "Generalization", connectors: ["{g1}"] });
 });

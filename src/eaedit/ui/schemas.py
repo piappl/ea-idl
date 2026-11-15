@@ -73,6 +73,11 @@ class DiagramObject(BaseModel):
     attributes: list[AttributeRow] = []
     literals: list[str] = []
     off_diagram: int = 0
+    #: CSS fill as the server renderer draws it: the object's EA fill, else its stereotype's; None for notes and
+    #: dangling objects without an EA fill (the canvas uses its theme there).
+    fill: str | None = None
+    #: The name as EA shows it in the header, e.g. ``types::Name`` for an element from another package.
+    display_name: str | None = None
 
 
 class DiagramLine(BaseModel):
@@ -85,6 +90,8 @@ class DiagramLine(BaseModel):
     source_card: str | None
     target_card: str | None
     name: str | None
+    #: EA's ``Direction``: "Source -> Destination", "Destination -> Source", "Bi-Directional" or "Unspecified".
+    direction: str | None = None
 
 
 class DiagramView(BaseModel):

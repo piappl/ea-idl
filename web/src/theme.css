@@ -390,6 +390,14 @@ body {
   outline-offset: 1px;
 }
 
+/* a colour EA chose: keep the server SVG's (light) text colours on it in either theme */
+.dg-node.ea-fill {
+  --dg-text: #595959;
+  --dg-attr: #66413f;
+  --dg-note-text: #5d4037;
+  --dg-node-line: #9a8484;
+}
+
 .dg-anchor {
   opacity: 0;
   pointer-events: none;
@@ -496,7 +504,6 @@ body {
 
 .dg-line.dg-note .react-flow__edge-path {
   stroke: var(--dg-note-line);
-  stroke-dasharray: 4 3;
 }
 
 .dg-line.selected .react-flow__edge-path {

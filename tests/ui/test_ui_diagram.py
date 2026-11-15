@@ -144,3 +144,50 @@ def test_stereotypes_match_details(s):
                 assert o.stereotypes == details(s, o.element).stereotypes
                 multi += len(o.stereotypes) > 1
     assert multi
+
+
+def _svg_nodes(s, name):
+    """Per element GUID, the server SVG node's first fill and its text lines."""
+    svg = next(iter(render_working(s, [name]).values())).svg
+    nodes = {}
+    for m in re.finditer(r'<g class="node-[^"]*"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S):
+        fill = re.search(r'<(?:rect|polygon)[^>]*fill="(#[0-9a-f]{6})"', m.group(2))
+        texts = re.findall(r"<text[^>]*>([^<]*)</text>", m.group(2))
+        nodes[m.group(1)] = (fill.group(1) if fill else None, texts)
+    return nodes
+
+
+@pytest.mark.parametrize("name", [IDENT, MESSAGE])
+def test_fill_matches_renderer(s, name):
+    svg = _svg_nodes(s, name)
+    classes = [o for o in diagram(s, _g(s, name)).objects if o.kind == "Class"]
+    assert classes
+    for o in classes:
+        assert o.fill is not None
+        assert o.fill == svg[o.element][0], o.name
+
+
+def test_data_element_fill_is_naf_orange(s):
+    by_name = {o.name: o for o in diagram(s, _g(s, IDENT)).objects}
+    assert by_name["IdentifierOrName"].fill == "#ef7d00"
+
+
+def test_line_direction_is_connector_direction(s):
+    v = diagram(s, _g(s, IDENT))
+    for line in v.lines:
+        conn = s.working.get("t_connector", line.connector)
+        assert line.direction == conn.values.get("attr_direction")
+    assert {line.direction for line in v.lines} >= {"Source -> Destination", "Unspecified"}
+
+
+@pytest.mark.parametrize("name", [IDENT, MESSAGE])
+def test_display_name_matches_svg(s, name):
+    svg = _svg_nodes(s, name)
+    names = {}
+    for o in diagram(s, _g(s, name)).objects:
+        if o.kind == "Class":
+            assert o.display_name in svg[o.element][1], (o.display_name, svg[o.element][1])
+            names[o.name] = o.display_name
+    if name == IDENT:
+        assert names["Name"] == "types::Name"
+        assert names["IdentifierOrName"] == "IdentifierOrName"

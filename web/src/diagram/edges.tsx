@@ -1,5 +1,6 @@
 import { BaseEdge, type Edge, type EdgeProps } from "@xyflow/react";
 import type { DrawnLine } from "./bundle";
+import { lineStyle } from "./labels";
 
 export type Rect = readonly [number, number, number, number];
 
@@ -67,6 +68,7 @@ function geometry(a: Rect, b: Rect, bend: number, self: boolean) {
 }
 
 export const MARKER_OPEN = "ea-arrow-open";
+export const MARKER_OPEN_START = "ea-arrow-open-start";
 export const MARKER_GENERALIZATION = "ea-arrow-generalization";
 
 /** Marker definitions the edges reference; rendered once per canvas. */
@@ -81,6 +83,17 @@ export function Markers() {
           refX="15"
           refY="5.5"
           orient="auto"
+          markerUnits="userSpaceOnUse"
+        >
+          <polyline className="dg-marker-open" points="0,0 15,5.5 0,11" />
+        </marker>
+        <marker
+          id={MARKER_OPEN_START}
+          markerWidth="16"
+          markerHeight="11"
+          refX="15"
+          refY="5.5"
+          orient="auto-start-reverse"
           markerUnits="userSpaceOnUse"
         >
           <polyline className="dg-marker-open" points="0,0 15,5.5 0,11" />
@@ -105,13 +118,15 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
   if (!data) return null;
   const { line, a, b, bend } = data;
   const g = geometry(a, b, bend, source === target);
-  const kind = line.type === "NoteLink" ? "note" : line.type === "Generalization" ? "gen" : "plain";
-  const marker =
-    kind === "gen"
+  const look = lineStyle(line.type, line.direction);
+  const kind = line.type === "NoteLink" ? "note" : look.end === "triangle" ? "gen" : "plain";
+  const end =
+    look.end === "triangle"
       ? `url(#${MARKER_GENERALIZATION})`
-      : kind === "note"
-        ? undefined
-        : `url(#${MARKER_OPEN})`;
+      : look.end === "open"
+        ? `url(#${MARKER_OPEN})`
+        : undefined;
+  const start = look.start ? `url(#${MARKER_OPEN_START})` : undefined;
   const count = line.connectors.length > 1;
   const [lx, ly] = count ? g.mid : g.role;
   return (
@@ -120,7 +135,13 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
       data-connectors={line.connectors.join(",")}
       data-id={id}
     >
-      <BaseEdge path={g.d} markerEnd={marker} interactionWidth={10} />
+      <BaseEdge
+        path={g.d}
+        markerStart={start}
+        markerEnd={end}
+        style={look.dash ? { strokeDasharray: look.dash } : undefined}
+        interactionWidth={10}
+      />
       {line.label && (
         <text
           className={count ? "dg-line-count" : "dg-line-role"}

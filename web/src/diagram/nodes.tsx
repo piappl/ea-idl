@@ -39,7 +39,8 @@ export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
       }));
   return (
     <div
-      className={`dg-node dg-class${selected ? " selected" : ""}`}
+      className={`dg-node dg-class${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
+      style={obj.fill ? { background: obj.fill } : undefined}
       data-guid={obj.element ?? ""}
       data-rect={rectAttr(obj)}
       title={obj.notes ?? undefined}
@@ -47,7 +48,7 @@ export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
       <Anchors />
       <div className={`dg-head${stereo ? "" : " plain"}${rows.length ? "" : " bare"}`}>
         {stereo && <div className="dg-stereo">{stereo}</div>}
-        <div className="dg-name">{obj.name}</div>
+        <div className="dg-name">{obj.display_name ?? obj.name}</div>
       </div>
       {rows.length > 0 && (
         <div className="dg-rows">
@@ -72,7 +73,7 @@ export function NoteNode({ data, selected }: NodeProps<ObjectNode>) {
   const f = 12; // folded corner, as the server SVG draws it
   return (
     <div
-      className={`dg-node dg-note${selected ? " selected" : ""}`}
+      className={`dg-node dg-note${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
       data-guid={obj.element ?? ""}
       data-rect={rectAttr(obj)}
     >
@@ -80,6 +81,7 @@ export function NoteNode({ data, selected }: NodeProps<ObjectNode>) {
       <svg className="dg-note-shape" width={r - l} height={b - t} aria-hidden="true">
         <polygon
           className="dg-note-body"
+          style={obj.fill ? { fill: obj.fill } : undefined}
           points={`0.5,0.5 ${w - f},0.5 ${w},${f + 0.5} ${w},${h} 0.5,${h}`}
         />
         <polygon

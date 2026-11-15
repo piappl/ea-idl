@@ -10,6 +10,8 @@ export type DrawnLine = {
   target: string;
   connectors: string[];
   label: string | null;
+  /** EA's direction of the (first) connector, for its arrowheads. */
+  direction: string | null;
 };
 
 /** `type|a|b` with a < b: the same for a line and its reverse. */
@@ -25,6 +27,7 @@ const single = (l: DiagramLine): DrawnLine => ({
   target: l.target,
   connectors: [l.connector],
   label: l.target_role ?? null,
+  direction: l.direction ?? null,
 });
 
 /**
@@ -54,6 +57,7 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       target: group[0].target,
       connectors,
       label: `×${group.length}`,
+      direction: group[0].direction ?? null,
     });
   }
   return drawn;

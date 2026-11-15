@@ -188,6 +188,8 @@ export interface components {
         DiagramLine: {
             /** Connector */
             connector: string;
+            /** Direction */
+            direction?: string | null;
             /** Name */
             name: string | null;
             /** Source */
@@ -212,8 +214,12 @@ export interface components {
              * @default []
              */
             attributes: components["schemas"]["AttributeRow"][];
+            /** Display Name */
+            display_name?: string | null;
             /** Element */
             element: string | null;
+            /** Fill */
+            fill?: string | null;
             /** Kind */
             kind: string;
             /**
