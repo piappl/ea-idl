@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from eaedit.errors import EaeditError
+from eaedit.errors import EaeditError, NotFoundError
 from eaedit.mcp.models import Models
 from eaedit.ops.common import stereotype_names
 
@@ -91,5 +91,12 @@ def create_app(models: Models, token: str) -> FastAPI:
                 for name in state.models.names()
             ]
 
+    @app.exception_handler(EaeditError)
+    async def eaedit_error(request: Request, exc: EaeditError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, NotFoundError) else 400)
+
+    from eaedit.ui.api import router  # api imports reader from this module
+
+    app.include_router(router)  # before the static mount, which would shadow it
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

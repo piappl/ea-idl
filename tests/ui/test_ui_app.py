@@ -28,30 +28,14 @@ def test_models_lists_default(client, model_copy):
     ]
 
 
-def _with_probe(app):
-    from fastapi import Depends
-
-    from eaedit.ui.app import reader
-
-    @app.get("/api/models/{model}/probe")
-    def probe(session=Depends(reader)) -> dict:
-        return {"packages": len(list(session.working.records("t_package")))}
-
-    # The static mount at "/" is already last and would shadow a later route.
-    app.router.routes.insert(0, app.router.routes.pop())
-    return app
-
-
 def test_reader_serves_known_model(client):
-    _with_probe(client.app)
-    r = client.get("/api/models/nafv4/probe")
+    r = client.get("/api/models/nafv4/tree")
     assert r.status_code == 200
-    assert r.json()["packages"] > 0
+    assert r.json()
 
 
 def test_reader_unknown_model_is_404(client):
-    _with_probe(client.app)
-    r = client.get("/api/models/typo/probe")
+    r = client.get("/api/models/typo/tree")
     assert r.status_code == 404
     assert "typo" in r.json()["detail"]
 
