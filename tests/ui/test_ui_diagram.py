@@ -191,3 +191,26 @@ def test_display_name_matches_svg(s, name):
     if name == IDENT:
         assert names["Name"] == "types::Name"
         assert names["IdentifierOrName"] == "IdentifierOrName"
+
+
+def test_editable_only_for_kinds_the_canvas_draws(s):
+    assert diagram(s, _g(s, "Model::p2::p2")).editable is False  # holds Parts
+    assert diagram(s, _g(s, IDENT)).editable is True
+    assert diagram(s, _g(s, MESSAGE)).editable is True
+
+
+def test_note_fill_matches_renderer(s):
+    svg = _svg_nodes(s, IDENT)
+    notes = [o for o in diagram(s, _g(s, IDENT)).objects if o.kind == "Note"]
+    assert notes
+    for o in notes:
+        assert o.fill == svg[o.element][0] == "#fffde7"
+
+
+def test_non_numeric_show_foreign(s, monkeypatch):
+    guid = _g(s, IDENT)
+    d = s.working.resolve(s.find(guid, kinds=("diagram",)))
+    changed = Record(d.table, d.key, {**d.values, "attr_showforeign": "yes"}, d.rid)
+    _tamper(s, monkeypatch, lambda session: session.put(changed))
+    names = {o.name: o.display_name for o in diagram(s, guid).objects if o.kind == "Class"}
+    assert names["Name"] == "Name"

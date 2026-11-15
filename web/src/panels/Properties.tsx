@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { type Details, errorMessage, getItem } from "../api/client";
+import { bundleConnectors } from "../diagram/bundle";
 import { useSeparate } from "../diagram/separate";
 import { type Selection, useUi } from "../state";
 import { LinkMarker } from "./LinkMarker";
@@ -256,7 +257,7 @@ function SeparateToggle({ diagram, pair }: { diagram: string; pair: string }) {
 function Bundle({ sel }: { sel: Selection }) {
   const model = useUi((s) => s.model);
   const select = useUi((s) => s.select);
-  const guids = sel.guid.slice(2).split(",");
+  const guids = bundleConnectors(sel.guid) ?? [];
   const items = useQueries({
     queries: guids.map((g) => ({
       queryKey: ["item", model, g],

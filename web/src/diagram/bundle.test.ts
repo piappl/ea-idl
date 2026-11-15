@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { DiagramLine } from "./bundle";
-import { bundleLines, pairKey } from "./bundle";
+import { bundleConnectors, bundleLines, MIXED, pairKey } from "./bundle";
 
 const STORE = "{B-STORE}";
 const IDENT = "{A-IDENT}";
@@ -71,4 +71,41 @@ test("different types between one pair stay apart", () => {
     new Set(),
   );
   expect(drawn).toHaveLength(2);
+});
+
+const directed = (connector: string, source: string, target: string, direction: string | null) => ({
+  ...line(connector, "Association", source, target),
+  direction,
+});
+
+test("a bundle whose connectors agree on direction (in its own orientation) keeps it", () => {
+  const drawn = bundleLines(
+    [
+      directed("{x}", "{A}", "{B}", "Source -> Destination"),
+      directed("{y}", "{B}", "{A}", "Destination -> Source"),
+    ],
+    new Set(),
+  );
+  expect(drawn).toHaveLength(1);
+  expect(drawn[0]).toMatchObject({
+    source: "{A}",
+    target: "{B}",
+    direction: "Source -> Destination",
+  });
+});
+
+test("a bundle whose connectors disagree on direction is mixed: no arrowheads", () => {
+  const ab = directed("{x}", "{A}", "{B}", "Source -> Destination");
+  const ba = directed("{y}", "{B}", "{A}", "Source -> Destination");
+  expect(bundleLines([ab, ba], new Set())[0].direction).toBe(MIXED);
+  const none = directed("{z}", "{A}", "{B}", "Unspecified");
+  expect(bundleLines([ab, none], new Set())[0].direction).toBe(MIXED);
+  const unset = directed("{w}", "{B}", "{A}", null);
+  expect(bundleLines([none, unset], new Set())[0].direction).toBe("Unspecified");
+});
+
+test("bundleConnectors reads a bundle id back, and nothing else", () => {
+  const [drawn] = bundleLines(lines.slice(0, 3), new Set());
+  expect(bundleConnectors(drawn.id)).toEqual(["{c1}", "{c2}", "{c3}"]);
+  expect(bundleConnectors("{c1}")).toBeNull();
 });

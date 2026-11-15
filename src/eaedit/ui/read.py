@@ -27,6 +27,10 @@ from eaedit.ui.schemas import (
 _OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
 _KINDS = ("package", "element", "attribute", "connector", "diagram")
 
+#: Object kinds the browser canvas draws the way EA does. A diagram holding any other kind (Part, State,
+#: Activity, Lifeline, ...) is not ``editable``: the client shows the server SVG for it instead. Plan 2 widens this.
+CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note", "Text"})
+
 
 def _ref(record: Record) -> Ref:
     return Ref(record.table, record.key)
@@ -343,11 +347,11 @@ def _display_name(session, element: Record, diagram: Record) -> str | None:
         if owner is not None and owner.values.get("attr_object_type") == "Class":
             context = owner.values.get("attr_name") or None
     dv = diagram.values
-    foreign = (
-        bool(int(dv.get("attr_showforeign") or 0))
-        and values.get("attr_package_id") != dv.get("attr_package_id")
-        and kind in ("Class", "Part")
-    )
+    try:
+        show_foreign = bool(int(dv.get("attr_showforeign") or 0))
+    except (TypeError, ValueError):
+        show_foreign = False
+    foreign = show_foreign and values.get("attr_package_id") != dv.get("attr_package_id") and kind in ("Class", "Part")
     if context is None and foreign:
         context = _name_of(session, values.get("attr_package_id"))
     fqn = foreign and parse_kv(dv.get("attr_styleex")).get("ShowFQN") == "1"
@@ -379,9 +383,10 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
     values = element.values
     kind = values.get("attr_object_type") or "Unknown"
     attributes, literals = _members(session, element)
-    # as the server renderer: notes keep the note colour unless EA sets one, other shapes go through node_fill
+    # as the server renderer: notes (and text, drawn as a note) take EA's fill or the note colour,
+    # other shapes go through node_fill
     fill = (
-        colorref_css(background)
+        (colorref_css(background) or style.note_bg_color)
         if kind in ("Note", "Text")
         else node_fill(values.get("attr_stereotype"), background, style)
     )
@@ -447,5 +452,6 @@ def diagram(session, guid: str) -> DiagramView:
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
-        editable=kind != "Sequence",
+        # dangling objects (element None) have their own empty box on the canvas
+        editable=kind != "Sequence" and all(o.element is None or o.kind in CANVAS_KINDS for o in objects),
     )

@@ -10,8 +10,34 @@ export type DrawnLine = {
   target: string;
   connectors: string[];
   label: string | null;
-  /** EA's direction of the (first) connector, for its arrowheads. */
+  /**
+   * EA's direction, for the arrowheads, in this line's source to target orientation; for a
+   * bundle the one all its connectors share, or `MIXED` when they disagree.
+   */
   direction: string | null;
+};
+
+/** The direction of a bundle whose connectors point different ways: drawn without arrowheads. */
+export const MIXED = "Mixed";
+
+const BUNDLE = "b:";
+
+/** The id of a line drawn for several connectors. */
+export const bundleId = (connectors: string[]) => `${BUNDLE}${[...connectors].sort().join(",")}`;
+
+/** The connectors behind a bundle id, or null for any other id. */
+export const bundleConnectors = (id: string): string[] | null =>
+  id.startsWith(BUNDLE) ? id.slice(BUNDLE.length).split(",") : null;
+
+const FLIP: Record<string, string> = {
+  "Source -> Destination": "Destination -> Source",
+  "Destination -> Source": "Source -> Destination",
+};
+
+/** The line's direction as seen from `source` to the other end; unset counts as "Unspecified". */
+const directionFrom = (l: DiagramLine, source: string) => {
+  const d = l.direction ?? "Unspecified";
+  return l.source === source ? d : (FLIP[d] ?? d);
 };
 
 /** `type|a|b` with a < b: the same for a line and its reverse. */
@@ -50,14 +76,16 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       continue;
     }
     const connectors = group.map((l) => l.connector).sort();
+    const source = group[0].source;
+    const directions = new Set(group.map((l) => directionFrom(l, source)));
     drawn.push({
-      id: `b:${connectors.join(",")}`,
+      id: bundleId(connectors),
       type: group[0].type,
       source: group[0].source,
       target: group[0].target,
       connectors,
       label: `×${group.length}`,
-      direction: group[0].direction ?? null,
+      direction: directions.size === 1 ? [...directions][0] : MIXED,
     });
   }
   return drawn;

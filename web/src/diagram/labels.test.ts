@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { MIXED } from "./bundle";
 import { attributeLabel, compartmentOrder, lineStyle, stereotypeLabel } from "./labels";
 
 const attr = (name: string, type: string | null, lower: string | null, upper: string | null) => ({
@@ -54,4 +55,10 @@ test("arrowheads follow EA's direction; generalization and note links keep their
   });
   expect(lineStyle("NoteLink", "Source -> Destination")).toEqual({ ...plain, dash: "4 3" });
   expect(lineStyle("Dependency", "Unspecified")).toEqual({ ...plain, end: "open", dash: "5 3" });
+});
+
+test("a mixed bundle draws no arrowheads, whatever its type", () => {
+  expect(lineStyle("Association", MIXED)).toEqual({ start: null, end: null, dash: null });
+  expect(lineStyle("Generalization", MIXED)).toEqual({ start: null, end: null, dash: null });
+  expect(lineStyle("Dependency", MIXED)).toEqual({ start: null, end: null, dash: "5 3" });
 });

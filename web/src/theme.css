@@ -373,6 +373,12 @@ body {
   stroke: var(--dg-line);
 }
 
+.dg-marker-open.sel,
+.dg-marker-gen.sel {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
 .dg-node {
   position: relative;
   box-sizing: border-box;
@@ -506,7 +512,8 @@ body {
   stroke: var(--dg-note-line);
 }
 
-.dg-line.selected .react-flow__edge-path {
+/* outranks React Flow's own selected-edge rule, which loads later with the lazy canvas */
+.dg-canvas .dg-line.selected .react-flow__edge-path {
   stroke: var(--accent);
   stroke-width: 2;
 }

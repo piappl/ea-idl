@@ -1,4 +1,5 @@
 import type { DiagramView } from "../api/client";
+import { MIXED } from "./bundle";
 
 export type DiagramObject = DiagramView["objects"][number];
 type Attr = DiagramObject["attributes"][number];
@@ -41,11 +42,13 @@ const TRIANGLE = new Set(["Generalization", "Realisation", "Realization"]);
 /**
  * Arrowheads and dashing as the server renderer draws them: generalizations and realisations get a
  * hollow triangle at the target, dependencies an open arrow, note links a dashed line, and the rest
- * (associations…) open arrows by EA's direction; "Unspecified" has none.
+ * (associations…) open arrows by EA's direction; "Unspecified" has none, and neither has
+ * a bundle whose connectors point different ways (`MIXED`).
  */
 export function lineStyle(type: string, direction: string | null | undefined): LineStyle {
   if (type === "NoteLink") return { start: null, end: null, dash: "4 3" };
   const dash = DASHED.has(type) ? "5 3" : null;
+  if (direction === MIXED) return { start: null, end: null, dash };
   if (TRIANGLE.has(type)) return { start: null, end: "triangle", dash };
   if (dash) return { start: null, end: "open", dash };
   const both = direction === "Bi-Directional";

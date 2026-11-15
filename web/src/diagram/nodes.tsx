@@ -116,4 +116,4 @@ export function DanglingNode({ data, selected }: NodeProps<ObjectNode>) {
 export const nodeTypes = { cls: ClassNode, note: NoteNode, dangling: DanglingNode };
 
 export const nodeType = (obj: DiagramObject): ObjectNode["type"] =>
-  obj.element === null ? "dangling" : obj.kind === "Note" ? "note" : "cls";
+  obj.element === null ? "dangling" : obj.kind === "Note" || obj.kind === "Text" ? "note" : "cls";

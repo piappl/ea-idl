@@ -5,7 +5,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo } from "react";
 import { type DiagramView, errorMessage, getDiagram } from "../api/client";
 import { type Selection, useUi } from "../state";
-import { bundleLines, pairKey } from "./bundle";
+import { bundleConnectors, bundleLines, pairKey } from "./bundle";
 import { edgeTypes, type LineEdge, Markers, type Rect } from "./edges";
 import { nodeType, nodeTypes, type ObjectNode } from "./nodes";
 import { useSeparate } from "./separate";
@@ -41,7 +41,7 @@ function build(view: DiagramView, separate: string[], selection: Selection | nul
   for (const l of view.lines) perPair.set(pairKey(l), (perPair.get(pairKey(l)) ?? 0) + 1);
   const drawn = bundleLines(view.lines, new Set(separate));
   const seen = new Map<string, number>();
-  const bundled = new Set(selection?.kind === "bundle" ? selection.guid.slice(2).split(",") : []);
+  const bundled = new Set((selection && bundleConnectors(selection.guid)) ?? []);
   const edges: LineEdge[] = [];
   for (const line of drawn) {
     const a = rects.get(line.source);

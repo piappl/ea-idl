@@ -67,48 +67,53 @@ function geometry(a: Rect, b: Rect, bend: number, self: boolean) {
   return { d: `M ${s[0]},${s[1]} Q ${c[0]},${c[1]} ${e[0]},${e[1]}`, mid: at(0.5), role: at(0.5) };
 }
 
-export const MARKER_OPEN = "ea-arrow-open";
-export const MARKER_OPEN_START = "ea-arrow-open-start";
-export const MARKER_GENERALIZATION = "ea-arrow-generalization";
+type MarkerKind = "open" | "open-start" | "triangle";
+
+/** A marker's id; selected lines use a variant painted in the selection colour. */
+export const markerId = (kind: MarkerKind, selected: boolean) =>
+  `ea-arrow-${kind}${selected ? "-sel" : ""}`;
+
+/** The server SVG's markers: an open arrow (16x11) and a hollow triangle (16x14). */
+function MarkerSet({ selected }: { selected: boolean }) {
+  const sel = selected ? " sel" : "";
+  return (
+    <>
+      {(["open", "open-start"] as const).map((kind) => (
+        <marker
+          key={kind}
+          id={markerId(kind, selected)}
+          markerWidth="16"
+          markerHeight="11"
+          refX="15"
+          refY="5.5"
+          orient={kind === "open" ? "auto" : "auto-start-reverse"}
+          markerUnits="userSpaceOnUse"
+        >
+          <polyline className={`dg-marker-open${sel}`} points="0,0 15,5.5 0,11" />
+        </marker>
+      ))}
+      <marker
+        id={markerId("triangle", selected)}
+        markerWidth="16"
+        markerHeight="14"
+        refX="15"
+        refY="7"
+        orient="auto"
+        markerUnits="userSpaceOnUse"
+      >
+        <polygon className={`dg-marker-gen${sel}`} points="0,0 15,7 0,14" />
+      </marker>
+    </>
+  );
+}
 
 /** Marker definitions the edges reference; rendered once per canvas. */
 export function Markers() {
   return (
     <svg className="dg-defs" aria-hidden="true">
       <defs>
-        <marker
-          id={MARKER_OPEN}
-          markerWidth="16"
-          markerHeight="11"
-          refX="15"
-          refY="5.5"
-          orient="auto"
-          markerUnits="userSpaceOnUse"
-        >
-          <polyline className="dg-marker-open" points="0,0 15,5.5 0,11" />
-        </marker>
-        <marker
-          id={MARKER_OPEN_START}
-          markerWidth="16"
-          markerHeight="11"
-          refX="15"
-          refY="5.5"
-          orient="auto-start-reverse"
-          markerUnits="userSpaceOnUse"
-        >
-          <polyline className="dg-marker-open" points="0,0 15,5.5 0,11" />
-        </marker>
-        <marker
-          id={MARKER_GENERALIZATION}
-          markerWidth="16"
-          markerHeight="14"
-          refX="15"
-          refY="7"
-          orient="auto"
-          markerUnits="userSpaceOnUse"
-        >
-          <polygon className="dg-marker-gen" points="0,0 15,7 0,14" />
-        </marker>
+        <MarkerSet selected={false} />
+        <MarkerSet selected={true} />
       </defs>
     </svg>
   );
@@ -120,13 +125,9 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
   const g = geometry(a, b, bend, source === target);
   const look = lineStyle(line.type, line.direction);
   const kind = line.type === "NoteLink" ? "note" : look.end === "triangle" ? "gen" : "plain";
-  const end =
-    look.end === "triangle"
-      ? `url(#${MARKER_GENERALIZATION})`
-      : look.end === "open"
-        ? `url(#${MARKER_OPEN})`
-        : undefined;
-  const start = look.start ? `url(#${MARKER_OPEN_START})` : undefined;
+  const pick = !!selected;
+  const end = look.end ? `url(#${markerId(look.end, pick)})` : undefined;
+  const start = look.start ? `url(#${markerId("open-start", pick)})` : undefined;
   const count = line.connectors.length > 1;
   const [lx, ly] = count ? g.mid : g.role;
   return (
