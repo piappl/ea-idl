@@ -114,6 +114,38 @@
         "title": "AttributeRow",
         "type": "object"
       },
+      "Catalogue": {
+        "properties": {
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "stereotypes": {
+            "items": {
+              "$ref": "#/components/schemas/StereotypeInfo"
+            },
+            "title": "Stereotypes",
+            "type": "array"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/TypeOption"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stereotypes",
+          "primitives",
+          "types"
+        ],
+        "title": "Catalogue",
+        "type": "object"
+      },
       "ChangeEntry": {
         "properties": {
           "actor": {
@@ -400,6 +432,22 @@
             "title": "Qualified Name",
             "type": "string"
           },
+          "refs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Refs",
+            "type": "object"
+          },
+          "related": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ItemRef"
+            },
+            "title": "Related",
+            "type": "array"
+          },
           "stereotypes": {
             "items": {
               "type": "string"
@@ -422,6 +470,14 @@
               }
             ],
             "title": "Type"
+          },
+          "used_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ItemRef"
+            },
+            "title": "Used By",
+            "type": "array"
           }
         },
         "required": [
@@ -928,6 +984,69 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "ItemRef": {
+        "description": "Another element, as a list in the details pane shows it.",
+        "properties": {
+          "connectors": {
+            "default": 0,
+            "title": "Connectors",
+            "type": "integer"
+          },
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "icon": {
+            "default": "other",
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
+          }
+        },
+        "required": [
+          "guid",
+          "name"
+        ],
+        "title": "ItemRef",
+        "type": "object"
+      },
       "ModelInfo": {
         "properties": {
           "default": {
@@ -1103,6 +1222,92 @@
         "title": "SessionOpen",
         "type": "object"
       },
+      "StereotypeInfo": {
+        "properties": {
+          "applies_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "fqname": {
+            "title": "Fqname",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagInfo"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fqname",
+          "name",
+          "applies_to",
+          "tags"
+        ],
+        "title": "StereotypeInfo",
+        "type": "object"
+      },
+      "TagInfo": {
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "enum": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enum"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "enum",
+          "default"
+        ],
+        "title": "TagInfo",
+        "type": "object"
+      },
       "TreeNode": {
         "properties": {
           "change": {
@@ -1226,6 +1431,44 @@
         "title": "TreeNode",
         "type": "object"
       },
+      "TypeOption": {
+        "description": "A name an attribute may be typed with: a model classifier (with its GUID) or a primitive (no GUID).",
+        "properties": {
+          "guid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guid"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "qualified_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualified Name"
+          }
+        },
+        "required": [
+          "name",
+          "guid",
+          "qualified_name"
+        ],
+        "title": "TypeOption",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1294,6 +1537,45 @@
           }
         },
         "summary": "List Models"
+      }
+    },
+    "/api/models/{model}/catalogue": {
+      "get": {
+        "operationId": "get_catalogue_api_models__model__catalogue_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Catalogue"
       }
     },
     "/api/models/{model}/changes": {

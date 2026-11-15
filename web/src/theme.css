@@ -14,6 +14,7 @@
   --notes-bg: #fff8dc;
   --dot: #e08a00;
   --warn: #b26a00;
+  --note-line: #e6d48a;
   /* diagram canvas: the server SVG's palette */
   --dg-canvas: #f7fafc;
   --dg-node: #fbe6cf;
@@ -46,6 +47,7 @@
     --notes-bg: #3a3420;
     --dot: #f2a93b;
     --warn: #f2a93b;
+    --note-line: #5c5322;
     --dg-canvas: #161a20;
     --dg-node: #3b2d1f;
     --dg-node-line: #8a7a72;
@@ -778,4 +780,280 @@ button.chip.focus {
 
 .notice {
   color: var(--warn);
+}
+
+/* editable properties (fields.tsx, props/) */
+.props input,
+.props textarea,
+.props select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+}
+
+.props input:focus,
+.props textarea:focus,
+.props select:focus {
+  outline: 2px solid var(--accent-bg);
+  border-color: var(--accent);
+}
+
+.props input.invalid {
+  border-color: var(--danger);
+}
+
+.props input.bad {
+  color: var(--danger);
+  text-decoration: underline wavy var(--danger);
+}
+
+.props button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.props button:hover {
+  border-color: var(--accent);
+}
+
+.props button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.props button.small {
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+.props button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  text-align: left;
+}
+
+.props button.link:hover {
+  text-decoration: underline;
+}
+
+.fld {
+  display: block;
+}
+
+.ptitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ptitle > .ico {
+  margin-top: 4px;
+}
+
+.ptitle .fld {
+  flex: 1;
+}
+
+.ptitle input.title {
+  width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ptitle .owner-prefix {
+  margin-top: 3px;
+  color: var(--muted);
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+.ptitle > b {
+  margin-top: 3px;
+}
+
+.notesbox {
+  background: var(--notes-bg);
+  border: 1px solid var(--note-line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+}
+
+.notesbox .lab {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--warn);
+  margin-bottom: 3px;
+}
+
+.props .notesbox textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  border: 0;
+  background: transparent;
+  resize: vertical;
+  line-height: 1.45;
+  padding: 0;
+}
+
+.props .notesbox textarea:focus {
+  outline: none;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 6px;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.field .flabel {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field .fval {
+  min-width: 0;
+}
+
+.fld input,
+.fld select {
+  width: 100%;
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 11.5px;
+  margin-top: 2px;
+  white-space: pre-wrap;
+}
+
+.sec {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sec .spacer {
+  flex: 1;
+}
+
+.sec button {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.stchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.chip.st {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.props .chip-x {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.props .chip-x:hover {
+  color: var(--danger);
+}
+
+.props button.chip.add {
+  border: 1px solid var(--border);
+  padding: 0 7px;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+}
+
+.tags {
+  display: grid;
+  gap: 3px;
+}
+
+.tagrow {
+  display: grid;
+  grid-template-columns: minmax(70px, 40%) 1fr 18px;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.tagrow .tname {
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.props .tagrow button.x {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+}
+
+.props .tagrow button.x:hover {
+  color: var(--danger);
+}
+
+.rel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.props .warn {
+  color: var(--warn);
+}
+
+.actions {
+  margin-top: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.confirm {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: var(--panel-alt);
+}
+
+.confirm-buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
 }

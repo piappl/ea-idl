@@ -1,0 +1,135 @@
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { TOKEN } from "./constants";
+
+const API = `/api/models/nafv4`;
+const MESSAGE_PKG = "{3522A830-8853-4c52-9908-40871435BB3B}";
+
+const row = (page: Page, name: string, kind = "package") =>
+  page
+    .getByRole("treeitem")
+    .filter({ has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) })
+    .filter({ has: page.locator(`.ico.${kind}`) })
+    .first();
+
+async function expand(page: Page, name: string) {
+  const item = row(page, name);
+  await expect(item).toBeVisible();
+  if ((await item.getAttribute("aria-expanded")) !== "true") {
+    await item.locator(".twisty").click();
+    await expect(item).toHaveAttribute("aria-expanded", "true");
+  }
+}
+
+/** Open the page with Store (core::data) selected. */
+async function openStore(page: Page) {
+  page.on("dialog", (d) => d.accept());
+  await page.goto(`/?token=${TOKEN}`);
+  await expand(page, "Model");
+  await expand(page, "core");
+  await expand(page, "data");
+  await row(page, "Store", "struct").click();
+  await expect(nameField(page)).toHaveValue("Store");
+}
+
+const nameField = (page: Page) => page.locator(".props .ptitle input[aria-label='Name']");
+const pending = (page: Page) => page.locator(".bar .pending");
+
+async function discard(request: APIRequestContext) {
+  const r = await request.delete(`${API}/session?token=${TOKEN}`);
+  expect(r.ok()).toBe(true);
+}
+
+test.beforeEach(async ({ request }) => discard(request));
+test.afterEach(async ({ request }) => discard(request));
+
+test("rename in properties, then undo", async ({ page }) => {
+  await openStore(page);
+  const name = nameField(page);
+  await name.fill("Shop");
+  await name.press("Enter");
+  const renamed = row(page, "Shop", "struct");
+  await expect(renamed).toBeVisible();
+  await expect(renamed).toHaveClass(/\bmod\b/);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await name.blur();
+  await page.keyboard.press("Control+z");
+  await expect(row(page, "Store", "struct")).toBeVisible();
+  await expect(name).toHaveValue("Store");
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test("a refused edit shows eaedit's message under the field and keeps the text", async ({
+  page,
+  request,
+}) => {
+  // a session focused on core::message refuses (connected policy) an edit to core::data::Store
+  const r = await request.post(`${API}/session?token=${TOKEN}`, {
+    data: { focus: [MESSAGE_PKG], policy: "connected" },
+  });
+  expect(r.ok()).toBe(true);
+  await openStore(page);
+  const name = nameField(page);
+  await name.fill("Shop");
+  await name.press("Enter");
+  const error = page.locator(".props .ptitle .field-error");
+  await expect(error).toContainText("outside the focus");
+  await expect(name).toHaveValue("Shop");
+  await expect(row(page, "Store", "struct")).toBeVisible();
+  // Esc goes back to the model value and clears the message
+  await name.press("Escape");
+  await expect(name).toHaveValue("Store");
+  await expect(error).toHaveCount(0);
+});
+
+test("add and remove a stereotype chip", async ({ page }) => {
+  await openStore(page);
+  const chips = page.locator(".props .stchips");
+  await chips.getByRole("button", { name: "Add stereotype" }).click();
+  await chips
+    .getByRole("combobox", { name: "Add stereotype" })
+    .selectOption("NAFv4-Core::InformationElement");
+  const chip = chips.locator(".chip.st", { hasText: "«InformationElement»" });
+  await expect(chip).toBeVisible();
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await chip.getByRole("button", { name: /Remove stereotype/ }).click();
+  await expect(chip).toHaveCount(0);
+  await expect(pending(page)).toHaveText("● 2 pending");
+});
+
+test("commit writes and the counter returns to 0", async ({ page }) => {
+  await openStore(page);
+  const alias = page.locator(".props input[aria-label='Alias']");
+  await alias.fill("e2e alias");
+  await alias.press("Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await page.getByRole("button", { name: "Commit" }).click();
+  await expect(pending(page)).toHaveCount(0);
+  await expect(alias).toHaveValue("e2e alias");
+  // put the copy back as it was for the other specs
+  await alias.fill("");
+  await alias.press("Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await page.getByRole("button", { name: "Commit" }).click();
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test("attribute panel: multiplicity, association row, type link", async ({ page }) => {
+  await openStore(page);
+  await page.locator(".props h2:text-is('Attributes') + table tbody tr").first().click();
+  await expect(page.locator(".props .ptitle .owner-prefix")).toHaveText("Store.");
+  const mult = page.locator(".props input[aria-label='Multiplicity']");
+  await mult.fill("a..b");
+  await mult.press("Enter");
+  await expect(page.locator(".props .field-error")).toContainText("not a multiplicity");
+  await mult.fill("0..*");
+  await mult.press("Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await expect(mult).toHaveValue("0..*");
+  await expect(page.locator(".props .assoc")).toContainText("to Identifier (role one)");
+  // nafv4 types by name only: "Link type" retypes by the element's GUID
+  await page.getByRole("button", { name: "Link type" }).click();
+  await expect(page.locator(".props .field", { hasText: "Type link" })).toContainText(
+    "resolved to class Identifier",
+  );
+  await expect(pending(page)).toHaveText("● 2 pending");
+});

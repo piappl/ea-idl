@@ -46,7 +46,9 @@ def _compare_with_oracle(s):
         ], guid
     for table in ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram"):
         for guid in _guids(s, table, skip_twins=True):
-            assert read.details(s, guid).model_dump() == oracle.details(s, guid).model_dump(), guid
+            # The oracle predates the edit-support members; test_ui_catalogue covers them.
+            mine = read.details(s, guid).model_dump(exclude={"refs", "used_by", "related"})
+            assert mine == oracle.details(s, guid).model_dump(exclude={"refs", "used_by", "related"}), guid
     for guid in _guids(s, "t_diagram"):
         assert read.diagram(s, guid).model_dump() == oracle.diagram(s, guid).model_dump(), guid
 

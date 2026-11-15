@@ -23,6 +23,8 @@ export function keysFor(event: Pick<LiveEvent, "model" | "touched">): QueryKey[]
     ["diagrams", model],
     ["session", model],
     ["changes", model],
+    // the type options and stereotypes follow the model's elements
+    ["catalogue", model],
     ...items,
   ];
 }

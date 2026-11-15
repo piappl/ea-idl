@@ -32,6 +32,7 @@ describe("keysFor", () => {
       ["diagrams", "m"],
       ["session", "m"],
       ["changes", "m"],
+      ["catalogue", "m"],
       ["item", "m", "{A}"],
       ["item", "m", "{B}"],
     ]);

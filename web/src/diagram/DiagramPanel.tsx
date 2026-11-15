@@ -109,7 +109,9 @@ function Canvas({ view }: { view: DiagramView }) {
         onNodeClick={(_, node) => {
           const element = node.data.obj.element;
           select(
-            element ? { guid: element, kind: "element" } : { guid: view.guid, kind: "diagram" },
+            element
+              ? { guid: element, kind: "element", diagram: view.guid }
+              : { guid: view.guid, kind: "diagram" },
           );
         }}
         onEdgeClick={(_, edge) => {

@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../state";
-import { attachUndoKey, connectLive } from "./live";
+import { allKeys, attachUndoKey, connectLive } from "./live";
 
 class FakeSource {
   static all: FakeSource[] = [];
@@ -84,7 +84,7 @@ describe("connectLive", () => {
     vi.advanceTimersByTime(500);
     expect(FakeSource.all).toHaveLength(2);
     last().onopen?.();
-    expect(spy).toHaveBeenCalledTimes(6);
+    expect(spy).toHaveBeenCalledTimes(allKeys("m").length);
   });
 
   it("an error before the first open still makes the next open a reconnect", () => {

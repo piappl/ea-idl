@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from eacore.records import Record, Ref
+from eacore.records import Key, Record, Ref
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import query
 from eaedit.ops.common import stereotype_names
@@ -30,6 +30,7 @@ from eaedit.ui.schemas import (
     DiagramObject,
     DiagramView,
     Icon,
+    ItemRef,
     TreeNode,
 )
 
@@ -288,7 +289,122 @@ def details(session, guid: str) -> Details:
         result.icon = result.kind
     elif result.kind == "element":
         result.icon = icon_of(session, record)
+    _add_edit_refs(session, record, result)
     return result
+
+
+def _guid_at(session, ref) -> str | None:
+    record = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    return guid_of(record) if record is not None else None
+
+
+def _package_guid(session, record: Record) -> str | None:
+    rs = session.working
+    if record.table == "t_package":
+        return _guid_at(session, record.values.get("attr_parent_id"))
+    if record.table == "t_attribute":
+        owner = rs.resolve(record.values.get("attr_object_id"))
+        if owner is None:
+            return None
+        record = owner
+    package = rs.owner_package(_ref(record))
+    return _guid_at(session, _ref(package)) if package is not None else None
+
+
+def _item_ref(session, element: Record, connectors: int = 0) -> ItemRef:
+    return ItemRef(
+        guid=guid_of(element),
+        name=element.values.get("attr_name"),
+        icon=icon_of(session, element),
+        package=_package_of(session, element),
+        connectors=connectors,
+    )
+
+
+def _real_element(session, ref) -> Record | None:
+    """The element a connector end names: None for a dangling end or a package twin."""
+    record = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    if record is None or record.table != "t_object" or is_package_twin(record):
+        return None
+    return record
+
+
+def _used_by(session, element: Record) -> list[ItemRef]:
+    """Owners of attributes typed by ``element`` and elements generalizing it, by name."""
+    index = index_for(session)
+    ref = _ref(element)
+    name = element.values.get("attr_name")
+    owners: dict[Key, Record] = {}
+    for attribute in session.working.records("t_attribute"):
+        values = attribute.values
+        if values.get("attr_classifier") != ref and not (name and values.get("attr_type") == name):
+            continue
+        target, _ = query.type_target(session, attribute, index)
+        owner = _real_element(session, values.get("attr_object_id"))
+        if target is not None and target.key == element.key and owner is not None:
+            owners.setdefault(owner.key, owner)
+    for conn in index.connectors_by_end.get(ref, []):
+        values = conn.values
+        if values.get("attr_connector_type") == "Generalization" and values.get("attr_end_object_id") == ref:
+            source = _real_element(session, values.get("attr_start_object_id"))
+            if source is not None:
+                owners.setdefault(source.key, source)
+    rows = [_item_ref(session, r) for r in owners.values()]
+    return sorted(rows, key=lambda r: (r.name or "", r.guid))
+
+
+def _related(session, element: Record) -> list[ItemRef]:
+    """Elements at the other end of ``element``'s connectors, with how many connectors join them, by name."""
+    ref = _ref(element)
+    counts: dict[Key, int] = {}
+    records: dict[Key, Record] = {}
+    for conn in index_for(session).connectors_by_end.get(ref, []):
+        values = conn.values
+        start, end = values.get("attr_start_object_id"), values.get("attr_end_object_id")
+        other = _real_element(session, end if start == ref else start)
+        if other is None or other.key == element.key:
+            continue
+        records[other.key] = other
+        counts[other.key] = counts.get(other.key, 0) + 1
+    rows = [_item_ref(session, records[key], counts[key]) for key in records]
+    return sorted(rows, key=lambda r: (r.name or "", r.guid))
+
+
+def _linked_attribute(session, conn: Record) -> Record | None:
+    """The attribute of the connector's source whose linked association is ``conn``."""
+    values = conn.values
+    if values.get("attr_connector_type") != "Association":
+        return None
+    index = index_for(session)
+    for attribute in index.attributes_by_owner.get(values.get("attr_start_object_id"), []):
+        if attribute.values.get("attr_name") != values.get("attr_destrole"):
+            continue
+        linked = query.linked_association(session, attribute, index)
+        if linked is not None and linked.key == conn.key:
+            return attribute
+    return None
+
+
+def _add_edit_refs(session, record: Record, result: Details) -> None:
+    """``refs``, ``used_by`` and ``related``: what the properties pane needs to edit and navigate."""
+    refs: dict[str, str | None] = {"package": _package_guid(session, record)}
+    if record.table == "t_attribute":
+        index = index_for(session)
+        refs["owner"] = _guid_at(session, record.values.get("attr_object_id"))
+        refs["classifier"] = _guid_at(session, record.values.get("attr_classifier"))
+        target, _ = query.type_target(session, record, index)
+        refs["type"] = guid_of(target) if target is not None else None
+        association = query.linked_association(session, record, index)
+        refs["association"] = guid_of(association) if association is not None else None
+    elif record.table == "t_connector":
+        refs["source"] = _guid_at(session, record.values.get("attr_start_object_id"))
+        refs["target"] = _guid_at(session, record.values.get("attr_end_object_id"))
+        attribute = _linked_attribute(session, record)
+        refs["attribute"] = guid_of(attribute) if attribute is not None else None
+    elif record.table == "t_object" and not is_package_twin(record):
+        result.used_by = _used_by(session, record)
+        result.related = _related(session, record)
+    result.refs = {k: v for k, v in refs.items() if v}
 
 
 def _details(session, guid: str, record: Record) -> Details:

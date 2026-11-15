@@ -126,9 +126,11 @@ def create_app(models: Models, token: str) -> FastAPI:
         return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, NotFoundError) else 400)
 
     from eaedit.ui.api import router  # api imports with_session from this module
+    from eaedit.ui.catalogue import router as catalogue_router
     from eaedit.ui.edit import router as edit_router
 
     app.include_router(router)  # before the static mount, which would shadow it
     app.include_router(edit_router)
+    app.include_router(catalogue_router)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

@@ -56,6 +56,18 @@ class ConnectorRef(BaseModel):
     target_card: str | None
 
 
+class ItemRef(BaseModel):
+    """Another element, as a list in the details pane shows it."""
+
+    guid: str
+    name: str | None
+    icon: Icon = "other"
+    #: Qualified name of its package.
+    package: str | None = None
+    #: Connectors joining it to the element the details are for (``Details.related``).
+    connectors: int = 0
+
+
 class Details(BaseModel):
     guid: str
     kind: str
@@ -73,6 +85,15 @@ class Details(BaseModel):
     link: LinkStatus | None = None
     change: ChangeMark | None = None
     icon: Icon = "other"
+    #: GUIDs of related items by role: ``package`` (the owning package; a package's parent), for an attribute
+    #: ``owner``, ``classifier`` (the element it is typed by, when its Classifier is set), ``type`` (the element
+    #: its type resolves to, by classifier or name) and ``association`` (its linked one), for a connector
+    #: ``source``, ``target`` and ``attribute`` (the attribute it is linked to).
+    refs: dict[str, str] = {}
+    #: Elements with an attribute typed by this element, or generalizing it.
+    used_by: list[ItemRef] = []
+    #: Elements at the other end of this element's connectors, with how many connectors join them.
+    related: list[ItemRef] = []
 
 
 class DiagramObject(BaseModel):
@@ -190,6 +211,37 @@ class ChangeEntry(BaseModel):
 
 
 EventType = Literal["op", "undo", "session", "commit", "discard", "stale"]
+
+
+class TagInfo(BaseModel):
+    name: str
+    #: The catalogue's tag type (e.g. ``Boolean``, ``enumeration``), None when it gives none.
+    type: str | None
+    #: The allowed values of an enumeration tag.
+    enum: list[str] | None
+    default: str | None
+
+
+class StereotypeInfo(BaseModel):
+    fqname: str
+    name: str
+    #: EA metaclasses it applies to (``Class``, ``Attribute``, ``Package``, ...); empty: unknown.
+    applies_to: list[str]
+    tags: list[TagInfo]
+
+
+class TypeOption(BaseModel):
+    """A name an attribute may be typed with: a model classifier (with its GUID) or a primitive (no GUID)."""
+
+    name: str
+    guid: str | None
+    qualified_name: str | None
+
+
+class Catalogue(BaseModel):
+    stereotypes: list[StereotypeInfo]
+    primitives: list[str]
+    types: list[TypeOption]
 
 
 class Event(BaseModel):

@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/catalogue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalogue */
+        get: operations["get_catalogue_api_models__model__catalogue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/changes": {
         parameters: {
             query?: never;
@@ -244,6 +261,15 @@ export interface components {
             /** Upper */
             upper: string | null;
         };
+        /** Catalogue */
+        Catalogue: {
+            /** Primitives */
+            primitives: string[];
+            /** Stereotypes */
+            stereotypes: components["schemas"]["StereotypeInfo"][];
+            /** Types */
+            types: components["schemas"]["TypeOption"][];
+        };
         /** ChangeEntry */
         ChangeEntry: {
             /** Actor */
@@ -331,6 +357,18 @@ export interface components {
             package: string | null;
             /** Qualified Name */
             qualified_name: string;
+            /**
+             * Refs
+             * @default {}
+             */
+            refs: {
+                [key: string]: string;
+            };
+            /**
+             * Related
+             * @default []
+             */
+            related: components["schemas"]["ItemRef"][];
             /** Stereotypes */
             stereotypes: string[];
             /** Tags */
@@ -339,6 +377,11 @@ export interface components {
             };
             /** Type */
             type: string | null;
+            /**
+             * Used By
+             * @default []
+             */
+            used_by: components["schemas"]["ItemRef"][];
         };
         /**
          * DiagramEntry
@@ -476,6 +519,29 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * ItemRef
+         * @description Another element, as a list in the details pane shows it.
+         */
+        ItemRef: {
+            /**
+             * Connectors
+             * @default 0
+             */
+            connectors: number;
+            /** Guid */
+            guid: string;
+            /**
+             * Icon
+             * @default other
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
+            /** Name */
+            name: string | null;
+            /** Package */
+            package?: string | null;
+        };
         /** ModelInfo */
         ModelInfo: {
             /** Default */
@@ -537,6 +603,28 @@ export interface components {
              */
             resume: boolean;
         };
+        /** StereotypeInfo */
+        StereotypeInfo: {
+            /** Applies To */
+            applies_to: string[];
+            /** Fqname */
+            fqname: string;
+            /** Name */
+            name: string;
+            /** Tags */
+            tags: components["schemas"]["TagInfo"][];
+        };
+        /** TagInfo */
+        TagInfo: {
+            /** Default */
+            default: string | null;
+            /** Enum */
+            enum: string[] | null;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string | null;
+        };
         /** TreeNode */
         TreeNode: {
             /** Change */
@@ -566,6 +654,18 @@ export interface components {
             stereotype: string | null;
             /** Type */
             type: string | null;
+        };
+        /**
+         * TypeOption
+         * @description A name an attribute may be typed with: a model classifier (with its GUID) or a primitive (no GUID).
+         */
+        TypeOption: {
+            /** Guid */
+            guid: string | null;
+            /** Name */
+            name: string;
+            /** Qualified Name */
+            qualified_name: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -605,6 +705,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelInfo"][];
+                };
+            };
+        };
+    };
+    get_catalogue_api_models__model__catalogue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalogue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
