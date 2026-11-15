@@ -56,6 +56,11 @@ def _indented(doc: XmiDocument) -> XmiDocument:
     if compact(text, doc.tags[0].start) != doc.text:
         return doc
     prefix = _BOM.encode("utf-8") if doc.raw.startswith(_BOM.encode("utf-8")) else b""
+    try:
+        if doc.raw[len(prefix) :] != doc.text.encode(doc.encoding):
+            return doc  # the text does not re-encode to the file's bytes: no copy to plan against
+    except UnicodeEncodeError:
+        return doc
     return dataclasses.replace(doc, text=text, tags=scan_tags(text), raw=prefix + text.encode(doc.encoding))
 
 
@@ -268,17 +273,7 @@ class XmiBackend:
 
         # 4. Patch back to front, 5. encode.
         patches = merge_edits([*plan.edits, *edits])
-        text = doc.text
-        for patch in reversed(patches):
-            text = text[: patch.start] + patch.value + text[patch.end :]
-        if self._unformatted:
-            written = compact(text, doc.tags[0].start)
-            if written is None:
-                raise XmiPatchError(
-                    "the change set writes a line break into an unformatted export where EA writes none; "
-                    "nothing was written"
-                )
-            text = written
+        text = self._written_text(doc, patches)
         bom = doc.raw.startswith(_BOM.encode("utf-8"))
         try:
             data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
@@ -375,6 +370,8 @@ class XmiBackend:
         try:
             patches, intended = self._patches(doc, records, changes, structure.handled, structure.owned)
             edits = merge_edits(resolve_moves(doc.text, [*patches, *structure.edits], structure.moves))
+            if self._unformatted:
+                self._written_text(doc, edits)  # 4b. an unformatted export takes it back on one line
         except XmiPatchError as exc:
             return [str(exc)], None
         # the columns the planner wrote read back as the change set has them
@@ -389,6 +386,19 @@ class XmiBackend:
         inserts = [insert.record for insert in changes.inserts if not_written_reason(insert.record) is None]
         deletes = {(delete.table, delete.key) for delete in changes.deletes}
         return [], _Plan(edits, intended, inserts, deletes, frozenset(structure.unheld), dict(structure.derived))
+
+    def _written_text(self, doc: XmiDocument, patches: Sequence[_Patch | TextEdit]) -> str:
+        """4. ``doc``'s text with ``patches`` applied (merged, back to front); an unformatted export's compacted back
+        to its one line (``XmiPatchError`` if a line break would remain)."""
+        text = doc.text
+        for patch in reversed(patches):
+            text = text[: patch.start] + patch.value + text[patch.end :]
+        if not self._unformatted:
+            return text
+        written = compact(text, doc.tags[0].start)
+        if written is None:
+            raise XmiPatchError("the change set writes a line break into an unformatted export where EA writes none")
+        return written
 
     def _patches(
         self,

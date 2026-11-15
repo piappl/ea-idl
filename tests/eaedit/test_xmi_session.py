@@ -895,7 +895,8 @@ def test_structural_edits_commit_on_export_without_diagrams(tmp_path):
     assert list(session.working.records("t_diagram")) == []
     session.delete_element(OWNER)
     session.move_element("{9C5D33CB-BE08-4b54-835F-039879E88170}", DATA_PKG)  # Target, end of association toTarget
-    _commit(session, path)
+    with pytest.warns(UserWarning, match="this export has no diagrams"):
+        _commit(session, path)
     records = XmiBackend(path).load()
     assert records.get("t_object", OWNER) is None
     assert records.get("t_object", "{9C5D33CB-BE08-4b54-835F-039879E88170}").values["attr_package_id"] == Ref(

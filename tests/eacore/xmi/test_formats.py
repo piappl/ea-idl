@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from eacore.backends import XmiBackend, is_xmi, open_backend
-from eacore.changes import ChangeSet, Insert, Update
+from eacore.backends import XmiBackend, XmiPatchError, is_xmi, open_backend
+from eacore.changes import ChangeSet, Delete, Insert, Update
 from eacore.records import Record, Ref
 from eacore.xmi.document import UnsupportedXmiError, open_xmi
 from eacore.xmi.layout import compact, indent, is_unformatted
@@ -130,6 +130,8 @@ CANVAS = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"
 ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
 ZETA = "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}"
 PROBE_NOTE = "{C6B855CE-BCE9-40b2-ABFF-96286AE87703}"
+FLEXIBLE = "{94C34A94-F3BE-4b45-93DA-124E424CDD55}"  # FlexibleName: one attribute, no tags
+DPKG = "{44EFCE29-2B19-427c-9116-4A3B561F1095}"
 NEW_ATTRIBUTE = "{6F0C2B7E-3D41-4A8E-9C55-1B2E7D9A4F10}"
 #: the two operation parameters whose Kind ``in`` the 2.x variants other than 11 do not carry (EA's import loses it
 #: too: probe 6, I2)
@@ -214,37 +216,102 @@ def _new_attribute():
     return Insert(Record("t_attribute", NEW_ATTRIBUTE, row))
 
 
-def _edit(path, out):
-    """A note change, a new attribute and a diagram object move, applied through ``XmiBackend``."""
+def _edits(records):
+    """A note change, a new attribute and a diagram object move."""
+    note = records.get("t_object", PROBE_NOTE)
+    return ChangeSet(
+        inserts=[_new_attribute()],
+        updates=[
+            _update(note, attr_note="probe note, edited"),
+            _update(_object(records, ALPHA), attr_rectleft=90, attr_rectright=240),
+        ],
+    )
+
+
+def _delete(records):
+    """FlexibleName's only attribute, with its CustomProperties row: its parent element is left empty."""
+    (attribute,) = [
+        r for r in records.records("t_attribute") if r.values["attr_object_id"] == Ref("t_object", FLEXIBLE)
+    ]
+    xrefs = [r for r in records.records("t_xref") if r.values.get("attr_client") == attribute.key]
+    return ChangeSet(deletes=[Delete("t_attribute", attribute.key), *[Delete("t_xref", r.key) for r in xrefs]])
+
+
+def _move(records):
+    """Zeta from probe (under core) to dpkg (under data, one level deeper): its elements are cut and re-indented."""
+    values = records.get("t_object", ZETA).values
+    return ChangeSet(
+        updates=[
+            Update(
+                "t_object",
+                ZETA,
+                {
+                    "attr_package_id": (values["attr_package_id"], Ref("t_package", DPKG)),
+                    "attr_modifieddate": (values["attr_modifieddate"], "2026-11-15 10:11:12"),
+                },
+            )
+        ]
+    )
+
+
+def _write(path, out, build):
+    """``build``'s change set applied through ``XmiBackend`` to ``path``, written to ``out`` and re-read."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         backend = XmiBackend(path)
-        records = backend.load()
-        note = records.get("t_object", PROBE_NOTE)
-        changes = ChangeSet(
-            inserts=[_new_attribute()],
-            updates=[
-                _update(note, attr_note="probe note, edited"),
-                _update(_object(records, ALPHA), attr_rectleft=90, attr_rectright=240),
-            ],
-        )
+        changes = build(backend.load())
         assert backend.check(changes) == []
         backend.apply(changes, out)
     return _read(out)
 
 
-def test_unformatted_edits(xmi_format, tmp_path):
-    """An unformatted export (all of it on one line) takes the same edits as a formatted one and reads back alike."""
+def _both(xmi_format, tmp_path, build):
+    """The same change set written to the unformatted export and to the formatted type-11 one: both re-read."""
     formatted = tmp_path / "formatted.xmi"
     shutil.copyfile(TYPE_11, formatted)
-    got = _edit(xmi_format("t11-unformatted"), tmp_path / "unformatted-out.xmi")
-    expected = _edit(formatted, tmp_path / "formatted-out.xmi")
+    got = _write(xmi_format("t11-unformatted"), tmp_path / "unformatted-out.xmi", build)
+    expected = _write(formatted, tmp_path / "formatted-out.xmi", build)
+    # written as EA writes it: still the whole model on the line after the declaration
+    assert (tmp_path / "unformatted-out.xmi").read_bytes().count(b"\n") == 1
+    return got, expected
+
+
+def test_unformatted_edits(xmi_format, tmp_path):
+    """An unformatted export (all of it on one line) takes the same edits as a formatted one and reads back alike."""
+    got, expected = _both(xmi_format, tmp_path, _edits)
     assert got.get("t_object", PROBE_NOTE).values["attr_note"] == "probe note, edited"
     assert got.get("t_attribute", NEW_ATTRIBUTE).values["attr_name"] == "n"
     assert _object(got, ALPHA).values["attr_rectleft"] == 90
     assert _comparable(got) == _comparable(expected)
-    # written as EA writes it: still the whole model on the line after the declaration
-    assert (tmp_path / "unformatted-out.xmi").read_bytes().count(b"\n") == 1
+
+
+def test_unformatted_delete(xmi_format, tmp_path):
+    got, expected = _both(xmi_format, tmp_path, _delete)
+    assert [r for r in got.records("t_attribute") if r.values["attr_object_id"] == Ref("t_object", FLEXIBLE)] == []
+    assert _comparable(got) == _comparable(expected)
+
+
+def test_unformatted_move_across_depth(xmi_format, tmp_path):
+    got, expected = _both(xmi_format, tmp_path, _move)
+    assert got.get("t_object", ZETA).values["attr_package_id"] == Ref("t_package", DPKG)
+    assert _comparable(got) == _comparable(expected)
+
+
+def test_unformatted_line_break_refused_by_check_and_apply(xmi_format, tmp_path, monkeypatch):
+    """A change set whose text would keep a line break in an unformatted export: ``check`` names it and ``apply``
+    raises, writing nothing (no planner fragment does so today, so ``compact`` is made to report one)."""
+    path = xmi_format("t11-unformatted")
+    before = path.read_bytes()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        backend = XmiBackend(path)
+        changes = _edits(backend.load())
+        monkeypatch.setattr("eacore.backends.xmi.compact", lambda text, root: None)
+        (reason,) = backend.check(changes)
+        assert "line break into an unformatted export" in reason
+        with pytest.raises(XmiPatchError, match="line break into an unformatted export"):
+            backend.apply(changes)
+    assert path.read_bytes() == before
 
 
 def test_unformatted_layout_round_trips(xmi_format):

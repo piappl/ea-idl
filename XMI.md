@@ -401,7 +401,8 @@ WARNING: XMI 2.4.1 with UML 2.4.1: EA's import of this format loses data (parame
 
 What EA 16.1's import of each loses, against a type 11 import of the same package:
 
-- XMI 2.1 with another UML version, 2.4, 2.4.1, 2.5: every note linked to a package gets a second note link; an
+- XMI 2.1 with another UML version, 2.4, 2.4.1, 2.5 (observed for types 10, 12, 17 and 22, and expected for the
+  others, which carry the same EA extension content): every note linked to a package gets a second note link; an
   element constraint becomes an extra Constraint element with a note link; a parameter's direction `in` is lost; the
   CustomProperties of association-end attributes gain `isUnique`.
 - XMI 1.1: on most connectors the destination becomes non-navigable and `IsLeaf`/`IsRoot` are lost; attributes lose
@@ -417,13 +418,16 @@ The options of EA's XMI export dialog (and of `ExportPackageXMIEx`), each on typ
 | Export diagrams off (type 19) | no diagrams | yes, with no diagrams | yes | `WARNING: this export has no diagrams; if it was exported without them, EA's import deletes the package's diagrams.` |
 | Stubs of child packages (flag 1) | sub-packages as stubs | yes, the stubs only | refused | `WARNING: this export holds stubs of its sub-packages; importing it deletes their contents; edits are refused.` |
 | No EA extensions (flag 2) | only EA's diagram data | yes, without tags, stereotypes and most element data | refused | `WARNING: this export was made without EA's extensions: tagged values, stereotypes and most element data are missing; edits are refused.` |
-| Diagram images: PNG | an `Images/` folder, and `imgL;imgT;imgR;imgB` in each diagram object's geometry | yes | yes | none |
+| Diagram images: PNG | an `Images/` folder, `imgL;imgT;imgR;imgB` in each diagram object's geometry, and objects at their drawn size | yes, at the drawn sizes | yes | none |
 | Format XML output off | the model on one line after the declaration | yes | yes, still on one line | none |
 | Use DTD | nothing changes in XMI 2.1 | yes | yes | none |
 
-An import replaces the package, so what an export leaves out is deleted by importing it: a no-diagrams export deletes
-the package's diagrams, a stubs export the contents of its sub-packages, a no-extensions export the tags, package
-stereotypes, dates and more. A no-diagrams export can still be edited (with its warning);
-stubs and no-extensions exports cannot. On a PNG export a moved or resized diagram object gets its new
-`Left/Top/Right/Bottom` and keeps its `imgL...` values as they were; the images themselves are not redrawn. The other
-flags of `ExportPackageXMIEx` (4 to 512) change nothing in the file.
+An import replaces the package, so what an export leaves out is deleted by importing it: a no-diagrams export
+deletes the package's diagrams, a stubs export the contents of its sub-packages, a no-extensions export the tags,
+package stereotypes, dates and more. A no-diagrams export can still be edited (with its warning); stubs and
+no-extensions exports cannot. On a PNG export a moved or resized diagram object gets its new `Left/Top/Right/Bottom`
+and keeps its `imgL...` values as they were; the images themselves are not redrawn. A PNG export also writes each
+diagram object at the size EA draws it, not the size stored in the model (5 objects differed in EA 16.1's test
+export, e.g. a class's Bottom 146 where the model holds 120), so reading or importing one can change object sizes;
+exporting does not change the model itself. The other flags of `ExportPackageXMIEx` (4 to 512) change nothing in the
+file.
