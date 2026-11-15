@@ -9,13 +9,16 @@ from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
 from eaedit.diagrams.render import (
+    CompartmentAttribute,
+    CompartmentText,
     colorref_css,
-    filters_attributes,
+    connector_ends,
     hides_attributes,
     label_slots,
+    node_compartments,
     object_fill,
     render_style,
-    visibility_symbol,
+    shows_inherited,
 )
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
 from eacore.embedded import parse_kv
@@ -24,16 +27,19 @@ from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
     AttributeRow,
+    Compartment,
     ConnectorRef,
     Details,
     DiagramEntry,
     DiagramLine,
     DiagramObject,
     DiagramView,
+    End,
     Icon,
     ItemRef,
     KindOption,
     LiteralRow,
+    Row,
     TreeNode,
 )
 
@@ -516,12 +522,11 @@ def _name_of(session, ref) -> str | None:
     return record.values.get("attr_name") if record is not None else None
 
 
-def _display_name(session, element: Record, diagram: Record) -> str | None:
-    """The header name the server renderer writes: ``context::name`` where the context is a nesting class, or the
+def _display_context(session, element: Record, diagram: Record) -> str | None:
+    """The context of the header name the server renderer writes as ``context::name``: a nesting class, or the
     package of an element from another package when the diagram shows foreign elements (unless it shows full
-    package paths, which go in a footer instead)."""
+    package paths, which go in a footer instead); None for the bare name."""
     values = element.values
-    name = values.get("attr_name")
     kind = values.get("attr_object_type")
     context = None
     if kind == "Class":
@@ -538,14 +543,88 @@ def _display_name(session, element: Record, diagram: Record) -> str | None:
     if context is None and foreign:
         context = _name_of(session, values.get("attr_package_id"))
     fqn = foreign and parse_kv(dv.get("attr_styleex")).get("ShowFQN") == "1"
-    return f"{context}::{name}" if context and not fqn else name
+    return context if context and not fqn else None
 
 
-def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, style) -> DiagramObject:
+def _generalizations(session, element: Record) -> list[tuple[Ref, Record]]:
+    """The elements ``element`` generalizes to, as (ref, record), in connector order; as the server renderer
+    reads them (the target must exist)."""
+    index = index_for(session)
+    here = _ref(element)
+    out = []
+    for c in sorted(index.connectors_by_end.get(here, []), key=lambda c: index.connector_order[c.key]):
+        v = c.values
+        end = v.get("attr_end_object_id")
+        if v.get("attr_connector_type") != "Generalization" or v.get("attr_start_object_id") != here:
+            continue
+        target = session.working.resolve(end) if isinstance(end, Ref) and end.table == "t_object" else None
+        if target is not None:
+            out.append((end, target))
+    return out
+
+
+def _compartment_attribute(attribute: Record, owner: str | None = None, depth: int = 0) -> CompartmentAttribute:
+    v = attribute.values
+    return CompartmentAttribute(
+        guid=guid_of(attribute),
+        name=v.get("attr_name") or "",
+        type=(v.get("attr_type") or "").strip(),
+        lower=_text(v.get("attr_lowerbound")),
+        upper=_text(v.get("attr_upperbound")),
+        scope=v.get("attr_scope"),
+        stereotype=v.get("attr_stereotype"),
+        owner=owner,
+        depth=depth,
+    )
+
+
+def _shown_attributes(session, element: Record, inherited: bool) -> list[CompartmentAttribute]:
+    """The element's attributes and, when the placement shows inherited ones (``AttInh=1``), those of each
+    ancestor up its first generalization, as the server renderer reads them."""
+    out = [_compartment_attribute(a) for a in _attributes(session, element)]
+    if not inherited:
+        return out
+    seen = {_ref(element)}
+    here, depth = element, 0
+    while True:
+        parents = _generalizations(session, here)
+        if not parents or parents[0][0] in seen:
+            break
+        ref, here = parents[0]
+        seen.add(ref)
+        depth += 1
+        owner = here.values.get("attr_name")
+        out.extend(_compartment_attribute(a, owner, depth) for a in _attributes(session, here))
+    return out
+
+
+def _compartments(texts: list[CompartmentText]) -> list[Compartment]:
+    """The renderer's compartment texts as compartments: each heading starts one, and the notes have their own."""
+    result: list[Compartment] = []
+    for t in texts:
+        if t.kind == "stereotype":
+            result.append(Compartment(kind="stereotype-group", title=t.text))
+        elif t.kind == "owner":
+            result.append(Compartment(kind="attributes", title=t.text))
+        elif t.kind == "note":
+            if not result or result[-1].kind != "notes":
+                result.append(Compartment(kind="notes"))
+            result[-1].rows.append(Row(text=t.text))
+        else:
+            if not result or result[-1].kind == "notes":
+                result.append(Compartment(kind="attributes"))
+            result[-1].rows.append(Row(text=f"{t.symbol} {t.text}", attribute=t.attribute))
+    return result
+
+
+def _diagram_object(
+    session, row: Record, off: dict[Ref, int], diagram: Record, style, placed: set[Ref]
+) -> DiagramObject:
     element = shown_element(session, row)
     left, top, right, bottom = from_ea(row.values)
+    objectstyle = row.values.get("attr_objectstyle")
     try:  # EA's own fill for this placement (BCol, a COLORREF; -1 = none)
-        background = int(parse_kv(row.values.get("attr_objectstyle")).get("BCol", -1))
+        background = int(parse_kv(objectstyle).get("BCol", -1))
     except ValueError:
         background = -1
     base = dict(
@@ -561,23 +640,42 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
             notes=None,
             off_diagram=0,
             fill=colorref_css(background),
+            drawn_height=bottom - top,
             **base,
         )
     values = element.values
     kind = values.get("attr_object_type") or "Unknown"
-    attributes, literals = _members(session, element)
+    name = values.get("attr_name")
     fill = object_fill(kind, values.get("attr_stereotype"), background, style)
+    context = _display_context(session, element, diagram)
+    # the renderer names the first general class that is not on the diagram above the header
+    parent_name = next(
+        (p.values.get("attr_name") for ref, p in _generalizations(session, element) if ref not in placed), None
+    )
+    drawn = node_compartments(
+        kind=kind,
+        name=name or "",
+        display_context=context,
+        parent_name=parent_name,
+        objectstyle=objectstyle,
+        rect=(left, -top, right, -bottom),
+        note=values.get("attr_note"),
+        attributes=_shown_attributes(session, element, shows_inherited(objectstyle)),
+        hide_attributes=hides_attributes(diagram.values.get("attr_pdata")),
+        style=style,
+    )
     return DiagramObject(
         element=guid_of(element),
         kind=kind,
-        name=values.get("attr_name"),
+        name=name,
         stereotypes=[fq or name for name, fq in stereotype_names(session, element, index_for(session))],
         notes=values.get("attr_note"),
-        attributes=attributes,
-        literals=literals,
+        compartments=[] if kind == "Note" else _compartments(drawn.texts),
+        parent_name=None if kind == "Note" else parent_name,
+        drawn_height=bottom - top if kind == "Note" else drawn.height,
         off_diagram=off.get(_ref(element), 0),
         fill=fill,
-        display_name=_display_name(session, element, diagram),
+        display_name=f"{context}::{name}" if context else name,
         change=marks_for(session).get(guid_of(element)),
         icon=icon_of(session, element),
         **base,
@@ -607,23 +705,6 @@ def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: s
     return None, None
 
 
-def _plain_attributes(session, rows: list[Record]) -> bool:
-    """Whether the canvas draws these placements' attribute compartments as the server renderer does: it draws every
-    attribute, ungrouped, with ``+``. Not so when a placement drops a visibility or adds inherited attributes, or an
-    attribute is not public or has a stereotype (the renderer groups those under a heading)."""
-    for row in rows:
-        if filters_attributes(row.values.get("attr_objectstyle")):
-            return False
-        element = shown_element(session, row)
-        if element is None:
-            continue
-        for attribute in _attributes(session, element):
-            values = attribute.values
-            if visibility_symbol(values.get("attr_scope")) != "+" or values.get("attr_stereotype"):
-                return False
-    return True
-
-
 def _editable(session, record: Record, rows: list[Record]) -> bool:
     """Whether the canvas draws the diagram (``rows``: its objects); else the client shows the server SVG."""
     kinds = [
@@ -631,14 +712,7 @@ def _editable(session, record: Record, rows: list[Record]) -> bool:
         for e in (shown_element(session, r) for r in rows)
         if e is not None  # dangling objects (element None) have their own empty box on the canvas
     ]
-    return (
-        record.values.get("attr_diagram_type") != "Sequence"
-        and all(k in CANVAS_KINDS for k in kinds)
-        # stopgap until the canvas draws compartments the way EA does: hidden or filtered attributes, non-public
-        # attributes and stereotyped ones send the client to the server SVG
-        and not hides_attributes(record.values.get("attr_pdata"))
-        and _plain_attributes(session, rows)
-    )
+    return record.values.get("attr_diagram_type") != "Sequence" and all(k in CANVAS_KINDS for k in kinds)
 
 
 def diagram(session, guid: str) -> DiagramView:
@@ -651,7 +725,7 @@ def diagram(session, guid: str) -> DiagramView:
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer
     style = render_style(session)
-    objects = [_diagram_object(session, r, off, record, style) for r in rows]
+    objects = [_diagram_object(session, r, off, record, style, placed) for r in rows]
     links = {link.values.get("attr_connectorid"): link for link in index.links_by_diagram.get(this, [])}
     hidden = {conn for conn, link in links.items() if link.values.get("attr_hidden")}
     lines = []
@@ -668,6 +742,14 @@ def diagram(session, guid: str) -> DiagramView:
         mid_top, mid_bottom = _mid_labels(
             ref.type or "", ref.name, stereotype, link.values.get("attr_geometry") if link else None
         )
+        source_end, target_end = connector_ends(
+            ref.type or "",
+            v.get("attr_direction"),
+            v.get("attr_sourcestyle"),
+            v.get("attr_deststyle"),
+            v.get("attr_sourceisaggregate"),
+            v.get("attr_destisaggregate"),
+        )
         lines.append(
             DiagramLine(
                 connector=ref.guid,
@@ -683,6 +765,8 @@ def diagram(session, guid: str) -> DiagramView:
                 stereotype=stereotype,
                 mid_top=mid_top,
                 mid_bottom=mid_bottom,
+                source_end=End(kind=source_end),
+                target_end=End(kind=target_end),
             )
         )
     kind = record.values.get("attr_diagram_type") or ""

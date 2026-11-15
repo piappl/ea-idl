@@ -27,6 +27,7 @@
   --dg-note-border: #658a99;
   --dg-note-fold: #dcdcdc;
   --dg-note-text: #5d4037;
+  --dg-desc: #808080;
   color-scheme: light;
 }
 
@@ -59,6 +60,7 @@
     --dg-note-border: #7e9aa6;
     --dg-note-fold: #4a4a4a;
     --dg-note-text: #e6d6c8;
+    --dg-desc: #a8a8a8;
     color-scheme: dark;
   }
 }
@@ -366,8 +368,18 @@ body {
   stroke: var(--dg-line);
 }
 
+.dg-marker-filled {
+  fill: var(--dg-line);
+  stroke: var(--dg-line);
+}
+
+.dg-marker-filled.sel {
+  fill: var(--accent);
+}
+
 .dg-marker-open.sel,
-.dg-marker-gen.sel {
+.dg-marker-gen.sel,
+.dg-marker-filled.sel {
   stroke: var(--accent);
   stroke-width: 1.5;
 }
@@ -394,6 +406,7 @@ body {
   --dg-text: #595959;
   --dg-attr: #66413f;
   --dg-note-text: #5d4037;
+  --dg-desc: #808080;
   --dg-node-line: #9a8484;
 }
 
@@ -454,6 +467,42 @@ body {
 .dg-vis {
   display: inline-block;
   width: 17px;
+}
+
+/* compartment headings and notes, placed as the server SVG places them */
+.dg-ctitle {
+  color: var(--dg-text);
+}
+
+.dg-comp-stereotype-group > .dg-ctitle {
+  margin-top: 4px;
+  padding-left: 7px;
+}
+
+.dg-comp-attributes > .dg-ctitle {
+  margin-top: 3px;
+  font-style: italic;
+}
+
+.dg-comp-notes {
+  margin: 5px -4px 0;
+  padding: 16px 4px 0 9px;
+  border-top: 1px solid var(--dg-node-line);
+  color: var(--dg-desc);
+}
+
+.dg-head.parent {
+  height: 53px;
+  padding-top: 2px;
+}
+
+.dg-parent {
+  font-style: italic;
+  margin-bottom: 6px;
+}
+
+.dg-head.parent + .dg-rows {
+  top: 53px;
 }
 
 .dg-note-shape {

@@ -465,9 +465,11 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 - The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
   legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
 - Double-click a diagram in the tree, or click it in the list, to open it. Class, interface, enumeration, data type,
-  primitive type and note diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and
-  diagrams whose attribute compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones,
-  non-public or stereotyped attributes) show the server-rendered SVG instead. Diagrams are not edited on the canvas.
+  primitive type and note diagrams are drawn on a canvas; sequence diagrams and diagrams with other element kinds
+  show the server-rendered SVG instead. The server builds each box's compartments (visibility signs, «stereotype»
+  groups, inherited attributes, hidden or filtered attributes, the notes compartment) and each connector end
+  (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
+  are not edited on the canvas.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 

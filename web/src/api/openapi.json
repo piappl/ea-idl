@@ -208,6 +208,45 @@
         "title": "CommitOutcome",
         "type": "object"
       },
+      "Compartment": {
+        "description": "A run of rows below a class header, as the server renderer draws them, top to bottom.\n\n``attributes``: attribute rows; a ``title`` (``::Owner``) heads the attributes inherited from Owner.\n``stereotype-group``: attributes of one stereotype under their ``\u00abstereotype\u00bb`` title. ``notes``: the class\nnotes the placement shows (``Notes=1``), wrapped. ``literals``: enumeration literals (the renderer draws none\nfor an EA Enumeration yet, so the server sends none).",
+        "properties": {
+          "kind": {
+            "enum": [
+              "attributes",
+              "literals",
+              "notes",
+              "stereotype-group"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "rows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Compartment",
+        "type": "object"
+      },
       "ConnectorRef": {
         "properties": {
           "guid": {
@@ -638,6 +677,12 @@
             ],
             "title": "Source Card"
           },
+          "source_end": {
+            "$ref": "#/components/schemas/End",
+            "default": {
+              "kind": "none"
+            }
+          },
           "source_role": {
             "anyOf": [
               {
@@ -675,6 +720,12 @@
             ],
             "title": "Target Card"
           },
+          "target_end": {
+            "$ref": "#/components/schemas/End",
+            "default": {
+              "kind": "none"
+            }
+          },
           "target_role": {
             "anyOf": [
               {
@@ -707,14 +758,6 @@
       },
       "DiagramObject": {
         "properties": {
-          "attributes": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/AttributeRow"
-            },
-            "title": "Attributes",
-            "type": "array"
-          },
           "change": {
             "anyOf": [
               {
@@ -730,6 +773,14 @@
             ],
             "title": "Change"
           },
+          "compartments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Compartment"
+            },
+            "title": "Compartments",
+            "type": "array"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -740,6 +791,11 @@
               }
             ],
             "title": "Display Name"
+          },
+          "drawn_height": {
+            "default": 0,
+            "title": "Drawn Height",
+            "type": "integer"
           },
           "element": {
             "anyOf": [
@@ -788,14 +844,6 @@
             "title": "Kind",
             "type": "string"
           },
-          "literals": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Literals",
-            "type": "array"
-          },
           "name": {
             "anyOf": [
               {
@@ -822,6 +870,17 @@
             "default": 0,
             "title": "Off Diagram",
             "type": "integer"
+          },
+          "parent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Name"
           },
           "rect": {
             "maxItems": 4,
@@ -945,6 +1004,25 @@
           "editable"
         ],
         "title": "DiagramView",
+        "type": "object"
+      },
+      "End": {
+        "description": "What the server renderer draws at one end of a connector.",
+        "properties": {
+          "kind": {
+            "default": "none",
+            "enum": [
+              "none",
+              "arrow",
+              "triangle",
+              "diamond",
+              "filled-diamond"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "End",
         "type": "object"
       },
       "Event": {
@@ -1300,6 +1378,31 @@
           "rejected"
         ],
         "title": "ResumePreview",
+        "type": "object"
+      },
+      "Row": {
+        "description": "One line of a compartment, exactly as the server SVG writes it (an attribute: ``+ name: type [0..*]``).",
+        "properties": {
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Row",
         "type": "object"
       },
       "SessionInfo": {

@@ -1,5 +1,5 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { attributeLabel, compartmentOrder, type DiagramObject, stereotypeLabel } from "./labels";
+import { type Compartment, type DiagramObject, splitSign, stereotypeLabel } from "./labels";
 import { plainNote } from "./note";
 
 export type { DiagramObject };
@@ -27,16 +27,36 @@ function Badge({ count }: { count: number }) {
   );
 }
 
+/** One compartment as the server SVG draws it: its heading, then its rows. */
+function CompartmentView({ c }: { c: Compartment }) {
+  return (
+    <div className={`dg-comp dg-comp-${c.kind}`}>
+      {c.title && <div className="dg-ctitle">{c.title}</div>}
+      {c.rows.map((r, i) => {
+        if (c.kind === "notes") {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: note lines may repeat
+            <div key={i} className="dg-nrow">
+              {r.text}
+            </div>
+          );
+        }
+        const [sign, text] = splitSign(r.text);
+        return (
+          <div key={r.attribute ?? i} className="dg-row" data-attribute={r.attribute ?? undefined}>
+            <span className="dg-vis">{sign}</span>
+            {text}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
   const { obj } = data;
   const stereo = stereotypeLabel(obj.stereotypes);
-  const rows = obj.literals.length
-    ? obj.literals.map((l, i) => ({ key: `l${i}`, vis: "", text: l }))
-    : compartmentOrder(obj.attributes).map((a) => ({
-        key: a.guid,
-        vis: "+",
-        text: attributeLabel(a),
-      }));
+  const parts = obj.compartments;
   return (
     <div
       className={`dg-node dg-class${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
@@ -46,17 +66,18 @@ export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
       title={obj.notes ?? undefined}
     >
       <Anchors />
-      <div className={`dg-head${stereo ? "" : " plain"}${rows.length ? "" : " bare"}`}>
+      <div
+        className={`dg-head${stereo || obj.parent_name ? "" : " plain"}${obj.parent_name ? " parent" : ""}${parts.length ? "" : " bare"}`}
+      >
+        {obj.parent_name && <div className="dg-parent">{obj.parent_name}</div>}
         {stereo && <div className="dg-stereo">{stereo}</div>}
         <div className="dg-name">{obj.display_name ?? obj.name}</div>
       </div>
-      {rows.length > 0 && (
+      {parts.length > 0 && (
         <div className="dg-rows">
-          {rows.map((r) => (
-            <div key={r.key} className="dg-row">
-              <span className="dg-vis">{r.vis}</span>
-              {r.text}
-            </div>
+          {parts.map((c, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: compartments have no id of their own
+            <CompartmentView key={i} c={c} />
           ))}
         </div>
       )}

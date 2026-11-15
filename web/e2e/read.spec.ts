@@ -1,12 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "./constants";
 
 const MODEL = "nafv4";
-
-const ids = {
-  identifier: "{7306E1C6-9918-4bfd-8CED-195E4F5AE8DC}",
-  header: "{AB1BB5D2-0D2E-4131-8218-18084E0FE5E1}",
-};
 
 // A treeitem's accessible name carries its icon and stereotype too, so match the label itself.
 // A package and the diagram inside it can share a name; kind picks which one.
@@ -45,11 +40,64 @@ test("tree to diagram", async ({ page }) => {
   expect(page.url()).not.toContain("token");
 });
 
-for (const name of ["identifier", "header"] as const) {
+/** Every nafv4 diagram the canvas draws (the server's own parity test checks the same list). */
+const CANVAS = [
+  "identifier",
+  "header",
+  "L7",
+  "flexible",
+  "message",
+  "measurement",
+  "sequences",
+  "uuid",
+  "recursion",
+];
+
+type Entry = { guid: string; name: string | null; editable: boolean };
+
+async function entries(request: APIRequestContext): Promise<Entry[]> {
+  return (await request.get(`/api/models/${MODEL}/diagrams?token=${TOKEN}`)).json();
+}
+
+const SIGNS = ["+ ", "- ", "# ", "~ "];
+
+/** Per object GUID, the server SVG's texts in its node group, each visibility sign joined to its row. */
+function svgTexts(svg: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const plain = (t: string) =>
+    t
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&amp;", "&");
+  for (const m of svg.matchAll(
+    /<g class="node-[^"]*"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)<\/g>/gs,
+  )) {
+    const texts: string[] = [];
+    for (const t of m[2].matchAll(/<text[^>]*>([^<]*)<\/text>/g)) {
+      const text = plain(t[1]);
+      const last = texts.length - 1;
+      if (last >= 0 && SIGNS.includes(texts[last])) texts[last] += text;
+      else texts.push(text);
+    }
+    out.set(m[1], texts);
+  }
+  return out;
+}
+
+test("the canvas draws exactly the expected diagrams", async ({ request }) => {
+  const editable = (await entries(request)).filter((d) => d.editable).map((d) => d.name);
+  expect(editable.sort()).toEqual([...CANVAS].sort());
+});
+
+for (const name of CANVAS) {
   test(`matches server svg: ${name}`, async ({ page, request }) => {
+    const entry = (await entries(request)).find((d) => d.name === name);
+    expect(entry?.editable).toBe(true);
+    const guid = (entry as Entry).guid;
     const svg = await (
       await request.get(
-        `/api/models/${MODEL}/diagrams/${encodeURIComponent(ids[name])}/svg?token=${TOKEN}`,
+        `/api/models/${MODEL}/diagrams/${encodeURIComponent(guid)}/svg?token=${TOKEN}`,
       )
     ).text();
     const expected = new Map<string, string>();
@@ -57,23 +105,43 @@ for (const name of ["identifier", "header"] as const) {
       expected.set(m[1], m[2]);
     }
     expect(expected.size).toBeGreaterThan(0);
+    const texts = svgTexts(svg);
 
-    await open(page);
-    await expand(page, "core");
-    await expand(page, name === "identifier" ? "data" : "message");
-    await openDiagram(page, name);
+    await page.goto(`/?token=${TOKEN}`);
+    await page
+      .locator(".dlist .dl-row", {
+        has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }),
+      })
+      .click();
     const nodes = page.locator(".react-flow__node [data-guid][data-rect]");
     await expect(nodes.first()).toBeVisible();
     const drawn = await nodes.evaluateAll((els) =>
-      els.map((e) => [e.getAttribute("data-guid"), e.getAttribute("data-rect")]),
+      els.map((e) => ({
+        guid: e.getAttribute("data-guid"),
+        rect: e.getAttribute("data-rect"),
+        // compartment texts as drawn: headings, attribute rows (sign + space + rest), note lines
+        rows: [...e.querySelectorAll(".dg-ctitle, .dg-row, .dg-nrow")].map((r) => {
+          const sign = r.querySelector(".dg-vis")?.textContent;
+          const text = r.textContent ?? "";
+          return sign ? `${sign} ${text.slice(sign.length)}` : text;
+        }),
+        note: e.classList.contains("dg-note"),
+      })),
     );
     let compared = 0;
-    for (const [guid, rect] of drawn) {
+    let rows = 0;
+    for (const { guid, rect, rows: shown, note } of drawn) {
       if (!guid) continue;
       expect(expected.get(guid), `rect of ${guid}`).toBe(rect);
+      if (!note) {
+        const all = texts.get(guid) ?? [];
+        expect(all.slice(all.length - shown.length), `rows of ${guid}`).toEqual(shown);
+        rows += shown.length;
+      }
       compared++;
     }
     expect(compared).toBeGreaterThan(0);
+    if (name !== "identifier") expect(rows).toBeGreaterThan(0);
   });
 }
 
@@ -112,10 +180,9 @@ for (const size of [
   });
 }
 
-for (const name of ["p6", "p2", "message"]) {
+for (const name of ["p6", "p2"]) {
   test(`${name} is read-only: server svg, no canvas`, async ({ page }) => {
     await open(page);
-    if (name === "message") await expand(page, "core");
     await expand(page, name);
     await openDiagram(page, name);
     const img = page.locator(".dg-svg img");

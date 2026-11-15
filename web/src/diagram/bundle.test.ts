@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { DiagramLine } from "./bundle";
-import { bundleConnectors, bundleLines, MIXED, pairKey } from "./bundle";
+import { bundleConnectors, bundleLines, PLAIN, pairKey } from "./bundle";
 
 const STORE = "{B-STORE}";
 const IDENT = "{A-IDENT}";
@@ -22,6 +22,8 @@ const line = (
   target_card: null,
   name: null,
   direction: "Source -> Destination",
+  source_end: { kind: "none" },
+  target_end: { kind: "arrow" },
 });
 
 const lines = [
@@ -41,7 +43,7 @@ test("same-type lines between one pair bundle into one with a count label", () =
     target: IDENT,
     connectors: ["{c1}", "{c2}", "{c3}"],
     label: "×3",
-    direction: "Source -> Destination",
+    ends: { source: "none", target: "arrow" },
     midTop: null,
     midBottom: null,
   });
@@ -75,16 +77,23 @@ test("different types between one pair stay apart", () => {
   expect(drawn).toHaveLength(2);
 });
 
-const directed = (connector: string, source: string, target: string, direction: string | null) => ({
+type Kind = DiagramLine["source_end"]["kind"];
+const ended = (connector: string, source: string, target: string, from: Kind, to: Kind) => ({
   ...line(connector, "Association", source, target),
-  direction,
+  source_end: { kind: from },
+  target_end: { kind: to },
 });
 
-test("a bundle whose connectors agree on direction (in its own orientation) keeps it", () => {
+test("a single line takes the server's ends", () => {
+  const [drawn] = bundleLines([ended("{x}", "{A}", "{B}", "filled-diamond", "arrow")], new Set());
+  expect(drawn.ends).toEqual({ source: "filled-diamond", target: "arrow" });
+});
+
+test("a bundle whose connectors agree on their ends (in its own orientation) keeps them", () => {
   const drawn = bundleLines(
     [
-      directed("{x}", "{A}", "{B}", "Source -> Destination"),
-      directed("{y}", "{B}", "{A}", "Destination -> Source"),
+      ended("{x}", "{A}", "{B}", "diamond", "arrow"),
+      ended("{y}", "{B}", "{A}", "arrow", "diamond"),
     ],
     new Set(),
   );
@@ -92,18 +101,18 @@ test("a bundle whose connectors agree on direction (in its own orientation) keep
   expect(drawn[0]).toMatchObject({
     source: "{A}",
     target: "{B}",
-    direction: "Source -> Destination",
+    ends: { source: "diamond", target: "arrow" },
   });
 });
 
-test("a bundle whose connectors disagree on direction is mixed: no arrowheads", () => {
-  const ab = directed("{x}", "{A}", "{B}", "Source -> Destination");
-  const ba = directed("{y}", "{B}", "{A}", "Source -> Destination");
-  expect(bundleLines([ab, ba], new Set())[0].direction).toBe(MIXED);
-  const none = directed("{z}", "{A}", "{B}", "Unspecified");
-  expect(bundleLines([ab, none], new Set())[0].direction).toBe(MIXED);
-  const unset = directed("{w}", "{B}", "{A}", null);
-  expect(bundleLines([none, unset], new Set())[0].direction).toBe("Unspecified");
+test("a bundle whose connectors disagree on their ends is drawn plain", () => {
+  const ab = ended("{x}", "{A}", "{B}", "none", "arrow");
+  const ba = ended("{y}", "{B}", "{A}", "none", "arrow");
+  expect(bundleLines([ab, ba], new Set())[0].ends).toEqual(PLAIN);
+  const none = ended("{z}", "{A}", "{B}", "none", "none");
+  expect(bundleLines([ab, none], new Set())[0].ends).toEqual(PLAIN);
+  const back = ended("{w}", "{B}", "{A}", "arrow", "none");
+  expect(bundleLines([ab, back], new Set())[0].ends).toEqual({ source: "none", target: "arrow" });
 });
 
 test("bundleConnectors reads a bundle id back, and nothing else", () => {

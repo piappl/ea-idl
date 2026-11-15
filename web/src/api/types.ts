@@ -344,6 +344,29 @@ export interface components {
             /** Changed */
             changed: number;
         };
+        /**
+         * Compartment
+         * @description A run of rows below a class header, as the server renderer draws them, top to bottom.
+         *
+         *     ``attributes``: attribute rows; a ``title`` (``::Owner``) heads the attributes inherited from Owner.
+         *     ``stereotype-group``: attributes of one stereotype under their ``«stereotype»`` title. ``notes``: the class
+         *     notes the placement shows (``Notes=1``), wrapped. ``literals``: enumeration literals (the renderer draws none
+         *     for an EA Enumeration yet, so the server sends none).
+         */
+        Compartment: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "attributes" | "literals" | "notes" | "stereotype-group";
+            /**
+             * Rows
+             * @default []
+             */
+            rows: components["schemas"]["Row"][];
+            /** Title */
+            title?: string | null;
+        };
         /** ConnectorRef */
         ConnectorRef: {
             /** Guid */
@@ -478,6 +501,12 @@ export interface components {
             source: string;
             /** Source Card */
             source_card: string | null;
+            /**
+             * @default {
+             *       "kind": "none"
+             *     }
+             */
+            source_end: components["schemas"]["End"];
             /** Source Role */
             source_role: string | null;
             /** Stereotype */
@@ -486,6 +515,12 @@ export interface components {
             target: string;
             /** Target Card */
             target_card: string | null;
+            /**
+             * @default {
+             *       "kind": "none"
+             *     }
+             */
+            target_end: components["schemas"]["End"];
             /** Target Role */
             target_role: string | null;
             /** Type */
@@ -493,15 +528,20 @@ export interface components {
         };
         /** DiagramObject */
         DiagramObject: {
-            /**
-             * Attributes
-             * @default []
-             */
-            attributes: components["schemas"]["AttributeRow"][];
             /** Change */
             change?: ("new" | "modified") | null;
+            /**
+             * Compartments
+             * @default []
+             */
+            compartments: components["schemas"]["Compartment"][];
             /** Display Name */
             display_name?: string | null;
+            /**
+             * Drawn Height
+             * @default 0
+             */
+            drawn_height: number;
             /** Element */
             element: string | null;
             /** Fill */
@@ -514,11 +554,6 @@ export interface components {
             icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
             /** Kind */
             kind: string;
-            /**
-             * Literals
-             * @default []
-             */
-            literals: string[];
             /** Name */
             name: string | null;
             /** Notes */
@@ -528,6 +563,8 @@ export interface components {
              * @default 0
              */
             off_diagram: number;
+            /** Parent Name */
+            parent_name?: string | null;
             /** Rect */
             rect: [
                 number,
@@ -560,6 +597,18 @@ export interface components {
             stereotype: string | null;
             /** Type */
             type: string;
+        };
+        /**
+         * End
+         * @description What the server renderer draws at one end of a connector.
+         */
+        End: {
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "none" | "arrow" | "triangle" | "diamond" | "filled-diamond";
         };
         /** Event */
         Event: {
@@ -685,6 +734,16 @@ export interface components {
             rejected: string | null;
             /** Total */
             total: number;
+        };
+        /**
+         * Row
+         * @description One line of a compartment, exactly as the server SVG writes it (an attribute: ``+ name: type [0..*]``).
+         */
+        Row: {
+            /** Attribute */
+            attribute?: string | null;
+            /** Text */
+            text: string;
         };
         /** SessionInfo */
         SessionInfo: {

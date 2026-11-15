@@ -87,6 +87,13 @@ def _view_id(style_ex: str) -> Optional[str]:
     return view.split(" - ", 1)[0].strip() or None
 
 
+def link_navigability(end_style: Optional[str]) -> Optional[str]:
+    """The ``Navigable`` value (``Navigable``, ``Non-Navigable``, ``Unspecified``) of a connector end's
+    ``SourceStyle``/``DestStyle``; None when unset."""
+    match = re.search(r"(?:^|;)Navigable=([^;]+)", end_style or "")
+    return match.group(1) if match else None
+
+
 def parse_object_style(raw: Optional[str]) -> NativeObjectStyle:
     """
     Decode an EA ``ObjectStyle`` string into :class:`NativeObjectStyle`.
@@ -866,8 +873,6 @@ class NativeDiagramExtractor:
             style_ex = getattr(t_cn, "attr_styleex", None) or ""
             source_feature = re.search(r"(?:^|;)LFSP=(\{[^}]+\})([LR]);", style_ex)
             target_feature = re.search(r"(?:^|;)LFEP=(\{[^}]+\})([LR]);", style_ex)
-            source_nav = re.search(r"(?:^|;)Navigable=([^;]+)", getattr(t_cn, "attr_sourcestyle", None) or "")
-            target_nav = re.search(r"(?:^|;)Navigable=([^;]+)", getattr(t_cn, "attr_deststyle", None) or "")
             pdata1 = getattr(t_cn, "attr_pdata1", None) or ""
             association_class_id = int(pdata1) if pdata1.isdecimal() else None
 
@@ -884,8 +889,8 @@ class NativeDiagramExtractor:
                     source_object_id=t_cn.attr_start_object_id,
                     target_object_id=t_cn.attr_end_object_id,
                     direction=getattr(t_cn, "attr_direction", None) or None,
-                    source_navigability=source_nav.group(1) if source_nav else None,
-                    target_navigability=target_nav.group(1) if target_nav else None,
+                    source_navigability=link_navigability(getattr(t_cn, "attr_sourcestyle", None)),
+                    target_navigability=link_navigability(getattr(t_cn, "attr_deststyle", None)),
                     head_style=getattr(t_cn, "attr_headstyle", 0) or 0,
                     line_style=getattr(t_cn, "attr_linestyle", 0) or 0,
                     source_is_aggregate=getattr(t_cn, "attr_sourceisaggregate", 0) or 0,

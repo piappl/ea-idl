@@ -201,10 +201,129 @@ def test_editable_only_for_kinds_the_canvas_draws(s):
     assert diagram(s, _g(s, HEADER)).editable is True
 
 
-def test_message_not_editable_for_its_compartments(s):
-    """The message diagram groups stereotyped attributes («hibw», «lobw», «optional») and shows DataMessage's
-    inherited ones (AttInh=1): the canvas does not draw those, so the client shows the server SVG."""
-    assert diagram(s, _g(s, MESSAGE)).editable is False
+#: Every nafv4 diagram the canvas draws: classes and notes only, no Sequence diagram.
+CANVAS_DIAGRAMS = {"identifier", "header", "L7", "flexible", "message", "measurement", "sequences", "uuid", "recursion"}
+
+
+def test_editable_diagrams(s):
+    """Compartments come from the server now: the diagrams with stereotype groups and inherited attributes
+    (message, measurement, ...) are drawn on the canvas too."""
+    editable = {d.values.get("attr_name") for d in s.working.records("t_diagram") if diagram(s, guid_of(d)).editable}
+    assert editable == CANVAS_DIAGRAMS
+
+
+#: The canvas end kind of each marker the server SVG draws.
+_MARKER_ENDS = {
+    "arrow-open": "arrow",
+    "arrow-open-start": "arrow",
+    "arrow-generalization": "triangle",
+    "diamond-open-start": "diamond",
+    "diamond-open-end": "diamond",
+    "diamond-filled-start": "filled-diamond",
+    "diamond-filled-end": "filled-diamond",
+}
+_SIGNS = ("+ ", "- ", "# ", "~ ")
+
+
+def _merged(texts):
+    """SVG texts with each visibility sign joined to its attribute label, as a compartment row holds them."""
+    out = []
+    for t in texts:
+        if out and out[-1] in _SIGNS:
+            out[-1] += t
+        else:
+            out.append(t)
+    return out
+
+
+def _short(name):
+    return name.rsplit("::", 1)[-1]
+
+
+def _assert_parity(s, guid):
+    """The canvas data equals the server SVG: per object its header texts, its compartment texts in order and its
+    drawn box height; per line its end markers."""
+    v = diagram(s, guid)
+    svg = render_working(s, [guid])[guid].svg
+    groups = {
+        m.group(1): m.group(2)
+        for m in re.finditer(r'<g class="node-[^"]*"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)
+    }
+    checked = 0
+    for o in v.objects:
+        if o.element is None or o.kind == "Note":
+            assert o.compartments == []
+            continue
+        body = groups[o.element]
+        texts = _merged(re.findall(r"<text[^>]*>([^<]*)</text>", body))
+        rows = [t for c in o.compartments for t in ([c.title] if c.title else []) + [r.text for r in c.rows]]
+        header = texts[: len(texts) - len(rows)]
+        assert texts[len(header) :] == rows, (o.name, texts, rows)
+        stereo = [f"«{','.join(_short(n) for n in o.stereotypes)}»"] if o.stereotypes else []
+        names = header[(1 if o.parent_name else 0) + len(stereo) :]
+        assert header == ([o.parent_name] if o.parent_name else []) + stereo + names, (o.name, header)
+        assert " ".join(names) == o.display_name, (o.name, header)
+        height = re.search(r'<rect [^>]*height="([^"]+)"', body).group(1)
+        assert float(height) == o.drawn_height, o.name
+        for c in o.compartments:
+            for r in c.rows:
+                if c.kind != "notes":
+                    assert r.attribute is not None and r.text[:2] in _SIGNS
+        checked += 1
+    connectors = {
+        m.group(1): m.group(2)
+        for m in re.finditer(r'<g class="connector"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)
+    }
+    for line in v.lines:
+        path = re.search(r"<path [^>]*>", connectors[line.connector]).group(0)
+        ends = []
+        for side in ("start", "end"):
+            m = re.search(rf'marker-{side}="url\(#([^)]+)\)"', path)
+            ends.append(_MARKER_ENDS[m.group(1)] if m else "none")
+        assert [line.source_end.kind, line.target_end.kind] == ends, (line.connector, line.type)
+    return v, checked
+
+
+def test_compartments_and_ends_match_server_svg(s):
+    """Over every diagram the canvas draws: compartment texts, header texts, box heights and end markers."""
+    rows = groups = 0
+    for d in s.working.records("t_diagram"):
+        if d.values.get("attr_name") not in CANVAS_DIAGRAMS:
+            continue
+        v, checked = _assert_parity(s, guid_of(d))
+        assert checked
+        rows += sum(len(c.rows) for o in v.objects for c in o.compartments)
+        groups += sum(c.kind == "stereotype-group" for o in v.objects for c in o.compartments)
+    assert rows > 50 and groups > 3
+
+
+def test_message_compartments(s):
+    by_name = {o.name: o for o in diagram(s, _g(s, MESSAGE)).objects}
+    data = by_name["DataMessage"]
+    assert diagram(s, _g(s, MESSAGE)).editable
+    inherited = [c for c in data.compartments if c.title == "::Message"]
+    assert inherited and inherited[0].kind == "attributes"
+    assert [r.text for r in inherited[0].rows] == [
+        "+ header: MessageHeader",
+        "+ nationality: Nationality",
+        "+ uuid: AnyGUID",
+    ]
+    store = by_name["Store"]
+    assert [c.kind for c in store.compartments] == ["attributes", "stereotype-group"]
+    assert store.compartments[1].title == "«optional»"
+    assert store.compartments[0].rows[0].text == "+ one: Identifier"
+    assert store.compartments[0].rows[1].text == "+ sequence_bound: Identifier [1..5]"
+    # on L7 EA grows DataMessage's box for its inherited rows; the stored placement is left as it is
+    l7 = next(guid_of(d) for d in s.working.records("t_diagram") if d.values.get("attr_name") == "L7")
+    grown = next(o for o in diagram(s, l7).objects if o.name == "DataMessage")
+    assert grown.drawn_height > grown.rect[3] - grown.rect[1]
+
+
+def test_message_ends(s):
+    lines = diagram(s, _g(s, MESSAGE)).lines
+    kinds = {(line.type, line.source_end.kind, line.target_end.kind) for line in lines}
+    assert ("Generalization", "none", "triangle") in kinds
+    assert any(t == "Association" and "arrow" in (a, b) for t, a, b in kinds)
 
 
 def _replace(s, monkeypatch, record, **values):
@@ -232,34 +351,92 @@ def _ident_attribute(s):
     )
 
 
-def test_hidden_attributes_not_editable(s, monkeypatch):
+def test_hidden_attributes(s, monkeypatch):
     d = s.working.resolve(s.find(_g(s, IDENT), kinds=("diagram",)))
     _replace(s, monkeypatch, d, attr_pdata=(d.values.get("attr_pdata") or "").replace("HideAtts=0", "HideAtts=1"))
     assert "HideAtts=1" in s.working.get(d.table, d.key).values["attr_pdata"]
-    assert diagram(s, _g(s, IDENT)).editable is False
+    v, _ = _assert_parity(s, _g(s, IDENT))
+    assert v.editable is True
+    assert all(o.compartments == [] for o in v.objects)
 
 
-@pytest.mark.parametrize("flag", ["AttPub=0", "AttPri=0", "AttPro=0", "AttPkg=0", "AttInh=1"])
-def test_filtered_attributes_not_editable(s, monkeypatch, flag):
+@pytest.mark.parametrize("flag", ["AttPub=0", "AttPri=0", "AttPro=0", "AttPkg=0", "AttInh=1", "Notes=1"])
+def test_filtered_attributes(s, monkeypatch, flag):
     row = _ident_placement(s, "Model::core::data::IdentifierOrName")
     _replace(s, monkeypatch, row, attr_objectstyle=(row.values.get("attr_objectstyle") or "") + flag + ";")
-    assert diagram(s, _g(s, IDENT)).editable is False
+    v, _ = _assert_parity(s, _g(s, IDENT))
+    assert v.editable is True
+    ion = next(o for o in v.objects if o.name == "IdentifierOrName")
+    if flag == "AttPub=0":
+        assert ion.compartments == []
+
+
+def test_notes_compartment(s, monkeypatch):
+    """A placement with ``Notes=1`` shows its class notes, wrapped, below the attributes."""
+    row = _ident_placement(s, "Model::core::data::IdentifierOrName")
+    element = s.working.resolve(s.find("Model::core::data::IdentifierOrName", kinds=("element",)))
+    _replace(
+        s,
+        monkeypatch,
+        row,
+        attr_objectstyle=(row.values.get("attr_objectstyle") or "") + "Notes=1;",
+        attr_rectbottom=row.values["attr_rectbottom"] - 80,
+    )
+    _replace(s, monkeypatch, element, attr_note="Either an identifier or a name, " * 3)
+    v, _ = _assert_parity(s, _g(s, IDENT))
+    ion = next(o for o in v.objects if o.name == "IdentifierOrName")
+    assert ion.compartments[-1].kind == "notes"
+    assert len(ion.compartments[-1].rows) > 1
+    assert all(r.attribute is None for r in ion.compartments[-1].rows)
 
 
 @pytest.mark.parametrize("scope", ["Private", "Protected", "Package"])
-def test_non_public_attribute_not_editable(s, monkeypatch, scope):
+def test_non_public_attribute(s, monkeypatch, scope):
     _replace(s, monkeypatch, _ident_attribute(s), attr_scope=scope)
-    assert diagram(s, _g(s, IDENT)).editable is False
+    v, _ = _assert_parity(s, _g(s, IDENT))
+    ion = next(o for o in v.objects if o.name == "IdentifierOrName")
+    sign = {"Private": "-", "Protected": "#", "Package": "~"}[scope]
+    assert f"{sign} identifier: Identifier" in [r.text for c in ion.compartments for r in c.rows]
 
 
-def test_stereotyped_attribute_not_editable(s, monkeypatch):
+def test_stereotyped_attribute(s, monkeypatch):
     _replace(s, monkeypatch, _ident_attribute(s), attr_stereotype="optional")
-    assert diagram(s, _g(s, IDENT)).editable is False
+    v, _ = _assert_parity(s, _g(s, IDENT))
+    ion = next(o for o in v.objects if o.name == "IdentifierOrName")
+    assert [(c.kind, c.title) for c in ion.compartments] == [("attributes", None), ("stereotype-group", "«optional»")]
+    attribute = guid_of(_ident_attribute(s))
+    assert ion.compartments[1].rows[0].attribute == attribute
 
 
-def test_public_unstereotyped_attribute_stays_editable(s, monkeypatch):
-    _replace(s, monkeypatch, _ident_attribute(s), attr_scope="Public", attr_stereotype=None)
-    assert diagram(s, _g(s, IDENT)).editable is True
+def test_parent_name_when_general_class_is_not_placed(s):
+    s.run("remove_from_diagram", diagram=_g(s, MESSAGE), element="Model::core::message::Message")
+    v, _ = _assert_parity(s, _g(s, MESSAGE))
+    assert next(o for o in v.objects if o.name == "DataMessage").parent_name == "Message"
+
+
+@pytest.mark.parametrize(
+    ("values", "ends"),
+    [
+        ({"attr_connector_type": "Aggregation"}, ("none", "diamond")),
+        ({"attr_connector_type": "Composition"}, ("none", "filled-diamond")),
+        ({"attr_sourceisaggregate": 2}, ("filled-diamond", "none")),
+        ({"attr_sourceisaggregate": 1, "attr_destisaggregate": 0}, ("diamond", "none")),
+        ({"attr_direction": "Bi-Directional", "attr_sourcestyle": None, "attr_deststyle": None}, ("arrow", "arrow")),
+        ({"attr_direction": "Unspecified", "attr_deststyle": "Navigable=Navigable;"}, ("none", "arrow")),
+        ({"attr_direction": "Source -> Destination", "attr_deststyle": "Navigable=Non-Navigable;"}, ("none", "none")),
+        ({"attr_connector_type": "Dependency"}, ("none", "arrow")),
+        ({"attr_connector_type": "Realisation"}, ("none", "triangle")),
+        ({"attr_connector_type": "NoteLink"}, ("none", "none")),
+    ],
+)
+def test_connector_ends(s, monkeypatch, values, ends):
+    guid = _g(s, IDENT)
+    line = next(line for line in diagram(s, guid).lines if line.type == "Association")
+    conn = s.working.get("t_connector", line.connector)
+    _replace(s, monkeypatch, conn, **values)
+    v, _ = _assert_parity(s, guid)
+    changed = next(x for x in v.lines if x.connector == line.connector)
+    assert (changed.source_end.kind, changed.target_end.kind) == ends
 
 
 def test_note_fill_matches_renderer(s):

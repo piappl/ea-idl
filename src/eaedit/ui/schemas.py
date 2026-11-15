@@ -120,6 +120,36 @@ class Details(BaseModel):
     idl_kind: str | None = None
 
 
+class Row(BaseModel):
+    """One line of a compartment, exactly as the server SVG writes it (an attribute: ``+ name: type [0..*]``)."""
+
+    text: str
+    #: The attribute this row shows; None for other rows (a note line).
+    attribute: str | None = None
+
+
+class Compartment(BaseModel):
+    """A run of rows below a class header, as the server renderer draws them, top to bottom.
+
+    ``attributes``: attribute rows; a ``title`` (``::Owner``) heads the attributes inherited from Owner.
+    ``stereotype-group``: attributes of one stereotype under their ``«stereotype»`` title. ``notes``: the class
+    notes the placement shows (``Notes=1``), wrapped. ``literals``: enumeration literals (the renderer draws none
+    for an EA Enumeration yet, so the server sends none)."""
+
+    kind: Literal["attributes", "literals", "notes", "stereotype-group"]
+    title: str | None = None
+    rows: list[Row] = []
+
+
+EndKind = Literal["none", "arrow", "triangle", "diamond", "filled-diamond"]
+
+
+class End(BaseModel):
+    """What the server renderer draws at one end of a connector."""
+
+    kind: EndKind = "none"
+
+
 class DiagramObject(BaseModel):
     element: str | None
     kind: str
@@ -128,8 +158,14 @@ class DiagramObject(BaseModel):
     rect: tuple[int, int, int, int]
     z: int
     notes: str | None
-    attributes: list[AttributeRow] = []
-    literals: list[str] = []
+    #: Below the header, top to bottom, as the server renderer draws them (empty for notes and other shapes).
+    compartments: list[Compartment] = []
+    #: The general class the server renderer names above the header (italic): a generalization target that is
+    #: not on the diagram.
+    parent_name: str | None = None
+    #: Height the server renderer draws the box with: EA grows an undersized class to show all its attribute
+    #: rows. ``rect`` stays the stored placement.
+    drawn_height: int = 0
     off_diagram: int = 0
     #: CSS fill as the server renderer draws it: the object's EA fill, else its stereotype's; None for notes and
     #: dangling objects without an EA fill (the canvas uses its theme there).
@@ -170,6 +206,9 @@ class DiagramLine(BaseModel):
     #: Texts the server SVG draws at the line's middle: the name above it, «stereotype» below it.
     mid_top: str | None = None
     mid_bottom: str | None = None
+    #: What the server renderer draws at the source and target end (arrowhead, triangle, diamond).
+    source_end: End = End()
+    target_end: End = End()
 
 
 class DiagramView(BaseModel):

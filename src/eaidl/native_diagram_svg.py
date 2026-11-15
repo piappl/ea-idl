@@ -43,6 +43,7 @@ import textwrap
 import xml.etree.ElementTree as ET
 from html import unescape
 from html.parser import HTMLParser
+from dataclasses import dataclass
 from io import StringIO
 from typing import Dict, List, Optional, Tuple
 
@@ -702,6 +703,95 @@ def _ea_attribute_rows(node: NativeDiagramNode) -> List[Tuple[NativeDiagramAttri
         previous_stereotype = attribute.stereotype
         previous_owner = attribute.inherited_from
     return rows
+
+
+def ea_drawn_node(node: NativeDiagramNode, hide_attributes: bool) -> NativeDiagramNode:
+    """*node* as the EA detail renderer draws it on a non-sequence diagram: a diagram that hides attributes
+    (``HideAtts=1``) drops a class's attributes, and an undersized class box grows to show its whole
+    attribute compartment, as EA does when exporting."""
+    if hide_attributes and node.object_type == "Class":
+        node = node.model_copy(update={"attributes": []})
+    rows = _ea_attribute_rows(node) if node.object_type == "Class" else []
+    required_height = rows[-1][1] + 8 if rows else 0
+    current_height = node.rect_top - node.rect_bottom
+    if required_height > current_height:
+        node = node.model_copy(update={"rect_bottom": node.rect_top - required_height})
+    return node
+
+
+def ea_visibility_symbol(visibility: Optional[str]) -> str:
+    """The sign EA writes before an attribute of this scope: ``-``, ``#``, ``~``, else ``+``."""
+    return {"Private": "-", "Protected": "#", "Package": "~"}.get(visibility, "+")
+
+
+def ea_attribute_label(attr: NativeDiagramAttribute) -> str:
+    """``name: type [lower..upper]`` as EA writes an attribute row; the multiplicity is left out for 1..1 and
+    when unset."""
+    bounds = (
+        f" [{attr.lower_bound or ''}..{attr.upper_bound or ''}]"
+        if (attr.lower_bound or attr.upper_bound) and (attr.lower_bound, attr.upper_bound) != ("1", "1")
+        else ""
+    )
+    return f"{attr.name}: {attr.type}{bounds}"
+
+
+@dataclass(frozen=True)
+class EaCompartmentText:
+    """One text the EA detail renderer writes below a class header, top to bottom.
+
+    ``kind`` is ``stereotype`` (a «stereotype» group heading), ``owner`` (the ``::Owner`` heading of inherited
+    attributes), ``attribute`` (a row: ``symbol`` then ``text``) or ``note`` (a notes compartment line);
+    ``baseline`` is relative to the node's top.
+    """
+
+    kind: str
+    text: str
+    baseline: float
+    symbol: str = ""
+    attribute: Optional[NativeDiagramAttribute] = None
+
+
+def ea_compartment_texts(node: NativeDiagramNode, style) -> Tuple[List[EaCompartmentText], Optional[float]]:
+    """The texts of *node*'s attribute and notes compartments as the EA detail renderer writes them, and the
+    offset from the node's top of the line above the notes compartment (None without one)."""
+    _, _, width, height = _ea_to_svg(node)
+    header_height = min(height, _ea_detail_header_height(node))
+    texts: List[EaCompartmentText] = []
+    last_row = None
+    previous_stereotype = None
+    previous_owner = None
+    for attr, baseline in _ea_attribute_rows(node):
+        if baseline > height - 5:
+            break
+        new_owner = bool(attr.inherited_from and attr.inherited_from != previous_owner)
+        if attr.stereotype and attr.stereotype != previous_stereotype:
+            heading = baseline - 13 - (16 if new_owner else 0)
+            texts.append(EaCompartmentText("stereotype", f"«{attr.stereotype}»", heading, "", attr))
+        if new_owner:
+            texts.append(EaCompartmentText("owner", f"::{attr.inherited_from}", baseline - 13, "", attr))
+        symbol = ea_visibility_symbol(attr.visibility)
+        texts.append(EaCompartmentText("attribute", ea_attribute_label(attr), baseline, symbol, attr))
+        last_row = baseline
+        previous_stereotype = attr.stereotype
+        previous_owner = attr.inherited_from
+
+    note_top = None
+    if node.style.extra.get("Notes") not in (None, "0") and bool(node.note_text):
+        top = last_row + 8 if last_row is not None else header_height
+        if top < height - 8:
+            note_top = top
+            font_size = style.note_font_size
+            lines = [
+                line
+                for para in _plain_note_lines(node.note_text or "")
+                for line in _wrap_ea_text(para, width - 15, font_size)
+            ]
+            max_lines = max(1, int((height - top - 16) / 13))
+            if len(lines) > max_lines:
+                lines = lines[:max_lines]
+                lines[-1] = lines[-1].rstrip(". ") + "…"
+            texts.extend(EaCompartmentText("note", line, top + 27 + index * 13) for index, line in enumerate(lines))
+    return texts, note_top
 
 
 def _feature_anchor(
@@ -1438,74 +1528,54 @@ def _render_ea_detail_node(parent: ET.Element, node: NativeDiagramNode, style) -
                 **{"font-family": style.font_family, "font-size": "10", "font-style": "italic", "fill": header_text},
             ).text = line
 
-    shown_rows = []
-    previous_stereotype = None
-    previous_owner = None
-    for attr, baseline in _ea_attribute_rows(node):
-        if baseline > height - 5:
-            break
-        new_owner = bool(attr.inherited_from and attr.inherited_from != previous_owner)
-        if attr.stereotype and attr.stereotype != previous_stereotype:
+    texts, note_top = ea_compartment_texts(node, style)
+    for text in texts:
+        if text.kind == "note":
+            continue
+        if text.kind == "stereotype":
             ET.SubElement(
                 g,
                 "text",
                 x=str(x + 12),
-                y=str(y + baseline - 13 - (16 if new_owner else 0)),
+                y=str(y + text.baseline),
                 **{"font-family": style.font_family, "font-size": "10", "fill": header_text},
-            ).text = f"«{attr.stereotype}»"
-        if new_owner:
+            ).text = text.text
+        elif text.kind == "owner":
             ET.SubElement(
                 g,
                 "text",
                 x=str(x + 5),
-                y=str(y + baseline - 13),
+                y=str(y + text.baseline),
                 **{"font-family": style.font_family, "font-size": "10", "font-style": "italic", "fill": header_text},
-            ).text = f"::{attr.inherited_from}"
-        bounds = (
-            f" [{attr.lower_bound or ''}..{attr.upper_bound or ''}]"
-            if (attr.lower_bound or attr.upper_bound) and (attr.lower_bound, attr.upper_bound) != ("1", "1")
-            else ""
+            ).text = text.text
+        elif text.kind == "attribute":
+            ET.SubElement(
+                g,
+                "text",
+                x=str(x + 5),
+                y=str(y + text.baseline),
+                **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
+            ).text = text.symbol + " "
+            ET.SubElement(
+                g,
+                "text",
+                x=str(x + 22),
+                y=str(y + text.baseline),
+                **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
+            ).text = text.text
+    if note_top is not None:
+        ET.SubElement(
+            g, "line", x1=str(x), x2=str(x + width), y1=str(y + note_top), y2=str(y + note_top), stroke=border
         )
-        label = f"{attr.name}: {attr.type}{bounds}"
-        visibility_symbol = {"Private": "-", "Protected": "#", "Package": "~"}.get(attr.visibility, "+")
-        ET.SubElement(
-            g,
-            "text",
-            x=str(x + 5),
-            y=str(y + baseline),
-            **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
-        ).text = visibility_symbol + " "
-        ET.SubElement(
-            g,
-            "text",
-            x=str(x + 22),
-            y=str(y + baseline),
-            **{"font-family": style.font_family, "font-size": str(style.attr_font_size), "fill": attribute_text},
-        ).text = label
-        shown_rows.append(baseline)
-        previous_stereotype = attr.stereotype
-        previous_owner = attr.inherited_from
-
-    if show_note:
-        note_top = y + (shown_rows[-1] + 8 if shown_rows else header_height)
-        if note_top < y + height - 8:
-            ET.SubElement(g, "line", x1=str(x), x2=str(x + width), y1=str(note_top), y2=str(note_top), stroke=border)
-            raw = node.note_text or ""
-            note_height = y + height - note_top
-            font_size = style.note_font_size
-            lines = [line for para in _plain_note_lines(raw) for line in _wrap_ea_text(para, width - 15, font_size)]
-            max_lines = max(1, int((note_height - 16) / 13))
-            if len(lines) > max_lines:
-                lines = lines[:max_lines]
-                lines[-1] = lines[-1].rstrip(". ") + "…"
-            for index, line in enumerate(lines):
-                ET.SubElement(
-                    g,
-                    "text",
-                    x=str(x + 10),
-                    y=str(note_top + 27 + index * 13),
-                    **{"font-family": style.font_family, "font-size": str(font_size), "fill": description_text},
-                ).text = line
+    for text in texts:
+        if text.kind == "note":
+            ET.SubElement(
+                g,
+                "text",
+                x=str(x + 10),
+                y=str(y + text.baseline),
+                **{"font-family": style.font_family, "font-size": str(style.note_font_size), "fill": description_text},
+            ).text = text.text
 
 
 def _render_class_node(parent: ET.Element, node: NativeDiagramNode, style) -> None:
@@ -2017,6 +2087,76 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
         ).text = line
 
 
+def connector_end_markers(
+    ctype: str,
+    direction: Optional[str],
+    source_navigability: Optional[str],
+    target_navigability: Optional[str],
+    source_is_aggregate: int,
+    target_is_aggregate: int,
+    ea_detail_nodes: bool,
+    stroke: str = "",
+) -> Tuple[Optional[str], Optional[str]]:
+    """The ids of the markers (see ``_build_defs``) a connector of type *ctype* gets at its source and target
+    end, from its direction, its ends' ``Navigable`` style and aggregation (1 shared, 2 composite); None for a
+    plain end. *stroke* picks a state flow's arrow colour."""
+
+    def navigable(setting: Optional[str], default: bool) -> bool:
+        if setting == "Navigable":
+            return True
+        if setting == "Non-Navigable":
+            return False
+        return default
+
+    is_aggregation = ctype in ("Aggregation", "Composition")
+    start: Optional[str] = None
+    end: Optional[str] = None
+    source_arrow = navigable(source_navigability, direction in ("Destination -> Source", "Bi-Directional"))
+    target_arrow = navigable(target_navigability, direction in ("Source -> Destination", "Bi-Directional"))
+    if ctype in ("Generalization", "Realisation"):
+        end = "arrow-generalization"
+    elif is_aggregation or source_is_aggregate or target_is_aggregate:
+        if source_is_aggregate:
+            kind = "filled" if source_is_aggregate == 2 else "open"
+            start = f"diamond-{kind}-start"
+        if target_is_aggregate or is_aggregation and not source_is_aggregate:
+            kind = "filled" if target_is_aggregate == 2 or ctype == "Composition" else "open"
+            end = f"diamond-{kind}-end"
+        # EA exports diamond links with a plain line at the opposite end
+        # (26/26 diamond groups across the reference exports), even when the
+        # role style says Navigable; no navigability arrow is added there.
+    elif ctype == "ControlFlow" and ea_detail_nodes:
+        end = "arrow-control"
+    elif ctype == "InformationFlow" and ea_detail_nodes:
+        end = "arrow-information"
+    elif ctype == "ObjectFlow" and ea_detail_nodes:
+        end = "arrow-information"
+    elif ctype == "StateFlow" and ea_detail_nodes:
+        end = (
+            "arrow-state-action"
+            if stroke == "#ff0000"
+            else "arrow-state-cancel"
+            if stroke == "#ff4500"
+            else "arrow-state"
+        )
+    elif ctype in ("Usage", "Dependency", "Abstraction", "StateFlow", "ControlFlow", "InformationFlow"):
+        end = "arrow-open"
+    elif ctype != "NoteLink":
+        if ctype in ("Association", "Aggregation", "Composition"):
+            if source_arrow:
+                start = "arrow-open-start"
+            if target_arrow:
+                end = "arrow-open"
+        elif direction == "Source -> Destination":
+            end = "arrow-open"
+        elif direction == "Destination -> Source":
+            start = "arrow-open-start"
+        elif direction == "Bi-Directional":
+            start = "arrow-open-start"
+            end = "arrow-open"
+    return start, end
+
+
 def _render_connector(
     parent: ET.Element,
     conn: NativeDiagramConnector,
@@ -2124,7 +2264,6 @@ def _render_connector(
     ctype = conn.connector_type or "Association"
     is_note_link = ctype == "NoteLink"
     is_generalisation = ctype == "Generalization"
-    is_aggregation = ctype in ("Aggregation", "Composition")
     sx, sy, sw, sh = _ea_to_svg(src)
     tx, ty, tw, th = _ea_to_svg(tgt)
     if src.object_type == "MergeNode" and tgt.object_type == "Synchronization":
@@ -2328,56 +2467,20 @@ def _render_connector(
     elif ctype == "InformationFlow" and style.ea_detail_nodes:
         path_attrs["stroke-dasharray"] = "6,3"
 
-    def navigable(setting: Optional[str], default: bool) -> bool:
-        if setting == "Navigable":
-            return True
-        if setting == "Non-Navigable":
-            return False
-        return default
-
-    source_arrow = navigable(conn.source_navigability, conn.direction in ("Destination -> Source", "Bi-Directional"))
-    target_arrow = navigable(conn.target_navigability, conn.direction in ("Source -> Destination", "Bi-Directional"))
-    if is_generalisation or ctype == "Realisation":
-        path_attrs["marker-end"] = "url(#arrow-generalization)"
-    elif is_aggregation or conn.source_is_aggregate or conn.target_is_aggregate:
-        if conn.source_is_aggregate:
-            kind = "filled" if conn.source_is_aggregate == 2 else "open"
-            path_attrs["marker-start"] = f"url(#diamond-{kind}-start)"
-        if conn.target_is_aggregate or is_aggregation and not conn.source_is_aggregate:
-            kind = "filled" if conn.target_is_aggregate == 2 or ctype == "Composition" else "open"
-            path_attrs["marker-end"] = f"url(#diamond-{kind}-end)"
-        # EA exports diamond links with a plain line at the opposite end
-        # (26/26 diamond groups across the reference exports), even when the
-        # role style says Navigable; no navigability arrow is added there.
-    elif ctype == "ControlFlow" and style.ea_detail_nodes:
-        path_attrs["marker-end"] = "url(#arrow-control)"
-    elif ctype == "InformationFlow" and style.ea_detail_nodes:
-        path_attrs["marker-end"] = "url(#arrow-information)"
-    elif ctype == "ObjectFlow" and style.ea_detail_nodes:
-        path_attrs["marker-end"] = "url(#arrow-information)"
-    elif ctype == "StateFlow" and style.ea_detail_nodes:
-        path_attrs["marker-end"] = (
-            "url(#arrow-state-action)"
-            if stroke == "#ff0000"
-            else "url(#arrow-state-cancel)"
-            if stroke == "#ff4500"
-            else "url(#arrow-state)"
-        )
-    elif ctype in ("Usage", "Dependency", "Abstraction", "StateFlow", "ControlFlow", "InformationFlow"):
-        path_attrs["marker-end"] = "url(#arrow-open)"
-    elif not is_note_link:
-        if ctype in ("Association", "Aggregation", "Composition"):
-            if source_arrow:
-                path_attrs["marker-start"] = "url(#arrow-open-start)"
-            if target_arrow:
-                path_attrs["marker-end"] = "url(#arrow-open)"
-        elif conn.direction == "Source -> Destination":
-            path_attrs["marker-end"] = "url(#arrow-open)"
-        elif conn.direction == "Destination -> Source":
-            path_attrs["marker-start"] = "url(#arrow-open-start)"
-        elif conn.direction == "Bi-Directional":
-            path_attrs["marker-start"] = "url(#arrow-open-start)"
-            path_attrs["marker-end"] = "url(#arrow-open)"
+    marker_start, marker_end = connector_end_markers(
+        ctype,
+        conn.direction,
+        conn.source_navigability,
+        conn.target_navigability,
+        conn.source_is_aggregate,
+        conn.target_is_aggregate,
+        style.ea_detail_nodes,
+        stroke,
+    )
+    if marker_start:
+        path_attrs["marker-start"] = f"url(#{marker_start})"
+    if marker_end:
+        path_attrs["marker-end"] = f"url(#{marker_end})"
 
     ET.SubElement(g, "path", **path_attrs)
     detail_label_color = "#595959" if style.ea_detail_nodes and style.respect_ea_colors else style.node_border_color
@@ -2771,16 +2874,7 @@ def render_svg(diagram: NativeDiagram, style=None) -> str:
         # EA enlarges an undersized class box to show its full attribute
         # compartment when exporting.  Apply the effective bounds before
         # routing connectors, so links clip to the same visible rectangle.
-        expanded_nodes = []
-        for node in diagram.nodes:
-            if diagram.hide_attributes and node.object_type == "Class":
-                node = node.model_copy(update={"attributes": []})
-            rows = _ea_attribute_rows(node) if node.object_type == "Class" else []
-            required_height = rows[-1][1] + 8 if rows else 0
-            current_height = node.rect_top - node.rect_bottom
-            if required_height > current_height:
-                node = node.model_copy(update={"rect_bottom": node.rect_top - required_height})
-            expanded_nodes.append(node)
+        expanded_nodes = [ea_drawn_node(node, diagram.hide_attributes) for node in diagram.nodes]
         diagram = diagram.model_copy(update={"nodes": expanded_nodes})
 
     node_map: Dict[int, NativeDiagramNode] = {n.object_id: n for n in diagram.nodes}

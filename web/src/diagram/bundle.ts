@@ -1,4 +1,5 @@
 import type { DiagramView } from "../api/client";
+import type { EndKind } from "./labels";
 
 export type DiagramLine = DiagramView["lines"][number];
 
@@ -11,17 +12,19 @@ export type DrawnLine = {
   connectors: string[];
   label: string | null;
   /**
-   * EA's direction, for the arrowheads, in this line's source to target orientation; for a
-   * bundle the one all its connectors share, or `MIXED` when they disagree.
+   * What the server SVG draws at this line's source and target end; for a bundle the ends all its
+   * connectors share in its orientation, or none when they disagree.
    */
-  direction: string | null;
+  ends: Ends;
   /** What the server SVG writes at the line's middle (name above, «stereotype» below); none on a bundle. */
   midTop: string | null;
   midBottom: string | null;
 };
 
-/** The direction of a bundle whose connectors point different ways: drawn without arrowheads. */
-export const MIXED = "Mixed";
+export type Ends = { source: EndKind; target: EndKind };
+
+/** The ends of a bundle whose connectors disagree: drawn plain. */
+export const PLAIN: Ends = { source: "none", target: "none" };
 
 const BUNDLE = "b:";
 
@@ -32,16 +35,11 @@ export const bundleId = (connectors: string[]) => `${BUNDLE}${[...connectors].so
 export const bundleConnectors = (id: string): string[] | null =>
   id.startsWith(BUNDLE) ? id.slice(BUNDLE.length).split(",") : null;
 
-const FLIP: Record<string, string> = {
-  "Source -> Destination": "Destination -> Source",
-  "Destination -> Source": "Source -> Destination",
-};
-
-/** The line's direction as seen from `source` to the other end; unset counts as "Unspecified". */
-const directionFrom = (l: DiagramLine, source: string) => {
-  const d = l.direction ?? "Unspecified";
-  return l.source === source ? d : (FLIP[d] ?? d);
-};
+/** The line's ends as seen from `source` to the other end. */
+const endsFrom = (l: DiagramLine, source: string): Ends =>
+  l.source === source
+    ? { source: l.source_end.kind, target: l.target_end.kind }
+    : { source: l.target_end.kind, target: l.source_end.kind };
 
 /** `type|a|b` with a < b: the same for a line and its reverse. */
 export const pairKey = (l: Pick<DiagramLine, "type" | "source" | "target">) => {
@@ -56,7 +54,7 @@ const single = (l: DiagramLine): DrawnLine => ({
   target: l.target,
   connectors: [l.connector],
   label: l.target_role ?? null,
-  direction: l.direction ?? null,
+  ends: endsFrom(l, l.source),
   midTop: l.mid_top ?? null,
   midBottom: l.mid_bottom ?? null,
 });
@@ -82,7 +80,7 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
     }
     const connectors = group.map((l) => l.connector).sort();
     const source = group[0].source;
-    const directions = new Set(group.map((l) => directionFrom(l, source)));
+    const ends = new Set(group.map((l) => JSON.stringify(endsFrom(l, source))));
     drawn.push({
       id: bundleId(connectors),
       type: group[0].type,
@@ -90,7 +88,7 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       target: group[0].target,
       connectors,
       label: `×${group.length}`,
-      direction: directions.size === 1 ? [...directions][0] : MIXED,
+      ends: ends.size === 1 ? endsFrom(group[0], source) : PLAIN,
       midTop: null,
       midBottom: null,
     });

@@ -19,8 +19,23 @@ from eacore.backends.sql import SqlBackend
 from eacore.catalogue import CatalogueSet
 from eacore.xmi.materialise import materialise
 from eaidl.config import NativeDiagramStyleConfig
-from eaidl.native_diagram_extractor import NativeDiagramExtractor, _parse_kv, parse_link_geometry
-from eaidl.native_diagram_svg import ea_text_width, node_fill, render_svg
+from eaidl.native_diagram_extractor import (
+    NativeDiagramExtractor,
+    _parse_kv,
+    link_navigability,
+    parse_link_geometry,
+    parse_object_style,
+)
+from eaidl.native_diagram_svg import (  # the renderer's own node types: eaedit reaches eaidl only through here
+    NativeDiagramAttribute,
+    NativeDiagramNode,
+    connector_end_markers,
+    ea_compartment_texts,
+    ea_drawn_node,
+    ea_text_width,
+    node_fill,
+    render_svg,
+)
 
 
 @dataclass
@@ -80,25 +95,159 @@ def label_slots(geometry: str | None) -> dict[str, bool]:
     return {name: slot.hidden for name, slot in parse_link_geometry(geometry, None).labels.items()}
 
 
-#: The diagram-object style flag that, at ``0``, makes the renderer drop attributes of each visibility.
-_VISIBILITY_FLAGS = ("AttPub", "AttPri", "AttPro", "AttPkg")
-
-
 def hides_attributes(pdata: str | None) -> bool:
     """Whether a diagram's ``PDATA`` hides class attribute compartments (``HideAtts=1``), as the renderer reads it."""
     return _parse_kv(pdata).get("HideAtts") == "1"
 
 
-def filters_attributes(objectstyle: str | None) -> bool:
-    """Whether a diagram object's style changes which attributes the renderer shows: it drops a visibility
-    (``AttPub=0``, ``AttPri=0``, ...) or adds inherited ones (``AttInh=1``)."""
-    style = _parse_kv(objectstyle)
-    return style.get("AttInh") == "1" or any(style.get(flag) == "0" for flag in _VISIBILITY_FLAGS)
+def shows_inherited(objectstyle: str | None) -> bool:
+    """Whether a diagram object's style adds the attributes its class inherits (``AttInh=1``)."""
+    return parse_object_style(objectstyle).show_inherited_attrs
 
 
-def visibility_symbol(scope: str | None) -> str:
-    """The sign the renderer writes before an attribute of this scope: ``-``, ``#``, ``~``, else ``+``."""
-    return {"Private": "-", "Protected": "#", "Package": "~"}.get(scope or "", "+")
+@dataclass
+class CompartmentAttribute:
+    """An attribute as a class compartment shows it; ``owner`` and ``depth`` name the ancestor it is inherited
+    from and how far up that is (None and 0 for the class's own)."""
+
+    guid: str | None
+    name: str
+    type: str
+    lower: str | None
+    upper: str | None
+    scope: str | None
+    stereotype: str | None
+    owner: str | None = None
+    depth: int = 0
+
+
+@dataclass
+class CompartmentText:
+    """One text below a class header, top to bottom, as the renderer writes it: ``kind`` ``stereotype`` (a
+    «stereotype» group heading), ``owner`` (``::Owner`` heading of inherited attributes), ``attribute`` (with
+    its visibility sign and GUID) or ``note`` (a line of the notes compartment)."""
+
+    kind: str
+    text: str
+    symbol: str = ""
+    attribute: str | None = None
+
+
+@dataclass
+class NodeCompartments:
+    texts: list[CompartmentText]
+    #: Height the renderer draws the box with: EA grows an undersized class to show all its attributes.
+    height: int
+
+
+def node_compartments(
+    *,
+    kind: str,
+    name: str,
+    display_context: str | None,
+    parent_name: str | None,
+    objectstyle: str | None,
+    rect: tuple[int, int, int, int],
+    note: str | None,
+    attributes: list[CompartmentAttribute],
+    hide_attributes: bool,
+    style: NativeDiagramStyleConfig,
+) -> NodeCompartments:
+    """The compartment texts the EA detail renderer writes for a placed element, with the box height it draws.
+
+    ``rect`` is the placement's ``(left, top, right, bottom)`` as ``t_diagramobjects`` stores it;
+    ``display_context`` the ``context`` of a header written ``context::name``; ``parent_name`` the general
+    class named above the header (a generalization target not on the diagram); ``hide_attributes`` the
+    diagram's ``HideAtts``. Only classes (and parts) carry attributes, as the renderer reads them.
+    """
+    left, top, right, bottom = rect
+    carries = kind in ("Class", "Part")
+    node = NativeDiagramNode(
+        object_id=0,
+        name=name,
+        object_type=kind,
+        parent_name=parent_name,
+        display_context=display_context,
+        note_text=note or None,
+        rect_left=left,
+        rect_top=top,
+        rect_right=right,
+        rect_bottom=bottom,
+        style=parse_object_style(objectstyle),
+        attributes=[
+            NativeDiagramAttribute(
+                name=a.name,
+                type=a.type,
+                lower_bound=a.lower,
+                upper_bound=a.upper,
+                visibility=a.scope or None,
+                stereotype=a.stereotype or None,
+                inherited_from=a.owner,
+                inheritance_depth=a.depth,
+                ea_guid=a.guid,
+            )
+            for a in (attributes if carries else [])
+        ],
+    )
+    node = ea_drawn_node(node, hide_attributes)
+    texts, _ = ea_compartment_texts(node, style)
+    return NodeCompartments(
+        texts=[
+            CompartmentText(
+                t.kind, t.text, t.symbol, t.attribute.ea_guid if t.kind == "attribute" and t.attribute else None
+            )
+            for t in texts
+        ],
+        height=node.rect_top - node.rect_bottom,
+    )
+
+
+#: The connector end the canvas draws for each of the renderer's markers.
+_END_KINDS = {
+    "arrow-generalization": "triangle",
+    "diamond-open-start": "diamond",
+    "diamond-open-end": "diamond",
+    "diamond-filled-start": "filled-diamond",
+    "diamond-filled-end": "filled-diamond",
+}
+
+
+def end_kind(marker: str | None) -> str:
+    """The canvas end kind (``none``, ``arrow``, ``triangle``, ``diamond``, ``filled-diamond``) for one of the
+    renderer's marker ids; every other marker is an open arrow."""
+    if marker is None:
+        return "none"
+    return _END_KINDS.get(marker, "arrow")
+
+
+def connector_ends(
+    connector_type: str,
+    direction: str | None,
+    source_style: str | None,
+    dest_style: str | None,
+    source_aggregate: int | str | None,
+    dest_aggregate: int | str | None,
+) -> tuple[str, str]:
+    """The (source, target) end kinds the renderer draws for a connector, from its type, ``Direction``, its
+    ends' ``SourceStyle``/``DestStyle`` (``Navigable=...``) and aggregation (``SourceIsAggregate``,
+    ``DestIsAggregate``: 0 none, 1 shared, 2 composite)."""
+    start, end = connector_end_markers(
+        connector_type or "Association",
+        direction or None,
+        link_navigability(source_style),
+        link_navigability(dest_style),
+        _aggregate(source_aggregate),
+        _aggregate(dest_aggregate),
+        True,
+    )
+    return end_kind(start), end_kind(end)
+
+
+def _aggregate(value: int | str | None) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _png(svg: str) -> bytes | None:

@@ -25,15 +25,17 @@ function build(view: DiagramView, separate: string[], selection: Selection | nul
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
     const [l, t, r, b] = obj.rect;
+    // EA grows a class box to show all its rows (lines meet the grown box); data-rect keeps the stored one
+    const height = Math.max(b - t, obj.drawn_height);
     let id = obj.element ?? `dangling:${i}`;
     if (rects.has(id)) id = `${id}#${i}`; // an element placed twice: lines go to the first
-    rects.set(id, obj.rect);
+    rects.set(id, [l, t, r, t + height]);
     return {
       id,
       type: nodeType(obj),
       position: { x: l, y: t },
       width: r - l,
-      height: b - t,
+      height,
       // EA draws a lower sequence on top
       zIndex: maxZ - obj.z,
       data: { obj },

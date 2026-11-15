@@ -1,6 +1,6 @@
 import { BaseEdge, type Edge, type EdgeProps } from "@xyflow/react";
 import type { DrawnLine } from "./bundle";
-import { lineStyle } from "./labels";
+import { type EndKind, lineDash } from "./labels";
 
 export type Rect = readonly [number, number, number, number];
 
@@ -67,42 +67,72 @@ function geometry(a: Rect, b: Rect, bend: number, self: boolean) {
   return { d: `M ${s[0]},${s[1]} Q ${c[0]},${c[1]} ${e[0]},${e[1]}`, mid: at(0.5), role: at(0.5) };
 }
 
-type MarkerKind = "open" | "open-start" | "triangle";
+type Drawn = Exclude<EndKind, "none">;
+type Side = "start" | "end";
 
 /** A marker's id; selected lines use a variant painted in the selection colour. */
-export const markerId = (kind: MarkerKind, selected: boolean) =>
-  `ea-arrow-${kind}${selected ? "-sel" : ""}`;
+export const markerId = (kind: Drawn, side: Side, selected: boolean) =>
+  `ea-${kind}-${side}${selected ? "-sel" : ""}`;
 
-/** The server SVG's markers: an open arrow (16x11) and a hollow triangle (16x14). */
+/**
+ * The server SVG's markers, tip on the line's end: an open arrow (16x11), a hollow triangle
+ * (16x14), a hollow or filled diamond (16x12). The start variants are turned round.
+ */
+const SHAPES: Record<
+  Drawn,
+  { w: number; h: number; tip: number; cls: string; el: "polyline" | "polygon"; points: string }
+> = {
+  arrow: {
+    w: 16,
+    h: 11,
+    tip: 15,
+    cls: "dg-marker-open",
+    el: "polyline",
+    points: "0,0 15,5.5 0,11",
+  },
+  triangle: { w: 16, h: 14, tip: 15, cls: "dg-marker-gen", el: "polygon", points: "0,0 15,7 0,14" },
+  diamond: {
+    w: 18,
+    h: 12,
+    tip: 16,
+    cls: "dg-marker-gen",
+    el: "polygon",
+    points: "0,6 8,0 16,6 8,12",
+  },
+  "filled-diamond": {
+    w: 18,
+    h: 12,
+    tip: 16,
+    cls: "dg-marker-filled",
+    el: "polygon",
+    points: "0,6 8,0 16,6 8,12",
+  },
+};
+
 function MarkerSet({ selected }: { selected: boolean }) {
   const sel = selected ? " sel" : "";
   return (
     <>
-      {(["open", "open-start"] as const).map((kind) => (
-        <marker
-          key={kind}
-          id={markerId(kind, selected)}
-          markerWidth="16"
-          markerHeight="11"
-          refX="15"
-          refY="5.5"
-          orient={kind === "open" ? "auto" : "auto-start-reverse"}
-          markerUnits="userSpaceOnUse"
-        >
-          <polyline className={`dg-marker-open${sel}`} points="0,0 15,5.5 0,11" />
-        </marker>
-      ))}
-      <marker
-        id={markerId("triangle", selected)}
-        markerWidth="16"
-        markerHeight="14"
-        refX="15"
-        refY="7"
-        orient="auto"
-        markerUnits="userSpaceOnUse"
-      >
-        <polygon className={`dg-marker-gen${sel}`} points="0,0 15,7 0,14" />
-      </marker>
+      {(Object.keys(SHAPES) as Drawn[]).flatMap((kind) =>
+        (["start", "end"] as const).map((side) => {
+          const s = SHAPES[kind];
+          const Shape = s.el;
+          return (
+            <marker
+              key={`${kind}-${side}`}
+              id={markerId(kind, side, selected)}
+              markerWidth={s.w}
+              markerHeight={s.h}
+              refX={s.tip}
+              refY={s.h / 2}
+              orient={side === "end" ? "auto" : "auto-start-reverse"}
+              markerUnits="userSpaceOnUse"
+            >
+              <Shape className={`${s.cls}${sel}`} points={s.points} />
+            </marker>
+          );
+        }),
+      )}
     </>
   );
 }
@@ -119,15 +149,19 @@ export function Markers() {
   );
 }
 
+const marker = (kind: EndKind, side: Side, selected: boolean) =>
+  kind === "none" ? undefined : `url(#${markerId(kind, side, selected)})`;
+
 export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<LineEdge>) {
   if (!data) return null;
   const { line, a, b, bend } = data;
   const g = geometry(a, b, bend, source === target);
-  const look = lineStyle(line.type, line.direction);
-  const kind = line.type === "NoteLink" ? "note" : look.end === "triangle" ? "gen" : "plain";
+  const dash = lineDash(line.type);
+  const kind =
+    line.type === "NoteLink" ? "note" : line.ends.target === "triangle" ? "gen" : "plain";
   const pick = !!selected;
-  const end = look.end ? `url(#${markerId(look.end, pick)})` : undefined;
-  const start = look.start ? `url(#${markerId("open-start", pick)})` : undefined;
+  const start = marker(line.ends.source, "start", pick);
+  const end = marker(line.ends.target, "end", pick);
   const count = line.connectors.length > 1;
   const [lx, ly] = count ? g.mid : g.role;
   return (
@@ -140,7 +174,7 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
         path={g.d}
         markerStart={start}
         markerEnd={end}
-        style={look.dash ? { strokeDasharray: look.dash } : undefined}
+        style={dash ? { strokeDasharray: dash } : undefined}
         interactionWidth={10}
       />
       {line.midTop && (
