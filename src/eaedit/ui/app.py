@@ -1,12 +1,13 @@
 """The UI's FastAPI app: a token gate, the model registry and the static front end.
 
-The token is given once as ``/?token=...``; the app answers with an ``eaedit_token`` cookie, which every ``/api``
-call must carry. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
+The token is given once as ``/?token=...``; the app answers with a cookie (``cookie_name``: one per token, so two
+servers on one host do not overwrite each other's), which every ``/api`` call must carry. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
 thread-safe.
 """
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 import threading
 from collections.abc import Callable
@@ -22,7 +23,6 @@ from eaedit.errors import EaeditError, NotFoundError
 from eaedit.mcp.models import Models
 from eaedit.ops.common import stereotype_names
 
-COOKIE = "eaedit_token"
 STATIC = Path(__file__).parent / "static"
 
 
@@ -31,6 +31,11 @@ class ModelInfo(BaseModel):
     path: str
     default: bool
     layers: list[str]
+
+
+def cookie_name(token: str) -> str:
+    """The token cookie's name: cookies are per host, not per port, so it is told apart by a hash of the token."""
+    return "eaedit_" + hashlib.sha256(token.encode()).hexdigest()[:8]
 
 
 def _valid(given: str | None, token: str) -> bool:
@@ -72,15 +77,16 @@ def create_app(models: Models, token: str) -> FastAPI:
     app = FastAPI(title="eaedit", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.models = models
     app.state.lock = threading.Lock()
+    cookie = app.state.cookie = cookie_name(token)
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
         via_query = _valid(request.query_params.get("token"), token)
-        if request.url.path.startswith("/api") and not (via_query or _valid(request.cookies.get(COOKIE), token)):
+        if request.url.path.startswith("/api") and not (via_query or _valid(request.cookies.get(cookie), token)):
             return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
         response = await call_next(request)
         if via_query:
-            response.set_cookie(COOKIE, token, httponly=True, samesite="strict")
+            response.set_cookie(cookie, token, httponly=True, samesite="strict")
         return response
 
     @app.get("/api/models", response_model=list[ModelInfo])

@@ -418,7 +418,8 @@ uv sync --extra ui                    # FastAPI and uvicorn (already part of the
 uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 ```
 
-- The URL carries a random access token. The first request sets it as a cookie, and every `/api` call needs it. Set
+- The URL carries a random access token. The first request sets it as a cookie (named after a hash of the token, so
+  two servers on one host do not log each other out), and every `/api` call needs it. Set
   the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read the model, so use it only on a network you trust. `--port` (default 8765), `-c/--catalogue`,

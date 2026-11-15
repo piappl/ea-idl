@@ -2,6 +2,9 @@ from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
 from eaedit.cli import cli
+from eaedit.mcp.models import Models
+from eaedit.mcp.workspace import Config
+from eaedit.ui.app import create_app
 
 
 def test_api_refuses_without_token(app):
@@ -12,14 +15,27 @@ def test_token_query_sets_cookie(app):
     c = TestClient(app)
     r = c.get("/?token=t")
     assert r.status_code == 200
-    assert "eaedit_token" in r.cookies
+    assert app.state.cookie in r.cookies
     assert c.get("/api/models").status_code == 200
 
 
 def test_wrong_token_refused(app):
     c = TestClient(app)
-    c.cookies.set("eaedit_token", "x")
+    c.cookies.set(app.state.cookie, "x")
     assert c.get("/api/models").status_code == 401
+
+
+def test_cookie_name_per_token_httponly_strict(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    first, second = create_app(models, "one"), create_app(models, "two")
+    assert first.state.cookie != second.state.cookie
+    assert first.state.cookie.startswith("eaedit_")
+    for app, token in ((first, "one"), (second, "two")):
+        header = TestClient(app).get(f"/?token={token}").headers["set-cookie"]
+        assert header.startswith(f"{app.state.cookie}={token};")
+        assert "HttpOnly" in header
+        assert "SameSite=strict" in header or "SameSite=Strict" in header
 
 
 def test_models_lists_default(client, model_copy):
