@@ -15,14 +15,15 @@ from eacore.records import Key, Record, Ref
 from eaedit.resolve import twin_package
 
 
-def _int(record: Record, column: str) -> int:
+def int_column(record: Record, column: str) -> int:
+    """A numeric column as an int; 0 when unset or not a number."""
     try:
         return int(record.values.get(column))
     except (TypeError, ValueError):
         return 0
 
 
-def _by_name(records: list[Record]) -> list[Record]:
+def by_name(records: list[Record]) -> list[Record]:
     return sorted(records, key=lambda r: (r.values.get("attr_name") or "", str(r.key)))
 
 
@@ -49,6 +50,8 @@ class ReadIndex:
     #: Diagram objects and diagram links by diagram, in table order.
     objects_by_diagram: dict[Ref, list[Record]] = field(default_factory=dict)
     links_by_diagram: dict[Ref, list[Record]] = field(default_factory=dict)
+    #: Tagged values by owner (an element, attribute or connector row), lowest PropertyID first, new rows last.
+    tags_by_owner: dict[Ref, list[Record]] = field(default_factory=dict)
     #: The stereotype list row (``t_xref``) of an object, by ``(client guid, xref type)``; the first one wins.
     stereotype_xrefs: dict[tuple[str, str], Record] = field(default_factory=dict)
 
@@ -59,21 +62,25 @@ class ReadIndex:
         for p in working.records("t_package"):
             parent = p.values.get("attr_parent_id")
             packages.setdefault(parent.key if isinstance(parent, Ref) else None, []).append(p)
-        ix.children_packages = {k: _by_name(v) for k, v in packages.items()}
+        ix.children_packages = {k: by_name(v) for k, v in packages.items()}
 
         diagrams: dict[Key, list[Record]] = {}
         for d in working.records("t_diagram"):
             package = d.values.get("attr_package_id")
             if isinstance(package, Ref) and package.table == "t_package":
                 diagrams.setdefault(package.key, []).append(d)
-        ix.diagrams_by_package = {k: _by_name(v) for k, v in diagrams.items()}
+        ix.diagrams_by_package = {k: by_name(v) for k, v in diagrams.items()}
 
         elements: dict[Key, list[Record]] = {}
         nested: dict[Key, list[Record]] = {}
         for o in working.records("t_object"):
             twin = twin_package(o)
             if twin is not None:
-                ix.twin_of_package.setdefault(twin, o)
+                package = working.get("t_package", twin)
+                if package is not None:  # a twin shares its package's GUID (by which the package finds it)
+                    guid = package.values.get("attr_ea_guid") or package.key
+                    if o.values.get("attr_ea_guid") == guid or o.key == guid:
+                        ix.twin_of_package.setdefault(twin, o)
                 continue
             ix.elements_by_name.setdefault(o.values.get("attr_name"), []).append(o)
             parent = o.values.get("attr_parentid")
@@ -84,8 +91,8 @@ class ReadIndex:
             package = o.values.get("attr_package_id")
             if isinstance(package, Ref) and package.table == "t_package":
                 elements.setdefault(package.key, []).append(o)
-        ix.elements_by_package = {k: _by_name(v) for k, v in elements.items()}
-        ix.nested_by_parent = {k: _by_name(v) for k, v in nested.items()}
+        ix.elements_by_package = {k: by_name(v) for k, v in elements.items()}
+        ix.nested_by_parent = {k: by_name(v) for k, v in nested.items()}
 
         attributes: dict[Ref, list[Record]] = {}
         for a in working.records("t_attribute"):
@@ -93,7 +100,7 @@ class ReadIndex:
             if isinstance(owner, Ref) and owner.table == "t_object":
                 attributes.setdefault(owner, []).append(a)
         ix.attributes_by_owner = {
-            k: sorted(v, key=lambda a: (_int(a, "attr_pos"), str(a.key))) for k, v in attributes.items()
+            k: sorted(v, key=lambda a: (int_column(a, "attr_pos"), str(a.key))) for k, v in attributes.items()
         }
 
         for position, c in enumerate(working.records("t_connector")):
@@ -111,6 +118,18 @@ class ReadIndex:
             diagram = r.values.get("attr_diagramid")
             if isinstance(diagram, Ref):
                 ix.links_by_diagram.setdefault(diagram, []).append(r)
+
+        for table, column in (
+            ("t_objectproperties", "attr_object_id"),
+            ("t_attributetag", "attr_elementid"),
+            ("t_connectortag", "attr_elementid"),
+        ):
+            for t in working.records(table):
+                owner = t.values.get(column)
+                if isinstance(owner, Ref):
+                    ix.tags_by_owner.setdefault(owner, []).append(t)
+        for rows in ix.tags_by_owner.values():
+            rows.sort(key=lambda t: (t.rid is None, t.rid or 0))
 
         for x in working.records("t_xref"):
             v = x.values

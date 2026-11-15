@@ -88,3 +88,8 @@ def test_url_host_printed(monkeypatch, tmp_path):
     assert "http://localhost:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--host", "::")
     out = _serve_output(monkeypatch, tmp_path, "--host", "0.0.0.0", "--url-host", "10.0.0.5")
     assert "http://10.0.0.5:8765/?token=tok" in out
+    assert "http://[::1]:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--host", "::1")
+    assert "http://[fd00::5]:8765/?token=tok" in _serve_output(
+        monkeypatch, tmp_path, "--host", "::", "--url-host", "fd00::5"
+    )
+    assert "http://[fd00::5]:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--url-host", "[fd00::5]")

@@ -57,8 +57,10 @@ def resolve_target(session, identifier: str) -> Record:
     return session.working.resolve(session.find(identifier))
 
 
-def _stereotype_xref(session, owner: Record) -> Record | None:
+def _stereotype_xref(session, owner: Record, index=None) -> Record | None:
     guid, xref_type = guid_of(owner), STEREO_XREF_TYPES[owner.table]
+    if index is not None:
+        return index.stereotype_xref(guid, owner.table)
     for xref in session.working.records("t_xref"):
         values = xref.values
         if values.get("attr_name") == "Stereotypes" and values.get("attr_client") == guid:
@@ -67,19 +69,22 @@ def _stereotype_xref(session, owner: Record) -> Record | None:
     return None
 
 
-def stereotype_entries(session, target: Record) -> list[Stereotype]:
-    """Every stereotype on ``target`` as its ``t_xref`` list holds it, primary first."""
+def stereotype_entries(session, target: Record, index=None) -> list[Stereotype]:
+    """Every stereotype on ``target`` as its ``t_xref`` list holds it, primary first.
+
+    ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scan of ``t_xref``.
+    """
     owner = _owner(session, target.table, target)
-    xref = _stereotype_xref(session, owner)
+    xref = _stereotype_xref(session, owner, index)
     if xref is None:
         primary = owner.values.get("attr_stereotype")
         return [Stereotype(primary, None, None)] if primary else []
     return parse_stereotypes(xref.values.get("attr_description"))
 
 
-def stereotype_names(session, target: Record) -> list[tuple[str, str | None]]:
+def stereotype_names(session, target: Record, index=None) -> list[tuple[str, str | None]]:
     """``(name, fqname)`` of every stereotype on ``target``, primary first."""
-    return [(s.name, s.fqname) for s in stereotype_entries(session, target)]
+    return [(s.name, s.fqname) for s in stereotype_entries(session, target, index)]
 
 
 def stereotype_tags(session, entries: list[tuple[str, str | None]]) -> set[str]:

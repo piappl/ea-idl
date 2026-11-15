@@ -1,5 +1,7 @@
+import os
 import re
 import shutil
+import time
 
 import pytest
 import yaml
@@ -204,18 +206,30 @@ def test_close_keeps_working_file_and_resume_restores(qea_copy, nafv4_path, tmp_
     assert again.open_session(resume=True).resumed == 1
 
 
-def test_snapshot_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
+def _age(path, seconds=60):
+    """Set the file's mtime clearly in the past (the racy window does not apply to it)."""
+    ns = time.time_ns() - seconds * 1_000_000_000
+    os.utime(path, ns=(ns, ns))
+
+
+def _count_hashes(monkeypatch):
     import eaedit.mcp.workspace as mod
 
-    path, config = _make(qea_copy, nafv4_path, tmp_path)
     calls = []
     real = mod.file_hash
     monkeypatch.setattr(mod, "file_hash", lambda p: calls.append(p) or real(p))
+    return calls
+
+
+def test_snapshot_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    _age(path)
+    calls = _count_hashes(monkeypatch)
     ws = Workspace(config)
     first = ws.snapshot()
     assert ws.snapshot() is first
     assert ws.snapshot() is first
-    assert len(calls) <= 1
+    assert len(calls) == 1
     # a changed file is still noticed (the hash decides once the stat moved)
     other = qea_copy(nafv4_path, "other.qea")
     changed = Workspace(Config(other, focus=[CORE], out_dir=tmp_path / "o2"))
@@ -227,15 +241,60 @@ def test_snapshot_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, m
     assert ws.snapshot().find(f"{MSG}::Other")
 
 
-def test_stale_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
-    import eaedit.mcp.workspace as mod
-
+def test_recently_modified_file_is_hashed_every_time(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    # mtime within the racy window of the recording: the stat proves nothing, the hash decides
     path, config = _make(qea_copy, nafv4_path, tmp_path)
     ws = Workspace(config)
+    ws.snapshot()
+    calls = _count_hashes(monkeypatch)
+    ws.snapshot()
+    ws.snapshot()
+    assert len(calls) == 2
+
+
+def test_stale_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    _age(path)
+    ws = Workspace(config)
     ws.open_session()
-    calls = []
-    real = mod.file_hash
-    monkeypatch.setattr(mod, "file_hash", lambda p: calls.append(p) or real(p))
+    calls = _count_hashes(monkeypatch)
     assert not ws.stale()
     assert not ws.stale()
     assert calls == []
+
+
+def test_stale_sees_a_same_size_change_with_a_new_mtime(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    _age(path, 120)
+    ws = Workspace(config)
+    ws.open_session()
+    assert not ws.stale()
+    data = bytearray(path.read_bytes())
+    data[-1] ^= 0xFF  # one byte flipped: same size
+    path.write_bytes(bytes(data))
+    _age(path, 30)  # a different mtime, still old enough
+    assert ws.stale()
+
+
+def test_stale_touched_but_identical_file_is_hashed_once(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    _age(path, 120)
+    ws = Workspace(config)
+    ws.open_session()
+    _age(path, 30)  # touched: new mtime, same bytes
+    calls = _count_hashes(monkeypatch)
+    assert not ws.stale()
+    assert len(calls) == 1
+    assert not ws.stale()
+    assert len(calls) == 1  # the new stat was remembered
+
+
+def test_stale_sees_the_wal(qea_copy, nafv4_path, tmp_path):
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    _age(path, 120)
+    ws = Workspace(config)
+    ws.open_session()
+    assert not ws.stale()
+    wal = path.with_name(path.name + "-wal")
+    wal.write_bytes(b"x" * 64)
+    assert ws.stale()

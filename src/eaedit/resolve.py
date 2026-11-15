@@ -111,7 +111,18 @@ def find(
     text = identifier.strip()
     if text.startswith("{") and text.endswith("}"):
         wanted = text.upper()
-        matches = [Ref(r.table, r.key) for r in candidates() if (guid_of(r) or "").upper() == wanted]
+        # By the GUID index (case as written) first; only a miss falls back to the case-insensitive scan.
+        matches = []
+        for ref in sorted(rs.by_guid(text), key=lambda r: r.table):
+            record = rs.resolve(ref)
+            if (
+                ref.table in tables
+                and not (with_packages and is_package_twin(record))
+                and (guid_of(record) or "").upper() == wanted
+            ):
+                matches.append(ref)
+        if not matches:
+            matches = [Ref(r.table, r.key) for r in candidates() if (guid_of(r) or "").upper() == wanted]
     else:
         matches = [Ref(r.table, r.key) for r in candidates() if qualified_name(rs, Ref(r.table, r.key)) == text]
     if not matches:

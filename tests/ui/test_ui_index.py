@@ -1,28 +1,20 @@
-import json
 import time
-from pathlib import Path
 
 import pytest
+
+import ui_read_oracle as oracle
 
 from eacore.records import Record, Ref
 from eaedit import Session
 from eaedit.ops import OPERATIONS
-from eaedit.resolve import guid_of
+from eaedit.resolve import guid_of, is_package_twin
 from eaedit.ui import read
 from eaedit.ui.index import ReadIndex, index_for
-
-#: What the whole-table-scan implementation returned for nafv4.qea, captured before the index existed
-#: (regenerate with ``uv run python tests/ui/data/make_read_golden.py <out.json>`` from the repository root).
-GOLDEN = json.loads((Path(__file__).parent / "data" / "read_golden.json").read_text())
 
 
 @pytest.fixture
 def s(model_copy):
     return Session.open(model_copy, focus=[], policy="off")
-
-
-def _dump(models):
-    return json.loads(json.dumps([m.model_dump() for m in models], sort_keys=True, default=str))
 
 
 def test_index_is_cached_per_version(s):
@@ -33,18 +25,64 @@ def test_index_is_cached_per_version(s):
     assert index_for(s) is not first
 
 
+def _guids(s, table, skip_twins=False):
+    return [guid_of(r) for r in s.working.records(table) if not (skip_twins and is_package_twin(r))]
+
+
+def _assert_matches_oracle(s):
+    """Every read of the indexed implementation equals the scan implementation's, for every record."""
+    assert [n.model_dump() for n in read.children(s, None)] == [n.model_dump() for n in oracle.children(s, None)]
+    for guid in [*_guids(s, "t_package"), *_guids(s, "t_object", skip_twins=True)]:
+        assert [n.model_dump() for n in read.children(s, guid)] == [
+            n.model_dump() for n in oracle.children(s, guid)
+        ], guid
+    for table in ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram"):
+        for guid in _guids(s, table, skip_twins=True):
+            assert read.details(s, guid).model_dump() == oracle.details(s, guid).model_dump(), guid
+    for guid in _guids(s, "t_diagram"):
+        assert read.diagram(s, guid).model_dump() == oracle.diagram(s, guid).model_dump(), guid
+
+
 def test_index_matches_scans(s):
-    """Children of every package and element, every diagram and every element's details equal the scans' result."""
-    assert _dump(read.children(s, None)) == GOLDEN["children"][""]
-    for guid, expected in GOLDEN["children"].items():
-        if guid:
-            assert _dump(read.children(s, guid)) == expected, guid
-    for guid, expected in GOLDEN["diagrams"].items():
-        got = json.loads(json.dumps(read.diagram(s, guid).model_dump(), sort_keys=True, default=str))
-        assert got == expected, guid
-    for guid, expected in GOLDEN["details"].items():
-        got = json.loads(json.dumps(read.details(s, guid).model_dump(), sort_keys=True, default=str))
-        assert got == expected, guid
+    _assert_matches_oracle(s)
+
+
+def test_index_matches_scans_on_an_edited_model(s, monkeypatch):
+    data = "Model::core::data"
+    measurement = guid_of(s.working.resolve(s.find(f"{data}::Measurement", kinds=("element",))))
+    s.run("update_element", el=measurement, name="Renamed")
+    fresh = s.run("create_element", package=data, name="Fresh").guid
+    s.run("add_attribute", el=fresh, name="size", type="Renamed")
+    s.run("add_attribute", el=fresh, name="label", type="string")
+    connector = next(
+        c for c in s.working.records("t_connector") if c.values.get("attr_connector_type") == "Association"
+    )
+    s.run("delete_connector", conn=guid_of(connector))
+    diagram_guid = guid_of(s.working.resolve(s.find("Model::core::data::identifier", kinds=("diagram",))))
+    d = s.working.resolve(s.find(diagram_guid, kinds=("diagram",)))
+    obj = next(
+        r for r in s.working.records("t_diagramobjects") if r.values.get("attr_diagram_id") == Ref("t_diagram", d.key)
+    )
+    changed = Record(obj.table, obj.key, {**obj.values, "attr_object_id": "999999"}, obj.rid)
+    monkeypatch.setitem(OPERATIONS, "test_dangle", lambda session: session.put(changed))
+    s.run("test_dangle")
+    _assert_matches_oracle(s)
+
+
+def test_failed_run_leaves_the_index_equal_to_a_fresh_build(s, monkeypatch):
+    before = index_for(s)
+
+    def broken(session):
+        session.put(Record("t_object", 77, {"attr_object_id": 77, "attr_object_type": "Class", "attr_name": "Ghost"}))
+        raise RuntimeError("nope")
+
+    monkeypatch.setitem(OPERATIONS, "test_broken", broken)
+    with pytest.raises(RuntimeError):
+        s.run("test_broken")
+    after = index_for(s)
+    assert after is not before
+    assert after == ReadIndex.build(s.working)
+    assert after == before
 
 
 def test_index_rebuilt_after_op(s):
@@ -106,16 +144,27 @@ def _bulk(session, monkeypatch, package_key, classes=5000, attrs=4):
 def test_large_model_tree_is_fast(s, monkeypatch):
     package = s.working.resolve(s.find("Model::core::data", kinds=("package",)))
     _bulk(s, monkeypatch, package.key)
-    read.children(s, "Model::core::data")  # builds the index for this version
     start = time.perf_counter()
-    rows = read.children(s, "Model::core::data")
-    assert time.perf_counter() - start < 0.5
+    index_for(s)
+    build = time.perf_counter() - start
+    print(f"index build: {build:.3f} s")
+    assert build < 2
+
+    def timed(what, limit, fn):
+        start = time.perf_counter()
+        result = fn()
+        took = time.perf_counter() - start
+        print(f"{what}: {took:.4f} s")
+        assert took < limit, (what, took)
+        return result
+
+    rows = timed("children of the package", 0.5, lambda: read.children(s, "Model::core::data"))
     assert len(rows) >= 5000
-    guid = guid_of(s.working.resolve(s.find("Model::core::data::identifier", kinds=("diagram",))))
-    start = time.perf_counter()
-    read.diagram(s, guid)
-    assert time.perf_counter() - start < 0.2
+    diagram = guid_of(s.working.resolve(s.find("Model::core::data::identifier", kinds=("diagram",))))
+    timed("diagram", 0.2, lambda: read.diagram(s, diagram))
     first = guid_of(s.working.resolve(s.find("Model::core::data::Bulk00000", kinds=("element",))))
-    start = time.perf_counter()
-    assert len(read.children(s, first)) == 4
-    assert time.perf_counter() - start < 0.2
+    assert len(timed("children of a class", 0.2, lambda: read.children(s, first))) == 4
+    info = timed("details of a class", 0.05, lambda: read.details(s, first))
+    assert len(info.attributes) == 4
+    attribute = info.attributes[0].guid
+    timed("details of an attribute", 0.05, lambda: read.details(s, attribute))

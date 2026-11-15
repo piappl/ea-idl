@@ -82,3 +82,19 @@ def test_resolve_duplicate_names_is_ambiguous(qea_copy, nafv4_path):
 def test_edit_warning_str():
     assert str(EditWarning("c", "msg")) == "c: msg"
     assert str(EditWarning("c", "msg", "T", "mdg")) == "c: msg [T] (mdg)"
+
+
+def test_find_by_guid_uses_the_index_and_ignores_case(rs):
+    message = "{308FD88F-3514-4a20-942B-5CF2F35B042F}"
+    expected = Ref("t_object", message)
+    assert find(rs, message, kinds=("element",)) == expected
+    assert find(rs, message.upper(), kinds=("element",)) == expected  # not as written: found by the scan
+    assert find(rs, message.lower(), kinds=("element",)) == expected
+    with pytest.raises(NotFoundError):
+        find(rs, message, kinds=("attribute",))  # right GUID, wrong kind
+
+
+def test_find_by_guid_prefers_the_package_over_its_twin(rs):
+    package = next(rs.records("t_package"))
+    guid = package.values["attr_ea_guid"]
+    assert find(rs, guid, kinds=("package", "element")) == Ref("t_package", package.key)

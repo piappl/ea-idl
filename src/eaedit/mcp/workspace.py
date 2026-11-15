@@ -10,6 +10,7 @@ it with ``open_session(resume=True)``. A resume that stops at a failing operatio
 from __future__ import annotations
 
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,8 +34,14 @@ STALE = "the model changed on disk: open_session(resume=True) replays your edits
 READ_ONLY = "the model is opened read-only; open it again without read_only to edit"
 
 
-def _stat(path: Path) -> tuple:
-    """Cheap fingerprint of a model file and its ``-wal``: (mtime_ns, size) of each, None for a missing one."""
+#: A file modified this recently (nanoseconds) when its stat was recorded may change again without moving its mtime
+#: (timestamp granularity): its stat proves nothing, so it is hashed (the racy-git rule).
+_RACY_NS = 2_000_000_000
+
+
+def _stat(path: Path) -> tuple[tuple, int]:
+    """Cheap fingerprint of a model file and its ``-wal``: ``(mtime_ns, size)`` of each (None for a missing one),
+    with the clock time it was taken at."""
     parts: list = []
     for p in (path, path.with_name(path.name + "-wal")):
         try:
@@ -42,7 +49,14 @@ def _stat(path: Path) -> tuple:
             parts.append((st.st_mtime_ns, st.st_size))
         except OSError:
             parts.append(None)
-    return tuple(parts)
+    return tuple(parts), time.time_ns()
+
+
+def _unchanged(recorded: tuple[tuple, int] | None, current: tuple[tuple, int]) -> bool:
+    """Whether the stat is the recorded one and old enough to be believed without hashing the file."""
+    if recorded is None or recorded[0] != current[0]:
+        return False
+    return all(part is None or part[0] < recorded[1] - _RACY_NS for part in recorded[0])
 
 
 @dataclass
@@ -84,10 +98,10 @@ class Workspace:
         self.config = config
         self._snapshot: Session | None = None
         self._snapshot_hash: str | None = None
-        self._snapshot_stat: tuple | None = None
+        self._snapshot_stat: tuple[tuple, int] | None = None
         self._session: Session | None = None
         self._session_hash: str | None = None
-        self._session_stat: tuple | None = None
+        self._session_stat: tuple[tuple, int] | None = None
 
     @property
     def working_file(self) -> Path:
@@ -116,8 +130,8 @@ class Workspace:
     def snapshot(self) -> Session:
         """A read-only session (policy "off", never run on) over the file as it is now."""
         stat = _stat(self.config.model)
-        if self._snapshot is not None and stat == self._snapshot_stat:
-            return self._snapshot  # same size and mtime: not worth hashing the file again
+        if self._snapshot is not None and _unchanged(self._snapshot_stat, stat):
+            return self._snapshot  # same size and (old) mtime: not worth hashing the file again
         current = file_hash(self.config.model)
         if self._snapshot is None or current != self._snapshot_hash:
             if self._snapshot is not None:
@@ -223,8 +237,8 @@ class Workspace:
         if self._session is None:
             return False
         stat = _stat(self.config.model)
-        if stat == self._session_stat:
-            return False  # same size and mtime: not worth hashing the file again
+        if _unchanged(self._session_stat, stat):
+            return False  # same size and (old) mtime: not worth hashing the file again
         if file_hash(self.config.model) != self._session_hash:
             return True
         self._session_stat = stat  # touched but identical: remember, so the next check is cheap too

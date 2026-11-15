@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from eacore.records import Key, Record, Ref
+from eacore.records import Record, Ref
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import query
+from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
 from eaedit.diagrams.render import (
@@ -16,9 +17,9 @@ from eaedit.diagrams.render import (
     render_style,
     visibility_symbol,
 )
-from eacore.embedded import parse_kv, parse_stereotypes
+from eacore.embedded import parse_kv
 from eaedit.ops.diagrams import shown_element
-from eaedit.ui.index import index_for
+from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
     AttributeRow,
     ConnectorRef,
@@ -42,28 +43,12 @@ def _ref(record: Record) -> Ref:
     return Ref(record.table, record.key)
 
 
-def _by_name(records: list[Record]) -> list[Record]:
-    return sorted(records, key=lambda r: (r.values.get("attr_name") or "", str(r.key)))
-
-
-def _int(record: Record, column: str) -> int:
-    """A numeric column as an int; 0 when unset or not a number."""
-    try:
-        return int(record.values.get(column))
-    except (TypeError, ValueError):
-        return 0
-
-
 def _attr_pos(record: Record) -> int:
     return _int(record, "attr_pos")
 
 
 def _text(value) -> str | None:
     return None if value is None else str(value)
-
-
-def _is_ref(value, table: str, key: Key) -> bool:
-    return isinstance(value, Ref) and value.table == table and value.key == key
 
 
 def _nested(session, element: Record) -> list[Record]:
@@ -89,15 +74,6 @@ def _elements(session, package: Record) -> list[Record]:
 def _twin(session, package: Record) -> Record | None:
     """A package's t_object twin; a root package such as the model itself has none."""
     return index_for(session).twin_of_package.get(package.key)
-
-
-def _stereotypes(session, element: Record) -> list[str]:
-    """Names of an element's stereotypes (fully qualified where known), primary first."""
-    xref = index_for(session).stereotype_xref(guid_of(element))
-    if xref is None:
-        primary = element.values.get("attr_stereotype")
-        return [primary] if primary else []
-    return [s.fqname or s.name for s in parse_stereotypes(xref.values.get("attr_description"))]
 
 
 def _root_details(session, record: Record) -> Details:
@@ -272,7 +248,7 @@ def details(session, guid: str) -> Details:
         raise InvalidOperationError(f"no details for {record.table}")
     if record.table == "t_package" and _twin(session, record) is None:
         return _root_details(session, record)
-    info = query.get(session, guid)
+    info = query.get(session, guid, index_for(session))
     result = Details(
         guid=info["guid"],
         kind=info["kind"],
@@ -374,7 +350,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         element=guid_of(element),
         kind=kind,
         name=values.get("attr_name"),
-        stereotypes=_stereotypes(session, element),
+        stereotypes=[fq or name for name, fq in stereotype_names(session, element, index_for(session))],
         notes=values.get("attr_note"),
         attributes=attributes,
         literals=literals,

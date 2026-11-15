@@ -49,11 +49,14 @@ def _summary(session, record: Record) -> dict:
     }
 
 
-def _tags(session, record: Record) -> dict[str, Any]:
+def _tags(session, record: Record, index=None) -> dict[str, Any]:
     owner = package_twin(session, record) if record.table == "t_package" else record
     table, column = tag_table(owner.table)
     ref = Ref(owner.table, owner.key)
-    rows = [t for t in session.working.records(table) if t.values.get(column) == ref]
+    if index is not None:
+        rows = list(index.tags_by_owner.get(ref, []))
+    else:
+        rows = [t for t in session.working.records(table) if t.values.get(column) == ref]
     # As EA shows duplicates: the lowest PropertyID first, new rows last; the first of a name wins.
     rows.sort(key=lambda t: (t.rid is None, t.rid or 0))
     tags: dict[str, Any] = {}
@@ -62,7 +65,8 @@ def _tags(session, record: Record) -> dict[str, Any]:
     return tags
 
 
-def get(session, identifier: str) -> dict:
+def get(session, identifier: str, index=None) -> dict:
+    """One record as a plain dict. ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces tag and stereotype scans."""
     record = session.working.resolve(session.find(identifier))
     result = _summary(session, record)
     del result["stereotype"]
@@ -81,8 +85,8 @@ def get(session, identifier: str) -> dict:
     elif record.table == "t_attribute":
         result["owner"] = _plain(session, record.values.get("attr_object_id"))
         result["classifier"] = _plain(session, record.values.get("attr_classifier"))
-    result["stereotypes"] = [fq or name for name, fq in stereotype_names(session, record)]
-    result["tags"] = _tags(session, record)
+    result["stereotypes"] = [fq or name for name, fq in stereotype_names(session, record, index)]
+    result["tags"] = _tags(session, record, index)
     return result
 
 
