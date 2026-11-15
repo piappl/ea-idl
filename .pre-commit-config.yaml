@@ -3,18 +3,23 @@ repos:
     rev: v2.3.0
     hooks:
       - id: check-yaml
+        exclude: ^web/
         args: [--unsafe]  # Allow custom YAML tags like !include
       - id: end-of-file-fixer
+        exclude: ^web/
       - id: trailing-whitespace
+        exclude: ^web/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version.
     rev: v0.8.3
     hooks:
       # Run the linter.
       - id: ruff
+        exclude: ^web/
         args: [--fix]
       # Run the formatter.
       - id: ruff-format
+        exclude: ^web/
   - repo: local
     hooks:
       - id: web-lint
