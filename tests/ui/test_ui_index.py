@@ -171,25 +171,39 @@ def test_large_model_tree_is_fast(s, monkeypatch):
     print(f"index build: {build:.3f} s")
     assert build < 10
 
-    # Limits are about 5x what a quiet machine needs: they only have to separate "indexed" from "scans the model"
-    # (seconds on 5 000 classes), and must hold under a loaded full-suite run. Best of three damps scheduler noise.
-    def timed(what, limit, fn):
-        took = float("inf")
-        for _ in range(3):
+    # Load-robust and regression-catching: each indexed read is timed against the scan-based test oracle on the same
+    # model in the same run (best of three each, one run of the 16 s package scan), and must be at least 5x faster. Load slows both alike, an O(model)
+    # indexed path would not be faster than the scan. The absolute ceiling is only a hang guard.
+    def best(fn, runs=3):
+        took, result = float("inf"), None
+        for _ in range(runs):
             start = time.perf_counter()
             result = fn()
             took = min(took, time.perf_counter() - start)
-        print(f"{what}: {took:.4f} s")
-        assert took < limit, (what, took)
+        return took, result
+
+    def timed(what, indexed, scan, scan_runs=3):
+        fast, result = best(indexed)
+        slow, _ = best(scan, scan_runs)
+        print(f"{what}: indexed {fast:.4f} s, scan {slow:.4f} s")
+        assert fast < 30, (what, fast)
+        assert fast <= slow / 5, (what, fast, slow)
         return result
 
-    rows = timed("children of the package", 2.5, lambda: read.children(s, "Model::core::data"))
+    rows = timed(
+        "children of the package",
+        lambda: read.children(s, "Model::core::data"),
+        lambda: oracle.children(s, "Model::core::data"),
+        scan_runs=1,  # about 16 s a run
+    )
     assert len(rows) >= 5000
     diagram = guid_of(s.working.resolve(s.find("Model::core::data::identifier", kinds=("diagram",))))
-    timed("diagram", 1.0, lambda: read.diagram(s, diagram))
+    timed("diagram", lambda: read.diagram(s, diagram), lambda: oracle.diagram(s, diagram))
     first = guid_of(s.working.resolve(s.find("Model::core::data::Bulk00000", kinds=("element",))))
-    assert len(timed("children of a class", 1.0, lambda: read.children(s, first))) == 4
-    info = timed("details of a class", 0.25, lambda: read.details(s, first))
+    kids = timed("children of a class", lambda: read.children(s, first), lambda: oracle.children(s, first))
+    assert len(kids) == 4
+    info = timed("details of a class", lambda: read.details(s, first), lambda: oracle.details(s, first))
     assert len(info.attributes) == 4
     attribute = info.attributes[0].guid
-    timed("details of an attribute", 0.25, lambda: read.details(s, attribute))
+    # one attribute's details cost the same either way (microseconds): only the hang guard applies
+    assert best(lambda: read.details(s, attribute))[0] < 30

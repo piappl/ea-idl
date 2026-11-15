@@ -6,6 +6,7 @@ from eacore.records import Ref
 from eacore.report import to_json
 from eaedit import InvalidOperationError, ScopeError, Session
 from eaedit.changefile import replay, save
+from eaedit.session import LoggedOp
 from eaedit.ops import query
 from eaedit.resolve import find, guid_of
 
@@ -251,3 +252,22 @@ def test_ops_replay(nafv4_path, qea_copy, tmp_path):
     replay(second, changes)
     assert to_json(second.changes()) == to_json(first.changes())
     assert [op.name for op in second.log] == [op.name for op in first.log]
+
+
+def test_replay_of_manual_connector_fixup_after_follow_on_is_refused(nafv4_path, qea_copy):
+    """A change file recorded before the follow-on rules deleted a linked attribute and then its Association by
+    hand. Replayed now, the first op already deletes the Association, so the second finds nothing to delete: the
+    replay stops there, naming the operation, and the model keeps the first op's change."""
+    probe = _open(qea_copy(nafv4_path, "probe.qea"))
+    conn = guid_of(_linked(probe, STORE, "one"))
+    target = _open(qea_copy(nafv4_path, "target.qea"))
+    ops = [
+        LoggedOp("delete_attribute", {"attr": f"{STORE}.one"}, FIXED, [], None),
+        LoggedOp("delete_connector", {"conn": conn}, FIXED, [], None),
+    ]
+    with pytest.raises(Exception) as caught:
+        replay(target, ops)
+    print(type(caught.value).__name__, caught.value)
+    assert "in operation 2 (delete_connector)" in "".join(caught.value.__notes__)
+    assert [op.name for op in target.log] == ["delete_attribute"]
+    assert _gone(target, conn)

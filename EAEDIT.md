@@ -117,9 +117,15 @@ Notes:
   attributes touch no connector. The follow-on edits a connector that the type's package also owns, so under policy
   `package` it can be refused with a `ScopeError` naming the connector; policy `connected` allows it.
 - These follow-on rules change what existing calls do for every client, not only the browser: an agent or a script
-  that renamed, retyped or deleted a linked attribute before and left its Association behind now gets it moved or
-  deleted too. Replaying an older change file onto a model with linked attributes can therefore produce more
-  changes than it did when recorded. Pass `keep_association=True` to `delete_attribute` for the old behaviour.
+  that renamed, retyped or deleted a linked attribute used to leave its Association behind and now gets it moved or
+  deleted too. The follow-on happens inside the same logged operation, so the log gains no operations and replaying
+  an older change file runs the same ones, but more rows change. A change file that recorded a manual fix-up after
+  such an operation (`delete_attribute`, then `delete_connector` of its Association; or `update_attribute`, then
+  `update_connector` or `reconnect` of the Association) can now be refused on replay: the operation has already
+  done that work. Tested for the first case: replay stops at the `delete_connector` with `NotFoundError` ("nothing
+  matches" the connector's GUID), names it as "in operation 2 (delete_connector) of the change file", and the model
+  keeps the first operation's change. `keep_association=True` is the opt-out for `delete_attribute` only; renaming,
+  retyping and changing the multiplicity have none.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
 
 ## Catalogues
@@ -454,7 +460,7 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 ### Reading
 
 - The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
-  legend in the top bar explains every marker the tree, the diagrams and the status chrome use.
+  legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
 - Double-click a diagram in the tree, or click it in the list, to open it. Class, interface, enumeration, data type,
   primitive type and note diagrams are drawn on a canvas; sequence diagrams, diagrams with other element kinds and
   diagrams whose attribute compartments the canvas cannot draw yet (hidden or filtered attributes, inherited ones,
