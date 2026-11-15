@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from eacore.backends import is_xmi, open_backend
 from eacore.xmi.document import UnsupportedXmiError, open_xmi
 
 TYPE_11 = Path(__file__).parents[2] / "data" / "nafv4-probe5-after.xmi"
@@ -83,3 +84,35 @@ def test_unknown_uml_namespace_refused(tmp_path):
     )
     with pytest.raises(UnsupportedXmiError, match="http://www.omg.org/spec/UML/20991231"):
         open_xmi(path)
+
+
+@pytest.mark.parametrize("name", ["t00-xmi11", "t20-bpmn", "t24-native"])
+def test_open_backend_sends_any_xml_to_the_xmi_backend(xmi_format, name):
+    # an XML file EA wrote in a format eacore refuses is named as such, not read as a bad database
+    path = xmi_format(name)
+    assert is_xmi(path)
+    with pytest.raises(UnsupportedXmiError, match="is not supported"):
+        open_backend(path).load()
+
+
+def test_open_backend_names_xmi_11(xmi_format):
+    with pytest.raises(UnsupportedXmiError, match="XMI 1.1 is not supported"):
+        open_backend(xmi_format("t00-xmi11")).load()
+
+
+@pytest.mark.parametrize("head", [b"<?xml", b"\xef\xbb\xbf<?xml", b"\xef\xbb\xbf \r\n\t<root", b"\n<x"])
+def test_is_xmi_sniffs_xml(tmp_path, head):
+    path = tmp_path / "f"
+    path.write_bytes(head + b' version="1.0"?>')
+    assert is_xmi(path)
+
+
+@pytest.mark.parametrize("head", [b"SQLite format 3\x00", b"", b"\xef\xbb\xbf", b"PK\x03\x04"])
+def test_is_xmi_rejects_non_xml(tmp_path, head):
+    path = tmp_path / "f"
+    path.write_bytes(head)
+    assert not is_xmi(path)
+
+
+def test_is_xmi_rejects_the_repository(nafv4_path):
+    assert not is_xmi(nafv4_path)

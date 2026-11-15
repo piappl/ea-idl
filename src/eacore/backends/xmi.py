@@ -103,6 +103,56 @@ def provisional_warning(info: ExporterInfo) -> str:
     )
 
 
+def _lossy(info: ExporterInfo) -> bool:
+    """Whether EA's import of ``info``'s format loses data: anything but XMI 2.1 with UML 2.1 (EA's type 11)."""
+    return (info.xmi_version, info.uml_version) != ("2.1", "2.1")
+
+
+def format_warnings(info: ExporterInfo) -> list[str]:
+    """Warnings for an export in a lossy format or made with a lossy option: lossy format, stubs, no extensions,
+    no diagrams, in that order. Empty for a full XMI 2.1 (type 11) export."""
+    found = []
+    if _lossy(info):
+        found.append(
+            f"WARNING: XMI {info.xmi_version} with UML {info.uml_version}: EA's import of this format loses data "
+            "(parameter directions, note links, constraints); edits are refused. "
+            "Export the package as XMI 2.1 (type 11)."
+        )
+    if "stubs" in info.options:
+        found.append(
+            "WARNING: this export holds stubs of its sub-packages; importing it deletes their contents; "
+            "edits are refused."
+        )
+    if "no-extensions" in info.options:
+        found.append(
+            "WARNING: this export was made without EA's extensions: tagged values, stereotypes and most element data "
+            "are missing; edits are refused."
+        )
+    if "no-diagrams" in info.options:
+        found.append(
+            "WARNING: this export has no diagrams; if it was exported without them, EA's import deletes the "
+            "package's diagrams."
+        )
+    return found
+
+
+def write_refusal(info: ExporterInfo) -> str | None:
+    """Why no edit is written to an export of ``info``'s format or options (the first of lossy format, stubs, no
+    extensions), else ``None``. Not overridable: unlike the exporter gate, ``allow_unverified`` does not lift it."""
+    if _lossy(info):
+        reason = (
+            f"XMI {info.xmi_version} with UML {info.uml_version} loses data on EA's import "
+            "(export the package as XMI 2.1, type 11)"
+        )
+    elif "stubs" in info.options:
+        reason = "the export holds stubs of its sub-packages (export the package as XMI 2.1 without stubs)"
+    elif "no-extensions" in info.options:
+        reason = "the export was made without EA's extensions (export the package as XMI 2.1, type 11)"
+    else:
+        return None
+    return f"{reason}: edits are refused"
+
+
 class XmiBackend:
     def __init__(self, path: str | Path, *, allow_unverified: bool = False) -> None:
         self.path = Path(path)
@@ -157,8 +207,9 @@ class XmiBackend:
         return self._open().info
 
     def check(self, changes: ChangeSet, *, allow_unverified: bool = False) -> list[str]:
-        """Why ``apply`` would refuse ``changes``: every structural or non-editable change and the exporter gate,
-        else the first reason the patches cannot be placed (empty: it would write them). Nothing is written."""
+        """Why ``apply`` would refuse ``changes``: every structural or non-editable change, the exporter gate and
+        the format gate (``write_refusal``), else the first reason the patches cannot be placed (empty: it would
+        write them). Nothing is written."""
         return self._plan(changes, allow_unverified)[0]
 
     def not_written(self, changes: ChangeSet) -> list[str]:
@@ -177,8 +228,8 @@ class XmiBackend:
         """Write ``changes`` to ``dest`` (``None``: the source file, in place) and return the written path.
 
         ``edits`` are whole-element text edits planned against this file's document; they are merged with the
-        value patches and applied in the same pass. Warns (``UserWarning``) of a provisional exporter and of each
-        insert accepted but not written (``not_written``)."""
+        value patches and applied in the same pass. Warns (``UserWarning``) of a provisional exporter, of each
+        ``format_warnings`` entry and of each insert accepted but not written (``not_written``)."""
         reasons, plan = self._plan(changes, allow_unverified)
         if reasons:
             raise XmiPatchError("; ".join(reasons))
@@ -188,6 +239,8 @@ class XmiBackend:
         dest = self.path if dest is None else Path(dest)
         if doc.info.status == "provisional":
             warnings.warn(provisional_warning(doc.info), UserWarning, stacklevel=2)
+        for warning in format_warnings(doc.info):
+            warnings.warn(warning, UserWarning, stacklevel=2)
         for reason in not_written(changes):
             warnings.warn(f"WARNING: {reason}", UserWarning, stacklevel=2)
 
@@ -283,6 +336,10 @@ class XmiBackend:
                 f"{self.path}: exporter {doc.info.exporter_id!r} is not verified; "
                 "pass allow_unverified=True to write anyway"
             )
+        # 2b. Format gate: a lossy format or option; allow_unverified does not lift it.
+        refused = write_refusal(doc.info)
+        if refused is not None:
+            reasons.append(f"{self.path}: {refused}")
         if reasons:
             return reasons, None
         try:

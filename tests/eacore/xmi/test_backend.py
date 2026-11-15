@@ -1,3 +1,4 @@
+import dataclasses
 import shutil
 import warnings
 from pathlib import Path
@@ -5,10 +6,11 @@ from pathlib import Path
 import pytest
 
 from eacore.backends import XmiBackend, XmiPatchError
+from eacore.backends.xmi import format_warnings, write_refusal
 from eacore.changes import ChangeSet, Delete, Insert, Update
 from eacore.diff import diff
 from eacore.records import Record
-from eacore.xmi.document import open_xmi
+from eacore.xmi.document import ExporterInfo, open_xmi
 from eacore.xmi.reader import read_records
 
 DATA = Path(__file__).parents[2] / "data"
@@ -342,3 +344,85 @@ def test_columns_lists_what_the_reader_can_give():
     )
     with pytest.raises(ValueError, match="no t_nosuch records"):
         backend.columns("t_nosuch")
+
+
+# --- export formats and options (stage 6) -------------------------------------------------------------------------
+
+LOSSY = (
+    "WARNING: XMI 2.4.1 with UML 2.4.1: EA's import of this format loses data (parameter directions, note links, "
+    "constraints); edits are refused. Export the package as XMI 2.1 (type 11)."
+)
+NO_DIAGRAMS = (
+    "WARNING: this export has no diagrams; if it was exported without them, EA's import deletes the package's diagrams."
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "refused"),
+    [
+        ("t11-png", [], None),
+        ("t17-xmi241", [LOSSY], "XMI 2.4.1"),
+        ("t12-uml211", ["WARNING: XMI 2.1 with UML 2.1.1: "], "UML 2.1.1"),
+        ("t11-nodiagrams", [NO_DIAGRAMS], None),
+        ("t11-stubs", ["WARNING: this export holds stubs of its sub-packages; "], "stubs"),
+        ("t11-noext", ["WARNING: this export was made without EA's extensions: "], "extensions"),
+    ],
+)
+def test_format_warnings_and_write_refusal(xmi_format, name, expected, refused):
+    info = XmiBackend(xmi_format(name)).info
+    found = format_warnings(info)
+    assert len(found) == len(expected)
+    assert all(w.startswith(e) for w, e in zip(found, expected))
+    refusal = write_refusal(info)
+    if refused is None:
+        assert refusal is None
+    else:
+        assert refusal is not None and refused in refusal and refusal.endswith(": edits are refused")
+
+
+def test_type_11_export_has_no_format_warnings():
+    info = XmiBackend(DATA / "nafv4-probe5-after.xmi").info
+    assert format_warnings(info) == []
+    assert write_refusal(info) is None
+
+
+def test_format_warnings_order_and_refusal_names_the_first():
+    info = ExporterInfo("2.4.1", "Enterprise Architect", "6.5", "1628", "verified", "2.4.1",
+                        frozenset({"no-diagrams", "stubs", "no-extensions"}))  # fmt: skip
+    found = format_warnings(info)
+    assert [w.split(" ")[1] for w in found] == ["XMI", "this", "this", "this"]
+    assert "stubs" in found[1] and "extensions" in found[2] and "no diagrams" in found[3]
+    assert "XMI 2.4.1" in write_refusal(info) and "stubs" not in write_refusal(info)
+    info = dataclasses.replace(info, xmi_version="2.1", uml_version="2.1")
+    assert "stubs" in write_refusal(info)
+
+
+def test_lossy_format_refuses_writes(xmi_format, tmp_path):
+    path = xmi_format("t17-xmi241")
+    before = path.read_bytes()
+    backend = XmiBackend(path)
+    changes = _note("t_object", TIME, "ISO timestamp", "new")
+    reasons = backend.check(changes)
+    assert any("edits are refused" in r and "XMI 2.4.1" in r for r in reasons)
+    with pytest.raises(XmiPatchError, match="edits are refused"):
+        backend.apply(changes)
+    assert path.read_bytes() == before
+
+
+def test_allow_unverified_does_not_bypass_format(xmi_format):
+    path = xmi_format("t11-noext")
+    before = path.read_bytes()
+    backend = XmiBackend(path, allow_unverified=True)
+    changes = _note("t_object", TIME, "ISO timestamp", "new")
+    assert any("edits are refused" in r for r in backend.check(changes, allow_unverified=True))
+    with pytest.raises(XmiPatchError, match="edits are refused"):
+        backend.apply(changes, allow_unverified=True)
+    assert path.read_bytes() == before
+
+
+def test_no_diagrams_export_writes_with_warning(xmi_format):
+    path = xmi_format("t11-nodiagrams")
+    backend = XmiBackend(path)
+    with pytest.warns(UserWarning, match=r"^WARNING: this export has no diagrams"):
+        backend.apply(_note("t_object", TIME, "ISO timestamp", "new"))
+    assert _reread(path)[0].get("t_object", TIME).values["attr_note"] == "new"

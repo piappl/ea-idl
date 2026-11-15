@@ -1,6 +1,7 @@
 import click
 import json
 import logging
+import re
 import warnings
 from pathlib import Path
 from functools import wraps
@@ -14,7 +15,7 @@ from eaidl.html_export import export_html
 from eaidl.transforms import flatten_abstract_classes, apply_transforms
 from eaidl.json_schema_importer import JsonSchemaImporter
 from eaidl.xmi_source import is_xmi, materialised, write_back, xmi_path
-from eacore.backends.xmi import XmiPatchError, provisional_warning
+from eacore.backends.xmi import XmiPatchError, format_warnings, provisional_warning
 
 log = logging.getLogger(__name__)
 
@@ -409,13 +410,17 @@ def import_notes(config_obj, debug, input, format, dry_run, strict, report, outp
         summary.print_report()
 
         if xmi is not None and not dry_run:
+            shown = format_warnings(xmi.backend.info)
             if xmi.backend.info.status == "provisional":
-                click.echo(provisional_warning(xmi.backend.info), err=True)
+                shown.insert(0, provisional_warning(xmi.backend.info))
+            for warning in shown:
+                click.echo(warning, err=True)
             written = dest if dest is not None else xmi.backend.path
             try:
                 with warnings.catch_warnings():
-                    # shown above through click; not repeated as a Python warning
-                    warnings.filterwarnings("ignore", message="WARNING: EA15 exporter")
+                    # shown above through click; not repeated as Python warnings
+                    for warning in shown:
+                        warnings.filterwarnings("ignore", message=re.escape(warning))
                     changes = write_back(xmi, dest, allow_unverified=allow_unverified)
             except XmiPatchError as exc:
                 click.echo("\nThe import above was not applied: nothing was written to the XMI.", err=True)

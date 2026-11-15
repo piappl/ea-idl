@@ -206,3 +206,13 @@ def test_mcp_diagram_edit_on_xmi(tmp_path):
         and r.values["attr_object_id"] == Ref("t_object", ALPHA)
     ]
     assert (alpha["attr_rectleft"], alpha["attr_rectright"]) == (80, 230)
+
+
+def test_preview_carries_format_warning(xmi_format):
+    path = xmi_format("t11-nodiagrams")
+    session = Session.open(path, policy="off", clock=lambda: FIXED)
+    session.update_element("{B7F3CB58-65C8-49ce-BF01-B9F067BC4E82}", notes="ISO 8601 timestamp")  # class Time
+    text = change_report(session, title="Preview")
+    assert "xmi-format: this export has no diagrams" in text
+    assert "## Unwritable" not in text
+    session.backend.close()

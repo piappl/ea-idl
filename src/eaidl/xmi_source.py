@@ -19,7 +19,7 @@ from pathlib import Path
 import click
 
 from eacore.backends.sql import load_file
-from eacore.backends.xmi import XmiBackend, XmiPatchError
+from eacore.backends.xmi import XmiBackend, XmiPatchError, format_warnings
 from eacore.changes import ChangeSet
 from eacore.diff import diff
 from eacore.records import RecordSet
@@ -87,6 +87,8 @@ def materialised(config: Configuration) -> Iterator[tuple[Configuration, Materia
             UserWarning,
             stacklevel=3,
         )
+    for warning in format_warnings(backend.info):
+        warnings.warn(f"{backend.path}: {warning}", UserWarning, stacklevel=3)
     # ignore_cleanup_errors: a file still held open (Windows) must not fail a finished command
     with tempfile.TemporaryDirectory(prefix="eaidl-xmi-", ignore_cleanup_errors=True) as tmp:
         qea = Path(tmp) / f"{backend.path.stem}.qea"

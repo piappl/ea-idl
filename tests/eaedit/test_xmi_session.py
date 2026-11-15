@@ -902,3 +902,29 @@ def test_structural_edits_commit_on_export_without_diagrams(tmp_path):
         "t_package", DATA_PKG
     )
     assert b"<diagrams>" not in path.read_bytes()
+
+
+TIME = "{B7F3CB58-65C8-49ce-BF01-B9F067BC4E82}"  # class Time in the xmi-formats exports, note 'ISO timestamp'
+
+
+def test_no_diagrams_export_warns_in_preview(xmi_format):
+    session = _open(xmi_format("t11-nodiagrams"))
+    session.update_element(TIME, notes="ISO 8601 timestamp")
+    preview = session.preview()
+    assert preview.unwritable == []
+    assert [w.code for w in preview.warnings] == ["xmi-format"]
+    assert preview.warnings[0].message.startswith("this export has no diagrams")
+
+
+def test_lossy_format_commit_refused(xmi_format):
+    path = xmi_format("t12-uml211")
+    before = path.read_bytes()
+    session = _open(path)
+    session.update_element(TIME, notes="ISO 8601 timestamp")
+    preview = session.preview()
+    assert any("edits are refused" in r for r in preview.unwritable)
+    assert [w.code for w in preview.warnings] == ["xmi-format"]
+    assert "XMI 2.1 with UML 2.1.1" in preview.warnings[0].message
+    with pytest.raises(XmiPatchError, match="edits are refused"):
+        session.commit()
+    assert path.read_bytes() == before

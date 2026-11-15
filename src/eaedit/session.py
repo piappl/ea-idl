@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from eacore.backends import XmiBackend, open_backend
-from eacore.backends.xmi import provisional_warning
+from eacore.backends.xmi import format_warnings, provisional_warning
 from eacore.backends.sql import SqlBackend
 from eacore.catalogue import Catalogue, CatalogueSet
 from eacore.changes import ChangeSet, Delete, Insert, Update
@@ -521,15 +521,17 @@ class Session:
         return self.backend.check(changes) if isinstance(self.backend, XmiBackend) else []
 
     def _backend_warnings(self, changes: ChangeSet) -> list[EditWarning]:
-        """What the model file's backend warns about before a write: an EA15 (provisional) XMI exporter, and the
-        changes an XMI export accepts but does not write (a stereotype definition row)."""
+        """What the model file's backend warns about before a write: an EA15 (provisional) XMI exporter, a lossy
+        export format or option (``format_warnings``), and the changes an XMI export accepts but does not write
+        (a stereotype definition row)."""
         if not isinstance(self.backend, XmiBackend):
             return []
-        found = [EditWarning("xmi-not-written", reason) for reason in self.backend.not_written(changes)]
-        if self.backend.info.status == "provisional":
-            found.insert(
-                0, EditWarning("provisional-exporter", provisional_warning(self.backend.info).removeprefix("WARNING: "))
-            )
+        info = self.backend.info
+        found = []
+        if info.status == "provisional":
+            found.append(EditWarning("provisional-exporter", provisional_warning(info).removeprefix("WARNING: ")))
+        found += [EditWarning("xmi-format", warning.removeprefix("WARNING: ")) for warning in format_warnings(info)]
+        found += [EditWarning("xmi-not-written", reason) for reason in self.backend.not_written(changes)]
         return found
 
     def commit(self) -> ChangeSet:

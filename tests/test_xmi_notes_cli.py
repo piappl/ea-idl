@@ -3,6 +3,8 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import warnings
 from pathlib import Path
@@ -465,3 +467,40 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
     assert f"update t_object {TIME} attr_stereotype: attr_stereotype 'Fresh'" in message and "must agree" in message
     assert f"t_object {TIME} attr_author: column is not editable in XMI" in message
     assert xmi.read_bytes() == before
+
+
+def _format_copy(tmp_path: Path, name: str) -> Path:
+    import gzip
+
+    dest = tmp_path / f"{name}.xmi"
+    dest.write_bytes(gzip.decompress((DATA / "xmi-formats" / f"{name}.xmi.gz").read_bytes()))
+    return dest
+
+
+def test_import_into_lossy_format_refused(tmp_path):
+    source = _format_copy(tmp_path, "t17-xmi241")
+    original = source.read_bytes()
+    data = _export(tmp_path, f"xmi://{source}", "notes.yaml")
+    _edit(data, TIME, "Lossy")
+    edited = _write(tmp_path, data)
+
+    config = _config(tmp_path, f"xmi://{source}")
+    result = CliRunner().invoke(
+        cli, ["import-notes", "--config", str(config), "--input", str(edited), "--no-dry-run", "--allow-unverified"]
+    )
+
+    assert result.exit_code != 0
+    assert "edits are refused" in result.output
+    assert "WARNING: XMI 2.4.1 with UML 2.4.1" in result.stderr
+    assert "--allow-unverified" not in result.output.split("edits are refused")[-1]
+    assert source.read_bytes() == original
+    assert not (tmp_path / "t17-xmi241.notes-imported.xmi").exists()
+
+
+def test_xmi_source_warns_no_extensions(tmp_path):
+    source = _format_copy(tmp_path, "t11-noext")
+    config = _config(tmp_path, f"xmi://{source}")
+    # a real process: pytest records Python warnings instead of showing them, the CLI user sees them on stderr
+    command = [sys.executable, "-c", "from eaidl.cli import cli; cli()", "export-notes", "--config", str(config)]
+    result = subprocess.run([*command, "--output", str(tmp_path / "n.yaml")], capture_output=True, text=True)
+    assert "WARNING: this export was made without EA's extensions" in result.stderr, result.stderr
