@@ -16,6 +16,7 @@ const details = (extra: Partial<Details>): Details => ({
   package: "M",
   attributes: [],
   literals: [],
+  literal_rows: [],
   connectors: [],
   link: null,
   change: null,

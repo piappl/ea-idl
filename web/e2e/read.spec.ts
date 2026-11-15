@@ -83,11 +83,9 @@ test("properties", async ({ page }) => {
   await openDiagram(page, "L7");
   // DataMessage is on the L7 diagram; the canvas shows it as "message::DataMessage".
   await page.locator(".react-flow__node .dg-name", { hasText: /^message::DataMessage$/ }).click();
-  // The Connectors table follows the attributes one, so scope to the table under "Attributes".
-  const rows = page.locator(".props h2:text-is('Attributes') + table tbody tr");
+  const rows = page.locator(".props table.grid tbody tr.arow");
   await expect(rows).toHaveCount(8);
-  const body = rows.filter({ has: page.getByRole("cell", { name: "body", exact: true }) });
-  await expect(body.locator(".marker.linked")).toHaveText("●");
+  await expect(rows.and(page.locator("[data-name='body']")).locator("td.lk.on")).toHaveText("●");
 });
 
 for (const size of [

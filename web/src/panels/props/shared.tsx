@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 import type { Details } from "../../api/client";
 import { useSeparate } from "../../diagram/separate";
 import { useUi } from "../../state";
-import { formatMultiplicity } from "../fields";
-import { LinkMarker } from "../LinkMarker";
 
 export type Attr = Details["attributes"][number];
 export type Run = (op: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -49,56 +47,6 @@ export function ItemLink({
     <button type="button" className="link" onClick={() => select({ guid, kind })}>
       {children}
     </button>
-  );
-}
-
-export function TypeText({
-  type,
-  link,
-}: {
-  type: string | null;
-  link: Attr["link"] | null | undefined;
-}) {
-  return <span className={link === "unknown" ? "unknown" : undefined}>{type ?? ""}</span>;
-}
-
-/** The plan-1 attribute table (read-only; the editable grid replaces it). */
-export function AttributeTable({ rows }: { rows: Attr[] }) {
-  const select = useUi((s) => s.select);
-  if (rows.length === 0) return <div className="muted">No attributes</div>;
-  return (
-    <table>
-      <thead>
-        <tr>
-          <th />
-          <th>Name</th>
-          <th>Type</th>
-          <th>Mult.</th>
-          <th />
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((a) => (
-          <tr
-            key={a.guid}
-            className="click"
-            tabIndex={0}
-            onClick={() => select({ guid: a.guid, kind: "attribute" })}
-            onKeyDown={(e) => e.key === "Enter" && select({ guid: a.guid, kind: "attribute" })}
-          >
-            <td>
-              <LinkMarker link={a.link} />
-            </td>
-            <td>{a.name}</td>
-            <td>
-              <TypeText type={a.type} link={a.link} />
-            </td>
-            <td>{formatMultiplicity(a.lower, a.upper)}</td>
-            <td className="muted">{a.notes ? "¶" : ""}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 

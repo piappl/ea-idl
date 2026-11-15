@@ -115,7 +115,7 @@ test("commit writes and the counter returns to 0", async ({ page }) => {
 
 test("attribute panel: multiplicity, association row, type link", async ({ page }) => {
   await openStore(page);
-  await page.locator(".props h2:text-is('Attributes') + table tbody tr").first().click();
+  await page.locator(".props table.grid tr.arow td.go").first().click();
   await expect(page.locator(".props .ptitle .owner-prefix")).toHaveText("Store.");
   const mult = page.locator(".props input[aria-label='Multiplicity']");
   await mult.fill("a..b");

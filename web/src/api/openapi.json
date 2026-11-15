@@ -406,6 +406,14 @@
             ],
             "title": "Link"
           },
+          "literal_rows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LiteralRow"
+            },
+            "title": "Literal Rows",
+            "type": "array"
+          },
           "literals": {
             "default": [],
             "items": {
@@ -1082,6 +1090,49 @@
           "stereotype"
         ],
         "title": "KindOption",
+        "type": "object"
+      },
+      "LiteralRow": {
+        "description": "An enumeration literal as the attribute grid edits it.",
+        "properties": {
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "guid",
+          "name",
+          "notes",
+          "position"
+        ],
+        "title": "LiteralRow",
         "type": "object"
       },
       "ModelInfo": {

@@ -44,6 +44,15 @@ class AttributeRow(BaseModel):
     position: int
 
 
+class LiteralRow(BaseModel):
+    """An enumeration literal as the attribute grid edits it."""
+
+    guid: str
+    name: str | None
+    notes: str | None
+    position: int
+
+
 class ConnectorRef(BaseModel):
     guid: str
     type: str | None
@@ -88,6 +97,8 @@ class Details(BaseModel):
     package: str | None
     attributes: list[AttributeRow] = []
     literals: list[str] = []
+    #: The literals with their GUIDs and notes, for editing (``literals`` keeps the names the views show).
+    literal_rows: list[LiteralRow] = []
     connectors: list[ConnectorRef] = []
     link: LinkStatus | None = None
     change: ChangeMark | None = None
@@ -205,7 +216,8 @@ class OpOutcome(BaseModel):
     #: first item it created, else the item its target argument names (the log keeps no result GUID).
     guid: str | None
     warnings: list[str]
-    #: GUIDs of the model items the operation touched.
+    #: GUIDs of the model items the operation touched, and of the elements listing them (an attribute's element, a
+    #: connector's ends).
     touched: list[str]
 
 

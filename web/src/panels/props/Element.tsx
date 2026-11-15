@@ -12,7 +12,8 @@ import {
   useOp,
 } from "../fields";
 import { KindIcon } from "../KindIcon";
-import { AttributeTable, Connectors, focusOf, ItemLink, text } from "./shared";
+import { AttributeGrid } from "./AttributeGrid";
+import { Connectors, focusOf, ItemLink, text } from "./shared";
 
 /** The one op a kind choice sends: a replace when the element has a kind, else an add; null for no change. */
 export function kindChange(
@@ -86,7 +87,6 @@ export function Element({ d }: { d: Details }) {
   const idl = d.kind_options.length > 0;
   const update = (field: string) => (value: string) =>
     run("update_element", { el: d.guid, [field]: value });
-  const isEnum = d.type === "Enumeration" || d.literals.length > 0;
   return (
     <>
       <div className="ptitle">
@@ -113,17 +113,7 @@ export function Element({ d }: { d: Details }) {
       <Field label="Alias">
         <TextField label="Alias" value={text(d.fields.alias)} save={update("alias")} />
       </Field>
-      <h2>{isEnum ? "Literals" : "Attributes"}</h2>
-      {isEnum ? (
-        <ul style={{ margin: 0, paddingLeft: 16 }}>
-          {d.literals.map((l, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: literal names may repeat
-            <li key={`${l}-${i}`}>{l}</li>
-          ))}
-        </ul>
-      ) : (
-        <AttributeTable rows={d.attributes} />
-      )}
+      <AttributeGrid d={d} run={run} />
       <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
       <RelatedOffDiagram d={d} />
       <Section title="Used by" />

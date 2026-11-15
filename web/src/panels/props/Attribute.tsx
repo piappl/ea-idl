@@ -5,12 +5,10 @@ import {
   Confirm,
   Field,
   FieldError,
-  formatMultiplicity,
+  multiplicityField,
   NotesBox,
-  parseMultiplicity,
   resolveType,
   StereotypeChips,
-  sameMultiplicity,
   Tags,
   TextField,
   useAction,
@@ -21,10 +19,10 @@ import { KindIcon } from "../KindIcon";
 import { LinkMarker } from "../LinkMarker";
 import { focusOf, ItemLink, lastName, text } from "./shared";
 
-const TYPES_LIST = "ea-type-options";
+export const TYPES_LIST = "ea-type-options";
 
 /** The type datalist: each classifier by name, or by qualified name where names repeat; then primitives. */
-function TypeOptions() {
+export function TypeOptions() {
   const { data: cat } = useCatalogue();
   const types = cat?.types ?? [];
   const count = new Map<string, number>();
@@ -45,7 +43,7 @@ type Op = { op: string; args: Record<string, unknown> };
 
 /** The delete confirmation: a linked attribute asks about its association (OK deletes both, the second choice keeps
  * it); anything else just asks. */
-export function deleteChoices(d: Details): {
+export function deleteChoices(d: Pick<Details, "guid" | "name" | "type" | "link">): {
   message: string;
   choices: { label: string; op: Op }[];
 } {
@@ -113,17 +111,8 @@ export function Attribute({ d }: { d: Details }) {
           <Field label="Multiplicity">
             <TextField
               label="Multiplicity"
-              value={formatMultiplicity(f.lower, f.upper)}
               placeholder="1"
-              validate={(t) => {
-                const m = parseMultiplicity(t);
-                return "error" in m ? m.error : null;
-              }}
-              same={(t) => sameMultiplicity(t, f.lower, f.upper)}
-              save={(t) => {
-                const m = parseMultiplicity(t);
-                return "error" in m ? Promise.reject(new Error(m.error)) : update(m);
-              }}
+              {...multiplicityField(f.lower, f.upper, update)}
             />
           </Field>
           <Field label="Association">

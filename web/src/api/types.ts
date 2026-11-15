@@ -352,6 +352,11 @@ export interface components {
             /** Link */
             link?: ("linked" | "unlinked" | "primitive" | "unknown") | null;
             /**
+             * Literal Rows
+             * @default []
+             */
+            literal_rows: components["schemas"]["LiteralRow"][];
+            /**
              * Literals
              * @default []
              */
@@ -555,6 +560,20 @@ export interface components {
             label: string;
             /** Stereotype */
             stereotype: string;
+        };
+        /**
+         * LiteralRow
+         * @description An enumeration literal as the attribute grid edits it.
+         */
+        LiteralRow: {
+            /** Guid */
+            guid: string;
+            /** Name */
+            name: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Position */
+            position: number;
         };
         /** ModelInfo */
         ModelInfo: {

@@ -1057,3 +1057,125 @@ button.chip.focus {
   gap: 6px;
   margin-top: 6px;
 }
+
+/* attribute grid (props/AttributeGrid.tsx) */
+.sec .badge {
+  font-size: 10px;
+  letter-spacing: 0;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+}
+
+.props table.grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.props table.grid th {
+  font-weight: 500;
+  padding: 2px 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+.props table.grid td {
+  padding: 1px 2px;
+  border-bottom: 1px solid var(--border);
+  white-space: normal;
+}
+
+.props table.grid th.mult {
+  width: 52px;
+}
+
+.props table.grid th.lk {
+  width: 20px;
+  text-align: center;
+}
+
+.props table.grid th.n,
+.props table.grid th.x {
+  width: 18px;
+  text-align: center;
+}
+
+.props table.grid th.go {
+  width: 16px;
+}
+
+.props table.grid input {
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 2px 3px;
+}
+
+.props table.grid input:hover {
+  border-color: var(--border);
+}
+
+.props table.grid input:focus {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.props table.grid input.invalid {
+  border-color: var(--danger);
+}
+
+.props table.grid td.lk,
+.props table.grid td.n,
+.props table.grid td.go,
+.props table.grid td.x {
+  text-align: center;
+  color: var(--muted);
+}
+
+.props table.grid td button.cell {
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.props table.grid td.lk.on {
+  color: var(--accent);
+}
+
+.props table.grid td.lk.miss,
+.props table.grid td.n.has {
+  color: var(--warn);
+}
+
+.props table.grid td.x:hover {
+  color: var(--danger);
+}
+
+.props table.grid td.n:hover,
+.props table.grid td.go:hover {
+  color: var(--accent);
+}
+
+.props table.grid tr.nrow td {
+  background: var(--notes-bg);
+}
+
+.props table.grid tr.nrow textarea {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  resize: vertical;
+  min-height: 38px;
+}
+
+.props .footnote {
+  font-size: 11px;
+  margin-top: 4px;
+}

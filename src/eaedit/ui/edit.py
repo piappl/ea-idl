@@ -156,13 +156,14 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
                 inspect.signature(fn).bind(session, **body.args)
             except TypeError as exc:
                 raise HTTPException(400, detail=f"{body.op}: {exc}") from None
-        named = changes.arg_guids(session, body.args)  # before the op: what it deletes resolves only now
+        # before the op: what it deletes (and the element showing it) resolves only now
+        named = changes.with_neighbours(session, changes.arg_guids(session, body.args))
         try:
             result = workspace.run(body.op, body.args, actor=ACTOR)
         except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
             raise HTTPException(400, detail=str(exc)) from None
         logged = session.log[-1]
-        touched = changes.merge([result.guid, *logged.created, *named])
+        touched = changes.merge([*changes.with_neighbours(session, [result.guid, *logged.created]), *named])
         _emit(request, model, "op", touched)
         return OpOutcome(
             index=len(session.log) - 1,
@@ -183,7 +184,7 @@ def undo_op(request: Request, model: str) -> OpOutcome:
         last = session.log[-1]
         if last.actor != ACTOR:
             raise HTTPException(409, detail="the last change is not yours")
-        touched = changes.merge([*last.created, *changes.arg_guids(session, last.args)])
+        touched = changes.with_neighbours(session, [*last.created, *changes.arg_guids(session, last.args)])
         guid = changes.subject_guid(session, last)  # resolved before the undo takes a created item away
         index = len(session.log) - 1
         workspace.undo()

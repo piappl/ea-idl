@@ -95,6 +95,11 @@ def test_enumeration_shows_literals_only(s):
     d = details(s, en)
     assert d.literals == ["RED", "GREEN", "BLUE"]
     assert d.attributes == []
+    # the grid edits literals by GUID
+    assert [(r.name, r.position) for r in d.literal_rows] == [("RED", 0), ("GREEN", 1), ("BLUE", 2)]
+    assert all(details(s, r.guid).kind == "attribute" for r in d.literal_rows)
+    s.run("update_attribute", attr=d.literal_rows[0].guid, notes="the red one")
+    assert details(s, en).literal_rows[0].notes == "the red one"
     nodes = children(s, en)
     assert [n.name for n in nodes] == ["RED", "GREEN", "BLUE"]
     assert all(n.kind == "attribute" and n.link is None for n in nodes)

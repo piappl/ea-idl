@@ -167,6 +167,27 @@ def merge(guids: Iterable[str | None]) -> list[str]:
     return seen
 
 
+def with_neighbours(session, guids: Iterable[str | None]) -> list[str]:
+    """The GUIDs, then the items whose views list them: an attribute's element, a connector's two ends.
+
+    Call it while the items still resolve (before an op deletes them, before an undo takes a created one away)."""
+    items = merge(guids)
+    extra: list[str | None] = []
+    for guid in items:
+        record = _by_guid(session, guid)
+        if record is None:
+            continue
+        if record.table == "t_attribute":
+            owner = _owner(session, record)
+            extra.append(guid_of(owner) if owner is not None else None)
+        elif record.table == "t_connector":
+            for column in ("attr_start_object_id", "attr_end_object_id"):
+                end = record.values.get(column)
+                found = _lookup(session, end) if isinstance(end, Ref) else None
+                extra.append(guid_of(found) if found is not None else None)
+    return merge([*items, *extra])
+
+
 def arg_items(session, args: dict[str, Any]) -> dict[str, Record]:
     """The arguments that name model items, by argument name."""
     found = {}

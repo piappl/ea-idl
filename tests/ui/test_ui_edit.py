@@ -390,3 +390,25 @@ def test_two_clients_converge(app, client, model_copy, monkeypatch):
 @pytest.mark.parametrize("policy", ["package", "connected", "advisory", "off"])
 def test_every_policy_accepted(client, policy):
     assert _open(client, policy=policy)["policy"] == policy
+
+
+def test_attribute_and_connector_ops_touch_the_elements_that_show_them(client, model_copy):
+    """An element's panel lists its attributes and connectors: ops on those must make it refetch (live events)."""
+    store = _guid(model_copy, STORE)
+    _open(client, policy="connected")
+
+    def op(name, **args):
+        r = client.post(f"{API}/ops", json={"op": name, "args": args})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    attr = client.get(f"{API}/items/{store}").json()["attributes"][0]
+    target = client.get(f"{API}/items/{attr['guid']}").json()["refs"]["type"]
+    assert store in op("update_attribute", attr=attr["guid"], notes="n")["touched"]
+    unlinked = op("unlink_attribute", attr=attr["guid"])
+    assert store in unlinked["touched"] and target in unlinked["touched"]
+    linked = op("link_attribute", attr=attr["guid"])
+    assert store in linked["touched"] and target in linked["touched"]
+    undo = client.post(f"{API}/ops/undo").json()
+    assert store in undo["touched"] and target in undo["touched"]
+    assert store in op("delete_attribute", attr=attr["guid"])["touched"]

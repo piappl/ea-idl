@@ -33,6 +33,7 @@ from eaedit.ui.schemas import (
     Icon,
     ItemRef,
     KindOption,
+    LiteralRow,
     TreeNode,
 )
 
@@ -473,6 +474,16 @@ def _details(session, guid: str, record: Record) -> Details:
     )
     if record.table == "t_object":
         result.attributes, result.literals = _members(session, record)
+        if result.literals:
+            result.literal_rows = [
+                LiteralRow(
+                    guid=guid_of(a),
+                    name=a.values.get("attr_name"),
+                    notes=a.values.get("attr_notes"),
+                    position=_attr_pos(a),
+                )
+                for a in _attributes(session, record)
+            ]
         ref = _ref(record)
         result.connectors = [_connector_ref(session, c) for c in index_for(session).connectors_by_end.get(ref, [])]
     if record.table == "t_attribute" and not _is_literal(session, record):

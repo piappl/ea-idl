@@ -103,6 +103,29 @@ export function sameCard(text: string, stored: string): boolean {
   return "card" in a && ("card" in b ? a.card === b.card : a.card === stored);
 }
 
+/**
+ * A multiplicity field's rules over the stored bounds: refuse what does not parse, send nothing for the same
+ * bounds written differently, else `update` the bounds.
+ */
+export function multiplicityField(
+  lower: unknown,
+  upper: unknown,
+  update: (bounds: { lower: string; upper: string }) => Promise<unknown>,
+) {
+  return {
+    value: formatMultiplicity(lower, upper),
+    validate: (t: string) => {
+      const m = parseMultiplicity(t);
+      return "error" in m ? m.error : null;
+    },
+    same: (t: string) => sameMultiplicity(t, lower, upper),
+    save: (t: string) => {
+      const m = parseMultiplicity(t);
+      return "error" in m ? Promise.reject(new Error(m.error)) : update(m);
+    },
+  };
+}
+
 export function formatMultiplicity(lower: unknown, upper: unknown): string {
   if (lower == null && upper == null) return "";
   if (lower === upper) return String(lower);
@@ -199,13 +222,15 @@ export function useDraft(
       setDraft(onValue);
     }
   }, [value]);
-  const commit = async () => {
-    if (busy.current) return;
+  /** Commit; resolves to the outcome (null when a commit was already running). */
+  const commit = async (): Promise<Draft | null> => {
+    if (busy.current) return null;
     busy.current = true;
     try {
       const sent = draft;
       const result = await commitDraft(sent, value, save, validate, same);
       setDraft((current) => settle(current, sent, result));
+      return result;
     } finally {
       busy.current = false;
     }
