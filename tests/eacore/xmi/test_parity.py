@@ -132,7 +132,7 @@ KNOWN_GAPS: dict[tuple[str, str | None, str], str] = {
     # PDATA's ShowRec, ShowRes and FormName occur nowhere in the file (its other keys are style1's under other
     # names); PDATA is not read. A diagram made through EA's API has PDATA NULL, which matches.
     ("t_diagram", "attr_pdata", "column"): "not in XMI",
-    # swimlanes/@value is the .qea Swimlanes plus SwimlaneFont=…; (read without it: equal for all 35 diagrams EA
+    # swimlanes/@value is the .qea Swimlanes plus SwimlaneFont=…; (read without it: equal for 8+11+8+8 of the diagrams EA
     # saved) and, for a diagram made through EA's API, the whole default where the .qea holds NULL (probe5, 5)
     ("t_diagram", "attr_swimlanes", "column"): "EA export default",
     # Sequence values beyond their order: EA writes seqno renumbered 1..n (D2, R2)

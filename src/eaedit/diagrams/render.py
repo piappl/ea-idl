@@ -1,4 +1,6 @@
-"""Render a session's diagrams as they will look after commit, from a temporary copy of the model file (an XMI export: from a temporary ``.qea`` built from its records)."""
+"""Render a session's diagrams as they will look after commit, from a temporary copy of the model file.
+
+An XMI export is rendered from a temporary ``.qea`` built from its records."""
 
 from __future__ import annotations
 

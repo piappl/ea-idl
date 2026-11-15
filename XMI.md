@@ -58,7 +58,8 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
   - a diagram's PDATA (`ShowRec`, `ShowRes`, `FormName`), which the file does not hold, and the hidden "diagram
     properties" record;
   - Swimlanes of a diagram made through the API: NULL in the `.qea`, EA's default in the file. For other diagrams the
-    value is the `.qea`'s once the `SwimlaneFont=…;` that EA's export adds is cut.
+    value is the `.qea`'s once the `SwimlaneFont=…;` that EA's export adds is cut (8 of 8 `core`, 11 of 11 `model`, 8 of 8
+    probe and 8 of 13 probe5 diagrams in the test fixtures).
 
   A diagram object or link that shows an element or connector outside the export is dropped with a warning when the
   XMI is read through a temporary `.qea`. A link path is written `1:2$3:4$;` in the file and read as `1:2;3:4;`.
@@ -82,8 +83,8 @@ diagram, spelling report, notes, `export-model` and HTML docs are the same as fr
 What EA's XMI does not hold at all, so it is missing or a default value in the temporary `.qea` (none of it changes
 `eaidl`'s output on the test model):
 
-- the diagram a connector belongs to (read for a sequence message only), connector end points and edges, whether a connector is bold, and whether a
-  sequence message's source end is an aggregate;
+- the diagram a connector belongs to (read for a sequence message only), connector end points and edges, whether a
+  connector is bold, and whether a sequence message's source end is an aggregate;
 - for packages, notes and parts: the abstract, active, root and leaf flags; for every element its effort, classifier
   and diagram id, and a class's PDATA4;
 - a connector's `IsSpec`, `IsSignal` and `IsStimulus` flags;

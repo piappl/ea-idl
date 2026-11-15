@@ -8,8 +8,8 @@
   ``attr_version`` and the created and modified dates, ``attr_styleex`` (``style2/@value``),
   ``attr_swimlanes`` (``swimlanes/@value`` without its ``SwimlaneFont=…;``) and the ``style1`` columns (``STYLE1``).
   PDATA is not read: its ``ShowRec``, ``ShowRes`` and ``FormName`` are nowhere in the file. EA's export adds
-  ``SwimlaneFont=…;`` to Swimlanes, which the .qea lacks, so it is cut (equal for all 35 diagrams EA saved in the
-  fixtures); a diagram made through EA's API has Swimlanes NULL in the .qea and the default in the file (a gap).
+  ``SwimlaneFont=…;`` to Swimlanes, which the .qea lacks, so it is cut (equal for every diagram EA saved in the
+  fixtures: 8 of 8 core, 11 of 11 model, 8 of 8 probe, 8 of 13 probe5); a diagram made through EA's API has Swimlanes NULL in the .qea and the default in the file (a gap).
 - ``t_diagramobjects``, an ``elements/element`` with a ``seqno``: ``attr_object_id`` (``@subject``), the rectangle
   from ``@geometry`` (Top and Bottom negated, D2), ``attr_sequence`` (``@seqno``) and ``attr_objectstyle``
   (``@style``). Keyed as ``EA_TABLEMAP`` keys it: by the DUID in ObjectStyle. Its ``rid`` (Instance_ID) is the
