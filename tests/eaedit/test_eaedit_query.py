@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 
 from eaedit import NotFoundError, Session
+from eaedit.ops.query import attribute_link
 
 MESSAGE = "{3522A830-8853-4c52-9908-40871435BB3B}"  # Model::core::message
 FIXED = datetime(2026, 1, 2, 3, 4, 5)
@@ -96,8 +97,6 @@ def test_tree_of_a_deleted_focus_raises_not_found(path):
 
 
 def test_attribute_link_states(path):
-    from eaedit.ops.query import attribute_link
-
     s = _open(path, focus=[], policy="off")
     store = "Model::core::data::Store"
 

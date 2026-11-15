@@ -61,9 +61,12 @@ def test_store_attributes_in_order(s):
 
 
 def test_same_name_by_guid(s):
-    names = [details(s, n.guid).qualified_name for n in _all_elements(s) if n.name == "Message"]
-    assert len(names) == 2 and len(set(names)) == 2
-    assert "Model::core::message::Message" in names
+    guids = [n.guid for n in _all_elements(s) if n.name == "Message"]
+    assert len(guids) == 2
+    found = [details(s, g) for g in guids]
+    assert [d.guid for d in found] == guids
+    assert len({d.qualified_name for d in found}) == 2
+    assert "Model::core::message::Message" in {d.qualified_name for d in found}
 
 
 def test_notes_unchanged(s):
@@ -82,3 +85,39 @@ def test_attribute_details_and_connector_details(s):
     assert conn.source == store
     cd = details(s, conn.guid)
     assert cd.kind == "connector" and cd.fields["target_role"] == "one"
+
+
+def test_enumeration_shows_literals_only(s):
+    en = s.run("create_element", package="Model::core::data", name="ColourEnum", type="Enumeration").guid
+    for name in ("RED", "GREEN", "BLUE"):
+        s.run("add_attribute", el=en, name=name)
+    d = details(s, en)
+    assert d.literals == ["RED", "GREEN", "BLUE"]
+    assert d.attributes == []
+    nodes = children(s, en)
+    assert [n.name for n in nodes] == ["RED", "GREEN", "BLUE"]
+    assert all(n.kind == "attribute" and n.link is None for n in nodes)
+
+
+def test_diagram_details(s):
+    d = details(s, _g_diagram(s, "Model::core::data::identifier"))
+    assert d.kind == "diagram"
+    assert d.name == "identifier"
+    assert d.package == "Model::core::data"
+
+
+def _g_diagram(s, name):
+    return guid_of(s.working.resolve(s.find(name, kinds=("diagram",))))
+
+
+def test_root_details(s):
+    d = details(s, _g(s, "Model"))
+    assert (d.kind, d.name, d.qualified_name, d.package) == ("package", "Model", "Model", None)
+
+
+def test_package_with_twin_details(s):
+    d = details(s, _g(s, "Model::core::data"))
+    assert d.kind == "package"
+    assert d.qualified_name == "Model::core::data"
+    assert d.package == "Model::core"
+    assert "notes" in d.model_dump()

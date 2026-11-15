@@ -111,6 +111,12 @@ def _root_details(session, record: Record) -> Details:
     )
 
 
+def _is_literal(session, attribute: Record) -> bool:
+    """An attribute of an Enumeration is a literal: it has no type to link."""
+    owner = session.working.resolve(attribute.values.get("attr_object_id"))
+    return owner is not None and owner.values.get("attr_object_type") == "Enumeration"
+
+
 def _node(session, record: Record) -> TreeNode:
     values = record.values
     if record.table == "t_package":
@@ -145,7 +151,7 @@ def _node(session, record: Record) -> TreeNode:
             stereotype=values.get("attr_stereotype"),
             has_notes=bool(values.get("attr_notes")),
             has_children=False,
-            link=query.attribute_link(session, record),
+            link=None if _is_literal(session, record) else query.attribute_link(session, record),
         )
     return TreeNode(
         guid=guid_of(record),
@@ -265,9 +271,10 @@ def details(session, guid: str) -> Details:
         package=_package_of(session, record),
     )
     if record.table == "t_object":
-        result.attributes = [_attribute_row(session, a) for a in _attributes(session, record)]
         if record.values.get("attr_object_type") == "Enumeration":
-            result.literals = [a.name or "" for a in result.attributes]
+            result.literals = [a.values.get("attr_name") or "" for a in _attributes(session, record)]
+        else:
+            result.attributes = [_attribute_row(session, a) for a in _attributes(session, record)]
         ref = _ref(record)
         result.connectors = [
             _connector_ref(session, c)
