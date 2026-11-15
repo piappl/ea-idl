@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, getDiagram, getTree, type TreeNode } from "../api/client";
 import { useUi } from "../state";
 import { LinkMarker } from "./LinkMarker";
@@ -187,6 +187,15 @@ export function Tree() {
   const [filterText, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [focusGuid, setFocusGuid] = useState<string | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+
+  // The remembered tab stop can leave the DOM (collapsed ancestor, filter); fall back to the first row.
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (focusGuid !== null && tree && !tree.querySelector('[role="treeitem"][tabindex="0"]')) {
+      setFocusGuid(null);
+    }
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the model changes
   useEffect(() => {
@@ -244,7 +253,7 @@ export function Tree() {
       </div>
       {roots.isPending && model !== null && <div className="pad muted">Loading...</div>}
       {roots.error && <div className="error">{errorMessage(roots.error)}</div>}
-      <div role="tree" aria-label="Model">
+      <div role="tree" aria-label="Model" ref={treeRef}>
         {visible.map((n) => (
           <Row key={n.guid} node={n} depth={0} parent={null} ctx={ctx} />
         ))}

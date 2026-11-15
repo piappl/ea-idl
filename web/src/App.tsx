@@ -108,8 +108,10 @@ export function App() {
     api.onDidRemovePanel((p) => {
       if (p.id.startsWith("diagram:")) useUi.getState().closeDiagram(p.id.slice("diagram:".length));
     });
-    api.onDidActivePanelChange(({ panel }) => {
-      if (panel?.id.startsWith("diagram:")) {
+    api.onDidActivePanelChange(({ panel, origin }) => {
+      // the user showing the home tab means no diagram is shown; api changes come from sync
+      if (panel?.id === HOME && origin === "user") useUi.getState().activateDiagram(null);
+      else if (panel?.id.startsWith("diagram:")) {
         useUi.getState().activateDiagram(panel.id.slice("diagram:".length));
       }
     });
