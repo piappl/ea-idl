@@ -315,3 +315,21 @@ def test_timezone_rejects_unknown_and_clock_combination(path):
         Session.open(path, timezone="Mars/Olympus")
     with pytest.raises(InvalidOperationError, match="either clock or timezone"):
         Session.open(path, timezone="Europe/Warsaw", clock=lambda: FIXED)
+
+
+def test_version_counts_runs_and_undos(path):
+    session = _open(path)
+    assert session.version == 0
+    session._test_rename(IN_MESSAGE, name="One")
+    assert session.version == 1
+    session._test_rename(IN_MESSAGE, name="Two")
+    assert session.version == 2
+    session.undo()
+    assert session.version == 3
+
+
+def test_version_moves_when_a_failed_run_rolls_back(path):
+    session = _open(path)
+    with pytest.raises(Exception):
+        session._test_fail(IN_MESSAGE)
+    assert session.version > 0

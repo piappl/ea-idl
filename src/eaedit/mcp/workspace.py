@@ -33,6 +33,18 @@ STALE = "the model changed on disk: open_session(resume=True) replays your edits
 READ_ONLY = "the model is opened read-only; open it again without read_only to edit"
 
 
+def _stat(path: Path) -> tuple:
+    """Cheap fingerprint of a model file and its ``-wal``: (mtime_ns, size) of each, None for a missing one."""
+    parts: list = []
+    for p in (path, path.with_name(path.name + "-wal")):
+        try:
+            st = p.stat()
+            parts.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            parts.append(None)
+    return tuple(parts)
+
+
 @dataclass
 class Config:
     model: Path
@@ -72,8 +84,10 @@ class Workspace:
         self.config = config
         self._snapshot: Session | None = None
         self._snapshot_hash: str | None = None
+        self._snapshot_stat: tuple | None = None
         self._session: Session | None = None
         self._session_hash: str | None = None
+        self._session_stat: tuple | None = None
 
     @property
     def working_file(self) -> Path:
@@ -101,12 +115,16 @@ class Workspace:
 
     def snapshot(self) -> Session:
         """A read-only session (policy "off", never run on) over the file as it is now."""
+        stat = _stat(self.config.model)
+        if self._snapshot is not None and stat == self._snapshot_stat:
+            return self._snapshot  # same size and mtime: not worth hashing the file again
         current = file_hash(self.config.model)
         if self._snapshot is None or current != self._snapshot_hash:
             if self._snapshot is not None:
                 self._snapshot.backend.close()
             self._snapshot = self._open([], "off")
             self._snapshot_hash = current
+        self._snapshot_stat = stat
         return self._snapshot
 
     def open_session(
@@ -126,6 +144,7 @@ class Workspace:
         if focus is None:
             focus = stored["focus"] if isinstance(stored.get("focus"), list) else self.config.focus
         policy = policy or stored.get("policy") or self.config.policy
+        stat = _stat(self.config.model)
         digest = file_hash(self.config.model)
         session = self._open(focus, policy)
         result = OpenResult("session opened")
@@ -135,7 +154,7 @@ class Workspace:
             except BaseException:
                 session.backend.close()
                 raise
-        self._session, self._session_hash = session, digest
+        self._session, self._session_hash, self._session_stat = session, digest, stat
         if resume and saved:
             self.save()
         return result
@@ -201,12 +220,20 @@ class Workspace:
 
     def stale(self) -> bool:
         """The model file differs from what it was when the session opened."""
-        return self._session is not None and file_hash(self.config.model) != self._session_hash
+        if self._session is None:
+            return False
+        stat = _stat(self.config.model)
+        if stat == self._session_stat:
+            return False  # same size and mtime: not worth hashing the file again
+        if file_hash(self.config.model) != self._session_hash:
+            return True
+        self._session_stat = stat  # touched but identical: remember, so the next check is cheap too
+        return False
 
     def _close(self, keep_working_file: bool = False) -> None:
         if self._session is not None:
             self._session.backend.close()
-        self._session = self._session_hash = None
+        self._session = self._session_hash = self._session_stat = None
         if not keep_working_file:
             self.working_file.unlink(missing_ok=True)
 
@@ -219,7 +246,7 @@ class Workspace:
         self._close(keep_working_file=True)
         if self._snapshot is not None:
             self._snapshot.backend.close()
-        self._snapshot = self._snapshot_hash = None
+        self._snapshot = self._snapshot_hash = self._snapshot_stat = None
 
     def commit(self) -> ChangeSet:
         session = self.require_session()

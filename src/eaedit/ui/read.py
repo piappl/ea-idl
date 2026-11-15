@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from eacore.records import Key, Record, Ref
-from eaedit.errors import InvalidOperationError, NotFoundError
+from eaedit.errors import InvalidOperationError
 from eaedit.ops import query
-from eaedit.ops.common import package_twin, stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
 from eaedit.diagrams.render import (
@@ -17,8 +16,9 @@ from eaedit.diagrams.render import (
     render_style,
     visibility_symbol,
 )
-from eacore.embedded import parse_kv
-from eaedit.ops.diagrams import diagram_objects, shown_element
+from eacore.embedded import parse_kv, parse_stereotypes
+from eaedit.ops.diagrams import shown_element
+from eaedit.ui.index import index_for
 from eaedit.ui.schemas import (
     AttributeRow,
     ConnectorRef,
@@ -67,60 +67,37 @@ def _is_ref(value, table: str, key: Key) -> bool:
 
 
 def _nested(session, element: Record) -> list[Record]:
-    return [
-        o
-        for o in session.working.records("t_object")
-        if _is_ref(o.values.get("attr_parentid"), "t_object", element.key) and not is_package_twin(o)
-    ]
+    return index_for(session).nested_by_parent.get(element.key, [])
 
 
 def _attributes(session, element: Record) -> list[Record]:
-    rows = [
-        a
-        for a in session.working.records("t_attribute")
-        if _is_ref(a.values.get("attr_object_id"), "t_object", element.key)
-    ]
-    return sorted(rows, key=lambda a: (_attr_pos(a), str(a.key)))
+    return index_for(session).attributes_by_owner.get(_ref(element), [])
 
 
 def _subpackages(session, package: Record | None) -> list[Record]:
-    key = package.key if package is not None else None
-    found = []
-    for p in session.working.records("t_package"):
-        parent = p.values.get("attr_parent_id")
-        if (parent.key if isinstance(parent, Ref) else None) == key:
-            found.append(p)
-    return _by_name(found)
+    return index_for(session).children_packages.get(package.key if package is not None else None, [])
 
 
 def _diagrams(session, package: Record) -> list[Record]:
-    return _by_name(
-        [
-            d
-            for d in session.working.records("t_diagram")
-            if _is_ref(d.values.get("attr_package_id"), "t_package", package.key)
-        ]
-    )
+    return index_for(session).diagrams_by_package.get(package.key, [])
 
 
 def _elements(session, package: Record) -> list[Record]:
-    return _by_name(
-        [
-            o
-            for o in session.working.records("t_object")
-            if _is_ref(o.values.get("attr_package_id"), "t_package", package.key)
-            and not is_package_twin(o)
-            and not isinstance(o.values.get("attr_parentid"), Ref)
-        ]
-    )
+    return index_for(session).elements_by_package.get(package.key, [])
 
 
 def _twin(session, package: Record) -> Record | None:
     """A package's t_object twin; a root package such as the model itself has none."""
-    try:
-        return package_twin(session, package)
-    except NotFoundError:
-        return None
+    return index_for(session).twin_of_package.get(package.key)
+
+
+def _stereotypes(session, element: Record) -> list[str]:
+    """Names of an element's stereotypes (fully qualified where known), primary first."""
+    xref = index_for(session).stereotype_xref(guid_of(element))
+    if xref is None:
+        primary = element.values.get("attr_stereotype")
+        return [primary] if primary else []
+    return [s.fqname or s.name for s in parse_stereotypes(xref.values.get("attr_description"))]
 
 
 def _root_details(session, record: Record) -> Details:
@@ -180,7 +157,7 @@ def _node(session, record: Record) -> TreeNode:
             stereotype=values.get("attr_stereotype"),
             has_notes=bool(values.get("attr_notes")),
             has_children=False,
-            link=None if _is_literal(session, record) else query.attribute_link(session, record),
+            link=None if _is_literal(session, record) else query.attribute_link(session, record, index_for(session)),
         )
     return TreeNode(
         guid=guid_of(record),
@@ -201,7 +178,7 @@ def children(session, parent: str | None) -> list[TreeNode]:
     if record.table == "t_package":
         rows = _subpackages(session, record) + _diagrams(session, record) + _elements(session, record)
     else:
-        rows = _by_name(_nested(session, record)) + _attributes(session, record)
+        rows = _nested(session, record) + _attributes(session, record)
     return [_node(session, r) for r in rows]
 
 
@@ -217,7 +194,7 @@ def _attribute_row(session, attribute: Record) -> AttributeRow:
         upper=_text(values.get("attr_upperbound")),
         notes=values.get("attr_notes"),
         default=_text(values.get("attr_default")),
-        link=query.attribute_link(session, attribute),
+        link=query.attribute_link(session, attribute, index_for(session)),
         classifier=guid_of(target) if target is not None else None,
         position=_attr_pos(attribute),
     )
@@ -279,7 +256,7 @@ def _diagram_details(session, record: Record) -> Details:
             "page_width": values.get("attr_cx"),
             "page_height": values.get("attr_cy"),
             "orientation": values.get("attr_orientation"),
-            "objects": len(diagram_objects(session, _ref(record))),
+            "objects": len(index_for(session).objects_by_diagram.get(_ref(record), [])),
         },
         tags={},
         package=_package_of(session, record),
@@ -311,13 +288,9 @@ def details(session, guid: str) -> Details:
     if record.table == "t_object":
         result.attributes, result.literals = _members(session, record)
         ref = _ref(record)
-        result.connectors = [
-            _connector_ref(session, c)
-            for c in session.working.records("t_connector")
-            if ref in (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
-        ]
+        result.connectors = [_connector_ref(session, c) for c in index_for(session).connectors_by_end.get(ref, [])]
     if record.table == "t_attribute" and not _is_literal(session, record):
-        result.link = query.attribute_link(session, record)
+        result.link = query.attribute_link(session, record, index_for(session))
     return result
 
 
@@ -325,17 +298,19 @@ def _off_counts(session, placed: set[Ref]) -> dict[Ref, int]:
     """Per placed element, the connectors that would be drawn if the other end were placed too (not Sequence) and
     whose other end is a real element (not a package twin, not dangling) that is not on the diagram."""
     rs = session.working
+    by_end = index_for(session).connectors_by_end
     counts: dict[Ref, int] = {}
-    for c in rs.records("t_connector"):
-        if c.values.get("attr_connector_type") == "Sequence":
-            continue
-        ends = (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
-        for here, other in (ends, ends[::-1]):
-            if here not in placed or other in placed or not isinstance(other, Ref) or other.table != "t_object":
+    for here in placed:
+        for c in by_end.get(here, []):
+            if c.values.get("attr_connector_type") == "Sequence":
                 continue
-            target = rs.resolve(other)
-            if target is not None and not is_package_twin(target):
-                counts[here] = counts.get(here, 0) + 1
+            start, end = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
+            for mine, other in ((start, end), (end, start)):
+                if mine != here or other in placed or not isinstance(other, Ref) or other.table != "t_object":
+                    continue
+                target = rs.resolve(other)
+                if target is not None and not is_package_twin(target):
+                    counts[here] = counts.get(here, 0) + 1
     return counts
 
 
@@ -399,7 +374,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         element=guid_of(element),
         kind=kind,
         name=values.get("attr_name"),
-        stereotypes=[fq or name for name, fq in stereotype_names(session, element)],
+        stereotypes=_stereotypes(session, element),
         notes=values.get("attr_note"),
         attributes=attributes,
         literals=literals,
@@ -454,20 +429,18 @@ def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
     this = Ref("t_diagram", record.key)
-    rows = sorted(diagram_objects(session, this), key=lambda r: (_int(r, "attr_sequence"), str(r.key)))
+    index = index_for(session)
+    rows = sorted(index.objects_by_diagram.get(this, []), key=lambda r: (_int(r, "attr_sequence"), str(r.key)))
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer
     style = render_style(session)
     objects = [_diagram_object(session, r, off, record, style) for r in rows]
-    links = {
-        link.values.get("attr_connectorid"): link
-        for link in session.working.records("t_diagramlinks")
-        if link.values.get("attr_diagramid") == this
-    }
+    links = {link.values.get("attr_connectorid"): link for link in index.links_by_diagram.get(this, [])}
     hidden = {conn for conn, link in links.items() if link.values.get("attr_hidden")}
     lines = []
-    for c in session.working.records("t_connector"):
+    between = {c.key: c for ref in placed for c in index.connectors_by_end.get(ref, [])}
+    for c in sorted(between.values(), key=lambda c: index.connector_order[c.key]):
         v = c.values
         if v.get("attr_connector_type") == "Sequence" or _ref(c) in hidden:
             continue

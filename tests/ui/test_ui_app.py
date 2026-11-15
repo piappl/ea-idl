@@ -71,3 +71,20 @@ def test_serve_token_from_environment(monkeypatch, tmp_path):
     r = CliRunner().invoke(cli, ["serve", str(model), "--port", "8123"])
     assert r.exit_code == 0, r.output
     assert "http://127.0.0.1:8123/?token=fixed-token" in r.output
+
+
+def _serve_output(monkeypatch, tmp_path, *args):
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
+    monkeypatch.setenv("EAEDIT_UI_TOKEN", "tok")
+    model = tmp_path / "m.qea"
+    model.write_bytes(b"")
+    r = CliRunner().invoke(cli, ["serve", str(model), "--port", "8765", *args])
+    assert r.exit_code == 0, r.output
+    return r.output
+
+
+def test_url_host_printed(monkeypatch, tmp_path):
+    assert "http://localhost:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--host", "0.0.0.0")
+    assert "http://localhost:8765/?token=tok" in _serve_output(monkeypatch, tmp_path, "--host", "::")
+    out = _serve_output(monkeypatch, tmp_path, "--host", "0.0.0.0", "--url-host", "10.0.0.5")
+    assert "http://10.0.0.5:8765/?token=tok" in out

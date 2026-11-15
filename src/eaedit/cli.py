@@ -247,8 +247,12 @@ def mcp(args) -> None:
 @click.option("--idl-config", "idl_configs", multiple=True, type=EXISTING, help="eaidl config for the IDL layer.")
 @click.option("--host", default="127.0.0.1", show_default=True, help="Address to listen on.")
 @click.option("--port", default=8765, show_default=True, type=int, help="Port to listen on.")
+@click.option(
+    "--url-host",
+    help="Host name in the printed URL (default: --host, or localhost when that is 0.0.0.0 or ::).",
+)
 @click.option("--author", help="Record this author.")
-def serve(model, catalogues, idl_configs, host, port, author) -> None:
+def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
     """Serve MODEL to a browser UI; open the printed URL (it carries the access token).
 
     The token is random unless the environment variable EAEDIT_UI_TOKEN is set.
@@ -278,5 +282,8 @@ def serve(model, catalogues, idl_configs, host, port, author) -> None:
         default=True,
     )
     token = os.environ.get("EAEDIT_UI_TOKEN") or secrets.token_urlsafe(16)
-    click.echo(f"http://{host}:{port}/?token={token}")
+    shown = url_host or ("localhost" if host in ("0.0.0.0", "::") else host)
+    if ":" in shown and not shown.startswith("["):
+        shown = f"[{shown}]"  # an IPv6 literal in a URL
+    click.echo(f"http://{shown}:{port}/?token={token}")
     uvicorn.run(create_app(models, token), host=host, port=port, log_level="warning")

@@ -176,6 +176,8 @@ class Session:
     clock: Callable[[], datetime]
     log: list[LoggedOp]
     warnings: list[EditWarning]
+    #: Counts every change to ``working`` (operations, undos, rollbacks, commits): caches of derived views key on it.
+    version: int
 
     def __init__(
         self,
@@ -197,6 +199,7 @@ class Session:
         self.clock = clock
         self.log: list[LoggedOp] = []
         self.warnings: list[EditWarning] = []
+        self.version = 0
         self._done: list[_Done] = []
         self._running: _Running | None = None
         self._baseline_issues: set[tuple] | None = None
@@ -341,6 +344,7 @@ class Session:
         self.log.append(LoggedOp(name, args, op.at, list(op.minted)))
         self._done.append(_Done(op.journal, op.warnings))
         self.warnings.extend(op.warnings)
+        self.version += 1
         return OpResult(guid, list(op.warnings))
 
     def __getattr__(self, name: str):
@@ -376,6 +380,7 @@ class Session:
             op.warnings.append(EditWarning("scope", problem))
 
     def _rollback(self, journal: list[JournalEntry]) -> None:
+        self.version += 1
         for table, key, before in reversed(journal):
             if self.working.get(table, key) is not None:
                 self.working.remove(table, key)
@@ -543,6 +548,7 @@ class Session:
         if errors:
             raise CommitRefusedError(errors)
         self.backend.apply(changes)
+        self.version += 1
         if isinstance(self.backend, XmiBackend):
             # The file as re-read: it holds the columns EA derives from the edited ones (a role's end label).
             self.original = self.backend.load()

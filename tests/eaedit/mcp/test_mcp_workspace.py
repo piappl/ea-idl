@@ -202,3 +202,40 @@ def test_close_keeps_working_file_and_resume_restores(qea_copy, nafv4_path, tmp_
     assert ws.session is None and ws.working_file.is_file()
     again = Workspace(config)
     assert again.open_session(resume=True).resumed == 1
+
+
+def test_snapshot_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    import eaedit.mcp.workspace as mod
+
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    calls = []
+    real = mod.file_hash
+    monkeypatch.setattr(mod, "file_hash", lambda p: calls.append(p) or real(p))
+    ws = Workspace(config)
+    first = ws.snapshot()
+    assert ws.snapshot() is first
+    assert ws.snapshot() is first
+    assert len(calls) <= 1
+    # a changed file is still noticed (the hash decides once the stat moved)
+    other = qea_copy(nafv4_path, "other.qea")
+    changed = Workspace(Config(other, focus=[CORE], out_dir=tmp_path / "o2"))
+    changed.open_session()
+    changed.run("create_element", {"package": MSG, "name": "Other"})
+    changed.commit()
+    shutil.copyfile(other, path)
+    assert ws.snapshot() is not first
+    assert ws.snapshot().find(f"{MSG}::Other")
+
+
+def test_stale_does_not_hash_unchanged_file(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    import eaedit.mcp.workspace as mod
+
+    path, config = _make(qea_copy, nafv4_path, tmp_path)
+    ws = Workspace(config)
+    ws.open_session()
+    calls = []
+    real = mod.file_hash
+    monkeypatch.setattr(mod, "file_hash", lambda p: calls.append(p) or real(p))
+    assert not ws.stale()
+    assert not ws.stale()
+    assert calls == []
