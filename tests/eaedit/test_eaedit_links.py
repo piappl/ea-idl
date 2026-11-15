@@ -328,3 +328,46 @@ def test_mcp_working_file_without_flag_resumes_with_old_behaviour(nafv4_path, qe
     ws.open_session()
     ws.run("update_attribute", {"attr": f"{STORE}.optional_one", "name": "opt"})
     assert changefile.has_follow_ons(ws.working_file)
+
+
+def test_link_attribute_without_owner_is_refused(session):
+    session.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    record = _attr(session, MESSAGE, "ref")
+    guid = guid_of(record)
+    record.values["attr_object_id"] = None  # an orphan, as a damaged model may hold
+    with pytest.raises(InvalidOperationError, match="no owner"):
+        session.link_attribute(attr=guid)
+
+
+def test_same_name_rename_does_not_follow(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    before = dict(_conn(session, conn))
+    result = session.update_attribute(attr=f"{STORE}.one", name="one")
+    assert not _codes(result, "link-followed")
+    assert _conn(session, conn) == before
+
+
+def test_flagged_file_cannot_replay_into_a_session_without_follow_ons(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.update_attribute(attr=f"{STORE}.one", name="uno")
+    path = tmp_path / "new.yaml"
+    save(first, path)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    target.follow_ons = False
+    target.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    with pytest.raises(InvalidOperationError, match="without them"):
+        replay(target, path)
+    assert not target.follow_ons and len(target.log) == 1
+
+
+def test_flagged_file_into_an_empty_session_without_follow_ons_turns_them_on(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    conn = guid_of(_linked(first, STORE, "one"))
+    first.update_attribute(attr=f"{STORE}.one", name="uno")
+    path = tmp_path / "new.yaml"
+    save(first, path)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    target.follow_ons = False
+    replay(target, path)
+    assert target.follow_ons
+    assert _conn(target, conn)["attr_destrole"] == "uno"

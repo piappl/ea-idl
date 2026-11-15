@@ -65,7 +65,7 @@ def _follow_update(session, before: Record, after: Record, fields: dict) -> None
         if connector.values.get("attr_end_object_id") != Ref("t_object", target.key):
             reconnect(session, guid, target=guid_of(target))
             _follow(session, connector, f"retargeted to {target.values.get('attr_name')!r}")
-    if "name" in fields:
+    if "name" in fields and after.values.get("attr_name") != before.values.get("attr_name"):
         update_connector(session, guid, target_role=after.values.get("attr_name"))
         _follow(session, connector, f"role renamed to {after.values.get('attr_name')!r}")
     # EA leaves a link's DestCard NULL; only a card the connector already has is kept in step.

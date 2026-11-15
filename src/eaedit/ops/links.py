@@ -22,12 +22,14 @@ def _owner(session, attribute: Record) -> Record | None:
 @operation("link_attribute")
 def link_attribute(session, attr: str, guid: str | None = None) -> str:
     attribute = _attribute(session, attr)
+    owner = _owner(session, attribute)
+    if owner is None:
+        raise InvalidOperationError(f"{attr}: the attribute has no owner element to link from")
     if linked_association(session, attribute) is not None:
         raise InvalidOperationError(f"{attr!r} is already linked")
     target, problem = type_target(session, attribute)
     if target is None:
         raise InvalidOperationError(f"{attr}: {problem}")
-    owner = _owner(session, attribute)
     return connect(
         session,
         guid_of(owner),

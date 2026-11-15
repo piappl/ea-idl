@@ -110,7 +110,8 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
     Rows record who made the change, so ``author``, else the change file's author, stands in for the session's
     while it replays. A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the
     session then runs without them from here on (it saves without the flag too), so the file replays as recorded.
-    That needs a session with no operations yet. Operation lists carry no flag: set ``session.follow_ons`` first.
+    A flagged file turns them back on in a session that runs without them. Either switch needs a session with no
+    operations yet. Operation lists carry no flag: set ``session.follow_ons`` first.
     """
     load_all()
     if isinstance(source, (str, Path)) and session.follow_ons and not has_follow_ons(source):
@@ -120,6 +121,13 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
                 "so it cannot replay into a session that already has operations"
             )
         session.follow_ons = False
+    elif isinstance(source, (str, Path)) and not session.follow_ons and has_follow_ons(source):
+        if session.log:
+            raise InvalidOperationError(
+                f"{source}: recorded with linked associations following their attributes, "
+                "so it cannot replay into a session that already has operations without them"
+            )
+        session.follow_ons = True
     file_author, ops = _read(source) if isinstance(source, (str, Path)) else (None, list(source))
     author = author or file_author
     results = []
