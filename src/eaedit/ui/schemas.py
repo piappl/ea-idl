@@ -309,7 +309,7 @@ class ChangeEntry(BaseModel):
     touched: list[str]
 
 
-EventType = Literal["op", "undo", "session", "commit", "discard", "stale"]
+EventType = Literal["op", "undo", "session", "commit", "discard", "stale", "view"]
 
 
 class TagInfo(BaseModel):
@@ -341,6 +341,38 @@ class Catalogue(BaseModel):
     stereotypes: list[StereotypeInfo]
     primitives: list[str]
     types: list[TypeOption]
+
+
+class Tool(BaseModel):
+    """One toolbox entry: what the canvas runs when the user picks it and drops it (or drags between two shapes)."""
+
+    id: str
+    label: str
+    icon: Icon
+    kind: Literal["element", "note", "connector"]
+    #: The eaedit operation to run; the client adds what the user chose (``name``, ``rect``, or ``source`` and
+    #: ``target``) to ``args``.
+    op: str
+    args: dict[str, Any]
+    #: False when eaedit has no EA-made sample of the thing and warns when writing it.
+    verified: bool
+
+
+class ToolSection(BaseModel):
+    title: str
+    items: list[Tool]
+
+
+class Toolbox(BaseModel):
+    sections: list[ToolSection]
+
+
+class DiagramViewSettings(BaseModel):
+    """How one diagram is shown to this model's users; kept in a file next to the model, never in the model."""
+
+    #: Keys of the connector pairs drawn apart instead of bundled.
+    separate: list[str] = []
+    notes_on_shapes: bool = False
 
 
 class Event(BaseModel):

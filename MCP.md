@@ -115,6 +115,9 @@ Session:
   follow-ons, exactly as recorded; new ones carry the flag. See [EAEDIT.md](./EAEDIT.md).
 - Stereotypes: `edit` accepts `replace_stereotype` (`target`, `old`, `new`) to swap one stereotype for another in a
   single operation (one undo; nothing changes if either half fails). See [EAEDIT.md](./EAEDIT.md#operations).
+- Diagrams: `edit` accepts `create_and_place` (`diagram`, `package`, `name`, `type`, `stereotypes`, `rect`) to create
+  an element and place it on a diagram in one operation (one undo), and `add_note` (`diagram`, `text`, `rect`) for a
+  note on a diagram. See [EAEDIT.md](./EAEDIT.md#operations).
 - `undo`: take back the last edit. `discard`: drop the session.
 - `preview`: what would change per package, warnings and new integrity issues; optionally changed diagrams as text
   (each diagram's first page; its `… N more` line names the `diagram(id=..., page=2)` call for the rest) and the IDL

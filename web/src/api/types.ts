@@ -106,6 +106,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/diagrams/{guid}/toolbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Toolbox */
+        get: operations["get_toolbox_api_models__model__diagrams__guid__toolbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/diagrams/{guid}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get View */
+        get: operations["get_view_api_models__model__diagrams__guid__view_get"];
+        /**
+         * Put View
+         * @description Replace the diagram's settings in the side file (other diagrams and unknown keys stay), then announce it.
+         */
+        put: operations["put_view_api_models__model__diagrams__guid__view_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/events": {
         parameters: {
             query?: never;
@@ -599,6 +637,22 @@ export interface components {
             type: string;
         };
         /**
+         * DiagramViewSettings
+         * @description How one diagram is shown to this model's users; kept in a file next to the model, never in the model.
+         */
+        DiagramViewSettings: {
+            /**
+             * Notes On Shapes
+             * @default false
+             */
+            notes_on_shapes: boolean;
+            /**
+             * Separate
+             * @default []
+             */
+            separate: string[];
+        };
+        /**
          * End
          * @description What the server renderer draws at one end of a connector.
          */
@@ -624,7 +678,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "op" | "undo" | "session" | "commit" | "discard" | "stale";
+            type: "op" | "undo" | "session" | "commit" | "discard" | "stale" | "view";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -809,6 +863,46 @@ export interface components {
             name: string;
             /** Type */
             type: string | null;
+        };
+        /**
+         * Tool
+         * @description One toolbox entry: what the canvas runs when the user picks it and drops it (or drags between two shapes).
+         */
+        Tool: {
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /**
+             * Icon
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "element" | "note" | "connector";
+            /** Label */
+            label: string;
+            /** Op */
+            op: string;
+            /** Verified */
+            verified: boolean;
+        };
+        /** ToolSection */
+        ToolSection: {
+            /** Items */
+            items: components["schemas"]["Tool"][];
+            /** Title */
+            title: string;
+        };
+        /** Toolbox */
+        Toolbox: {
+            /** Sections */
+            sections: components["schemas"]["ToolSection"][];
         };
         /** TreeNode */
         TreeNode: {
@@ -1038,6 +1132,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_toolbox_api_models__model__diagrams__guid__toolbox_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Toolbox"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_view_api_models__model__diagrams__guid__view_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramViewSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_view_api_models__model__diagrams__guid__view_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiagramViewSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramViewSettings"];
                 };
             };
             /** @description Validation Error */

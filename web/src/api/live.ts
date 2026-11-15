@@ -11,8 +11,16 @@ export type LiveEvent = components["schemas"]["Event"];
  * The queries an event makes stale. Which diagrams hold a touched item is not known here, so trees, diagrams
  * and the diagram list are invalidated broadly; items precisely when the event names them.
  */
-export function keysFor(event: Pick<LiveEvent, "model" | "touched">): QueryKey[] {
+export function keysFor(
+  event: Pick<LiveEvent, "model" | "touched"> & { type?: string },
+): QueryKey[] {
   const model = event.model;
+  // a view-settings change touches only the settings of the diagrams it names, not the model
+  if (event.type === "view") {
+    return event.touched.length > 0
+      ? event.touched.map((guid) => ["view", model, guid])
+      : [["view", model]];
+  }
   const items: QueryKey[] =
     event.touched.length > 0
       ? event.touched.map((guid) => ["item", model, guid])
@@ -30,7 +38,10 @@ export function keysFor(event: Pick<LiveEvent, "model" | "touched">): QueryKey[]
 }
 
 /** Every query of a model, for a (re)connect: events are not replayed, so anything may have been missed. */
-export const allKeys = (model: string): QueryKey[] => keysFor({ model, touched: [] });
+export const allKeys = (model: string): QueryKey[] => [
+  ...keysFor({ model, touched: [] }),
+  ...keysFor({ model, touched: [], type: "view" }),
+];
 
 /** Delay before reconnect attempt `attempt` (0-based): 500 ms doubling to a 10 s cap. */
 export const backoffMs = (attempt: number) => Math.min(500 * 2 ** attempt, 10_000);

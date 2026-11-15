@@ -1,0 +1,286 @@
+"""The diagram edit surface: toolbox, per-diagram view settings in a side file, and the create-and-place op."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from eaedit import Session
+from eaedit.changefile import replay
+from eaedit.diagrams.geometry import from_ea
+from eaedit.mcp.models import Models
+from eaedit.mcp.workspace import Config
+from eaedit.ops.common import stereotype_names
+from eaedit.resolve import guid_of
+from eaedit.ui.app import create_app
+
+API = "/api/models/nafv4"
+DATA = Path(__file__).parent.parent / "data"
+IDENT = "Model::core::data::identifier"
+P2 = "Model::p2::p2"
+DATA_PACKAGE = "Model::core::data"
+_MDG = "refs/naf_v4_ea_plugins/NAFv4 Core 2021.12/NAFv4-Core-MDG-2021.12.xml"
+# refs/ is gitignored: a worktree reads the main checkout's copy (the checkout above .claude)
+NAF_MDG = next(
+    (p for p in (Path(__file__).parents[2] / _MDG, Path(__file__).parents[5] / _MDG) if p.exists()), Path(_MDG)
+)
+NOWHERE = "{00000000-0000-0000-0000-000000000000}"
+
+
+@pytest.fixture
+def naf_mdg_path() -> Path:
+    if not NAF_MDG.exists():
+        pytest.skip("NAF MDG not available")
+    return NAF_MDG
+
+
+def _client(tmp_path, **config) -> tuple[TestClient, Path]:
+    model = tmp_path / "nafv4.qea"
+    shutil.copy(DATA / "nafv4.qea", model)
+    models = Models()
+    models.add(Config(model=model, **config), name="nafv4", default=True)
+    app = create_app(models, "t")
+    c = TestClient(app, headers={"X-Eaedit": "1"})
+    c.cookies.set(app.state.cookie, "t")
+    return c, model
+
+
+def _guid(model, name, kinds=("diagram",)):
+    s = Session.open(model, focus=[], policy="off")
+    try:
+        return guid_of(s.working.resolve(s.find(name, kinds=kinds)))
+    finally:
+        s.backend.close()
+
+
+def _tools(body):
+    return {t["id"]: t for section in body["sections"] for t in section["items"]}
+
+
+@pytest.fixture
+def idl_client(tmp_path):
+    return _client(tmp_path, idl_configs=[DATA / "config.yaml"])
+
+
+def test_toolbox_lists_idl_kinds_with_full_stereotype_sets(idl_client):
+    c, model = idl_client
+    body = c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json()
+    tools = _tools(body)
+    for keyword, stereotype in (
+        ("struct", "idlStruct"),
+        ("union", "idlUnion"),
+        ("enum", "idlEnum"),
+        ("typedef", "idlTypedef"),
+        ("map", "idlMap"),
+    ):
+        tool = tools[f"idl:{keyword}"]
+        assert tool["kind"] == "element" and tool["op"] == "create_and_place" and tool["icon"] == keyword
+        # identifier is in a DataModel package: DataElement is implied, then the kind's own stereotype
+        names = [s.rpartition("::")[2] for s in tool["args"]["stereotypes"]]
+        assert names == ["DataElement", stereotype]
+        assert tool["args"]["diagram"] == _guid(model, IDENT)
+        assert tool["args"]["package"] == _guid(model, DATA_PACKAGE, kinds=("package",))
+    assert {"plain:Class", "plain:Interface", "plain:Enumeration"} <= set(tools)
+    assert tools["plain:Class"]["args"]["stereotypes"] == []
+
+
+def test_toolbox_has_a_note_and_every_connector_kind_with_verified(idl_client):
+    from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS
+
+    c, model = idl_client
+    tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
+    assert tools["note"]["kind"] == "note" and tools["note"]["op"] == "add_note"
+    assert tools["note"]["args"] == {"diagram": _guid(model, IDENT)}
+    connectors = {t["args"]["type"]: t for t in tools.values() if t["kind"] == "connector"}
+    wanted = {n for n, k in EA_KINDS.items() if k.table == "t_connector"} | CONNECTOR_NAMES
+    assert wanted - {"Realization"} <= set(connectors)
+    assert connectors["Association"]["verified"] is True
+    assert connectors["Generalization"]["verified"] is True
+    assert connectors["Dependency"]["verified"] is False
+    assert connectors["Trace"]["verified"] is False
+    assert all(t["op"] == "connect" for t in connectors.values())
+
+
+def test_toolbox_without_idl_layer_has_no_idl_kinds(tmp_path):
+    c, model = _client(tmp_path)
+    tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
+    assert not [t for t in tools if t.startswith("idl:")]
+    assert "plain:Class" in tools and "note" in tools
+
+
+def test_toolbox_unknown_diagram_is_404(tmp_path):
+    c, _ = _client(tmp_path)
+    assert c.get(f"{API}/diagrams/{NOWHERE}/toolbox").status_code == 404
+
+
+def test_naf_viewpoint_toolbox_comes_from_the_catalogue(tmp_path, naf_mdg_path):
+    from eaedit.catalogue.mdg import parse_mdg
+
+    c, model = _client(tmp_path, catalogues=[naf_mdg_path])
+    body = c.get(f"{API}/diagrams/{_guid(model, P2)}/toolbox").json()
+    (cat,) = parse_mdg(naf_mdg_path)
+    box = next(t for t in cat.toolboxes if t.name == "NAFv4-Core-P2-Toolbox")
+    first = body["sections"][0]
+    assert first["title"].startswith("P2")
+    offered = {t["id"]: t for t in first["items"]}
+    tool = offered["element:NAFv4-Core::ResourceArtifact"]
+    assert tool["op"] == "create_and_place" and tool["args"]["stereotypes"] == ["NAFv4-Core::ResourceArtifact"]
+    # only items of the toolbox, and most of them (package and abstract ones are left out)
+    ids = {i.removeprefix("element:").removeprefix("connector:") for i in offered}
+    assert len(ids) > 10 and ids <= set(box.items)
+    assert any(t["kind"] == "connector" for t in first["items"])
+
+
+# --- view settings ---
+
+
+def test_view_settings_default_then_round_trip(tmp_path):
+    c, model = _client(tmp_path)
+    guid = _guid(model, IDENT)
+    assert c.get(f"{API}/diagrams/{guid}/view").json() == {"separate": [], "notes_on_shapes": False}
+    r = c.put(f"{API}/diagrams/{guid}/view", json={"separate": ["a|b", "c|d"], "notes_on_shapes": True})
+    assert r.status_code == 200 and r.json() == {"separate": ["a|b", "c|d"], "notes_on_shapes": True}
+    assert c.get(f"{API}/diagrams/{guid}/view").json() == r.json()
+    side = model.with_name("nafv4.eaedit-view.yaml")
+    expected = {"diagrams": {guid: {"separate": ["a|b", "c|d"], "notes_on_shapes": True}}}
+    assert yaml.safe_load(side.read_text()) == expected
+
+
+def test_view_settings_never_touch_the_model(tmp_path):
+    c, model = _client(tmp_path)
+    before = model.read_bytes()
+    c.put(f"{API}/diagrams/{_guid(model, IDENT)}/view", json={"separate": ["x"], "notes_on_shapes": True})
+    assert model.read_bytes() == before
+    assert c.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_view_settings_keep_unknown_keys_and_other_diagrams(tmp_path):
+    c, model = _client(tmp_path)
+    guid, other = _guid(model, IDENT), _guid(model, P2)
+    side = model.with_name("nafv4.eaedit-view.yaml")
+    existing = {
+        "future": {"a": 1},
+        "diagrams": {other: {"separate": ["z"], "zoom": 2}, guid: {"zoom": 3, "separate": ["q"]}},
+    }
+    side.write_text(yaml.safe_dump(existing))
+    c.put(f"{API}/diagrams/{guid}/view", json={"separate": ["k"], "notes_on_shapes": True})
+    data = yaml.safe_load(side.read_text())
+    assert data["future"] == {"a": 1}
+    assert data["diagrams"][other] == {"separate": ["z"], "zoom": 2}
+    assert data["diagrams"][guid] == {"zoom": 3, "separate": ["k"], "notes_on_shapes": True}
+    assert not list(side.parent.glob("*.tmp"))
+
+
+def test_view_settings_unreadable_file_is_refused_not_overwritten(tmp_path):
+    c, model = _client(tmp_path)
+    side = model.with_name("nafv4.eaedit-view.yaml")
+    side.write_text("diagrams: [unterminated\n")
+    guid = _guid(model, IDENT)
+    assert c.get(f"{API}/diagrams/{guid}/view").status_code == 400
+    assert c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True}).status_code == 400
+    assert side.read_text() == "diagrams: [unterminated\n"
+
+
+def test_view_settings_unknown_diagram_is_404(tmp_path):
+    c, _ = _client(tmp_path)
+    assert c.get(f"{API}/diagrams/{NOWHERE}/view").status_code == 404
+    assert c.put(f"{API}/diagrams/{NOWHERE}/view", json={"separate": [], "notes_on_shapes": False}).status_code == 404
+
+
+def test_view_put_emits_a_view_event(tmp_path):
+    c, model = _client(tmp_path)
+    seen = []
+    original = c.app.state.events.publish
+
+    def spy(event):
+        seen.append(event)
+        return original(event)
+
+    c.app.state.events.publish = spy
+    guid = _guid(model, IDENT)
+    c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True})
+    assert [(e.type, e.touched, e.actor) for e in seen] == [("view", [guid], "ui")]
+
+
+# --- create_and_place ---
+
+
+@pytest.fixture
+def s(tmp_path):
+    model = tmp_path / "m.qea"
+    shutil.copy(DATA / "nafv4.qea", model)
+    return Session.open(model, focus=[], policy="off")
+
+
+def _objects(s, diagram):
+    key = s.working.resolve(s.find(diagram, kinds=("diagram",))).key
+    return [from_ea(o.values) for o in s.working.records("t_diagramobjects") if o.values["attr_diagram_id"].key == key]
+
+
+def _count(s, table):
+    return len(list(s.working.records(table)))
+
+
+def test_create_and_place_is_one_log_entry_and_one_undo(s):
+    elements, placed = _count(s, "t_object"), _count(s, "t_diagramobjects")
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, "Fresh", type="Class", stereotypes=["DataElement", "idlStruct"]).guid
+    assert len(s.log) == 1 and s.log[0].name == "create_and_place" and s.log[0].args["guid"] == guid
+    element = s.working.resolve(s.find(guid, kinds=("element",)))
+    assert element.values["attr_name"] == "Fresh"
+    assert [n for n, _ in stereotype_names(s, element)] == ["DataElement", "idlStruct"]
+    assert _count(s, "t_diagramobjects") == placed + 1
+    s.undo()
+    assert _count(s, "t_object") == elements and _count(s, "t_diagramobjects") == placed
+    assert not s.log
+
+
+def test_create_and_place_free_slot_does_not_overlap(s):
+    before = _objects(s, IDENT)
+    a = s.create_and_place(IDENT, DATA_PACKAGE, "A", type="Class").guid
+    b = s.create_and_place(IDENT, DATA_PACKAGE, "B", type="Class").guid
+    new = _objects(s, IDENT)[len(before) :]
+    assert len(new) == 2 and a != b
+
+    def apart(p, q):
+        return p[2] <= q[0] or q[2] <= p[0] or p[3] <= q[1] or q[3] <= p[1]
+
+    assert apart(new[0], new[1])
+    assert all(apart(n, old) for n in new for old in before)
+
+
+def test_create_and_place_explicit_rect(s):
+    before = len(_objects(s, IDENT))
+    s.create_and_place(IDENT, DATA_PACKAGE, "R", type="Class", rect=[500, 40, 620, 100])
+    assert tuple(_objects(s, IDENT)[before]) == (500, 40, 620, 100)
+
+
+def test_create_and_place_failure_leaves_nothing(s):
+    elements = _count(s, "t_object")
+    with pytest.raises(Exception):
+        s.create_and_place(IDENT, DATA_PACKAGE, "Bad", type="Class", rect=[-5, 0, 10, 10])
+    assert _count(s, "t_object") == elements and not s.log
+
+
+def test_create_and_place_replays_with_the_same_guid(s, tmp_path):
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, "Again", type="Class", stereotypes=["DataElement"]).guid
+    log = list(s.log)
+    model = tmp_path / "replay.qea"
+    shutil.copy(DATA / "nafv4.qea", model)
+    again = Session.open(model, focus=[], policy="off")
+    replay(again, log)
+    assert guid_of(again.working.resolve(again.find("Model::core::data::Again", kinds=("element",)))) == guid
+    assert again.log[0].created == log[0].created[1:]  # the primary GUID is passed, not minted
+
+
+def test_create_and_place_through_the_api_is_one_change_and_undoable(tmp_path):
+    c, model = _client(tmp_path)
+    assert c.post(f"{API}/session", json={"focus": [DATA_PACKAGE], "policy": "package"}).status_code == 200
+    args = {"diagram": _guid(model, IDENT), "package": DATA_PACKAGE, "name": "Made", "type": "Class"}
+    r = c.post(f"{API}/ops", json={"op": "create_and_place", "args": args})
+    assert r.status_code == 200, r.text
+    assert c.get(f"{API}/session").json()["pending"] == 1
+    assert len(c.get(f"{API}/changes").json()) == 1
+    assert c.post(f"{API}/ops/undo").status_code == 200
+    assert c.get(f"{API}/session").json()["pending"] == 0

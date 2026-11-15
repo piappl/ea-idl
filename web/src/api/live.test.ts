@@ -37,6 +37,10 @@ describe("keysFor", () => {
       ["item", "m", "{B}"],
     ]);
   });
+  it("a view event invalidates only the view settings of the diagrams it names", () => {
+    expect(keysFor({ model: "m", touched: ["{D}"], type: "view" })).toEqual([["view", "m", "{D}"]]);
+    expect(keysFor({ model: "m", touched: [], type: "view" })).toEqual([["view", "m"]]);
+  });
   it("invalidates every item of the model when nothing is named", () => {
     expect(keysFor(ev("commit"))).toContainEqual(["item", "m"]);
   });

@@ -1,0 +1,326 @@
+"""The diagram toolbox the canvas offers, and per-diagram view settings.
+
+The toolbox is built here from the catalogues, eaedit's connector kinds and the IDL layer, so the client holds no
+modelling rule. View settings are a user preference of the diagram, not model content: they live in
+``<model stem>.eaedit-view.yaml`` next to the model and are never written to it.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from types import SimpleNamespace
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi import APIRouter, HTTPException, Request
+
+from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype, CatalogueSet
+from eacore.records import Record, Ref
+from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS, kind_for
+from eaedit.diagrams.svg import diagram_type
+from eaedit.diagrams.views import resolve_view
+from eaedit.errors import EaeditError
+from eaedit.ops.common import stereotype_names
+from eaedit.resolve import guid_of
+from eaedit.ui.app import with_session
+from eaedit.ui.edit import ACTOR
+from eaedit.ui.read import _IDL_ICONS, _TYPE_ICONS, IDL_KINDS, _kind_stereotype
+from eaedit.ui.schemas import DiagramViewSettings, Icon, Tool, Toolbox, ToolSection
+
+router = APIRouter(prefix="/api/models/{model}")
+
+#: Where the settings of a model live, next to it.
+SIDE_SUFFIX = ".eaedit-view.yaml"
+#: Element types a plain (stereotype-less) class diagram offers.
+_PLAIN = ("Class", "Interface", "Enumeration")
+#: Spellings of one kind in ``EA_KINDS``: only the first is offered.
+_ALIASES = {"Realization"}
+
+
+def _stereotype_ref(session, name: str) -> str:
+    """What to send to apply ``name``: the catalogue's own entry (a profile-less one by its bare name)."""
+    try:
+        fq = session.catalogues.lookup(name)
+    except AmbiguousStereotype:
+        fq = None
+    if fq is None:
+        return name
+    return name if fq.rpartition("::")[0] == UNKNOWN_PROFILE else fq
+
+
+def _label(name: str) -> str:
+    return name.rpartition("::")[2]
+
+
+#: eaidl's default names for the implied stereotype and the package that implies it (``ConfigurationStereotypes``);
+#: eaedit may not import eaidl outside ``mcp/idl.py``.
+_DEFAULT_NAMES = SimpleNamespace(main_class="DataElement", package="DataModel")
+
+
+def _idl_stereotypes(workspace) -> Any:
+    """The IDL stereotype names of the first eaidl config (the defaults when there is none or it does not load)."""
+    for path in workspace.config.idl_configs:
+        try:
+            from eaedit.mcp import idl
+
+            return idl.load(Path(path)).stereotypes
+        except (ValueError, OSError):
+            break
+    return _DEFAULT_NAMES
+
+
+def _in_data_model(session, package: Ref | None, name: str) -> bool:
+    """The package, or one above it, carries stereotype ``name``."""
+    rs = session.working
+    seen = 0
+    while isinstance(package, Ref) and seen < 64:
+        record = rs.resolve(package)
+        if record is None:
+            return False
+        try:
+            if any(name in (short, _label(fq or "")) for short, fq in stereotype_names(session, record)):
+                return True
+        except EaeditError:
+            pass  # a root package has no object row to carry a stereotype
+        package = record.values.get("attr_parent_id")
+        seen += 1
+    return False
+
+
+def _element_tool(
+    tool_id: str, label: str, icon: Icon, diagram: str, package: str, type: str, stereotypes: list[str]
+) -> Tool:
+    kind, known = kind_for(type)
+    return Tool(
+        id=tool_id,
+        label=label,
+        icon=icon,
+        kind="element",
+        op="create_and_place",
+        args={"diagram": diagram, "package": package, "type": type, "stereotypes": stereotypes},
+        verified=known and kind.verified,
+    )
+
+
+def _connector_tool(tool_id: str, label: str, type: str, stereotype: str | None = None) -> Tool:
+    kind, known = kind_for(type)
+    args: dict[str, Any] = {"type": type}
+    if stereotype:
+        args["stereotype"] = stereotype
+    return Tool(
+        id=tool_id,
+        label=label,
+        icon="other",
+        kind="connector",
+        op="connect",
+        args=args,
+        verified=known and kind.verified,
+    )
+
+
+def _applies(catalogues: CatalogueSet, fq: str) -> list[str] | None:
+    """The metaclasses the stereotype applies to, None when it is unknown or abstract."""
+    try:
+        resolved = catalogues.resolved(fq)
+    except AmbiguousStereotype:
+        return None
+    if resolved is None or resolved.definition.abstract:
+        return None
+    return list(resolved.applies_to)
+
+
+def _is_connector(type: str) -> bool:
+    return kind_for(type)[0].table == "t_connector"
+
+
+def _viewpoint(session, record: Record, diagram: str, package: str) -> tuple[ToolSection | None, set[str]]:
+    """The toolbox of the diagram's MDG view, and the stereotypes it holds; None when the diagram has none."""
+    catalogues = session.catalogues
+    try:
+        view = resolve_view(catalogues, diagram_type(record))
+    except EaeditError:
+        return None, set()
+    if view.mdg_name is None:
+        return None, set()
+    for cat in catalogues.catalogues:
+        for d in cat.diagrams:
+            if f"{d.profile}::{d.name}" != view.mdg_name or not d.toolbox:
+                continue
+            box = next((t for c in catalogues.catalogues for t in c.toolboxes if t.name == d.toolbox), None)
+            if box is None:
+                continue
+            tools: list[Tool] = []
+            for item in box.items:
+                applies = _applies(catalogues, item)
+                if applies is None or applies[:1] == ["Package"]:
+                    continue  # unknown here, abstract, or a package (a package has its own create command)
+                type = applies[0] if applies else "Class"
+                ref = _stereotype_ref(session, item)
+                if _is_connector(type):
+                    tools.append(_connector_tool(f"connector:{item}", _label(item), type, ref))
+                else:
+                    icon = _TYPE_ICONS.get(type, "other")
+                    tools.append(_element_tool(f"element:{item}", _label(item), icon, diagram, package, type, [ref]))
+            return ToolSection(title=d.alias or d.name, items=tools), set(box.items)
+    return None, set()
+
+
+def _idl_section(session, workspace, package_ref: Ref | None, diagram: str, package: str) -> ToolSection | None:
+    if not workspace.config.idl_configs:
+        return None
+    config = _idl_stereotypes(workspace)
+    implied = (
+        [_stereotype_ref(session, config.main_class)] if _in_data_model(session, package_ref, config.package) else []
+    )
+    tools = [
+        _element_tool(
+            f"idl:{keyword}",
+            keyword.capitalize(),
+            _IDL_ICONS[st],
+            diagram,
+            package,
+            "Class",
+            [*implied, _kind_stereotype(session, st)],
+        )
+        for keyword, st in IDL_KINDS
+    ]
+    return ToolSection(title="IDL", items=tools)
+
+
+def _connectors(session, skip: set[str]) -> list[ToolSection]:
+    plain = [
+        _connector_tool(f"connector:{name}", name, name)
+        for name, kind in EA_KINDS.items()
+        if kind.table == "t_connector" and name not in _ALIASES
+    ]
+    plain += [
+        _connector_tool(f"connector:{name}", name, name)
+        for name in sorted(CONNECTOR_NAMES)
+        if name not in EA_KINDS and name not in _ALIASES
+    ]
+    sections = [ToolSection(title="Connectors", items=plain)]
+    stereotyped = []
+    for fq in session.catalogues.fqnames():
+        applies = _applies(session.catalogues, fq)
+        if fq in skip or not applies or not _is_connector(applies[0]):
+            continue
+        if fq.rpartition("::")[0] == UNKNOWN_PROFILE and any(
+            other.rpartition("::")[2] == _label(fq) for other in session.catalogues.fqnames() if other != fq
+        ):
+            continue  # the same stereotype, applied before its profile was known
+        stereotyped.append(_connector_tool(f"connector:{fq}", _label(fq), applies[0], _stereotype_ref(session, fq)))
+    if stereotyped:
+        sections.append(ToolSection(title="Stereotyped connectors", items=stereotyped))
+    return sections
+
+
+def toolbox(session, workspace, guid: str) -> Toolbox:
+    """What the canvas offers on diagram ``guid``."""
+    record = session.working.resolve(session.find(guid, kinds=("diagram",)))
+    package_ref = record.values.get("attr_package_id")
+    owner = session.working.resolve(package_ref) if isinstance(package_ref, Ref) else None
+    package = guid_of(owner) if owner is not None else ""
+    sections: list[ToolSection] = []
+    viewpoint, held = _viewpoint(session, record, guid, package)
+    if viewpoint is not None:
+        sections.append(viewpoint)
+    idl = _idl_section(session, workspace, package_ref if isinstance(package_ref, Ref) else None, guid, package)
+    if idl is not None:
+        sections.append(idl)
+    basic = [_element_tool(f"plain:{name}", name, _TYPE_ICONS[name], guid, package, name, []) for name in _PLAIN]
+    basic.append(
+        Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
+    )
+    sections.append(ToolSection(title="Basic", items=basic))
+    sections.extend(_connectors(session, held))
+    return Toolbox(sections=sections)
+
+
+@router.get("/diagrams/{guid}/toolbox", response_model=Toolbox)
+def get_toolbox(request: Request, model: str, guid: str) -> Toolbox:
+    def run(session) -> Toolbox:
+        return toolbox(session, request.app.state.models.get(model), guid)
+
+    return with_session(request, model, run)
+
+
+# --- view settings ---
+
+
+def side_file(model_path: Path) -> Path:
+    return model_path.with_name(model_path.stem + SIDE_SUFFIX)
+
+
+def _read(path: Path) -> dict:
+    """The whole side file; a missing one is empty. An unreadable one is a 400: it is never overwritten blind."""
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise HTTPException(400, detail=f"{path.name} cannot be read: {exc}") from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("diagrams", {}), dict):
+        raise HTTPException(400, detail=f"{path.name} is not a view settings file (expected a diagrams mapping)")
+    return data
+
+
+def _write(path: Path, data: dict) -> None:
+    """Atomically: a temporary file in the same folder, then a rename over the target."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            yaml.safe_dump(data, out, sort_keys=False, allow_unicode=True)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def _settings(entry: Any) -> DiagramViewSettings:
+    entry = entry if isinstance(entry, dict) else {}
+    separate = entry.get("separate")
+    return DiagramViewSettings(
+        separate=[str(k) for k in separate] if isinstance(separate, list) else [],
+        notes_on_shapes=entry.get("notes_on_shapes") is True,
+    )
+
+
+@router.get("/diagrams/{guid}/view", response_model=DiagramViewSettings)
+def get_view(request: Request, model: str, guid: str) -> DiagramViewSettings:
+    def run(session) -> DiagramViewSettings:
+        session.find(guid, kinds=("diagram",))  # a 404 for anything else
+        path = side_file(request.app.state.models.get(model).config.model)
+        return _settings(_read(path).get("diagrams", {}).get(guid))
+
+    return with_session(request, model, run)
+
+
+@router.put("/diagrams/{guid}/view", response_model=DiagramViewSettings)
+def put_view(request: Request, model: str, guid: str, body: DiagramViewSettings) -> DiagramViewSettings:
+    """Replace the diagram's settings in the side file (other diagrams and unknown keys stay), then announce it."""
+
+    def run(session) -> DiagramViewSettings:
+        session.find(guid, kinds=("diagram",))
+        path = side_file(request.app.state.models.get(model).config.model)
+        data = _read(path)
+        diagrams = data.setdefault("diagrams", {})
+        entry = diagrams.get(guid)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        entry["separate"] = list(dict.fromkeys(body.separate))
+        entry["notes_on_shapes"] = body.notes_on_shapes
+        diagrams[guid] = entry
+        try:
+            _write(path, data)
+        except OSError as exc:
+            raise HTTPException(500, detail=f"{path.name} cannot be written: {exc}") from None
+        request.app.state.events.emit(model, "view", [guid], ACTOR)
+        return _settings(entry)
+
+    return with_session(request, model, run)

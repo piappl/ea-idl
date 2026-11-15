@@ -1006,6 +1006,26 @@
         "title": "DiagramView",
         "type": "object"
       },
+      "DiagramViewSettings": {
+        "description": "How one diagram is shown to this model's users; kept in a file next to the model, never in the model.",
+        "properties": {
+          "notes_on_shapes": {
+            "default": false,
+            "title": "Notes On Shapes",
+            "type": "boolean"
+          },
+          "separate": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Separate",
+            "type": "array"
+          }
+        },
+        "title": "DiagramViewSettings",
+        "type": "object"
+      },
       "End": {
         "description": "What the server renderer draws at one end of a connector.",
         "properties": {
@@ -1060,7 +1080,8 @@
               "session",
               "commit",
               "discard",
-              "stale"
+              "stale",
+              "view"
             ],
             "title": "Type",
             "type": "string"
@@ -1612,6 +1633,109 @@
         "title": "TagInfo",
         "type": "object"
       },
+      "Tool": {
+        "description": "One toolbox entry: what the canvas runs when the user picks it and drops it (or drags between two shapes).",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "icon": {
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "element",
+              "note",
+              "connector"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "icon",
+          "kind",
+          "op",
+          "args",
+          "verified"
+        ],
+        "title": "Tool",
+        "type": "object"
+      },
+      "ToolSection": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Tool"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "items"
+        ],
+        "title": "ToolSection",
+        "type": "object"
+      },
+      "Toolbox": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ToolSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "title": "Toolbox",
+        "type": "object"
+      },
       "TreeNode": {
         "properties": {
           "change": {
@@ -2060,6 +2184,159 @@
           }
         },
         "summary": "Diagram Svg"
+      }
+    },
+    "/api/models/{model}/diagrams/{guid}/toolbox": {
+      "get": {
+        "operationId": "get_toolbox_api_models__model__diagrams__guid__toolbox_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Toolbox"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Toolbox"
+      }
+    },
+    "/api/models/{model}/diagrams/{guid}/view": {
+      "get": {
+        "operationId": "get_view_api_models__model__diagrams__guid__view_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagramViewSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get View"
+      },
+      "put": {
+        "description": "Replace the diagram's settings in the side file (other diagrams and unknown keys stay), then announce it.",
+        "operationId": "put_view_api_models__model__diagrams__guid__view_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagramViewSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagramViewSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put View"
       }
     },
     "/api/models/{model}/events": {

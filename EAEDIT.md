@@ -91,6 +91,10 @@ Notes:
 - `replace_stereotype(target, old, new)` removes `old` and adds `new` as one operation: one log entry, one undo,
   and if either half fails neither is kept (e.g. switching an element's IDL kind from `IDL::idlStruct` to
   `IDL::idlUnion`).
+- `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None)` creates an element in `package`
+  and places it on `diagram` as one operation (one log entry, one undo; if either half fails neither is kept). The
+  first stereotype is applied as `create_element` takes it (so it can decide the type), the rest as
+  `add_stereotype`; `rect=None` puts it in `place`'s free spot. Returns the element's GUID.
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
@@ -191,6 +195,7 @@ byte for byte.
 | Diagrams | `create_diagram(owner, name, type)`, `update_diagram`, `delete_diagram` |
 | Objects | `place(diagram, element, rect=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram` |
 | Connectors | `show_connector`, `hide_connector` |
+| Creating on a diagram | `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None)` |
 | Notes | `add_note(diagram, text, rect=None)`, `set_note_text`, `link_note(note, target)` |
 | Sequence messages | `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
 | Layout | `layout(diagram, spec)`; `plan_layout(session, diagram, spec)` computes the same positions without staging |

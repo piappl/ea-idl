@@ -22,7 +22,7 @@ from eaedit.diagrams.views import resolve_view
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
 from eaedit.ops.common import primary_guid
-from eaedit.ops.elements import cascade_delete
+from eaedit.ops.elements import add_stereotype, cascade_delete, create_element
 from eaedit.resolve import guid_of
 
 
@@ -345,6 +345,30 @@ def place(session, diagram: str, element: str, rect: Sequence[int] | None = None
         _stack_owner(session, session.working.get("t_diagramobjects", owner.key), sequence)
     _show_links(session, this, ref)
     return new_duid
+
+
+@operation("create_and_place")
+def create_and_place(
+    session,
+    diagram: str,
+    package: str,
+    name: str,
+    type: str | None = None,
+    stereotypes: Sequence[str] = (),
+    rect: Sequence[int] | None = None,
+    guid: str | None = None,
+) -> str:
+    """An element created in ``package`` and placed on ``diagram`` as one operation: one log entry, one undo.
+
+    ``stereotypes`` are applied in order (the first one as ``create_element`` takes it, so it can decide the type);
+    ``rect`` None places it in eaedit's free spot, as ``place`` does. Returns the element's GUID."""
+    _diagram(session, diagram)  # refused before anything is created
+    first = stereotypes[0] if stereotypes else None
+    element = create_element(session, package=package, name=name, stereotype=first, type=type, guid=guid)
+    for extra in stereotypes[1:]:
+        add_stereotype(session, element, extra)
+    place(session, diagram, element, rect=rect)
+    return element
 
 
 @operation("set_bounds")
