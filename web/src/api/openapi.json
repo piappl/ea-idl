@@ -114,6 +114,68 @@
         "title": "AttributeRow",
         "type": "object"
       },
+      "ChangeEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Touched",
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "op",
+          "summary",
+          "actor",
+          "at",
+          "touched"
+        ],
+        "title": "ChangeEntry",
+        "type": "object"
+      },
+      "CommitOutcome": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "title": "CommitOutcome",
+        "type": "object"
+      },
       "ConnectorRef": {
         "properties": {
           "guid": {
@@ -218,6 +280,21 @@
             },
             "title": "Attributes",
             "type": "array"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "modified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
           },
           "connectors": {
             "default": [],
@@ -483,6 +560,21 @@
             "title": "Attributes",
             "type": "array"
           },
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "modified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -679,6 +771,57 @@
         "title": "DiagramView",
         "type": "object"
       },
+      "Event": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Touched",
+            "type": "array"
+          },
+          "type": {
+            "enum": [
+              "op",
+              "undo",
+              "session",
+              "commit",
+              "discard",
+              "stale"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "model",
+          "touched",
+          "actor"
+        ],
+        "title": "Event",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -723,8 +866,167 @@
         "title": "ModelInfo",
         "type": "object"
       },
+      "OpOutcome": {
+        "properties": {
+          "guid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guid"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Touched",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "guid",
+          "warnings",
+          "touched"
+        ],
+        "title": "OpOutcome",
+        "type": "object"
+      },
+      "OpRequest": {
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Args",
+            "type": "object"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "OpRequest",
+        "type": "object"
+      },
+      "SessionInfo": {
+        "properties": {
+          "focus": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Focus",
+            "type": "array"
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "undoable": {
+            "title": "Undoable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open",
+          "focus",
+          "policy",
+          "pending",
+          "stale",
+          "undoable"
+        ],
+        "title": "SessionInfo",
+        "type": "object"
+      },
+      "SessionOpen": {
+        "properties": {
+          "focus": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "resume": {
+            "default": false,
+            "title": "Resume",
+            "type": "boolean"
+          }
+        },
+        "title": "SessionOpen",
+        "type": "object"
+      },
       "TreeNode": {
         "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "modified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
           "guid": {
             "title": "Guid",
             "type": "string"
@@ -880,6 +1182,49 @@
         "summary": "List Models"
       }
     },
+    "/api/models/{model}/changes": {
+      "get": {
+        "operationId": "list_changes_api_models__model__changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeEntry"
+                  },
+                  "title": "Response List Changes Api Models  Model  Changes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Changes"
+      }
+    },
     "/api/models/{model}/diagrams/{guid}": {
       "get": {
         "operationId": "diagram_api_models__model__diagrams__guid__get",
@@ -974,6 +1319,46 @@
         "summary": "Diagram Svg"
       }
     },
+    "/api/models/{model}/events": {
+      "get": {
+        "operationId": "events_api_models__model__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-sent events, each `event: change` with an Event as data"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Events"
+      }
+    },
     "/api/models/{model}/items/{guid}": {
       "get": {
         "operationId": "item_api_models__model__items__guid__get",
@@ -1020,6 +1405,268 @@
           }
         },
         "summary": "Item"
+      }
+    },
+    "/api/models/{model}/ops": {
+      "post": {
+        "operationId": "run_op_api_models__model__ops_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "no session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Op"
+      }
+    },
+    "/api/models/{model}/ops/undo": {
+      "post": {
+        "operationId": "undo_op_api_models__model__ops_undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "nothing to undo, or not yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Op"
+      }
+    },
+    "/api/models/{model}/session": {
+      "delete": {
+        "operationId": "discard_session_api_models__model__session_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Session"
+      },
+      "get": {
+        "operationId": "get_session_api_models__model__session_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Session"
+      },
+      "post": {
+        "operationId": "open_session_api_models__model__session_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "a session is already open, or a saved one exists and resume is false"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Session"
+      }
+    },
+    "/api/models/{model}/session/commit": {
+      "post": {
+        "operationId": "commit_session_api_models__model__session_commit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "no session, or stale"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Commit Session"
       }
     },
     "/api/models/{model}/tree": {

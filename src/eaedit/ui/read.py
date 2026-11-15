@@ -19,6 +19,7 @@ from eaedit.diagrams.render import (
 )
 from eacore.embedded import parse_kv
 from eaedit.ops.diagrams import shown_element
+from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
     AttributeRow,
@@ -100,6 +101,12 @@ def _is_literal(session, attribute: Record) -> bool:
 
 
 def _node(session, record: Record) -> TreeNode:
+    node = _plain_node(session, record)
+    node.change = marks_for(session).get(node.guid)
+    return node
+
+
+def _plain_node(session, record: Record) -> TreeNode:
     values = record.values
     if record.table == "t_package":
         twin = _twin(session, record)
@@ -241,6 +248,12 @@ def _diagram_details(session, record: Record) -> Details:
 
 def details(session, guid: str) -> Details:
     """Everything the details pane shows for one package, element, attribute, connector or diagram."""
+    result = _details(session, guid)
+    result.change = marks_for(session).get(result.guid)
+    return result
+
+
+def _details(session, guid: str) -> Details:
     record = session.working.resolve(session.find(guid, kinds=_KINDS))
     if record.table == "t_diagram":
         return _diagram_details(session, record)
@@ -357,6 +370,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         off_diagram=off.get(_ref(element), 0),
         fill=fill,
         display_name=_display_name(session, element, diagram),
+        change=marks_for(session).get(guid_of(element)),
         **base,
     )
 

@@ -1,0 +1,323 @@
+"""The editing API: session, operations as actor "ui", undo of own edits, commit, discard, change list, markers."""
+
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from eaedit import Session
+from eaedit.mcp.models import Models
+from eaedit.mcp.workspace import READ_ONLY, STALE, Config, Workspace
+from eaedit.resolve import guid_of
+from eaedit.ui.app import create_app
+
+API = "/api/models/nafv4"
+DATA = "Model::core::data"
+STORE = "Model::core::data::Store"
+OUTSIDE = "Model::core::common::types::Name"
+
+
+def _guid(model_copy, name, kinds=("element",)):
+    s = Session.open(model_copy, focus=[], policy="off")
+    try:
+        return guid_of(s.working.resolve(s.find(name, kinds=kinds)))
+    finally:
+        s.backend.close()
+
+
+def _open(client, focus=(DATA,), policy="package", **extra):
+    r = client.post(f"{API}/session", json={"focus": list(focus), "policy": policy, **extra})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _rename(client, guid, name):
+    return client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": guid, "name": name}})
+
+
+def _workspace(app) -> Workspace:
+    return app.state.models.get("nafv4")
+
+
+def test_session_closed_at_start(client):
+    assert client.get(f"{API}/session").json() == {
+        "open": False,
+        "focus": [],
+        "policy": None,
+        "pending": 0,
+        "stale": False,
+        "undoable": False,
+    }
+
+
+def test_open_session_and_run_op(client, model_copy):
+    store = _guid(model_copy, STORE)
+    info = _open(client)
+    assert info["open"] and info["policy"] == "package" and info["pending"] == 0
+    assert info["focus"] == [_guid(model_copy, DATA, ("package",))]
+    r = _rename(client, store, "Shop")
+    assert r.status_code == 200, r.text
+    outcome = r.json()
+    assert outcome["index"] == 0 and outcome["guid"] == store and store in outcome["touched"]
+    assert client.get(f"{API}/items/{store}").json()["name"] == "Shop"
+    info = client.get(f"{API}/session").json()
+    assert info["pending"] == 1 and info["undoable"] is True and info["stale"] is False
+
+
+def test_open_twice_409(client):
+    _open(client)
+    r = client.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+    assert r.status_code == 409
+    assert "already open" in r.json()["detail"]
+
+
+def test_open_bad_policy_400(client):
+    r = client.post(f"{API}/session", json={"focus": [DATA], "policy": "nope"})
+    assert r.status_code == 400
+    assert "nope" in r.json()["detail"]
+
+
+def test_op_without_session_409(client, model_copy):
+    r = _rename(client, _guid(model_copy, STORE), "Shop")
+    assert r.status_code == 409
+    assert r.json() == {"detail": "no session"}
+
+
+def test_failed_op_logs_nothing(client, model_copy):
+    # eaedit allows duplicate sibling names, so the failure here is an unknown field (refused by the op itself)
+    _open(client)
+    store = _guid(model_copy, STORE)
+    r = client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "bogus": 1}})
+    assert r.status_code == 400
+    assert r.json()["detail"].startswith("unknown field 'bogus' for t_object")
+    assert client.get(f"{API}/session").json()["pending"] == 0
+    assert client.get(f"{API}/changes").json() == []
+
+
+def test_unknown_op_and_bad_arguments_400(client, model_copy):
+    _open(client)
+    store = _guid(model_copy, STORE)
+    r = client.post(f"{API}/ops", json={"op": "no_such_op", "args": {}})
+    assert r.status_code == 400 and "no_such_op" in r.json()["detail"]
+    r = client.post(f"{API}/ops", json={"op": "update_element", "args": {"element": store}})
+    assert r.status_code == 400
+    r = client.post(
+        f"{API}/ops", json={"op": "update_element", "args": {"el": "{00000000-0000-0000-0000-000000000000}"}}
+    )
+    assert r.status_code == 400
+    assert client.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_edit_outside_focus_refused(client, model_copy):
+    _open(client)
+    outside = _guid(model_copy, OUTSIDE)
+    r = _rename(client, outside, "Other")
+    assert r.status_code == 400
+    assert "outside the focus" in r.json()["detail"]
+    assert client.get(f"{API}/items/{outside}").json()["name"] == "Name"
+    assert client.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_undo_own_edit(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    r = client.post(f"{API}/ops/undo")
+    assert r.status_code == 200, r.text
+    assert r.json()["index"] == 0 and store in r.json()["touched"]
+    assert client.get(f"{API}/items/{store}").json()["name"] == "Store"
+    info = client.get(f"{API}/session").json()
+    assert info["pending"] == 0 and info["undoable"] is False
+
+
+def test_undo_nothing_409(client):
+    _open(client)
+    r = client.post(f"{API}/ops/undo")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "nothing to undo"
+
+
+def test_undo_only_own(app, client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    _workspace(app).run("update_element", {"el": store, "notes": "by an agent"}, actor="mcp:x")
+    assert client.get(f"{API}/session").json()["undoable"] is False
+    r = client.post(f"{API}/ops/undo")
+    assert r.status_code == 409
+    assert r.json() == {"detail": "the last change is not yours"}
+    assert client.get(f"{API}/session").json()["pending"] == 2
+
+
+def test_commit_writes_file(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    r = client.post(f"{API}/session/commit")
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] > 0
+    assert client.get(f"{API}/session").json()["open"] is False
+    s = Session.open(model_copy, focus=[], policy="off")
+    try:
+        assert s.working.resolve(s.find(store)).values["attr_name"] == "Shop"
+    finally:
+        s.backend.close()
+    assert client.get(f"{API}/items/{store}").json()["name"] == "Shop"
+
+
+def test_commit_without_session_409(client):
+    r = client.post(f"{API}/session/commit")
+    assert r.status_code == 409 and r.json() == {"detail": "no session"}
+
+
+def test_commit_stale_409(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    other = Session.open(model_copy, focus=[], policy="off")
+    other.run("update_element", el=store, notes="changed elsewhere")
+    other.commit()
+    other.backend.close()
+    assert client.get(f"{API}/session").json()["stale"] is True
+    r = client.post(f"{API}/session/commit")
+    assert r.status_code == 409
+    assert r.json() == {"detail": STALE}
+    assert client.get(f"{API}/session").json()["open"] is True  # nothing lost
+
+
+def test_discard(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    r = client.delete(f"{API}/session")
+    assert r.status_code == 200
+    assert r.json()["open"] is False and r.json()["pending"] == 0
+    assert client.get(f"{API}/items/{store}").json()["name"] == "Store"
+
+
+def test_saved_session_needs_resume(model_copy, client):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    models = Models()  # a restarted server over the same file and working.yaml
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    again = TestClient(create_app(models, "t"))
+    again.cookies.set(again.app.state.cookie, "t")
+    r = again.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+    assert r.status_code == 409
+    assert "saved session exists" in r.json()["detail"]
+    info = _open(again, resume=True)
+    assert info["pending"] == 1 and info["undoable"] is True
+
+
+def test_read_only_model_refuses_writes(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy, read_only=True), name="nafv4", default=True)
+    c = TestClient(create_app(models, "t"))
+    c.cookies.set(c.app.state.cookie, "t")
+    r = c.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+    assert r.status_code == 403 and r.json() == {"detail": READ_ONLY}
+    for method, path in (("post", "ops"), ("post", "ops/undo"), ("post", "session/commit"), ("delete", "session")):
+        kwargs = {"json": {"op": "update_element", "args": {}}} if path == "ops" else {}
+        assert getattr(c, method)(f"{API}/{path}", **kwargs).status_code == 403, path
+    assert c.get(f"{API}/session").json()["open"] is False
+
+
+def test_unknown_model_404(client):
+    assert client.get("/api/models/typo/session").status_code == 404
+    assert client.post("/api/models/typo/ops", json={"op": "x", "args": {}}).status_code == 404
+
+
+def test_changes_list(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    attr = client.get(f"{API}/items/{store}").json()["attributes"][0]
+    r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr["guid"], "name": "uno"}})
+    assert r.status_code == 200, r.text
+    changes = client.get(f"{API}/changes").json()
+    assert [(c["index"], c["op"], c["actor"]) for c in changes] == [
+        (0, "update_element", "ui"),
+        (1, "update_attribute", "ui"),
+    ]
+    assert changes[0]["summary"] == "update_element Shop: name"
+    assert changes[1]["summary"] == "update_attribute Shop.uno: name"
+    assert changes[0]["touched"] == [store]
+    assert attr["guid"] in changes[1]["touched"]
+    assert changes[0]["at"]
+
+
+def _node(client, parent, guid):
+    return next(n for n in client.get(f"{API}/tree", params={"parent": parent}).json() if n["guid"] == guid)
+
+
+def test_markers(client, model_copy):
+    store = _guid(model_copy, STORE)
+    data = _guid(model_copy, DATA, ("package",))
+    measurement = _guid(model_copy, "Model::core::data::Measurement")
+    assert _node(client, data, store)["change"] is None  # snapshot: nothing changed
+    _open(client)
+    _rename(client, store, "Shop")
+    assert _node(client, data, store)["change"] == "modified"
+    assert _node(client, data, measurement)["change"] is None
+    assert client.get(f"{API}/items/{store}").json()["change"] == "modified"
+    r = client.post(
+        f"{API}/ops", json={"op": "create_element", "args": {"package": data, "name": "Fresh", "type": "Class"}}
+    )
+    assert r.status_code == 200, r.text
+    fresh = r.json()["guid"]
+    assert _node(client, data, fresh)["change"] == "new"
+    assert client.get(f"{API}/items/{fresh}").json()["change"] == "new"
+    # an attribute edit marks the attribute and its element
+    attr = client.get(f"{API}/items/{measurement}").json()["attributes"][0]["guid"]
+    client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr, "notes": "n"}})
+    assert _node(client, measurement, attr)["change"] == "modified"
+    assert _node(client, data, measurement)["change"] == "modified"
+    client.delete(f"{API}/session")
+    assert _node(client, data, store)["change"] is None
+
+
+def test_diagram_object_marker(client, model_copy):
+    diagram = _guid(model_copy, "Model::core::data::identifier", ("diagram",))
+    objects = client.get(f"{API}/diagrams/{diagram}").json()["objects"]
+    target = next(o for o in objects if o["element"] and o["kind"] == "Class")
+    assert target["change"] is None
+    package = client.get(f"{API}/items/{target['element']}").json()["package"]
+    _open(client, focus=(package,))
+    assert _rename(client, target["element"], "Changed").status_code == 200
+    objects = client.get(f"{API}/diagrams/{diagram}").json()["objects"]
+    assert {o["element"]: o["change"] for o in objects}[target["element"]] == "modified"
+
+
+def test_two_clients_converge(app, client, model_copy, monkeypatch):
+    store = _guid(model_copy, STORE)
+    other = TestClient(app)
+    other.cookies.set(app.state.cookie, "t")
+    _open(client)
+    assert _rename(client, store, "Shop").status_code == 200
+    assert other.get(f"{API}/items/{store}").json()["name"] == "Shop"
+    assert other.get(f"{API}/session").json()["pending"] == 1
+
+    # a read arriving while a write holds the lock waits for it and sees its result
+    original = Workspace.run
+    started = threading.Event()
+
+    def slow(self, op, args, actor=None):
+        started.set()
+        time.sleep(0.5)
+        return original(self, op, args, actor)
+
+    monkeypatch.setattr(Workspace, "run", slow)
+    writer = threading.Thread(target=lambda: _rename(client, store, "Market"))
+    writer.start()
+    assert started.wait(5)
+    reads = [other.get(f"{API}/items/{store}") for _ in range(3)]
+    writer.join(10)
+    assert [r.status_code for r in reads] == [200, 200, 200]
+    assert [r.json()["name"] for r in reads] == ["Market"] * 3
+
+
+@pytest.mark.parametrize("policy", ["package", "connected", "advisory", "off"])
+def test_every_policy_accepted(client, policy):
+    assert _open(client, policy=policy)["policy"] == policy

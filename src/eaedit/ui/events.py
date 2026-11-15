@@ -1,0 +1,142 @@
+"""Change events for every open browser: a per-app bus, and a watcher that notices the model file change on disk.
+
+Routes run in worker threads; subscribers are async generators on an event loop. ``publish`` hands each event to
+each subscriber's queue with ``loop.call_soon_threadsafe`` on the loop that subscriber runs on, so it may be called
+from any thread (also under the app lock: it never blocks).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import threading
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from eaedit.ui.schemas import Event, EventType
+
+log = logging.getLogger(__name__)
+
+#: Events a subscriber may fall behind by before it is dropped (its browser reconnects and reloads).
+QUEUE_LIMIT = 1000
+#: Seconds between two looks at each model file.
+STALE_INTERVAL = 2.0
+
+
+@dataclass(eq=False)
+class _Subscriber:
+    loop: asyncio.AbstractEventLoop
+    queue: asyncio.Queue
+
+
+class _Overflow(Exception):
+    pass
+
+
+class EventBus:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seq: dict[str, int] = {}
+        self._subscribers: dict[str, set[_Subscriber]] = {}
+
+    def publish(self, event: Event) -> Event:
+        """Number ``event`` (``seq`` is the model's next) and queue it for every subscriber of its model."""
+        with self._lock:
+            seq = self._seq[event.model] = self._seq.get(event.model, 0) + 1
+            event = event.model_copy(update={"seq": seq})
+            subscribers = list(self._subscribers.get(event.model, ()))
+        for sub in subscribers:
+            with contextlib.suppress(RuntimeError):  # its loop has closed: the stream is gone
+                sub.loop.call_soon_threadsafe(_offer, sub.queue, event)
+        return event
+
+    def emit(self, model: str, type: EventType, touched: list[str] | None = None, actor: str | None = None) -> Event:
+        return self.publish(Event(seq=0, type=type, model=model, touched=touched or [], actor=actor))
+
+    def subscribers(self, model: str) -> int:
+        with self._lock:
+            return len(self._subscribers.get(model, ()))
+
+    async def subscribe(self, model: str) -> AsyncIterator[Event]:
+        """``model``'s events from now on, until the consumer stops (or falls ``QUEUE_LIMIT`` events behind)."""
+        sub = _Subscriber(asyncio.get_running_loop(), asyncio.Queue(QUEUE_LIMIT + 1))
+        with self._lock:
+            self._subscribers.setdefault(model, set()).add(sub)
+        try:
+            while True:
+                item = await sub.queue.get()
+                if isinstance(item, _Overflow):
+                    return
+                yield item
+        finally:
+            with self._lock:
+                self._subscribers.get(model, set()).discard(sub)
+
+
+def _offer(queue: asyncio.Queue, event: Event) -> None:
+    if queue.qsize() >= QUEUE_LIMIT:
+        if queue.empty() or not isinstance(queue._queue[-1], _Overflow):  # type: ignore[attr-defined]
+            queue.put_nowait(_Overflow())
+        return
+    queue.put_nowait(event)
+
+
+def _fingerprint(path: Path) -> tuple:
+    """``(mtime_ns, size)`` of a model file and its ``-wal``; None for a missing one."""
+    parts = []
+    for p in (path, path.with_name(path.name + "-wal")):
+        try:
+            st = p.stat()
+            parts.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            parts.append(None)
+    return tuple(parts)
+
+
+class StaleWatcher:
+    """Emits ``stale`` once when a model's file changes on disk: with a session open, when ``workspace.stale()``
+    turns true; without one, when the file's size or mtime moves (the browser reloads what it shows, from a snapshot
+    that reloads by hash). Without a session nothing is loaded or hashed: a touched but identical file costs one
+    needless reload in the browser, never a missed change of size or mtime."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self._stale: dict[str, bool] = {}
+        self._seen: dict[str, tuple] = {}
+
+    def forget(self, name: str) -> None:
+        """Start ``name`` afresh, after the UI itself opened, committed or discarded its session (call under the app
+        lock): a commit changes the file, which is not news to the browsers."""
+        self._stale.pop(name, None)
+        self._seen.pop(name, None)
+
+    def check(self) -> None:
+        """One look at every model; runs in a worker thread, under the app lock."""
+        state = self.app.state
+        with state.lock:
+            for name in state.models.names():
+                try:
+                    self._check(name, state.models.get(name))
+                except Exception:  # a broken file must not stop the watcher for the others
+                    log.exception("stale check of %s failed", name)
+
+    def _check(self, name: str, workspace) -> None:
+        if workspace.session is not None:
+            stale = workspace.stale()
+            if stale and not self._stale.get(name):
+                self.app.state.events.emit(name, "stale")
+            self._stale[name] = stale
+            self._seen.pop(name, None)  # the session's own commit changes the file: not news
+            return
+        self._stale[name] = False
+        seen = _fingerprint(workspace.config.model)
+        if name in self._seen and self._seen[name] != seen:
+            self.app.state.events.emit(name, "stale")
+        self._seen[name] = seen
+
+    async def run(self) -> None:
+        while True:
+            await asyncio.to_thread(self.check)
+            await asyncio.sleep(self.app.state.stale_interval)

@@ -1,0 +1,173 @@
+"""Change events over server-sent events, on a real server (a streaming TestClient can hang on an endless stream)."""
+
+import contextlib
+import json
+import queue
+import socket
+import threading
+import time
+
+import httpx
+from ui_server import serve
+
+from eaedit import Session
+from eaedit.resolve import guid_of
+
+API = "/api/models/nafv4"
+DATA = "Model::core::data"
+STORE = "Model::core::data::Store"
+
+
+def _guid(model_copy, name, kinds=("element",)):
+    s = Session.open(model_copy, focus=[], policy="off")
+    try:
+        return guid_of(s.working.resolve(s.find(name, kinds=kinds)))
+    finally:
+        s.backend.close()
+
+
+class Listener:
+    """Reads the ``change`` events of one SSE stream into a queue, in a background thread.
+
+    A plain socket rather than an HTTP client: ``close`` shuts it down, which wakes the blocked reader at once (an
+    HTTP client's stream cannot be closed from another thread)."""
+
+    def __init__(self, app, base: str, model: str = "nafv4") -> None:
+        self.events: queue.Queue = queue.Queue()
+        self.status: int | None = None
+        host, port = base.removeprefix("http://").split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=30)
+        request = (
+            f"GET /api/models/{model}/events?token=t HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        self.sock.sendall(request.encode())
+        before = app.state.events.subscribers(model)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        deadline = time.monotonic() + 10
+        while app.state.events.subscribers(model) <= before:
+            assert time.monotonic() < deadline, "the stream did not subscribe"
+            time.sleep(0.02)
+
+    def _run(self) -> None:
+        kind = None
+        with contextlib.suppress(OSError), self.sock.makefile("rb") as stream:
+            self.status = int(stream.readline().split()[1])
+            for raw in stream:  # chunk-size lines of the chunked body are neither ``event:`` nor ``data:``
+                line = raw.decode().rstrip("\r\n")
+                if line.startswith("event:"):
+                    kind = line.split(":", 1)[1].strip()
+                elif line.startswith("data:") and kind == "change":
+                    self.events.put(json.loads(line.split(":", 1)[1]))
+                elif not line:
+                    kind = None
+
+    def next(self, timeout: float = 10) -> dict:
+        return self.events.get(timeout=timeout)
+
+    def close(self) -> None:
+        """Hang up: the server notices the disconnect and drops the subscriber."""
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
+        self.sock.close()
+        self.thread.join(10)
+
+
+def _client(base: str) -> httpx.Client:
+    return httpx.Client(base_url=base, params={"token": "t"}, timeout=30)
+
+
+def test_events_stream(app, model_copy):
+    store = _guid(model_copy, STORE)
+    with serve(app) as base, _client(base) as http:
+        assert http.post(f"{API}/session", json={"focus": [DATA], "policy": "package"}).status_code == 200
+        first, second = Listener(app, base), Listener(app, base)
+        try:
+            r = http.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "name": "Shop"}})
+            assert r.status_code == 200, r.text
+            for listener in (first, second):
+                event = listener.next()
+                assert event["type"] == "op" and event["actor"] == "ui" and event["model"] == "nafv4"
+                assert store in event["touched"]
+            assert http.post(f"{API}/ops/undo").status_code == 200
+            assert first.status == second.status == 200
+            undo = first.next()
+            assert undo["type"] == "undo" and store in undo["touched"] and undo["seq"] > event["seq"]
+            assert http.delete(f"{API}/session").status_code == 200
+            assert first.next()["type"] == "discard"
+        finally:
+            first.close()
+            second.close()
+
+
+def test_failed_op_sends_no_event(app, model_copy):
+    store = _guid(model_copy, STORE)
+    with serve(app) as base, _client(base) as http:
+        http.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+        listener = Listener(app, base)
+        try:
+            r = http.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "bogus": 1}})
+            assert r.status_code == 400
+            assert http.delete(f"{API}/session").status_code == 200
+            assert listener.next()["type"] == "discard"  # the first event: the failed op sent none
+        finally:
+            listener.close()
+
+
+def test_subscriber_removed_on_disconnect(app):
+    with serve(app) as base:
+        listener = Listener(app, base)
+        assert app.state.events.subscribers("nafv4") == 1
+        listener.close()
+        deadline = time.monotonic() + 10
+        while app.state.events.subscribers("nafv4"):
+            assert time.monotonic() < deadline, "subscriber not removed"
+            time.sleep(0.05)
+
+
+def test_unknown_model_events_404(app):
+    with serve(app) as base, _client(base) as http:
+        assert http.get("/api/models/typo/events").status_code == 404
+
+
+def test_events_need_token(app):
+    with serve(app) as base, httpx.Client(base_url=base) as http:
+        assert http.get(f"{API}/events").status_code == 401
+
+
+def _commit_elsewhere(model_copy, store):
+    other = Session.open(model_copy, focus=[], policy="off")
+    other.run("update_element", el=store, notes="changed elsewhere")
+    other.commit()
+    other.backend.close()
+
+
+def test_stale_event_with_session(app, model_copy):
+    app.state.stale_interval = 0.1
+    store = _guid(model_copy, STORE)
+    with serve(app) as base, _client(base) as http:
+        http.post(f"{API}/session", json={"focus": [DATA], "policy": "package"})
+        listener = Listener(app, base)
+        try:
+            _commit_elsewhere(model_copy, store)
+            event = listener.next()
+            assert event["type"] == "stale" and event["actor"] is None
+            time.sleep(0.5)
+            assert listener.events.empty()  # sent once, when it flips
+        finally:
+            listener.close()
+
+
+def test_stale_event_without_session(app, model_copy):
+    app.state.stale_interval = 0.1
+    store = _guid(model_copy, STORE)
+    with serve(app) as base, _client(base) as http:
+        http.get(f"{API}/tree")
+        listener = Listener(app, base)
+        try:
+            time.sleep(0.3)  # the watcher has seen the file as it is
+            _commit_elsewhere(model_copy, store)
+            assert listener.next()["type"] == "stale"
+            assert http.get(f"{API}/items/{store}").json()["notes"] == "changed elsewhere"
+        finally:
+            listener.close()

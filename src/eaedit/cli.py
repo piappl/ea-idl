@@ -262,7 +262,7 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
 
         from eaedit.ui.app import create_app
     except ModuleNotFoundError as exc:
-        if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette"):
+        if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette", "sse_starlette"):
             raise
         raise click.ClickException("the UI needs the ui extra: pip install 'eaidl[ui]'") from None
     import os

@@ -1,4 +1,5 @@
 import time
+from unittest.mock import patch
 
 import pytest
 
@@ -30,7 +31,14 @@ def _guids(s, table, skip_twins=False):
 
 
 def _assert_matches_oracle(s):
-    """Every read of the indexed implementation equals the scan implementation's, for every record."""
+    """Every read of the indexed implementation equals the scan implementation's, for every record.
+
+    The oracle predates change marks, so they are left out here (test_ui_edit covers them)."""
+    with patch.object(read, "marks_for", lambda session: {}):
+        _compare_with_oracle(s)
+
+
+def _compare_with_oracle(s):
     assert [n.model_dump() for n in read.children(s, None)] == [n.model_dump() for n in oracle.children(s, None)]
     for guid in [*_guids(s, "t_package"), *_guids(s, "t_object", skip_twins=True)]:
         assert [n.model_dump() for n in read.children(s, guid)] == [

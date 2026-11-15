@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Changes */
+        get: operations["list_changes_api_models__model__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/diagrams/{guid}": {
         parameters: {
             query?: never;
@@ -55,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Events */
+        get: operations["events_api_models__model__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/items/{guid}": {
         parameters: {
             query?: never;
@@ -66,6 +100,76 @@ export interface paths {
         get: operations["item_api_models__model__items__guid__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/ops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Op */
+        post: operations["run_op_api_models__model__ops_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/ops/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Op */
+        post: operations["undo_op_api_models__model__ops_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_api_models__model__session_get"];
+        put?: never;
+        /** Open Session */
+        post: operations["open_session_api_models__model__session_post"];
+        /** Discard Session */
+        delete: operations["discard_session_api_models__model__session_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/session/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit Session */
+        post: operations["commit_session_api_models__model__session_commit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -119,6 +223,29 @@ export interface components {
             /** Upper */
             upper: string | null;
         };
+        /** ChangeEntry */
+        ChangeEntry: {
+            /** Actor */
+            actor: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Index */
+            index: number;
+            /** Op */
+            op: string;
+            /** Summary */
+            summary: string;
+            /** Touched */
+            touched: string[];
+        };
+        /** CommitOutcome */
+        CommitOutcome: {
+            /** Changed */
+            changed: number;
+        };
         /** ConnectorRef */
         ConnectorRef: {
             /** Guid */
@@ -147,6 +274,8 @@ export interface components {
              * @default []
              */
             attributes: components["schemas"]["AttributeRow"][];
+            /** Change */
+            change?: ("new" | "modified") | null;
             /**
              * Connectors
              * @default []
@@ -220,6 +349,8 @@ export interface components {
              * @default []
              */
             attributes: components["schemas"]["AttributeRow"][];
+            /** Change */
+            change?: ("new" | "modified") | null;
             /** Display Name */
             display_name?: string | null;
             /** Element */
@@ -275,6 +406,22 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** Event */
+        Event: {
+            /** Actor */
+            actor: string | null;
+            /** Model */
+            model: string;
+            /** Seq */
+            seq: number;
+            /** Touched */
+            touched: string[];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "op" | "undo" | "session" | "commit" | "discard" | "stale";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -291,8 +438,60 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** OpOutcome */
+        OpOutcome: {
+            /** Guid */
+            guid: string | null;
+            /** Index */
+            index: number;
+            /** Touched */
+            touched: string[];
+            /** Warnings */
+            warnings: string[];
+        };
+        /** OpRequest */
+        OpRequest: {
+            /**
+             * Args
+             * @default {}
+             */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Op */
+            op: string;
+        };
+        /** SessionInfo */
+        SessionInfo: {
+            /** Focus */
+            focus: string[];
+            /** Open */
+            open: boolean;
+            /** Pending */
+            pending: number;
+            /** Policy */
+            policy: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Undoable */
+            undoable: boolean;
+        };
+        /** SessionOpen */
+        SessionOpen: {
+            /** Focus */
+            focus?: string[] | null;
+            /** Policy */
+            policy?: string | null;
+            /**
+             * Resume
+             * @default false
+             */
+            resume: boolean;
+        };
         /** TreeNode */
         TreeNode: {
+            /** Change */
+            change?: ("new" | "modified") | null;
             /** Guid */
             guid: string;
             /** Has Children */
@@ -351,6 +550,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelInfo"][];
+                };
+            };
+        };
+    };
+    list_changes_api_models__model__changes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -419,6 +649,37 @@ export interface operations {
             };
         };
     };
+    events_api_models__model__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events, each `event: change` with an Event as data */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     item_api_models__model__items__guid__get: {
         parameters: {
             query?: never;
@@ -439,6 +700,228 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Details"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_op_api_models__model__ops_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpOutcome"];
+                };
+            };
+            /** @description no session */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_op_api_models__model__ops_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpOutcome"];
+                };
+            };
+            /** @description nothing to undo, or not yours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_api_models__model__session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_session_api_models__model__session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionOpen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description a session is already open, or a saved one exists and resume is false */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_session_api_models__model__session_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_session_api_models__model__session_commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitOutcome"];
+                };
+            };
+            /** @description no session, or stale */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

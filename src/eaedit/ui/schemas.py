@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
 LinkStatus = Literal["linked", "unlinked", "primitive", "unknown"]
+#: How an item differs from the model file in the open session: inserted, or its row, attributes or tags changed.
+ChangeMark = Literal["new", "modified"]
 
 
 class TreeNode(BaseModel):
@@ -18,6 +21,7 @@ class TreeNode(BaseModel):
     has_notes: bool
     has_children: bool
     link: LinkStatus | None = None
+    change: ChangeMark | None = None
 
 
 class AttributeRow(BaseModel):
@@ -60,6 +64,7 @@ class Details(BaseModel):
     literals: list[str] = []
     connectors: list[ConnectorRef] = []
     link: LinkStatus | None = None
+    change: ChangeMark | None = None
 
 
 class DiagramObject(BaseModel):
@@ -78,6 +83,8 @@ class DiagramObject(BaseModel):
     fill: str | None = None
     #: The name as EA shows it in the header, e.g. ``types::Name`` for an element from another package.
     display_name: str | None = None
+    #: The placed element's change mark.
+    change: ChangeMark | None = None
 
 
 class DiagramLine(BaseModel):
@@ -109,3 +116,63 @@ class DiagramView(BaseModel):
     objects: list[DiagramObject]
     lines: list[DiagramLine]
     editable: bool
+
+
+class SessionInfo(BaseModel):
+    open: bool
+    #: GUIDs of the focus packages.
+    focus: list[str]
+    policy: str | None
+    #: Operations in the session's log.
+    pending: int
+    #: The model file changed on disk since the session opened: commit is refused.
+    stale: bool
+    #: The last operation is the browser's own (actor ``ui``), so undo may take it back.
+    undoable: bool
+
+
+class SessionOpen(BaseModel):
+    focus: list[str] | None = None
+    policy: str | None = None
+    #: Replay a session saved in ``working.yaml``; without it a saved session is a 409.
+    resume: bool = False
+
+
+class OpRequest(BaseModel):
+    op: str
+    args: dict[str, Any] = {}
+
+
+class OpOutcome(BaseModel):
+    #: Position of the operation in the session's log (0-based).
+    index: int
+    guid: str | None
+    warnings: list[str]
+    #: GUIDs of the model items the operation touched.
+    touched: list[str]
+
+
+class CommitOutcome(BaseModel):
+    #: Rows written.
+    changed: int
+
+
+class ChangeEntry(BaseModel):
+    index: int
+    op: str
+    summary: str
+    actor: str | None
+    at: datetime
+    touched: list[str]
+
+
+EventType = Literal["op", "undo", "session", "commit", "discard", "stale"]
+
+
+class Event(BaseModel):
+    #: Increases by one with every event of the model.
+    seq: int
+    type: EventType
+    model: str
+    touched: list[str]
+    actor: str | None

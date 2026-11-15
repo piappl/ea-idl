@@ -2,15 +2,18 @@
 
 The token is given once as ``/?token=...``; the app answers with a cookie (``cookie_name``: one per token, so two
 servers on one host do not overwrite each other's), which every ``/api`` call must carry. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
-thread-safe.
+thread-safe. ``app.state.events`` carries change events to every open browser; a task started with the app looks
+at each model file every ``app.state.stale_interval`` seconds and tells the browsers when it changed on disk.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TypeVar
 
@@ -22,6 +25,7 @@ from pydantic import BaseModel
 from eaedit.errors import EaeditError, NotFoundError
 from eaedit.mcp.models import Models
 from eaedit.ops.common import stereotype_names
+from eaedit.ui.events import STALE_INTERVAL, EventBus, StaleWatcher
 
 STATIC = Path(__file__).parent / "static"
 
@@ -73,10 +77,24 @@ def _layers(workspace) -> list[str]:
     return layers
 
 
+@contextlib.asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    watcher = asyncio.create_task(app.state.watcher.run())
+    try:
+        yield
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
 def create_app(models: Models, token: str) -> FastAPI:
-    app = FastAPI(title="eaedit", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="eaedit", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
     app.state.models = models
     app.state.lock = threading.Lock()
+    app.state.events = EventBus()
+    app.state.watcher = StaleWatcher(app)
+    app.state.stale_interval = STALE_INTERVAL
     cookie = app.state.cookie = cookie_name(token)
 
     @app.middleware("http")
@@ -108,7 +126,9 @@ def create_app(models: Models, token: str) -> FastAPI:
         return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, NotFoundError) else 400)
 
     from eaedit.ui.api import router  # api imports with_session from this module
+    from eaedit.ui.edit import router as edit_router
 
     app.include_router(router)  # before the static mount, which would shadow it
+    app.include_router(edit_router)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

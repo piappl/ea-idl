@@ -54,6 +54,8 @@ class ReadIndex:
     tags_by_owner: dict[Ref, list[Record]] = field(default_factory=dict)
     #: The stereotype list row (``t_xref``) of an object, by ``(client guid, xref type)``; the first one wins.
     stereotype_xrefs: dict[tuple[str, str], Record] = field(default_factory=dict)
+    #: Change marks (``guid -> "new" | "modified"``) of this version, filled on first use by ``changes.marks_for``.
+    marks: dict[str, str] | None = None
 
     @classmethod
     def build(cls, working) -> ReadIndex:
