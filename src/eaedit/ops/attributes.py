@@ -9,7 +9,7 @@ from eaedit.ops import operation
 from eaedit.ops.common import apply_stereotype, primary_guid
 from eaedit.ops.connectors import delete_connector, reconnect, update_connector
 from eaedit.ops.elements import attribute_details, clear_references
-from eaedit.ops.query import linked_association
+from eaedit.ops.query import linked_association, type_target
 from eaedit.resolve import guid_of
 
 #: Element types EA lets you classify; any other t_object type is accepted with a warning.
@@ -57,11 +57,10 @@ def _follow_update(session, before: Record, after: Record, fields: dict) -> None
         return
     guid = guid_of(connector)
     if "type" in fields:
-        classifier = after.values.get("attr_classifier")
-        target = session.working.resolve(classifier) if isinstance(classifier, Ref) else None
+        target, problem = type_target(session, after)
         if target is None:
             delete_connector(session, guid)
-            _follow(session, connector, f"deleted: {after.values.get('attr_type')!r} is not a model element")
+            _follow(session, connector, f"deleted: {problem}")
             return
         if connector.values.get("attr_end_object_id") != Ref("t_object", target.key):
             reconnect(session, guid, target=guid_of(target))

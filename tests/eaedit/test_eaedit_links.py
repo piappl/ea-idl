@@ -4,7 +4,7 @@ import pytest
 
 from eacore.records import Ref
 from eacore.report import to_json
-from eaedit import InvalidOperationError, Session
+from eaedit import InvalidOperationError, ScopeError, Session
 from eaedit.changefile import replay, save
 from eaedit.ops import query
 from eaedit.resolve import find, guid_of
@@ -80,7 +80,7 @@ def test_link_refuses_primitive_and_linked(session):
     with pytest.raises(InvalidOperationError, match="primitive"):
         session.link_attribute(attr=f"{MESSAGE}.count")
     session.add_attribute(el=MESSAGE, name="mystery", type="NoSuchThing")
-    with pytest.raises(InvalidOperationError, match="unknown"):
+    with pytest.raises(InvalidOperationError, match="not a model element"):
         session.link_attribute(attr=f"{MESSAGE}.mystery")
     with pytest.raises(InvalidOperationError, match="already linked"):
         session.link_attribute(attr=f"{STORE}.one")
@@ -126,6 +126,49 @@ def test_retype_retargets_and_drops(session):
     assert _gone(session, conn)
     assert _link(session, STORE, "one") == "primitive"
     assert len(_codes(result, "link-followed")) == 1
+
+
+def test_retype_by_bare_unique_name_retargets(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    result = session.update_attribute(attr=f"{STORE}.one", type="MessageHeader")
+    header = Ref("t_object", find(session.working, "Model::core::message::MessageHeader").key)
+    assert _conn(session, conn)["attr_end_object_id"] == header
+    assert _link(session, STORE, "one") == "linked"
+    [warning] = _codes(result, "link-followed")
+    assert "retargeted" in warning.message
+
+
+def test_retype_by_ambiguous_bare_name_deletes(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    result = session.update_attribute(attr=f"{STORE}.one", type="Message")
+    assert _gone(session, conn)
+    [warning] = _codes(result, "link-followed")
+    assert "ambiguous" in warning.message and "elements named 'Message'" in warning.message
+
+
+def test_retype_to_unknown_name_says_so(session):
+    result = session.update_attribute(attr=f"{STORE}.one", type="NoSuchThing")
+    [warning] = _codes(result, "link-followed")
+    assert "not a model element" in warning.message
+
+
+def test_follow_on_under_connected_policy(nafv4_path, qea_copy):
+    session = Session.open(
+        qea_copy(nafv4_path), clock=lambda: FIXED, author="tester", focus=["Model::core::data"], policy="connected"
+    )
+    conn = guid_of(_linked(session, STORE, "one"))
+    session.update_attribute(attr=f"{STORE}.one", name="uno")
+    assert _conn(session, conn)["attr_destrole"] == "uno"
+    session.update_attribute(attr=f"{STORE}.uno", type=MESSAGE)
+    assert _conn(session, conn)["attr_end_object_id"] == _key(session, MESSAGE)
+
+
+def test_follow_on_refused_under_package_policy(nafv4_path, qea_copy):
+    session = Session.open(
+        qea_copy(nafv4_path), clock=lambda: FIXED, author="tester", focus=["Model::core::data"], policy="package"
+    )
+    with pytest.raises(ScopeError, match="t_connector"):
+        session.update_attribute(attr=f"{STORE}.one", name="uno")
 
 
 def test_mult_follows(session):

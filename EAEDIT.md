@@ -101,14 +101,18 @@ Notes:
 - Attribute links. An attribute is linked when an Association runs from its owner to the element its type names
   (classifier first, else the name in the same package, else the one element of that name in the model) and its
   target role is the attribute's name. `link_attribute(attr)` creates that Association (direction
-  `Source -> Destination`, target role = attribute name, no target cardinality: EA leaves the DestCard of such links NULL) and returns the connector GUID; it refuses when the attribute is already linked or its
-  type is primitive, unknown or ambiguous. `unlink_attribute(attr)` deletes the Association and keeps the attribute;
-  it refuses when the attribute is not linked. Neither, nor `connect`, ever creates an attribute.
+  `Source -> Destination`, target role = attribute name, no target cardinality: EA leaves the DestCard of such links
+  NULL) and returns the connector GUID. It refuses when the attribute is already linked or its type is primitive,
+  not a model element, or ambiguous (the message says which). `unlink_attribute(attr)` deletes the Association and
+  keeps the attribute; it refuses when the attribute is not linked. Neither, nor `connect`, ever creates an attribute.
 - Linked attributes keep their Association in step, inside the same logged operation (one undo step) and reported as
   `link-followed` warnings: `update_attribute(name=)` renames the target role; `update_attribute(type=)` retargets the
-  Association to the new type element, or deletes it when the new type is primitive or unknown;
-  `update_attribute(lower=/upper=)` rewrites the target cardinality only when the Association already has one (EA form: `1`, `0..1`, `0..*`, `1..5`); a NULL cardinality stays NULL. `delete_attribute(attr, keep_association=False)`
-  deletes the Association with the attribute unless `keep_association=True`. Unlinked attributes touch no connector.
+  Association to the new type element (same rule as above), or deletes it when the new type is primitive, not a model
+  element or ambiguous; `update_attribute(lower=/upper=)` rewrites the target cardinality only when the Association
+  already has one (EA form: `1`, `0..1`, `0..*`, `1..5`), a NULL cardinality stays NULL. `delete_attribute(attr,
+  keep_association=False)` deletes the Association with the attribute unless `keep_association=True`. Unlinked
+  attributes touch no connector. The follow-on edits a connector that the type's package also owns, so under policy
+  `package` it can be refused with a `ScopeError` naming the connector; policy `connected` allows it.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
 
 ## Catalogues

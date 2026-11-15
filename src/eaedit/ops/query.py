@@ -275,14 +275,39 @@ def _type_element(session, attribute: Record, owner: Record | None, index=None) 
     return named[0] if len(named) == 1 else None
 
 
+def type_target(session, attribute: Record, index=None) -> tuple[Record | None, str | None]:
+    """The element an attribute's type resolves to, and why there is none: ``(element, None)`` or ``(None, reason)``.
+
+    The one link rule: classifier first, else the name in the owner's package, else the one element of that name.
+    """
+    owner_ref = attribute.values.get("attr_object_id")
+    owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
+    found = _type_element(session, attribute, owner, index)
+    if found is not None:
+        return found, None
+    name = attribute.values.get("attr_type")
+    if name is None or not str(name).strip() or name in PRIMITIVES:
+        return None, f"type {name!r} is primitive: there is no element to link to"
+    if index is not None:
+        named = index.elements_by_name.get(name, [])
+    else:
+        named = [
+            o
+            for o in session.working.records("t_object")
+            if o.values.get("attr_name") == name and not is_package_twin(o)
+        ]
+    if len(named) > 1:
+        return None, f"type {name!r} is ambiguous: {len(named)} elements named {name!r}"
+    return None, f"type {name!r} is not a model element"
+
+
 def linked_association(session, attribute: Record, index=None) -> Record | None:
     """The Association from the attribute's owner to its type's element whose target role is the attribute's name.
 
     ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scans of the object and connector tables.
     """
     owner_ref = attribute.values.get("attr_object_id")
-    owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
-    target = _type_element(session, attribute, owner, index)
+    target, _ = type_target(session, attribute, index)
     if target is None:
         return None
     end = Ref("t_object", target.key)
@@ -307,9 +332,7 @@ def attribute_link(session, attribute: Record, index=None) -> str:
     type_name = attribute.values.get("attr_type")
     if type_name is None or not str(type_name).strip():
         return "primitive"  # an untyped attribute, such as an enumeration literal: shown blank, never red
-    owner_ref = attribute.values.get("attr_object_id")
-    owner = session.working.resolve(owner_ref) if isinstance(owner_ref, Ref) else None
-    if _type_element(session, attribute, owner, index) is not None:
+    if type_target(session, attribute, index)[0] is not None:
         return "linked" if linked_association(session, attribute, index) is not None else "unlinked"
     if attribute.values.get("attr_type") in PRIMITIVES:
         return "primitive"
