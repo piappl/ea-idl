@@ -92,6 +92,11 @@ class DiagramLine(BaseModel):
     name: str | None
     #: EA's ``Direction``: "Source -> Destination", "Destination -> Source", "Bi-Directional" or "Unspecified".
     direction: str | None = None
+    #: The connector's stereotype, as EA stores it (the short name the server SVG writes).
+    stereotype: str | None = None
+    #: Texts the server SVG draws at the line's middle: the name above it, «stereotype» below it.
+    mid_top: str | None = None
+    mid_bottom: str | None = None
 
 
 class DiagramView(BaseModel):

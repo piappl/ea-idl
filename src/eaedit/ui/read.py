@@ -11,6 +11,7 @@ from eaedit.diagrams.geometry import from_ea
 from eaedit.diagrams.render import colorref_css, stereotype_colors
 from eacore.embedded import parse_kv
 from eaidl.config import NativeDiagramStyleConfig
+from eaidl.native_diagram_extractor import parse_link_geometry
 from eaidl.native_diagram_svg import node_fill
 from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ui.schemas import (
@@ -29,7 +30,7 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 
 #: Object kinds the browser canvas draws the way EA does. A diagram holding any other kind (Part, State,
 #: Activity, Lifeline, ...) is not ``editable``: the client shows the server SVG for it instead. Plan 2 widens this.
-CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note", "Text"})
+CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note"})
 
 
 def _ref(record: Record) -> Ref:
@@ -383,11 +384,11 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
     values = element.values
     kind = values.get("attr_object_type") or "Unknown"
     attributes, literals = _members(session, element)
-    # as the server renderer: notes (and text, drawn as a note) take EA's fill or the note colour,
+    # as the server renderer: notes take EA's fill or the note colour,
     # other shapes go through node_fill
     fill = (
         (colorref_css(background) or style.note_bg_color)
-        if kind in ("Note", "Text")
+        if kind == "Note"
         else node_fill(values.get("attr_stereotype"), background, style)
     )
     return DiagramObject(
@@ -405,6 +406,29 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
     )
 
 
+#: Connector types the server renderer writes a «stereotype» for whatever the label slots say (unless hidden).
+_STEREOTYPE_LABELLED = ("Abstraction", "Generalization", "Dependency", "Usage")
+
+
+def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: str | None) -> tuple:
+    """The texts the server renderer draws at a connector's middle: (name above, «stereotype» below).
+
+    Associations show each only when the diagram link has that label slot (LMT, LMB) and it is not hidden;
+    the types in ``_STEREOTYPE_LABELLED`` show their stereotype unless its LMB slot is hidden."""
+    slots = parse_link_geometry(geometry, None).labels
+
+    def shown(slot: str) -> bool:
+        return slot in slots and not slots[slot].hidden
+
+    stereo = f"«{stereotype}»" if stereotype else None
+    if kind == "Association":
+        top = name if name and name.strip() and shown("LMT") else None
+        return top, stereo if stereo and shown("LMB") else None
+    if kind in _STEREOTYPE_LABELLED and stereo and ("LMB" not in slots or not slots["LMB"].hidden):
+        return None, stereo
+    return None, None
+
+
 def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
@@ -415,11 +439,12 @@ def diagram(session, guid: str) -> DiagramView:
     # the same style render_working gives the server renderer
     style = NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
     objects = [_diagram_object(session, r, off, record, style) for r in rows]
-    hidden = {
-        link.values.get("attr_connectorid")
+    links = {
+        link.values.get("attr_connectorid"): link
         for link in session.working.records("t_diagramlinks")
-        if link.values.get("attr_diagramid") == this and link.values.get("attr_hidden")
+        if link.values.get("attr_diagramid") == this
     }
+    hidden = {conn for conn, link in links.items() if link.values.get("attr_hidden")}
     lines = []
     for c in session.working.records("t_connector"):
         v = c.values
@@ -428,6 +453,11 @@ def diagram(session, guid: str) -> DiagramView:
         if v.get("attr_start_object_id") not in placed or v.get("attr_end_object_id") not in placed:
             continue
         ref = _connector_ref(session, c)
+        stereotype = v.get("attr_stereotype") or None
+        link = links.get(_ref(c))
+        mid_top, mid_bottom = _mid_labels(
+            ref.type or "", ref.name, stereotype, link.values.get("attr_geometry") if link else None
+        )
         lines.append(
             DiagramLine(
                 connector=ref.guid,
@@ -440,6 +470,9 @@ def diagram(session, guid: str) -> DiagramView:
                 target_card=ref.target_card,
                 name=ref.name,
                 direction=v.get("attr_direction"),
+                stereotype=stereotype,
+                mid_top=mid_top,
+                mid_bottom=mid_bottom,
             )
         )
     kind = record.values.get("attr_diagram_type") or ""

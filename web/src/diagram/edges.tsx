@@ -143,6 +143,16 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
         style={look.dash ? { strokeDasharray: look.dash } : undefined}
         interactionWidth={10}
       />
+      {line.midTop && (
+        <text className="dg-line-mid" x={g.mid[0]} y={g.mid[1] - 4} textAnchor="middle">
+          {line.midTop}
+        </text>
+      )}
+      {line.midBottom && (
+        <text className="dg-line-mid" x={g.mid[0]} y={g.mid[1] + 13} textAnchor="middle">
+          {line.midBottom}
+        </text>
+      )}
       {line.label && (
         <text
           className={count ? "dg-line-count" : "dg-line-role"}

@@ -358,6 +358,28 @@
             ],
             "title": "Direction"
           },
+          "mid_bottom": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mid Bottom"
+          },
+          "mid_top": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mid Top"
+          },
           "name": {
             "anyOf": [
               {
@@ -394,6 +416,17 @@
               }
             ],
             "title": "Source Role"
+          },
+          "stereotype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stereotype"
           },
           "target": {
             "title": "Target",

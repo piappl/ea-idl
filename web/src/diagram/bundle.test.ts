@@ -42,6 +42,8 @@ test("same-type lines between one pair bundle into one with a count label", () =
     connectors: ["{c1}", "{c2}", "{c3}"],
     label: "×3",
     direction: "Source -> Destination",
+    midTop: null,
+    midBottom: null,
   });
   expect(drawn[1]).toMatchObject({ type: "Generalization", connectors: ["{g1}"] });
 });
@@ -108,4 +110,15 @@ test("bundleConnectors reads a bundle id back, and nothing else", () => {
   const [drawn] = bundleLines(lines.slice(0, 3), new Set());
   expect(bundleConnectors(drawn.id)).toEqual(["{c1}", "{c2}", "{c3}"]);
   expect(bundleConnectors("{c1}")).toBeNull();
+});
+
+test("a single line keeps the server's middle labels; a bundle has none", () => {
+  const union = {
+    ...line("{u}", "Association", "{A}", "{B}"),
+    mid_top: "n",
+    mid_bottom: "«union»",
+  };
+  expect(bundleLines([union], new Set())[0]).toMatchObject({ midTop: "n", midBottom: "«union»" });
+  const twice = bundleLines([union, { ...union, connector: "{v}" }], new Set())[0];
+  expect(twice).toMatchObject({ midTop: null, midBottom: null });
 });

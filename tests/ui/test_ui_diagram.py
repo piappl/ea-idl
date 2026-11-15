@@ -214,3 +214,30 @@ def test_non_numeric_show_foreign(s, monkeypatch):
     _tamper(s, monkeypatch, lambda session: session.put(changed))
     names = {o.name: o.display_name for o in diagram(s, guid).objects if o.kind == "Class"}
     assert names["Name"] == "Name"
+
+
+def test_text_objects_are_not_drawn_by_the_canvas():
+    from eaedit.ui.read import CANVAS_KINDS
+
+    assert "Text" not in CANVAS_KINDS
+
+
+def _svg_connector_texts(s, name):
+    """Per connector GUID, the server SVG's texts other than role labels (``+role``)."""
+    svg = next(iter(render_working(s, [name]).values())).svg
+    out = {}
+    for m in re.finditer(r'<g class="connector"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S):
+        texts = re.findall(r"<text[^>]*>([^<]*)</text>", m.group(2))
+        out[m.group(1)] = [t for t in texts if not t.startswith("+")]
+    return out
+
+
+@pytest.mark.parametrize("name", [IDENT, MESSAGE])
+def test_connector_mid_labels_match_svg(s, name):
+    svg = _svg_connector_texts(s, name)
+    lines = diagram(s, _g(s, name)).lines
+    for line in lines:
+        shown = [t for t in (line.mid_top, line.mid_bottom) if t]
+        assert sorted(shown) == sorted(svg.get(line.connector, [])), line.connector
+    if name == MESSAGE:
+        assert any(line.mid_bottom == "«union»" and line.stereotype == "union" for line in lines)

@@ -15,6 +15,9 @@ export type DrawnLine = {
    * bundle the one all its connectors share, or `MIXED` when they disagree.
    */
   direction: string | null;
+  /** What the server SVG writes at the line's middle (name above, «stereotype» below); none on a bundle. */
+  midTop: string | null;
+  midBottom: string | null;
 };
 
 /** The direction of a bundle whose connectors point different ways: drawn without arrowheads. */
@@ -54,6 +57,8 @@ const single = (l: DiagramLine): DrawnLine => ({
   connectors: [l.connector],
   label: l.target_role ?? null,
   direction: l.direction ?? null,
+  midTop: l.mid_top ?? null,
+  midBottom: l.mid_bottom ?? null,
 });
 
 /**
@@ -86,6 +91,8 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       connectors,
       label: `×${group.length}`,
       direction: directions.size === 1 ? [...directions][0] : MIXED,
+      midTop: null,
+      midBottom: null,
     });
   }
   return drawn;

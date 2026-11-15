@@ -190,6 +190,10 @@ export interface components {
             connector: string;
             /** Direction */
             direction?: string | null;
+            /** Mid Bottom */
+            mid_bottom?: string | null;
+            /** Mid Top */
+            mid_top?: string | null;
             /** Name */
             name: string | null;
             /** Source */
@@ -198,6 +202,8 @@ export interface components {
             source_card: string | null;
             /** Source Role */
             source_role: string | null;
+            /** Stereotype */
+            stereotype?: string | null;
             /** Target */
             target: string;
             /** Target Card */
