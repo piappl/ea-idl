@@ -16,6 +16,8 @@ from eaedit.session import LoggedOp, OpResult, Session
 
 VERSION = 1
 AT_FORMAT = "%Y-%m-%d %H:%M:%S"
+#: Header key of files written with the attribute-link follow-on rules in force.
+FOLLOW_ONS = "follow_ons"
 
 
 def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
@@ -24,6 +26,8 @@ def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
         "eaedit": VERSION,
         "source": session.path.name,
         "author": session.author,
+        # Absent from files recorded before linked associations followed their attribute: they replay without it.
+        **({FOLLOW_ONS: 1} if session.follow_ons else {}),
         **(extra or {}),
         "ops": [
             {
@@ -48,6 +52,11 @@ def header(path: str | Path) -> dict:
     """The change file's top-level keys other than its operations (``author``, ``source``, any ``extra``)."""
     data = _data(path)
     return {key: value for key, value in data.items() if key != "ops"}
+
+
+def has_follow_ons(path: str | Path) -> bool:
+    """Whether the change file was recorded with the follow-on rules (files without the flag predate them)."""
+    return bool(_data(path).get(FOLLOW_ONS))
 
 
 def _data(path: str | Path) -> dict:
@@ -99,9 +108,18 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
     """Run each logged operation on ``session`` with the clock fixed to its time and its GUIDs reproduced.
 
     Rows record who made the change, so ``author``, else the change file's author, stands in for the session's
-    while it replays.
+    while it replays. A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the
+    session then runs without them from here on (it saves without the flag too), so the file replays as recorded.
+    That needs a session with no operations yet. Operation lists carry no flag: set ``session.follow_ons`` first.
     """
     load_all()
+    if isinstance(source, (str, Path)) and session.follow_ons and not has_follow_ons(source):
+        if session.log:
+            raise InvalidOperationError(
+                f"{source}: recorded before linked associations followed their attributes, "
+                "so it cannot replay into a session that already has operations"
+            )
+        session.follow_ons = False
     file_author, ops = _read(source) if isinstance(source, (str, Path)) else (None, list(source))
     author = author or file_author
     results = []

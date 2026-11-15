@@ -52,7 +52,7 @@ def _follow(session, connector: Record, what: str) -> None:
 
 def _follow_update(session, before: Record, after: Record, fields: dict) -> None:
     """Keep the association linked to ``before`` in step with the attribute's new state ``after``."""
-    connector = linked_association(session, before)
+    connector = linked_association(session, before) if session.follow_ons else None
     if connector is None:
         return
     guid = guid_of(connector)
@@ -150,7 +150,7 @@ def move_attribute(session, attr: str, position: int) -> str:
 def delete_attribute(session, attr: str, keep_association: bool = False) -> str:
     record = _attribute(session, attr)
     guid = guid_of(record)
-    connector = None if keep_association else linked_association(session, record)
+    connector = None if keep_association or not session.follow_ons else linked_association(session, record)
     if connector is not None:
         delete_connector(session, guid_of(connector))
         _follow(session, connector, "deleted with its attribute")

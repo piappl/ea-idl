@@ -180,6 +180,9 @@ class Session:
     warnings: list[EditWarning]
     #: Counts every change to ``working`` (operations, undos, rollbacks, commits): caches of derived views key on it.
     version: int
+    #: Whether linked associations follow their attribute (``link-followed``). Off only for a session that replays a
+    #: change file recorded before the rule existed, so that file keeps producing what it produced.
+    follow_ons: bool
 
     def __init__(
         self,
@@ -207,6 +210,7 @@ class Session:
         self._baseline_issues: set[tuple] | None = None
         #: GUIDs ``new_guid`` hands out before minting fresh ones (replay seeds it per operation).
         self._guid_queue: list[str] = []
+        self.follow_ons = True
         #: the last row id ``new_rid`` handed out, per table (from the records' largest; cleared on commit)
         self._last_rid: dict[str, int] = {}
 

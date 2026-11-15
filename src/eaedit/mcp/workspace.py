@@ -188,6 +188,8 @@ class Workspace:
 
     def _resume(self, session: Session) -> OpenResult:
         ops = self.saved_ops()
+        # A working file written before linked associations followed their attributes keeps its old behaviour.
+        session.follow_ons = changefile.has_follow_ons(self.working_file)
         for index, op in enumerate(ops, 1):
             try:
                 changefile.replay(session, [op])

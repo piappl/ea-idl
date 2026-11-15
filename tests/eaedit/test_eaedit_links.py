@@ -1,12 +1,14 @@
 from datetime import datetime
 
 import pytest
+import yaml
 
 from eacore.records import Ref
 from eacore.report import to_json
 from eaedit import InvalidOperationError, ScopeError, Session
+from eaedit import changefile
 from eaedit.changefile import replay, save
-from eaedit.session import LoggedOp
+from eaedit.mcp.workspace import Config, Workspace
 from eaedit.ops import query
 from eaedit.resolve import find, guid_of
 
@@ -254,20 +256,75 @@ def test_ops_replay(nafv4_path, qea_copy, tmp_path):
     assert [op.name for op in second.log] == [op.name for op in first.log]
 
 
-def test_replay_of_manual_connector_fixup_after_follow_on_is_refused(nafv4_path, qea_copy):
-    """A change file recorded before the follow-on rules deleted a linked attribute and then its Association by
-    hand. Replayed now, the first op already deletes the Association, so the second finds nothing to delete: the
-    replay stops there, naming the operation, and the model keeps the first op's change."""
+def _old_file(path, conn):
+    """A change file as written before follow-ons existed: no ``follow_ons`` key."""
+    ops = [
+        {"op": "delete_attribute", "at": "2026-01-02 03:04:05", "args": {"attr": f"{STORE}.one"}, "created": []},
+        {"op": "delete_connector", "at": "2026-01-02 03:04:05", "args": {"conn": conn}, "created": []},
+    ]
+    path.write_text(yaml.safe_dump({"eaedit": 1, "source": "x.qea", "author": "tester", "ops": ops}), encoding="utf-8")
+
+
+def test_old_file_without_flag_replays_as_recorded(nafv4_path, qea_copy, tmp_path):
     probe = _open(qea_copy(nafv4_path, "probe.qea"))
     conn = guid_of(_linked(probe, STORE, "one"))
+    # as recorded: the manual fix-up deleted the Association itself
+    recorded = _open(qea_copy(nafv4_path, "rec.qea"))
+    recorded.delete_attribute(attr=f"{STORE}.one", keep_association=True)
+    recorded.delete_connector(conn=conn)
+    old = tmp_path / "old.yaml"
+    _old_file(old, conn)
+    assert not changefile.has_follow_ons(old)
     target = _open(qea_copy(nafv4_path, "target.qea"))
-    ops = [
-        LoggedOp("delete_attribute", {"attr": f"{STORE}.one"}, FIXED, [], None),
-        LoggedOp("delete_connector", {"conn": conn}, FIXED, [], None),
-    ]
-    with pytest.raises(Exception) as caught:
-        replay(target, ops)
-    print(type(caught.value).__name__, caught.value)
-    assert "in operation 2 (delete_connector)" in "".join(caught.value.__notes__)
-    assert [op.name for op in target.log] == ["delete_attribute"]
-    assert _gone(target, conn)
+    replay(target, old)
+    assert [op.name for op in target.log] == ["delete_attribute", "delete_connector"]
+    assert to_json(target.changes()) == to_json(recorded.changes())
+    assert not target.follow_ons
+    # the session keeps recording in the old way: its file stays unflagged
+    save(target, tmp_path / "again.yaml")
+    assert not changefile.has_follow_ons(tmp_path / "again.yaml")
+
+
+def test_old_file_cannot_replay_into_a_session_with_operations(nafv4_path, qea_copy, tmp_path):
+    old = tmp_path / "old.yaml"
+    _old_file(old, "{00000000-0000-0000-0000-000000000000}")
+    target = _open(qea_copy(nafv4_path))
+    target.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
+    with pytest.raises(InvalidOperationError, match="already has operations"):
+        replay(target, old)
+    assert target.follow_ons
+
+
+def test_new_file_carries_flag_and_replays_with_follow_ons(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    conn = guid_of(_linked(first, STORE, "one"))
+    first.update_attribute(attr=f"{STORE}.one", name="uno")
+    first.delete_attribute(attr=f"{STORE}.optional_one")
+    path = tmp_path / "new.yaml"
+    save(first, path)
+    assert changefile.has_follow_ons(path)
+    second = _open(qea_copy(nafv4_path, "b.qea"))
+    replay(second, path)
+    assert second.follow_ons
+    assert _conn(second, conn)["attr_destrole"] == "uno"
+    assert to_json(second.changes()) == to_json(first.changes())
+
+
+def test_mcp_working_file_without_flag_resumes_with_old_behaviour(nafv4_path, qea_copy, tmp_path):
+    path = qea_copy(nafv4_path)
+    probe = _open(qea_copy(nafv4_path, "probe.qea"))
+    conn = guid_of(_linked(probe, STORE, "one"))
+    out = tmp_path / "out"
+    out.mkdir()
+    _old_file(out / "working.yaml", conn)
+    ws = Workspace(Config(path, focus=["Model::core"], out_dir=out))
+    result = ws.open_session(resume=True)
+    assert (result.resumed, result.total) == (2, 2)
+    assert not ws.session.follow_ons
+    assert _gone(ws.session, conn)
+    assert not changefile.has_follow_ons(ws.working_file)  # re-saved without the flag
+    ws.discard()
+    # a new session writes the flag
+    ws.open_session()
+    ws.run("update_attribute", {"attr": f"{STORE}.optional_one", "name": "opt"})
+    assert changefile.has_follow_ons(ws.working_file)

@@ -233,6 +233,7 @@ def test_extra_keys_are_kept_beside_the_log(nafv4_path, qea_copy, tmp_path):
         "eaedit": 1,
         "source": session.path.name,
         "author": "tester",
+        "follow_ons": 1,  # new files say they were recorded with the attribute-link follow-on rules
         "focus": ["{X}"],
         "policy": "advisory",
     }
