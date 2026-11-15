@@ -97,3 +97,16 @@ def test_openapi_export_has_components():
     out = subprocess.run([sys.executable, "-m", "eaedit.ui.openapi"], capture_output=True, text=True, check=True).stdout
     schemas = json.loads(out)["components"]["schemas"]
     assert {"TreeNode", "Details", "DiagramView"} <= set(schemas)
+
+
+def test_diagram_list(client, model_copy):
+    r = client.get("/api/models/nafv4/diagrams")
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 11
+    ident = next(d for d in rows if d["guid"] == _guid(model_copy, IDENT, ("diagram",)))
+    assert ident["name"] == "identifier" and ident["package"] == "Model::core::data"
+    assert isinstance(ident["editable"], bool)
+    assert [(d["package"].lower(), (d["name"] or "").lower()) for d in rows] == sorted(
+        (d["package"].lower(), (d["name"] or "").lower()) for d in rows
+    )

@@ -13,6 +13,7 @@
   --ok: #2e7d32;
   --notes-bg: #fff8dc;
   --dot: #e08a00;
+  --warn: #b26a00;
   /* diagram canvas: the server SVG's palette */
   --dg-canvas: #f7fafc;
   --dg-node: #fbe6cf;
@@ -44,6 +45,7 @@
     --ok: #6fcf74;
     --notes-bg: #3a3420;
     --dot: #f2a93b;
+    --warn: #f2a93b;
     --dg-canvas: #161a20;
     --dg-node: #3b2d1f;
     --dg-node-line: #8a7a72;
@@ -222,13 +224,6 @@ body {
   cursor: pointer;
 }
 
-.row .icon {
-  width: 14px;
-  flex: none;
-  text-align: center;
-  color: var(--muted);
-}
-
 .row .label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -242,10 +237,6 @@ body {
 
 .row .type.unknown {
   color: var(--danger);
-}
-
-.row .dot {
-  color: var(--dot);
 }
 
 .marker {
@@ -542,4 +533,256 @@ body {
   gap: 6px;
   align-items: center;
   margin: 8px 0;
+}
+
+/* kind icons: colours come from the icon table as custom properties, light first, then dark */
+.ico {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  flex: none;
+  background: var(--ib);
+  color: var(--if);
+}
+
+@media (prefers-color-scheme: dark) {
+  .ico {
+    background: var(--ibd);
+    color: var(--ifd);
+  }
+}
+
+.ico-gap {
+  width: 16px;
+  flex: none;
+}
+
+.row .meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.row .hasnote {
+  color: var(--warn);
+  font-size: 10px;
+}
+
+.row .ondia {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.row.new .label,
+.lbl-new {
+  color: var(--ok);
+}
+
+.row.mod .label,
+.lbl-mod {
+  color: var(--warn);
+}
+
+/* chrome */
+.bar .file {
+  font-weight: 700;
+}
+
+.chip.on {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+button.chip.focus {
+  border: 0;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bar button:not(.chip):not(.legend-btn) {
+  font: inherit;
+  padding: 1px 8px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.pending {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.stale {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.legend {
+  position: relative;
+}
+
+.legend-btn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.legend-pop {
+  position: absolute;
+  right: 0;
+  bottom: 24px;
+  z-index: 50;
+  width: 380px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.legend-pop h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.legend-list {
+  margin: 0;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.legend-row dt {
+  width: 56px;
+  flex: none;
+  text-align: center;
+}
+
+.legend-row dd {
+  margin: 0;
+}
+
+.legend .hasnote {
+  color: var(--warn);
+}
+
+.legend .ondia {
+  vertical-align: middle;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.legend .type.unknown {
+  color: var(--danger);
+}
+
+.legend .newbox {
+  display: inline-block;
+  width: 28px;
+  height: 14px;
+  border: 1px dashed var(--ok);
+}
+
+.badge-demo {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+}
+
+/* diagram list */
+.dlist section {
+  padding-bottom: 4px;
+}
+
+.dlist h2 {
+  margin: 0;
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.dl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 10px 3px 18px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dl-row:hover {
+  background: var(--panel-alt);
+}
+
+.dl-row .badge-demo {
+  margin-left: auto;
+}
+
+.dl-row.new .label {
+  color: var(--ok);
+}
+
+.dl-row.mod .label {
+  color: var(--warn);
+}
+
+.props h1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

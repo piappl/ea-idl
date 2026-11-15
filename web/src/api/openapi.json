@@ -313,6 +313,27 @@
             "title": "Guid",
             "type": "string"
           },
+          "icon": {
+            "default": "other",
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -416,6 +437,57 @@
           "package"
         ],
         "title": "Details",
+        "type": "object"
+      },
+      "DiagramEntry": {
+        "description": "One row of the diagram list: where a diagram lives and whether the canvas can draw it.",
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "modified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "package": {
+            "title": "Package",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guid",
+          "name",
+          "package",
+          "editable"
+        ],
+        "title": "DiagramEntry",
         "type": "object"
       },
       "DiagramLine": {
@@ -607,6 +679,27 @@
               }
             ],
             "title": "Fill"
+          },
+          "icon": {
+            "default": "other",
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
           },
           "kind": {
             "title": "Kind",
@@ -1039,6 +1132,27 @@
             "title": "Has Notes",
             "type": "boolean"
           },
+          "icon": {
+            "default": "other",
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "package",
@@ -1223,6 +1337,49 @@
           }
         },
         "summary": "List Changes"
+      }
+    },
+    "/api/models/{model}/diagrams": {
+      "get": {
+        "operationId": "diagrams_api_models__model__diagrams_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiagramEntry"
+                  },
+                  "title": "Response Diagrams Api Models  Model  Diagrams Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Diagrams"
       }
     },
     "/api/models/{model}/diagrams/{guid}": {

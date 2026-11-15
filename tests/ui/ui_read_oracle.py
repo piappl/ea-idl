@@ -42,6 +42,24 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note"})
 
 
+_IDL = {"idlStruct": "struct", "idlEnum": "enum", "idlTypedef": "typedef", "idlUnion": "union", "idlMap": "map"}
+_BY_TYPE = {
+    "Class": "class",
+    "Interface": "interface",
+    "Enumeration": "enumeration",
+    "Note": "note",
+    "Part": "part",
+    "Activity": "activity",
+}
+
+
+def _icon(session, element: Record) -> str:
+    for name, _ in stereotype_names(session, element):
+        if name in _IDL:
+            return _IDL[name]
+    return _BY_TYPE.get(element.values.get("attr_object_type") or "", "other")
+
+
 def _ref(record: Record) -> Ref:
     return Ref(record.table, record.key)
 
@@ -141,6 +159,7 @@ def _root_details(session, record: Record) -> Details:
         fields={"version": values.get("attr_version")},
         tags={},
         package=_package_of(session, record),
+        icon="package",
     )
 
 
@@ -164,6 +183,7 @@ def _node(session, record: Record) -> TreeNode:
             has_children=bool(
                 _subpackages(session, record) or _diagrams(session, record) or _elements(session, record)
             ),
+            icon="package",
         )
     if record.table == "t_diagram":
         return TreeNode(
@@ -174,6 +194,7 @@ def _node(session, record: Record) -> TreeNode:
             stereotype=values.get("attr_stereotype"),
             has_notes=bool(values.get("attr_notes")),
             has_children=False,
+            icon="diagram",
         )
     if record.table == "t_attribute":
         return TreeNode(
@@ -194,6 +215,7 @@ def _node(session, record: Record) -> TreeNode:
         stereotype=values.get("attr_stereotype"),
         has_notes=bool(values.get("attr_note")),
         has_children=bool(_nested(session, record) or _attributes(session, record)),
+        icon=_icon(session, record),
     )
 
 
@@ -287,6 +309,7 @@ def _diagram_details(session, record: Record) -> Details:
         },
         tags={},
         package=_package_of(session, record),
+        icon="diagram",
     )
 
 
@@ -312,7 +335,10 @@ def details(session, guid: str) -> Details:
         tags=info["tags"],
         package=_package_of(session, record),
     )
+    if record.table == "t_package":
+        result.icon = "package"
     if record.table == "t_object":
+        result.icon = _icon(session, record)
         result.attributes, result.literals = _members(session, record)
         ref = _ref(record)
         result.connectors = [
@@ -410,6 +436,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         off_diagram=off.get(_ref(element), 0),
         fill=fill,
         display_name=_display_name(session, element, diagram),
+        icon=_icon(session, element),
         **base,
     )
 

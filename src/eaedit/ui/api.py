@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request, Response
 from eaedit.diagrams.render import render_working
 from eaedit.ui import read
 from eaedit.ui.app import with_session
-from eaedit.ui.schemas import Details, DiagramView, TreeNode
+from eaedit.ui.schemas import Details, DiagramEntry, DiagramView, TreeNode
 
 router = APIRouter(prefix="/api/models/{model}")
 
@@ -20,6 +20,11 @@ def tree(request: Request, model: str, parent: str | None = None) -> list[TreeNo
 @router.get("/items/{guid}", response_model=Details)
 def item(request: Request, guid: str, model: str) -> Details:
     return with_session(request, model, lambda session: read.details(session, guid))
+
+
+@router.get("/diagrams", response_model=list[DiagramEntry])
+def diagrams(request: Request, model: str) -> list[DiagramEntry]:
+    return with_session(request, model, read.diagram_list)
 
 
 @router.get("/diagrams/{guid}", response_model=DiagramView)

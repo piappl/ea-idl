@@ -7,6 +7,7 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
 import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
@@ -33,7 +34,11 @@ const HOME = "home";
 const diagramPanelId = (guid: string) => `diagram:${guid}`;
 
 function Home() {
-  return <div className="panel pad muted">Double-click a diagram in the tree to open it.</div>;
+  return (
+    <PanelBoundary>
+      <DiagramList />
+    </PanelBoundary>
+  );
 }
 
 /** Tab without a close button, for the panes that must stay. */

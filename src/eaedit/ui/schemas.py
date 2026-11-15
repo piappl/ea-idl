@@ -10,6 +10,12 @@ from pydantic import BaseModel
 LinkStatus = Literal["linked", "unlinked", "primitive", "unknown"]
 #: How an item differs from the model file in the open session: inserted, or its row, attributes or tags changed.
 ChangeMark = Literal["new", "modified"]
+#: Which tree icon an item gets, decided here so the client holds no rule: ``package``, ``diagram``, the IDL kinds
+#: from the element's stereotypes, else its EA object type; ``other`` for everything without an icon of its own.
+Icon = Literal[
+    "package", "diagram", "struct", "enum", "typedef", "union", "map",
+    "class", "interface", "enumeration", "note", "part", "activity", "other",
+]  # fmt: skip
 
 
 class TreeNode(BaseModel):
@@ -22,6 +28,7 @@ class TreeNode(BaseModel):
     has_children: bool
     link: LinkStatus | None = None
     change: ChangeMark | None = None
+    icon: Icon = "other"
 
 
 class AttributeRow(BaseModel):
@@ -65,6 +72,7 @@ class Details(BaseModel):
     connectors: list[ConnectorRef] = []
     link: LinkStatus | None = None
     change: ChangeMark | None = None
+    icon: Icon = "other"
 
 
 class DiagramObject(BaseModel):
@@ -84,6 +92,19 @@ class DiagramObject(BaseModel):
     #: The name as EA shows it in the header, e.g. ``types::Name`` for an element from another package.
     display_name: str | None = None
     #: The placed element's change mark.
+    change: ChangeMark | None = None
+    icon: Icon = "other"
+
+
+class DiagramEntry(BaseModel):
+    """One row of the diagram list: where a diagram lives and whether the canvas can draw it."""
+
+    guid: str
+    name: str | None
+    #: Qualified name of the owning package.
+    package: str
+    #: False: the client shows the server SVG.
+    editable: bool
     change: ChangeMark | None = None
 
 

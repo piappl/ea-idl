@@ -14,7 +14,7 @@ const row = (page: Page, name: string, kind = "package") =>
   page
     .getByRole("treeitem")
     .filter({ has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) })
-    .filter({ has: page.locator(`.icon[title=${kind}]`) })
+    .filter({ has: page.locator(`.ico.${kind}`) })
     .first();
 
 async function expand(page: Page, name: string) {

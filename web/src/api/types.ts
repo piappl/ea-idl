@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/diagrams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Diagrams */
+        get: operations["diagrams_api_models__model__diagrams_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/diagrams/{guid}": {
         parameters: {
             query?: never;
@@ -287,6 +304,12 @@ export interface components {
             };
             /** Guid */
             guid: string;
+            /**
+             * Icon
+             * @default other
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
             /** Kind */
             kind: string;
             /** Link */
@@ -312,6 +335,22 @@ export interface components {
             };
             /** Type */
             type: string | null;
+        };
+        /**
+         * DiagramEntry
+         * @description One row of the diagram list: where a diagram lives and whether the canvas can draw it.
+         */
+        DiagramEntry: {
+            /** Change */
+            change?: ("new" | "modified") | null;
+            /** Editable */
+            editable: boolean;
+            /** Guid */
+            guid: string;
+            /** Name */
+            name: string | null;
+            /** Package */
+            package: string;
         };
         /** DiagramLine */
         DiagramLine: {
@@ -357,6 +396,12 @@ export interface components {
             element: string | null;
             /** Fill */
             fill?: string | null;
+            /**
+             * Icon
+             * @default other
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
             /** Kind */
             kind: string;
             /**
@@ -499,6 +544,12 @@ export interface components {
             /** Has Notes */
             has_notes: boolean;
             /**
+             * Icon
+             * @default other
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
+            /**
              * Kind
              * @enum {string}
              */
@@ -572,6 +623,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diagrams_api_models__model__diagrams_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramEntry"][];
                 };
             };
             /** @description Validation Error */

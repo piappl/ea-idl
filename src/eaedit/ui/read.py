@@ -25,9 +25,11 @@ from eaedit.ui.schemas import (
     AttributeRow,
     ConnectorRef,
     Details,
+    DiagramEntry,
     DiagramLine,
     DiagramObject,
     DiagramView,
+    Icon,
     TreeNode,
 )
 
@@ -38,6 +40,33 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 #: Object kinds the browser canvas draws the way EA does. A diagram holding any other kind (Part, State,
 #: Activity, Lifeline, ...) is not ``editable``: the client shows the server SVG for it instead. Plan 2 widens this.
 CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note"})
+
+
+#: First stereotype that names an IDL kind wins; else the EA object type decides.
+_IDL_ICONS: dict[str, Icon] = {
+    "idlStruct": "struct",
+    "idlEnum": "enum",
+    "idlTypedef": "typedef",
+    "idlUnion": "union",
+    "idlMap": "map",
+}
+_TYPE_ICONS: dict[str, Icon] = {
+    "Class": "class",
+    "Interface": "interface",
+    "Enumeration": "enumeration",
+    "Note": "note",
+    "Part": "part",
+    "Activity": "activity",
+}
+
+
+def icon_of(session, element: Record) -> Icon:
+    """Icon of a ``t_object`` row (see ``schemas.Icon``)."""
+    for name, fq in stereotype_names(session, element, index_for(session)):
+        icon = _IDL_ICONS.get(name) or _IDL_ICONS.get((fq or "").rsplit("::", 1)[-1])
+        if icon:
+            return icon
+    return _TYPE_ICONS.get(element.values.get("attr_object_type") or "", "other")
 
 
 def _ref(record: Record) -> Ref:
@@ -103,6 +132,10 @@ def _is_literal(session, attribute: Record) -> bool:
 def _node(session, record: Record) -> TreeNode:
     node = _plain_node(session, record)
     node.change = marks_for(session).get(node.guid)
+    if record.table == "t_object":
+        node.icon = icon_of(session, record)
+    elif record.table in ("t_package", "t_diagram"):
+        node.icon = node.kind  # type: ignore[assignment]
     return node
 
 
@@ -250,6 +283,10 @@ def details(session, guid: str) -> Details:
     """Everything the details pane shows for one package, element, attribute, connector or diagram."""
     result = _details(session, guid)
     result.change = marks_for(session).get(result.guid)
+    if result.kind in ("package", "diagram"):
+        result.icon = result.kind
+    elif result.kind == "element":
+        result.icon = icon_of(session, session.working.resolve(session.find(guid, kinds=("element",))))
     return result
 
 
@@ -371,6 +408,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         fill=fill,
         display_name=_display_name(session, element, diagram),
         change=marks_for(session).get(guid_of(element)),
+        icon=icon_of(session, element),
         **base,
     )
 
@@ -477,3 +515,18 @@ def diagram(session, guid: str) -> DiagramView:
         and not hides_attributes(record.values.get("attr_pdata"))
         and _plain_attributes(session, rows),
     )
+
+
+def diagram_list(session) -> list[DiagramEntry]:
+    """Every diagram of the model, by package then name."""
+    entries = [
+        DiagramEntry(
+            guid=guid_of(d),
+            name=d.values.get("attr_name"),
+            package=_package_of(session, d) or "",
+            editable=diagram(session, guid_of(d)).editable,
+            change=marks_for(session).get(guid_of(d)),
+        )
+        for d in session.working.records("t_diagram")
+    ]
+    return sorted(entries, key=lambda e: (e.package.lower(), (e.name or "").lower()))

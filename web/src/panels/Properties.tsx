@@ -4,6 +4,7 @@ import { type Details, errorMessage, getItem } from "../api/client";
 import { bundleConnectors } from "../diagram/bundle";
 import { useSeparate } from "../diagram/separate";
 import { type Selection, useUi } from "../state";
+import { KindIcon } from "./KindIcon";
 import { LinkMarker } from "./LinkMarker";
 
 type Attr = Details["attributes"][number];
@@ -337,7 +338,9 @@ export function Properties() {
 
   return (
     <div className="panel props pad">
-      <h1>{data.name ?? "(unnamed)"}</h1>
+      <h1>
+        <KindIcon icon={data.icon} /> {data.name ?? "(unnamed)"}
+      </h1>
       {selection.diagram && selection.pair && (
         <SeparateToggle diagram={selection.diagram} pair={selection.pair} />
       )}

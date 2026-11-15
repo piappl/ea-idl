@@ -124,3 +124,18 @@ def test_package_with_twin_details(s):
     assert d.qualified_name == "Model::core::data"
     assert d.package == "Model::core"
     assert "notes" in d.model_dump()
+
+
+def test_tree_icons(s):
+    by_name = {n.name: n for n in _all_elements(s)}
+    assert by_name["Store"].icon == "struct"
+    assert by_name["IdentifierOrNameTypeEnum"].icon == "enum"
+    l7 = children(s, _g(s, "Model::L7"))
+    assert next(n for n in l7 if n.name == "Message").icon == "class"
+    assert {n.icon for n in children(s, _g(s, "Model"))} == {"package"}
+    nodes = children(s, _g(s, "Model::core::data"))
+    assert next(n for n in nodes if n.kind == "diagram").icon == "diagram"
+    assert details(s, _g(s, STORE)).icon == "struct"
+    assert details(s, _g(s, "Model::core")).icon == "package"
+    view = diagram(s, next(n.guid for n in nodes if n.kind == "diagram"))
+    assert all(o.icon != "other" for o in view.objects if o.element)

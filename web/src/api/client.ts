@@ -5,6 +5,9 @@ export type ModelInfo = S["ModelInfo"];
 export type TreeNode = S["TreeNode"];
 export type Details = S["Details"];
 export type DiagramView = S["DiagramView"];
+export type DiagramEntry = S["DiagramEntry"];
+export type SessionInfo = S["SessionInfo"];
+export type CommitOutcome = S["CommitOutcome"];
 
 export class ApiError extends Error {
   constructor(
@@ -38,6 +41,17 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()) as T;
+}
+
 /** Why `path` did not load as an image: the server's error, else a generic message. */
 export async function loadError(path: string): Promise<string> {
   try {
@@ -66,5 +80,20 @@ export const diagramSvgPath = (model: string, guid: string) =>
 
 export const getDiagram = (model: string, guid: string, signal?: AbortSignal) =>
   api<DiagramView>(`${m(model)}/diagrams/${encodeURIComponent(guid)}`, signal);
+
+export const getDiagrams = (model: string, signal?: AbortSignal) =>
+  api<DiagramEntry[]>(`${m(model)}/diagrams`, signal);
+
+export const getSession = (model: string, signal?: AbortSignal) =>
+  api<SessionInfo>(`${m(model)}/session`, signal);
+
+/** Open the model's editing session; `focus` are package GUIDs, [] meaning the whole model. */
+export const openSession = (model: string, focus: string[], policy = "connected") =>
+  send<SessionInfo>("POST", `${m(model)}/session`, { focus, policy });
+
+export const discardSession = (model: string) => send<SessionInfo>("DELETE", `${m(model)}/session`);
+
+export const commitSession = (model: string) =>
+  send<CommitOutcome>("POST", `${m(model)}/session/commit`);
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

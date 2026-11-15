@@ -2,14 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, getDiagram, getTree, type TreeNode } from "../api/client";
 import { useUi } from "../state";
+import { KindIcon } from "./KindIcon";
 import { LinkMarker } from "./LinkMarker";
-
-const ICONS: Record<TreeNode["kind"], string> = {
-  package: "▣",
-  element: "◻",
-  diagram: "◫",
-  attribute: "·",
-};
 
 type Ctx = {
   model: string;
@@ -81,7 +75,9 @@ function Row({
         data-guid={node.guid}
         tabIndex={ctx.tabbable === node.guid ? 0 : -1}
         onFocus={() => ctx.setFocus(node.guid)}
-        className={`row${selected ? " selected" : ""}`}
+        className={`row${selected ? " selected" : ""}${
+          node.change === "new" ? " new" : node.change === "modified" ? " mod" : ""
+        }`}
         style={{ paddingLeft: 4 + depth * 14 }}
         onClick={() => select({ guid: node.guid, kind: node.kind })}
         onDoubleClick={() => node.kind === "diagram" && openDiagram(node.guid)}
@@ -135,24 +131,20 @@ function Row({
         >
           {node.has_children ? (showKids ? "▾" : "▸") : ""}
         </span>
-        <span className="icon" title={node.kind}>
-          {ICONS[node.kind]}
-        </span>
+        {node.kind === "attribute" ? <span className="ico-gap" /> : <KindIcon icon={node.icon} />}
         {node.kind === "attribute" && <LinkMarker link={node.link} />}
         <span className="label">{node.name ?? "(unnamed)"}</span>
         {node.kind === "attribute" && node.type && (
           <span className={`type${node.link === "unknown" ? " unknown" : ""}`}>: {node.type}</span>
         )}
-        {node.stereotype && <span className="chip">{node.stereotype}</span>}
         {node.has_notes && (
-          <span className="muted" title="has notes">
+          <span className="hasnote" title="has notes">
             ¶
           </span>
         )}
-        {ctx.onDiagram.has(node.guid) && (
-          <span className="dot" title="on the active diagram">
-            ●
-          </span>
+        {ctx.onDiagram.has(node.guid) && <span className="ondia" title="on open diagram" />}
+        {node.kind === "package" && node.stereotype && (
+          <span className="meta">«{node.stereotype}»</span>
         )}
       </div>
       {error && (
