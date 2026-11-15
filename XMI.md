@@ -348,4 +348,82 @@ The file's `exporterID` (EA build) decides whether writes are allowed:
 | EA15 (build 1500-1599) | yes | yes, with `WARNING: EA15 exporter (build N) is provisional ...`; check the import in EA |
 | anything else | with a warning | only with `--allow-unverified` |
 
-Any `xmi:version` other than 2.1 is refused.
+`--allow-unverified` lifts only the exporter gate, never a format refusal (see [Formats and export options](#formats-and-export-options)).
+
+## Formats and export options
+
+Export the package as **XMI 2.1** (EA's XMI type 11, "XMI 2.1" in the export dialog), with diagrams and none of the
+extra options. It is the only XMI that EA 16.1 imports back without loss, so it is the only one eacore writes. The
+other XMI 2.x types hold the same EA extension data and read the same model, but EA's own import of them loses data,
+and an edit to them can be no better than that import.
+
+### Which type gives which format
+
+The type is the format chosen in EA's export dialog (`EnumXMIType` in EA's automation interface), as EA 16.1 writes
+them:
+
+| EA type | Format | Read | Write |
+|---------|--------|------|-------|
+| 11 | XMI 2.1, UML 2.1 | yes | yes (exporter gate above) |
+| 19 | XMI 2.1, UML 2.1, without diagrams (type 11 with diagrams off; see the options) | with a warning | yes, with the warning |
+| 10 | XMI 2.1, UML 2.0 | with a warning | refused |
+| 12, 13, 14, 15 | XMI 2.1, UML 2.1.1, 2.1.2, 2.2, 2.3 | with a warning | refused |
+| 16 | XMI 2.4 | with a warning | refused |
+| 17, 18 | XMI 2.4.1 | with a warning | refused |
+| 22, 25 | XMI 2.5, UML 2.5 and 2.5.1 | with a warning | refused |
+| 0, 3, 8, 27-30 | XMI 1.1, UML 1.3 | refused | refused |
+| 1, 6 | XMI 1.1 for Rose | refused | refused |
+| 2, 5 | XMI 1.0 | refused | refused |
+| 4, 7, 9 | XMI 1.2 | refused | refused |
+| 20, 21, 24 | BPMN 2.0, XPDL 2.2, EA's native XML | refused | refused |
+| 23, 26 | nothing (EA 16.1 writes no file) | | |
+
+A refused file is named in the error, with the advice to export the package as XMI 2.1, e.g.
+`... XMI 1.1 is not supported; export the package as XMI 2.1 (type 11)`. An XMI 2.x file whose UML namespace is not
+one of those above (a newer EA) is refused naming the namespace, not read as 2.1.
+
+### What is read
+
+Types 10, 12-18, 22 and 25 read the same records as type 11, with one difference: an operation parameter's
+direction `in` is not in the file, so it reads as no direction (EA's import of these types gives NULL too; eacore
+does not map it back). They differ from type 11 only on the UML side (upper bounds as `LiteralUnlimitedNatural`,
+`visibility` left out on associations, the UML 2.0 element names of type 10), which the reader does not take records
+from. Types 22 and 25 also add a `umldi:Diagram` per diagram; the diagrams are read from EA's own diagram data, as for
+type 11, and the `umldi` copy is ignored.
+
+### Why the other types are refused for writes
+
+Each is read with this warning, and a write (`import-notes`, `eaedit apply`, an MCP commit) is refused:
+
+```
+WARNING: XMI 2.4.1 with UML 2.4.1: EA's import of this format loses data (parameter directions, note links, constraints); edits are refused. Export the package as XMI 2.1 (type 11).
+```
+
+What EA 16.1's import of each loses, against a type 11 import of the same package:
+
+- XMI 2.1 with another UML version, 2.4, 2.4.1, 2.5: every note linked to a package gets a second note link; an
+  element constraint becomes an extra Constraint element with a note link; a parameter's direction `in` is lost; the
+  CustomProperties of association-end attributes gain `isUnique`.
+- XMI 1.1: on most connectors the destination becomes non-navigable and `IsLeaf`/`IsRoot` are lost; attributes lose
+  their classifier `0`; some connector end properties and directions are lost. It is also not read.
+- XMI 1.0, 1.2, Rose, BPMN, XPDL and EA's native XML are not EA's XMI round trip; they are not read.
+
+### Export options
+
+The options of EA's XMI export dialog (and of `ExportPackageXMIEx`), each on type 11:
+
+| Option | In the file | Read | Write | Warning |
+|--------|-------------|------|-------|---------|
+| Export diagrams off (type 19) | no diagrams | yes, with no diagrams | yes | `WARNING: this export has no diagrams; if it was exported without them, EA's import deletes the package's diagrams.` |
+| Stubs of child packages (flag 1) | sub-packages as stubs | yes, the stubs only | refused | `WARNING: this export holds stubs of its sub-packages; importing it deletes their contents; edits are refused.` |
+| No EA extensions (flag 2) | only EA's diagram data | yes, without tags, stereotypes and most element data | refused | `WARNING: this export was made without EA's extensions: tagged values, stereotypes and most element data are missing; edits are refused.` |
+| Diagram images: PNG | an `Images/` folder, and `imgL;imgT;imgR;imgB` in each diagram object's geometry | yes | yes | none |
+| Format XML output off | the model on one line after the declaration | yes | yes, still on one line | none |
+| Use DTD | nothing changes in XMI 2.1 | yes | yes | none |
+
+An import replaces the package, so what an export leaves out is deleted by importing it: a no-diagrams export deletes
+the package's diagrams, a stubs export the contents of its sub-packages, a no-extensions export the tags, package
+stereotypes, dates and more. A no-diagrams export can still be edited (with its warning);
+stubs and no-extensions exports cannot. On a PNG export a moved or resized diagram object gets its new
+`Left/Top/Right/Bottom` and keeps its `imgL...` values as they were; the images themselves are not redrawn. The other
+flags of `ExportPackageXMIEx` (4 to 512) change nothing in the file.

@@ -2,7 +2,8 @@
 
 The file is never regenerated. A write replaces only the value spans of every copy EA keeps of the
 values it changes (or inserts the attribute where EA left an empty value out), so every other byte
-stays as EA wrote it. Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
+stays as EA wrote it (an unformatted export is planned against an indented copy and written back on its one
+line: ``eacore.xmi.layout``). Inserts and deletes are planned by ``eacore.xmi.structure`` as whole-element
 text edits, for the tables it has a handler for; the rest are refused.
 Each write is checked before it lands: the output is re-read, its records must differ from the
 original by exactly the intended changes (updates, inserts and deletes), its bytes outside the
@@ -33,7 +34,9 @@ from eacore.xmi.edits import TextEdit, XmiPatchError, merge_edits, resolve_moves
 from eacore.xmi.document import ExporterInfo, UnsupportedXmiError, XmiDocument, open_xmi
 from eacore.xmi.forms import FORMS
 from eacore.xmi.index import XmiIndex, index_document
+from eacore.xmi.layout import compact, indent, is_unformatted
 from eacore.xmi.references import check_references, scan_references
+from eacore.xmi.scan import scan_tags
 from eacore.xmi.reader import EDITABLE, READ_COLUMNS, Location, SourceMap, not_editable, read_records, refusal
 from eacore.xmi.structure import StructurePlan, not_written, not_written_reason, plan_structure
 
@@ -42,6 +45,18 @@ _BOM = "﻿"
 Field = tuple[str, Key, str]
 #: an attribute of a tag in the document: (tag index, attribute name)
 Slot = tuple[int, str]
+
+
+def _indented(doc: XmiDocument) -> XmiDocument:
+    """An unformatted export (``eacore.xmi.layout``) as an indented copy whose ``raw`` is its encoded text, for
+    whole-element edits to plan against; any other document, or one ``compact`` would not give back, as it is."""
+    if not is_unformatted(doc.text, doc.tags):
+        return doc
+    text = indent(doc.text, doc.tags)
+    if compact(text, doc.tags[0].start) != doc.text:
+        return doc
+    prefix = _BOM.encode("utf-8") if doc.raw.startswith(_BOM.encode("utf-8")) else b""
+    return dataclasses.replace(doc, text=text, tags=scan_tags(text), raw=prefix + text.encode(doc.encoding))
 
 
 def _same_value(a: Any, b: Any) -> bool:
@@ -164,6 +179,9 @@ class XmiBackend:
         self._index: XmiIndex | None = None
         self._records: RecordSet | None = None
         self._source: SourceMap = SourceMap()
+        #: the file's bytes as read; ``_doc`` holds an indented copy of an unformatted export (``_indented``)
+        self._on_disk = b""
+        self._unformatted = False
 
     @classmethod
     def for_file(cls, path: str | Path, *, allow_unverified: bool = False) -> XmiBackend:
@@ -174,7 +192,11 @@ class XmiBackend:
 
     def _open(self) -> XmiDocument:
         if self._doc is None:
-            self._doc = open_xmi(self.path)
+            doc = open_xmi(self.path)
+            self._on_disk = doc.raw
+            indented = _indented(doc)
+            self._unformatted = indented is not doc
+            self._doc = indented
             self._records, self._source = read_records(self._doc)
         return self._doc
 
@@ -249,13 +271,21 @@ class XmiBackend:
         text = doc.text
         for patch in reversed(patches):
             text = text[: patch.start] + patch.value + text[patch.end :]
+        if self._unformatted:
+            written = compact(text, doc.tags[0].start)
+            if written is None:
+                raise XmiPatchError(
+                    "the change set writes a line break into an unformatted export where EA writes none; "
+                    "nothing was written"
+                )
+            text = written
         bom = doc.raw.startswith(_BOM.encode("utf-8"))
         try:
             data = (_BOM if bom else "").encode("utf-8") + text.encode(doc.encoding)
         except UnicodeEncodeError as exc:
             raise XmiPatchError(f"cannot encode the patched file as {doc.encoding}: {exc}") from exc
 
-        if Path(self.path).read_bytes() != doc.raw:
+        if Path(self.path).read_bytes() != self._on_disk:
             raise XmiPatchError(f"{self.path} changed on disk since it was loaded; nothing was written")
 
         # 5. Temp file next to dest, 6. verify, rename.
@@ -525,8 +555,13 @@ class XmiBackend:
         def fail(reason: str) -> XmiPatchError:
             return XmiPatchError(f"verification of the patched file failed: {reason}; nothing was written")
 
-        # Bytes outside the patched spans are the original's.
+        # Bytes outside the patched spans are the original's (an unformatted export's compared indented, as planned).
         written = tmp.read_bytes()
+        if self._unformatted:
+            try:
+                written = _indented(open_xmi(tmp)).raw
+            except UnsupportedXmiError as exc:
+                raise fail(f"output does not re-read: {exc}") from exc
         prefix = b"\xef\xbb\xbf" if bom else b""
         if not written.startswith(prefix) or not doc.raw.startswith(prefix):
             raise fail("byte order mark changed")
