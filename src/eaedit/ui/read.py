@@ -8,11 +8,8 @@ from eaedit.ops import query
 from eaedit.ops.common import package_twin, stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
-from eaedit.diagrams.render import colorref_css, stereotype_colors
+from eaedit.diagrams.render import colorref_css, label_slots, object_fill, render_style
 from eacore.embedded import parse_kv
-from eaidl.config import NativeDiagramStyleConfig
-from eaidl.native_diagram_extractor import parse_link_geometry
-from eaidl.native_diagram_svg import node_fill
 from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ui.schemas import (
     AttributeRow,
@@ -384,13 +381,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
     values = element.values
     kind = values.get("attr_object_type") or "Unknown"
     attributes, literals = _members(session, element)
-    # as the server renderer: notes take EA's fill or the note colour,
-    # other shapes go through node_fill
-    fill = (
-        (colorref_css(background) or style.note_bg_color)
-        if kind == "Note"
-        else node_fill(values.get("attr_stereotype"), background, style)
-    )
+    fill = object_fill(kind, values.get("attr_stereotype"), background, style)
     return DiagramObject(
         element=guid_of(element),
         kind=kind,
@@ -415,16 +406,16 @@ def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: s
 
     Associations show each only when the diagram link has that label slot (LMT, LMB) and it is not hidden;
     the types in ``_STEREOTYPE_LABELLED`` show their stereotype unless its LMB slot is hidden."""
-    slots = parse_link_geometry(geometry, None).labels
+    slots = label_slots(geometry)
 
     def shown(slot: str) -> bool:
-        return slot in slots and not slots[slot].hidden
+        return slot in slots and not slots[slot]
 
     stereo = f"«{stereotype}»" if stereotype else None
     if kind == "Association":
         top = name if name and name.strip() and shown("LMT") else None
         return top, stereo if stereo and shown("LMB") else None
-    if kind in _STEREOTYPE_LABELLED and stereo and ("LMB" not in slots or not slots["LMB"].hidden):
+    if kind in _STEREOTYPE_LABELLED and stereo and not slots.get("LMB", False):
         return None, stereo
     return None, None
 
@@ -437,7 +428,7 @@ def diagram(session, guid: str) -> DiagramView:
     placed = {_ref(e) for e in (shown_element(session, r) for r in rows) if e is not None}
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer
-    style = NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
+    style = render_style(session)
     objects = [_diagram_object(session, r, off, record, style) for r in rows]
     links = {
         link.values.get("attr_connectorid"): link

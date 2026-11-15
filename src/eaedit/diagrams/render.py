@@ -19,8 +19,8 @@ from eacore.backends.sql import SqlBackend
 from eacore.catalogue import CatalogueSet
 from eacore.xmi.materialise import materialise
 from eaidl.config import NativeDiagramStyleConfig
-from eaidl.native_diagram_extractor import NativeDiagramExtractor
-from eaidl.native_diagram_svg import ea_text_width, render_svg
+from eaidl.native_diagram_extractor import NativeDiagramExtractor, parse_link_geometry
+from eaidl.native_diagram_svg import ea_text_width, node_fill, render_svg
 
 
 @dataclass
@@ -59,6 +59,25 @@ def stereotype_colors(catalogues: CatalogueSet) -> dict[str, str]:
             if css is not None:
                 colors.setdefault(definition.name, css)
     return colors
+
+
+def render_style(session) -> NativeDiagramStyleConfig:
+    """The style ``render_working`` renders with: EA detail nodes, stereotype fills from the session's catalogues."""
+    return NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
+
+
+def object_fill(kind: str, stereotype: str | None, bcol: int, style: NativeDiagramStyleConfig) -> str:
+    """The fill the renderer gives a diagram object: a note takes its own ``BCol`` or the note colour; other shapes
+    their ``BCol``, else their (primary) stereotype's fill, else the default."""
+    if kind == "Note":
+        return colorref_css(bcol) or style.note_bg_color
+    return node_fill(stereotype, bcol, style)
+
+
+def label_slots(geometry: str | None) -> dict[str, bool]:
+    """The label slots (``LMT``, ``LMB``, ...) a diagram link's ``Geometry`` defines, each mapped to whether it is
+    hidden."""
+    return {name: slot.hidden for name, slot in parse_link_geometry(geometry, None).labels.items()}
 
 
 def _png(svg: str) -> bytes | None:
@@ -127,7 +146,7 @@ def render_working(session, diagrams: Iterable[str] | None = None, png: bool = F
         guids = [r.key for r in session.working.records("t_diagram")]
     else:
         guids = [session.find(d, kinds=("diagram",)).key for d in diagrams]
-    style = NativeDiagramStyleConfig(ea_detail_nodes=True, stereotype_bg_colors=stereotype_colors(session.catalogues))
+    style = render_style(session)
     result: dict[str, RenderedDiagram] = {}
     with tempfile.TemporaryDirectory(prefix="eaedit-render-") as tmp:
         if isinstance(session.backend, XmiBackend):
