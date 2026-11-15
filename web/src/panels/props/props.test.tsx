@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Details } from "../../api/client";
 import { deleteChoices } from "./Attribute";
+import { untouched } from "./AttributeGrid";
 import { kindChange } from "./Element";
 
 const details = (extra: Partial<Details>): Details => ({
@@ -69,5 +70,27 @@ describe("delete attribute", () => {
   });
   it("a literal is named so", () => {
     expect(deleteChoices(attr(null)).message).toBe("Delete literal one?");
+  });
+});
+
+describe("empty new grid row", () => {
+  const row = {
+    guid: "{A}",
+    name: "(unnamed)",
+    notes: null,
+    type: null,
+    lower: "1",
+    upper: "1",
+    link: null,
+  };
+  it("is a row still as added", () => {
+    expect(untouched(row)).toBe(true);
+    expect(untouched({ ...row, lower: null, upper: null })).toBe(true);
+  });
+  it("is not once anything is filled in", () => {
+    expect(untouched({ ...row, name: "ref" })).toBe(false);
+    expect(untouched({ ...row, type: "long" })).toBe(false);
+    expect(untouched({ ...row, upper: "*" })).toBe(false);
+    expect(untouched({ ...row, notes: "n" })).toBe(false);
   });
 });

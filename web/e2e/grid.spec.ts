@@ -157,3 +157,42 @@ test("notes row, link-all and unlink confirm", async ({ page }) => {
   await first.locator("td.go").click();
   await expect(page.locator(".props .ptitle .owner-prefix")).toHaveText("Store.");
 });
+
+test("an empty new row: Enter stays on it, Esc removes it", async ({ page }) => {
+  await openStore(page);
+  await expect(rows(page).first()).toBeVisible();
+  const before = await rows(page).count();
+  const focused = grid(page).locator("input:focus");
+  // a full name shows on hover even where the cell cuts it
+  await expect(attr(page, "sequence_upper_bound").locator("input[data-f=name]")).toHaveAttribute(
+    "title",
+    "sequence_upper_bound",
+  );
+
+  await rows(page).last().locator("input[aria-label='Attribute name']").click();
+  await page.keyboard.press("Enter");
+  await expect(focused).toHaveValue("(unnamed)");
+  await page.keyboard.type("ref");
+  await page.keyboard.press("Enter");
+  await expect(rows(page)).toHaveCount(before + 2);
+  await expect(focused).toHaveValue("(unnamed)");
+  await expect(pending(page)).toHaveText("● 3 pending");
+
+  // Enter on an empty new last row adds no other
+  await page.keyboard.press("Enter");
+  await expect(focused).toHaveValue("(unnamed)");
+  await expect(rows(page)).toHaveCount(before + 2);
+  await expect(pending(page)).toHaveText("● 3 pending");
+
+  // Esc removes it (one op) and goes back to the row above
+  await page.keyboard.press("Escape");
+  await expect(rows(page)).toHaveCount(before + 1);
+  await expect(attr(page, "(unnamed)")).toHaveCount(0);
+  await expect(focused).toHaveValue("ref");
+  await expect(pending(page)).toHaveText("● 4 pending");
+
+  // one copied spreadsheet cell (it ends in a line break) fills the cell instead of adding a row
+  await paste(page, ".props table.grid tr.arow[data-name='ref'] input[data-f=type]", "long\n");
+  await expect(rows(page)).toHaveCount(before + 1);
+  await expect(pending(page)).toHaveText("● 4 pending");
+});

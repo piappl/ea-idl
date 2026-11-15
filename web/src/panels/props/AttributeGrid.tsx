@@ -15,16 +15,14 @@ import {
   FieldError,
   keyAction,
   multiplicityField,
-  parseMultiplicity,
   resolveType,
   Section,
-  type TypeOption,
   useAction,
   useCatalogue,
   useDraft,
 } from "../fields";
 import { deleteChoices, TYPES_LIST, TypeOptions } from "./Attribute";
-import { isRowPaste, parseRows } from "./paste";
+import { addAll, isRowPaste, pastedArgs, UNNAMED } from "./paste";
 import type { Attr } from "./shared";
 
 type OpRun = (op: string, args: Record<string, unknown>) => Promise<OpOutcome>;
@@ -35,33 +33,12 @@ type Ask = { message: string; choices: { label: string; op: Op }[] };
 type Row = Pick<Attr, "guid" | "name" | "notes"> &
   Partial<Pick<Attr, "type" | "lower" | "upper">> & { link: Attr["link"] | null };
 
-/** eaedit needs a name; a new row gets this one, selected so typing replaces it. */
-const UNNAMED = "(unnamed)";
-
 const FOOTNOTE =
-  "Enter moves down; Enter on the last row adds one. ¶ opens notes inline, › opens the attribute. ● = association to the type exists (click to remove), ○ = missing (click to add). Paste rows from a spreadsheet (name⇥type⇥mult⇥notes).";
+  "Enter moves down; Enter on the last row adds one. ¶ opens notes inline, › opens the attribute. ● = association to the type exists (click to remove), ○ = missing (click to add). Paste rows from a spreadsheet (name⇥type⇥mult⇥notes). Esc on an empty new row removes it.";
 
-/** The add_attribute arguments for pasted rows; a multiplicity that does not parse refuses the whole paste. */
-export function pastedArgs(
-  text: string,
-  el: string,
-  literals: boolean,
-  types: TypeOption[],
-  ownerPackage?: string,
-): Record<string, unknown>[] {
-  return parseRows(text).map((r, i) => {
-    const args: Record<string, unknown> = { el, name: r.name.trim() || UNNAMED };
-    if (r.notes.trim()) args.notes = r.notes;
-    if (literals) return args;
-    if (r.type.trim()) args.type = resolveType(r.type, types, ownerPackage);
-    if (r.mult.trim()) {
-      const m = parseMultiplicity(r.mult);
-      if ("error" in m) throw new Error(`row ${i + 1}: ${m.error}`);
-      Object.assign(args, m);
-    }
-    return args;
-  });
-}
+/** A row just added and not filled in yet: "(unnamed)", no type, the default multiplicity, no notes. */
+export const untouched = (a: Row) =>
+  a.name === UNNAMED && !a.type && !a.notes && (a.lower ?? "1") === "1" && (a.upper ?? "1") === "1";
 
 type CellProps = {
   field: "name" | "type" | "mult";
@@ -73,7 +50,10 @@ type CellProps = {
   list?: string;
   bad?: string;
   placeholder?: string;
-  onEnter: () => void;
+  /** After Enter: `committed` says whether the cell sent (or was still sending) a change. */
+  onEnter: (committed: boolean) => void;
+  /** Esc: true when the row handled it (the cell then just drops its draft). */
+  onEscape?: () => boolean;
   onPasteRows: (text: string) => void;
 };
 
@@ -89,6 +69,7 @@ function Cell({
   bad,
   placeholder,
   onEnter,
+  onEscape,
   onPasteRows,
 }: CellProps) {
   const f = useDraft(value, save, validate, same);
@@ -97,10 +78,11 @@ function Cell({
     if (action === "revert") {
       e.preventDefault();
       f.revert();
+      onEscape?.();
     } else if (action === "commit") {
       e.preventDefault();
       const result = await f.commit();
-      if (!result?.error) onEnter();
+      if (!result?.error) onEnter(result === null || result.saved);
     }
   };
   const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -117,7 +99,7 @@ function Cell({
         value={f.text}
         list={list}
         placeholder={placeholder}
-        title={bad}
+        title={[f.text, bad].filter(Boolean).join(" – ")}
         className={[bad ? "bad" : "", f.draft.error ? "invalid" : ""].filter(Boolean).join(" ")}
         onChange={(e) => f.change(e.target.value)}
         onBlur={() => void f.commit()}
@@ -247,11 +229,21 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
   const pasteRows = (text: string) =>
     action.run(async () => {
       const all = pastedArgs(text, d.guid, literals, cat?.types ?? [], d.refs.package);
-      for (const args of all) await run("add_attribute", args);
+      await addAll(all, (args) => run("add_attribute", args));
     });
-  const enter = (i: number) => () => {
+  const enter = (i: number) => (committed: boolean) => {
     if (i + 1 < rows.length) focusName(rows[i + 1].guid);
+    // an empty new row at the end is where the next one would go: stay on it
+    else if (!committed && untouched(rows[i])) focusName(rows[i].guid);
     else void addRow();
+  };
+  /** Esc in the name of an empty new row removes it (one op) and goes back to the row above. */
+  const escapeName = (i: number) => () => {
+    const a = rows[i];
+    if (!untouched(a)) return false;
+    if (i > 0) focusName(rows[i - 1].guid);
+    void action.run(() => run("delete_attribute", { attr: a.guid }));
+    return true;
   };
   const unlinked = rows.filter((a) => a.link === "unlinked");
   const linkAll = () =>
@@ -300,10 +292,10 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
       <table className="grid">
         <thead>
           <tr>
-            <th>name</th>
+            <th className="name">name</th>
             {!literals && (
               <>
-                <th>type</th>
+                <th className="type">type</th>
                 <th className="mult">mult</th>
                 <th className="lk" title="association to the type (role = attribute name)">
                   ●
@@ -330,6 +322,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
                   value={name}
                   save={(v) => save({ name: v })}
                   onEnter={enter(i)}
+                  onEscape={escapeName(i)}
                   onPasteRows={pasteRows}
                 />
                 {!literals && (

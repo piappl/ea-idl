@@ -1,4 +1,5 @@
-"""Test oracle for the edit-support members of ``Details`` (``refs``, ``used_by``, ``related``): the same answers by
+"""Test oracle for the edit-support members of ``Details`` (``refs``, ``used_by``, ``related``, ``literal_rows``):
+the same answers by
 whole-table scans and the index-free ``query`` functions, so tests can check the indexed reads against them."""
 
 from __future__ import annotations
@@ -103,3 +104,22 @@ def edit_refs(session, guid: str) -> dict:
         "used_by": [r.model_dump() for r in used_by],
         "related": [r.model_dump() for r in related],
     }
+
+
+def literal_rows(session, guid: str) -> list[dict]:
+    """``literal_rows`` as ``read.details`` should give them: an Enumeration's attributes by position, by a scan."""
+    rs = session.working
+    record = rs.resolve(session.find(guid, kinds=("package", "element", "attribute", "connector", "diagram")))
+    if record.table != "t_object" or record.values.get("attr_object_type") != "Enumeration":
+        return []
+    rows = [a for a in rs.records("t_attribute") if a.values.get("attr_object_id") == Ref("t_object", record.key)]
+    rows.sort(key=lambda a: (a.values.get("attr_pos") or 0, str(a.key)))
+    return [
+        {
+            "guid": guid_of(a),
+            "name": a.values.get("attr_name"),
+            "notes": a.values.get("attr_notes"),
+            "position": a.values.get("attr_pos") or 0,
+        }
+        for a in rows
+    ]

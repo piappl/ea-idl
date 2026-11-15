@@ -1072,6 +1072,7 @@ button.chip.focus {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+  font-size: 11px;
 }
 
 .props table.grid th {
@@ -1086,23 +1087,30 @@ button.chip.focus {
   white-space: normal;
 }
 
+/* name and type share what the fixed columns leave, about 45 : 40 */
+.props table.grid th.name {
+  width: 45%;
+}
+
+.props table.grid th.type {
+  width: 40%;
+}
+
 .props table.grid th.mult {
   width: 52px;
 }
 
-.props table.grid th.lk {
-  width: 20px;
-  text-align: center;
-}
-
+.props table.grid th.lk,
 .props table.grid th.n,
 .props table.grid th.x {
   width: 18px;
+  padding: 2px 0;
   text-align: center;
 }
 
 .props table.grid th.go {
   width: 16px;
+  padding: 2px 0;
 }
 
 .props table.grid input {
@@ -1110,8 +1118,9 @@ button.chip.focus {
   border-color: transparent;
   background: transparent;
   font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11px;
   padding: 2px 3px;
+  text-overflow: ellipsis;
 }
 
 .props table.grid input:hover {
@@ -1131,6 +1140,7 @@ button.chip.focus {
 .props table.grid td.n,
 .props table.grid td.go,
 .props table.grid td.x {
+  padding: 1px 0;
   text-align: center;
   color: var(--muted);
 }

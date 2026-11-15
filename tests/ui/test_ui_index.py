@@ -55,6 +55,7 @@ def _compare_with_oracle(s):
                 exclude=edit
             ), guid
             assert {k: mine[k] for k in ("refs", "used_by", "related")} == ui_edit_refs_oracle.edit_refs(s, guid), guid
+            assert mine["literal_rows"] == ui_edit_refs_oracle.literal_rows(s, guid), guid
     for guid in _guids(s, "t_diagram"):
         assert read.diagram(s, guid).model_dump() == oracle.diagram(s, guid).model_dump(), guid
 
@@ -70,6 +71,10 @@ def test_index_matches_scans_on_an_edited_model(s, monkeypatch):
     fresh = s.run("create_element", package=data, name="Fresh").guid
     s.run("add_attribute", el=fresh, name="size", type="Renamed")
     s.run("add_attribute", el=fresh, name="label", type="string")
+    colour = s.run("create_element", package=data, name="Colour", type="Enumeration").guid
+    for literal in ("RED", "GREEN", "BLUE"):
+        s.run("add_attribute", el=colour, name=literal, notes=f"{literal} notes")
+    s.run("move_attribute", attr=read.details(s, colour).literal_rows[2].guid, position=0)
     connector = next(
         c for c in s.working.records("t_connector") if c.values.get("attr_connector_type") == "Association"
     )

@@ -120,7 +120,7 @@ export function App() {
       position: { referencePanel: HOME, direction: "right" },
     });
     api.getPanel("tree")?.api.setSize({ width: 300 });
-    api.getPanel("properties")?.api.setSize({ width: 340 });
+    api.getPanel("properties")?.api.setSize({ width: 420 });
     api.onDidRemovePanel((p) => {
       if (p.id.startsWith("diagram:")) useUi.getState().closeDiagram(p.id.slice("diagram:".length));
     });

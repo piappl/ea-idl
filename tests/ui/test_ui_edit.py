@@ -411,4 +411,8 @@ def test_attribute_and_connector_ops_touch_the_elements_that_show_them(client, m
     assert store in linked["touched"] and target in linked["touched"]
     undo = client.post(f"{API}/ops/undo").json()
     assert store in undo["touched"] and target in undo["touched"]
-    assert store in op("delete_attribute", attr=attr["guid"])["touched"]
+    # the linked attribute goes with its association: the association's target element lists it no more
+    op("link_attribute", attr=attr["guid"])
+    association = client.get(f"{API}/items/{attr['guid']}").json()["refs"]["association"]
+    deleted = op("delete_attribute", attr=attr["guid"])["touched"]
+    assert store in deleted and target in deleted and association in deleted

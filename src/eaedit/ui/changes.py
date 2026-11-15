@@ -8,6 +8,7 @@ from typing import Any
 from eacore.records import Record, Ref
 from eacore.tablemap import EA_TABLEMAP
 from eaedit.errors import EaeditError
+from eaedit.ops import query
 from eaedit.resolve import find, guid_of
 from eaedit.session import LoggedOp
 from eaedit.ui.index import index_for
@@ -180,6 +181,13 @@ def with_neighbours(session, guids: Iterable[str | None]) -> list[str]:
         if record.table == "t_attribute":
             owner = _owner(session, record)
             extra.append(guid_of(owner) if owner is not None else None)
+            if session.working.resolve(Ref("t_attribute", record.key)) is not None:
+                # its type's element lists it under "used by", and a linked association among its connectors
+                index = index_for(session)
+                target, _ = query.type_target(session, record, index)
+                extra.append(guid_of(target) if target is not None else None)
+                link = query.linked_association(session, record, index)
+                extra.append(guid_of(link) if link is not None else None)
         elif record.table == "t_connector":
             for column in ("attr_start_object_id", "attr_end_object_id"):
                 end = record.values.get(column)
