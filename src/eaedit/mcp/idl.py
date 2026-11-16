@@ -177,9 +177,10 @@ def idl_text(session, config: Configuration) -> str:
         return _generate(config, copy)
 
 
-def idl_diff(session, config: Configuration | Path) -> IdlDiff:
+def idl_diff(session, config: Configuration | Path, after: str | None = None) -> IdlDiff:
     """Unified diff of the IDL for ``config`` (or the config file at that path) before and after the session's
-    staged changes.
+    staged changes. ``after``, when given, is the IDL already generated from the working state (as ``idl_text``
+    returns it) and is not generated again.
 
     Never raises: every failure comes back as ``error``. The model file is only copied, never opened by eaidl.
     """
@@ -195,9 +196,10 @@ def idl_diff(session, config: Configuration | Path) -> IdlDiff:
             tempfile.TemporaryDirectory(prefix="eaedit-idl-") as after_dir,
         ):
             before = _generate(config, _copy_model(session.path, before_dir))
-            copy = _copy_model(session.path, after_dir)
-            _apply(copy, changes)
-            after = _generate(config, copy)
+            if after is None:
+                copy = _copy_model(session.path, after_dir)
+                _apply(copy, changes)
+                after = _generate(config, copy)
     except Exception as error:  # eaidl raises whatever it likes on a model it cannot generate from
         result.error = f"{type(error).__name__}: {error_text(error)}"
         return result
@@ -224,11 +226,20 @@ def _indent(line: str) -> int:
 
 
 def _with_notes(lines: list[str], at: int) -> int:
-    """The first line of the annotations and comments directly above line ``at`` that sit at its indent."""
+    """The first line of the annotations and comments directly above line ``at`` that sit at its indent; a block
+    comment is taken whole, from its ``/*`` to its ``*/``."""
     start, depth = at, _indent(lines[at])
     while start > 0:
         above = lines[start - 1]
-        if _indent(above) == depth and above.lstrip().startswith(("@", "//", "/*", "*")):
+        text = above.strip()
+        if _indent(above) != depth:
+            break
+        if text.endswith("*/"):
+            opener = next((n for n in range(start - 1, -1, -1) if lines[n].lstrip().startswith("/*")), None)
+            if opener is None or _indent(lines[opener]) != depth:
+                break
+            start = opener
+        elif text.startswith(("@", "//")):
             start -= 1
         else:
             break
@@ -241,7 +252,7 @@ def element_idl(text: str, name: str, modules: list[str], attribute: str | None 
     with ``attribute``, only that member's line. None when ``text`` has no such declaration."""
     lines = text.splitlines()
     stack: list[tuple[int, str]] = []
-    best: tuple[int, int, int] | None = None  # (agreement, -line, end) of the best declaration so far
+    best: tuple[int, bool, int, int] | None = None  # (agreement, has body, line, end) of the best declaration
     for at, line in enumerate(lines):
         if not line.strip():
             continue
@@ -270,15 +281,18 @@ def element_idl(text: str, name: str, modules: list[str], attribute: str | None 
                 ),
                 len(lines) - 1,
             )
-        if best is None or agree > best[0]:
-            best = (agree, at, end)
+        body = end > at or ("{" in line and line.rstrip().endswith("}"))
+        if best is None or (agree, body) > best[:2]:
+            best = (agree, body, at, end)
     if best is None:
         return None
-    _, at, end = best
+    _, _, at, end = best
     if attribute is None:
         return textwrap.dedent("\n".join(lines[_with_notes(lines, at) : end + 1])) + "\n"
     for n in range(at + 1, end):
+        if lines[n].lstrip().startswith(("@", "//", "/*", "*")):
+            continue
         member = _MEMBER.search(lines[n])
-        if lines[n].strip() and member and member.group(1) == attribute and not lines[n].lstrip().startswith("@"):
+        if member and member.group(1) in (attribute, f"{name}_{attribute}"):
             return textwrap.dedent("\n".join(lines[_with_notes(lines, n) : n + 1])) + "\n"
     return None

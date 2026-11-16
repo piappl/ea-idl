@@ -57,7 +57,7 @@ def _item(session, guid: str) -> tuple[str, list[str], str | None]:
 @router.get("/items/{guid}/idl", response_model=IdlItem, responses={404: {"description": "no such item"}})
 def item_idl(request: Request, model: str, guid: str) -> IdlItem:
     """The IDL of element (or attribute) ``guid`` as the session has it (the model file with no session open),
-    from the first eaidl config. ``text`` is empty for an item with no IDL of its own."""
+    from the first eaidl config only (``config`` names it). ``text`` is empty for an item with no IDL of its own."""
 
     def run(workspace: Workspace) -> IdlItem:
         paths = workspace.config.idl_configs
@@ -67,8 +67,8 @@ def item_idl(request: Request, model: str, guid: str) -> IdlItem:
         name, modules, attribute = _item(session, guid)
         text, error = _text_of(session, paths[0])
         if error or not name:
-            return IdlItem(available=True, error=error)
-        return IdlItem(available=True, text=idl.element_idl(text, name, modules, attribute) or "")
+            return IdlItem(available=True, error=error, config=paths[0].name)
+        return IdlItem(available=True, text=idl.element_idl(text, name, modules, attribute) or "", config=paths[0].name)
 
     return with_workspace(request, model, run, write=False)
 
@@ -89,7 +89,8 @@ def review_idl(request: Request, model: str) -> IdlReview:
         for path in paths:
             if path not in cache:
                 try:
-                    result = idl.idl_diff(session, path)
+                    after, failed = _text_of(session, path)  # shared with the element route
+                    result = idl.idl_diff(session, path, None if failed else after)
                     cache[path] = IdlDiffOut(config=path.name, unified=result.diff, error=result.error)
                 except Exception as exc:  # idl_diff does not raise; a guard against a 500 all the same
                     cache[path] = IdlDiffOut(config=path.name, error=idl.error_text(exc))

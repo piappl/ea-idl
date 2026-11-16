@@ -192,7 +192,7 @@ export interface paths {
         /**
          * Item Idl
          * @description The IDL of element (or attribute) ``guid`` as the session has it (the model file with no session open),
-         *     from the first eaidl config. ``text`` is empty for an item with no IDL of its own.
+         *     from the first eaidl config only (``config`` names it). ``text`` is empty for an item with no IDL of its own.
          */
         get: operations["item_idl_api_models__model__items__guid__idl_get"];
         put?: never;
@@ -880,11 +880,14 @@ export interface components {
         /**
          * IdlItem
          * @description The IDL of one element or attribute. ``available`` is false when the workspace has no eaidl config; ``error``
-         *     is eaidl's message when it failed; ``text`` is empty for an item with no IDL of its own.
+         *     is eaidl's message when it failed; ``text`` is empty for an item with no IDL of its own; ``config`` is the name of
+         *     the eaidl config the text came from.
          */
         IdlItem: {
             /** Available */
             available: boolean;
+            /** Config */
+            config?: string | null;
             /** Error */
             error?: string | null;
             /**

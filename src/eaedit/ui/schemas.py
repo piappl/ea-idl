@@ -591,11 +591,13 @@ class TextRefusal(Refusal):
 
 class IdlItem(BaseModel):
     """The IDL of one element or attribute. ``available`` is false when the workspace has no eaidl config; ``error``
-    is eaidl's message when it failed; ``text`` is empty for an item with no IDL of its own."""
+    is eaidl's message when it failed; ``text`` is empty for an item with no IDL of its own; ``config`` is the name of
+    the eaidl config the text came from."""
 
     available: bool
     text: str = ""
     error: str | None = None
+    config: str | None = None
 
 
 class IdlDiffOut(BaseModel):

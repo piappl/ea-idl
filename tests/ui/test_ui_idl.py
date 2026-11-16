@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from eaedit import resolve
 from eaedit.mcp.idl import element_idl
 from eaedit.mcp.models import Models
 from eaedit.mcp.workspace import Config
@@ -40,7 +41,12 @@ def _add(client):
 
 
 def test_no_config_is_unavailable(client):
-    assert client.get(f"{API}/items/{STORE}/idl").json() == {"available": False, "text": "", "error": None}
+    assert client.get(f"{API}/items/{STORE}/idl").json() == {
+        "available": False,
+        "text": "",
+        "error": None,
+        "config": None,
+    }
     assert client.get(f"{API}/review/idl").json() == {"available": False, "diffs": []}
 
 
@@ -116,3 +122,68 @@ def test_slicing():
     assert element_idl(SAMPLE, "Store", ["b"], "items").strip() == "sequence<long> items[2];"
     assert element_idl(SAMPLE, "Color", ["c"], "GREEN").strip() == "GREEN"
     assert element_idl(SAMPLE, "Missing", []) is None
+
+
+def _guid(client, qualified):
+    rs = client.app.state.models.get("nafv4").snapshot().working
+    return resolve.guid_of(rs.resolve(resolve.find(rs, qualified)))
+
+
+def _idl(client, qualified):
+    return client.get(f"{API}/items/{_guid(client, qualified)}/idl").json()
+
+
+def test_definition_wins_over_forward_declaration(idl_client):
+    body = _idl(idl_client, "Model::core::recursion::Node")
+    assert "struct Node {" in body["text"] and "children;" in body["text"]
+    assert body["config"] == "config.yaml"
+
+
+def test_block_comment_is_whole(idl_client):
+    text = _idl(idl_client, "Model::core::common::types::Time")["text"]
+    lines = [line.strip() for line in text.splitlines()]
+    assert lines[0] == "/**" and "ISO timestamp" in text and lines.count("*/") == lines.count("/**") == 1
+    assert lines[-1].endswith("Time;")
+
+
+def test_enum_literal_has_prefixed_name(idl_client):
+    enum = next(
+        a
+        for a in idl_client.get(f"{API}/items/{_guid(idl_client, 'Model::core::data::FlexibleNameValues')}").json()[
+            "attributes"
+        ]
+        if a["name"].endswith("ONE_VALUE")
+    )
+    assert _idl(idl_client, "Model::core::data::FlexibleNameValues")["text"]
+    assert (
+        idl_client.get(f"{API}/items/{enum['guid']}/idl").json()["text"].strip().rstrip(",")
+        == "FlexibleNameValues_ONE_VALUE"
+    )
+
+
+def test_duplicate_message_names(idl_client):
+    core = _idl(idl_client, "Model::core::message::Message")
+    assert "struct Message {" in core["text"] and "header" in core["text"]
+    other = _idl(idl_client, "Model::L7::Message")
+    assert other["text"] == "" and other["error"] is None
+
+
+def test_member_matching_skips_comments():
+    text = "module a {\n    struct S {\n        // note\n        /* id */\n        long id;\n    };\n};\n"
+    assert element_idl(text, "S", ["a"], "note") is None
+    assert element_idl(text, "S", ["a"], "id").strip().endswith("long id;")
+    assert element_idl("module a {\n  struct S;\n  struct S {\n    long x;\n  };\n};\n", "S", ["a"]).count("x;") == 1
+    assert element_idl("module a {\n  struct S;\n};\n", "S", ["a"]).strip() == "struct S;"
+
+
+def test_after_side_generated_once(idl_client, monkeypatch):
+    from eaedit.mcp import idl as gen
+
+    _open(idl_client)
+    _add(idl_client)
+    calls = []
+    real = gen._generate
+    monkeypatch.setattr(gen, "_generate", lambda *a, **k: calls.append(a[1].name) or real(*a, **k))
+    assert idl_client.get(f"{API}/items/{STORE}/idl").json()["error"] is None
+    assert idl_client.get(f"{API}/review/idl").json()["diffs"][0]["error"] is None
+    assert len(calls) == 2  # after (shared) + before; not three
