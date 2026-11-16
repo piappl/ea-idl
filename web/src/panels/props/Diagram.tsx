@@ -46,6 +46,9 @@ export function Diagram({ d }: { d: Details }) {
         />
         Show element notes on shapes
       </label>
+      <div className="muted footnote">
+        EA shows notes only on shapes set to show them; this is a view option of this UI.
+      </div>
       <Field label="Page">
         <span>
           {text(f.page_width)} x {text(f.page_height)}

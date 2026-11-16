@@ -11,7 +11,7 @@ import {
   hideOps,
   movedRect,
   newName,
-  shapeNoteLines,
+  pressLag,
   snap,
 } from "./edit";
 
@@ -125,21 +125,20 @@ describe("hideOps", () => {
   });
 });
 
-describe("shapeNoteLines", () => {
-  test("wraps a class's notes to the box width; none when off, empty, or already a compartment", () => {
-    const o = {
-      ...obj("{A}", "A"),
-      rect: [0, 0, 64, 40],
-      notes: "one two three four",
-      compartments: [],
-    };
-    expect(shapeNoteLines(o as never, false)).toEqual([]);
-    expect(shapeNoteLines(o as never, true)).toEqual(["one two", "three four"]);
-    expect(shapeNoteLines({ ...o, notes: "" } as never, true)).toEqual([]);
-    expect(
-      shapeNoteLines({ ...o, compartments: [{ kind: "notes", rows: [] }] } as never, true),
-    ).toEqual([]);
-    expect(shapeNoteLines({ ...o, kind: "Note" } as never, true)).toEqual([]);
+describe("pressLag", () => {
+  test("at zoom 0.5 a 40 px drag (8 px before React Flow starts it) lands 80 model px on", () => {
+    // pressed at 100,100; React Flow's drag starts at the first move, 8,4 screen px later
+    const lag = pressLag({ x: 100, y: 100 }, { x: 108, y: 104 }, 0.5);
+    expect(lag).toEqual({ x: 16, y: 8 });
+    // React Flow then moves the node by the rest: 32,16 screen px = 64,32 model px from 286,387
+    let d = dragStart("n", [286, 387, 376, 457], { x: 286, y: 387 });
+    d = dragMove(d, { x: 286 + 64 + lag.x, y: 387 + 32 + lag.y });
+    expect(dragEnd(d)).toEqual([368, 428, 458, 498]);
+  });
+
+  test("no press seen: no lag", () => {
+    expect(pressLag(null, { x: 5, y: 5 }, 0.5)).toEqual({ x: 0, y: 0 });
+    expect(pressLag({ x: 1, y: 1 }, null, 1)).toEqual({ x: 0, y: 0 });
   });
 });
 

@@ -220,6 +220,9 @@ class DiagramView(BaseModel):
     type: str
     stereotype: str | None
     package: str
+    #: GUIDs of the diagram's package, then of every package owning an element shown on it: the focus a session
+    #: opened for an edit on the canvas takes.
+    packages: list[str] = []
     notes: str | None
     objects: list[DiagramObject]
     lines: list[DiagramLine]
@@ -286,6 +289,14 @@ class OpOutcome(BaseModel):
     #: GUIDs of the model items the operation touched, and of the elements listing them (an attribute's element, a
     #: connector's ends).
     touched: list[str]
+
+
+class Refusal(BaseModel):
+    """Why eaedit refused an op (a 400)."""
+
+    detail: str
+    #: For an edit outside the session's focus: GUIDs of the packages a wider focus would need (else empty).
+    outside: list[str] = []
 
 
 class OpPreview(BaseModel):

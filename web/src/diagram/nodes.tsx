@@ -6,14 +6,7 @@ import { plainNote } from "./note";
 
 export type { DiagramObject };
 
-export type ObjectNode = Node<
-  {
-    obj: DiagramObject;
-    /** Element notes drawn on the shape ("notes on shapes"), wrapped; empty when not shown. */
-    shapeNotes: string[];
-  },
-  "cls" | "note" | "dangling"
->;
+export type ObjectNode = Node<{ obj: DiagramObject }, "cls" | "note" | "dangling">;
 
 /** What the canvas lets its shapes do; without a provider (read-only) the shapes do nothing. */
 export type CanvasEdit = {
@@ -119,11 +112,10 @@ function CompartmentView({ c }: { c: Compartment }) {
 }
 
 export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
-  const { obj, shapeNotes } = data;
+  const { obj } = data;
   const edit = useContext(CanvasEditContext);
   const stereo = stereotypeLabel(obj.stereotypes);
   const parts = obj.compartments;
-  const rows = parts.length > 0 || shapeNotes.length > 0;
   return (
     <div
       className={`dg-node dg-class${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
@@ -134,7 +126,7 @@ export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
     >
       <Anchors />
       <div
-        className={`dg-head${stereo || obj.parent_name ? "" : " plain"}${obj.parent_name ? " parent" : ""}${rows ? "" : " bare"}`}
+        className={`dg-head${stereo || obj.parent_name ? "" : " plain"}${obj.parent_name ? " parent" : ""}${parts.length ? "" : " bare"}`}
       >
         {obj.parent_name && <div className="dg-parent">{obj.parent_name}</div>}
         {stereo && <div className="dg-stereo">{stereo}</div>}
@@ -157,22 +149,12 @@ export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
           </div>
         )}
       </div>
-      {rows && (
+      {parts.length > 0 && (
         <div className="dg-rows">
           {parts.map((c, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: compartments have no id of their own
             <CompartmentView key={i} c={c} />
           ))}
-          {shapeNotes.length > 0 && (
-            <div className="dg-comp dg-comp-notes dg-shape-notes">
-              {shapeNotes.map((line, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: note lines may repeat
-                <div key={i} className="dg-srow">
-                  {line}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
       <Badge count={obj.off_diagram} />

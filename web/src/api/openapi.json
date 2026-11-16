@@ -987,6 +987,14 @@
             "title": "Package",
             "type": "string"
           },
+          "packages": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
           "stereotype": {
             "anyOf": [
               {
@@ -1369,6 +1377,28 @@
           "op"
         ],
         "title": "OpRequest",
+        "type": "object"
+      },
+      "Refusal": {
+        "description": "Why eaedit refused an op (a 400).",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "outside": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outside",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Refusal",
         "type": "object"
       },
       "ResumePreview": {
@@ -2115,6 +2145,7 @@
     },
     "/api/models/{model}/diagrams/{guid}": {
       "get": {
+        "description": "The diagram as the canvas draws it, with its view settings applied (notes on shapes).",
         "operationId": "diagram_api_models__model__diagrams__guid__get",
         "parameters": [
           {
@@ -2483,6 +2514,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "eaedit refused the op"
+          },
           "409": {
             "description": "no session"
           },
@@ -2535,6 +2576,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "eaedit refused the op"
           },
           "409": {
             "description": "no session"

@@ -517,6 +517,18 @@ def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: s
     return None, None
 
 
+def _packages(session, record: Record, rows: list[Record]) -> list[str]:
+    """GUIDs of the diagram's package and of each shown element's owning package, first seen first."""
+    rs = session.working
+    found: list[str] = []
+    for owned in [record, *(e for e in (shown_element(session, r) for r in rows) if e is not None)]:
+        package = rs.owner_package(_ref(owned))
+        guid = guid_of(rs.resolve(package)) if package is not None else None
+        if guid and guid not in found:
+            found.append(guid)
+    return found
+
+
 def diagram(session, guid: str) -> DiagramView:
     """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
@@ -580,6 +592,7 @@ def diagram(session, guid: str) -> DiagramView:
         type=kind,
         stereotype=record.values.get("attr_stereotype"),
         package=_package_of(session, record) or "",
+        packages=_packages(session, record, rows),
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,

@@ -68,7 +68,8 @@ test("a refused edit shows eaedit's message under the field and keeps the text",
     data: { focus: [MESSAGE_PKG], policy: "connected" },
   });
   expect(r.ok()).toBe(true);
-  await openStore(page);
+  // no dialog handler: the offer to widen the focus is declined, so the refusal stands
+  await openStore(page, false);
   const name = nameField(page);
   await name.fill("Shop");
   await name.press("Enter");
@@ -96,7 +97,8 @@ test("widening the focus keeps pending changes and lets a refused edit through",
     data: { op: "update_element", args: { el: "Model::core::message::Message", alias: "e2e" } },
   });
   expect(op.ok()).toBe(true);
-  await openStore(page);
+  // the offer to widen is declined here (no dialog handler): this widens from the top bar instead
+  await openStore(page, false);
   await expect(pending(page)).toHaveText("● 1 pending");
   const name = nameField(page);
   await name.fill("Shop");

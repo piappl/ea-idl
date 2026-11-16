@@ -5,7 +5,9 @@ import {
   commitSession,
   discardSession,
   getSession as fetchSession,
+  getItem,
   openSession as postSession,
+  refocusSession,
   type SessionInfo,
   send,
 } from "./client";
@@ -36,16 +38,51 @@ const post = (model: string, op: string, args: Record<string, unknown>) =>
 const noSession = (e: unknown) =>
   e instanceof ApiError && e.status === 409 && e.detail === "no session";
 
+/** Asks the user a yes/no question. */
+export type Ask = (question: string) => Promise<boolean>;
+
+const confirmAsk: Ask = async (question) => window.confirm(question);
+
+/** The packages' qualified names, for a question (a GUID where the name cannot be had). */
+const packageNames = (model: string, guids: string[]) =>
+  Promise.all(
+    guids.map((g) =>
+      getItem(model, g).then(
+        (d) => d.qualified_name || d.name || g,
+        () => g,
+      ),
+    ),
+  );
+
+const focusList = (focus: string | string[]) => (typeof focus === "string" ? [focus] : focus);
+
 /**
- * Run one op. With no session open, open one (connected policy, focus = `defaultFocus`, the package of the
- * edited item) and retry exactly once; any other error, and a second "no session", surfaces as ApiError.
+ * Run one op. With no session open, open one (connected policy, focus = `defaultFocus`: the package(s) of the
+ * edited item) and retry exactly once. Refused as outside the session's focus (the server names the packages):
+ * `ask` whether to widen the focus to them; on yes, refocus (keeping the policy and the changes) and retry once.
+ * Any other error, a declined widening, and a second refusal surface as ApiError.
  */
-export const runOp = (
+export async function runOp(
   model: string,
   op: string,
   args: Record<string, unknown>,
-  defaultFocus: string,
-): Promise<OpOutcome> => inSession(model, defaultFocus, () => post(model, op, args));
+  defaultFocus: string | string[],
+  ask: Ask = confirmAsk,
+): Promise<OpOutcome> {
+  try {
+    return await inSession(model, focusList(defaultFocus), () => post(model, op, args));
+  } catch (e) {
+    if (!(e instanceof ApiError && e.outside.length > 0)) throw e;
+    const names = await packageNames(model, e.outside);
+    const many = names.length > 1;
+    const question = `${names.join(", ")} ${many ? "are" : "is"} outside this session's focus — widen to include ${many ? "them" : "it"} and retry?`;
+    if (!(await ask(question))) throw e;
+    const session = await fetchSession(model);
+    const focus = [...session.focus, ...e.outside.filter((g) => !session.focus.includes(g))];
+    await refocusSession(model, focus, session.policy);
+    return post(model, op, args);
+  }
+}
 
 /** A preview, and `cancel` to call when the op will not be run after all. */
 export type Previewed = OpPreview & { cancel: () => Promise<void> };
@@ -59,12 +96,12 @@ export async function previewOp(
   model: string,
   op: string,
   args: Record<string, unknown>,
-  defaultFocus: string,
+  defaultFocus: string | string[],
 ): Promise<Previewed> {
   let opened = false;
   const preview = await inSession(
     model,
-    defaultFocus,
+    focusList(defaultFocus),
     () => send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
     () => {
       opened = true;
@@ -81,7 +118,7 @@ export async function previewOp(
 /** `call`, opening a session first when there is none (`onOpen` is told when this call opened it). */
 async function inSession<T>(
   model: string,
-  defaultFocus: string,
+  defaultFocus: string[],
   call: () => Promise<T>,
   onOpen: () => void = () => {},
 ): Promise<T> {
@@ -91,7 +128,7 @@ async function inSession<T>(
     if (!noSession(e)) throw e;
   }
   try {
-    await postSession(model, [defaultFocus], "connected");
+    await postSession(model, defaultFocus, "connected");
   } catch (openError) {
     // A 409 may mean a session opened meanwhile (another tab or op): try the op once more. If it
     // still finds no session, the refusal (e.g. a saved session exists) is the error to show.

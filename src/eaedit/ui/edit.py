@@ -23,6 +23,7 @@ from eaedit.ops import OPERATIONS, query
 from eaedit.resolve import guid_of
 from eaedit.scope import POLICIES
 from eaedit.ui import changes
+from eaedit.ui.app import Refused
 from eaedit.ui.index import index_for
 from eaedit.ui.schemas import (
     ChangeEntry,
@@ -31,6 +32,7 @@ from eaedit.ui.schemas import (
     OpOutcome,
     OpPreview,
     OpRequest,
+    Refusal,
     ResumePreview,
     SessionInfo,
     SessionOpen,
@@ -284,12 +286,17 @@ def _items(session) -> dict[tuple, str]:
     }
 
 
-def _refused(session, exc: EaeditError) -> HTTPException:
-    hint = WIDEN_HINT if isinstance(exc, ScopeError) and session.scope.focus else ""
-    return HTTPException(400, detail=str(exc) + hint)
+def _refused(session, exc: EaeditError) -> Refused:
+    """The 400 for a refused op: eaedit's message; for a scope refusal also the hint and the packages to widen to."""
+    if isinstance(exc, ScopeError) and session.scope.focus:
+        return Refused(str(exc) + WIDEN_HINT, exc.outside)
+    return Refused(str(exc))
 
 
-@router.post("/ops", response_model=OpOutcome, responses={409: {"description": "no session"}})
+REFUSED = {400: {"model": Refusal, "description": "eaedit refused the op"}}
+
+
+@router.post("/ops", response_model=OpOutcome, responses={409: {"description": "no session"}, **REFUSED})
 def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
     def run(workspace: Workspace) -> OpOutcome:
         session = _session(workspace)
@@ -313,7 +320,7 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
     return with_workspace(request, model, run)
 
 
-@router.post("/ops/preview", response_model=OpPreview, responses={409: {"description": "no session"}})
+@router.post("/ops/preview", response_model=OpPreview, responses={409: {"description": "no session"}, **REFUSED})
 def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
     """What the operation would do (its warnings: a linked association it would delete, say), from running it and
     undoing it at once. Nothing is logged, saved or announced; a refusal is a 400 as for ``POST ops``."""

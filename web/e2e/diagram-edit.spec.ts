@@ -141,11 +141,29 @@ test("Esc during a drag puts the shape back and sends nothing", async ({ page, r
   await page.mouse.move(10, 10);
   await page.mouse.up();
   await expect(shape.locator(".dg-node")).toHaveAttribute("data-rect", "286,387,376,457");
-  await page.waitForTimeout(300);
-  await expect(pending(page)).toHaveCount(0);
   expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([286, 387, 376, 457]);
-  const r = await request.get(`${API}/changes?token=${TOKEN}`);
-  expect(r.status() === 409 || (await r.json()).length === 0).toBe(true);
+  // a real move afterwards: once it is in, the change list holds it alone (the cancelled drag sent nothing)
+  await drag(page, shape, 40, 0);
+  await expect
+    .poll(async () => {
+      const r = await request.get(`${API}/changes?token=${TOKEN}`);
+      return r.ok() ? (await r.json()).length : -1;
+    })
+    .toBe(1);
+  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([328, 388, 418, 458]);
+});
+
+test("zoomed out, a drag still stores exactly the moved rect", async ({ page, request }) => {
+  await openDiagram(page);
+  const out = page.locator(".react-flow__controls-zoomout");
+  await out.click();
+  await out.click();
+  await out.click();
+  const k = await zoom(page);
+  expect(k).toBeLessThan(0.75);
+  await drag(page, node(page, IDENTIFIER), 40, 40);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([328, 428, 418, 498]);
 });
 
 test("a shape dragged far up and left stops at 0, 0", async ({ page, request }) => {
@@ -255,19 +273,81 @@ test("Delete from model in the connector's properties", async ({ page, request }
 
 test("notes on shapes is a saved view setting", async ({ page, request }) => {
   await openDiagram(page, "header");
-  await expect(page.locator(".dg-srow")).toHaveCount(0);
+  const shown = page
+    .locator(".react-flow__node")
+    .filter({ has: page.locator(".dg-name", { hasText: /^MessageHeader$/ }) })
+    .locator(".dg-comp-notes .dg-nrow");
+  await expect(shown).toHaveCount(0);
   await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   const toggle = page.locator(".props").getByLabel("Show element notes on shapes");
+  await expect(page.locator(".props")).toContainText(
+    "EA shows notes only on shapes set to show them; this is a view option of this UI.",
+  );
   await toggle.click();
   await expect(toggle).toBeChecked();
-  // Time's notes, wrapped on its shape
-  await expect(page.locator(".dg-srow").first()).toHaveText("ISO timestamp");
+  // the server draws the notes compartment, as for a placement set to show its notes
+  await expect(shown).toHaveText(["Message header"]);
   const r = await request.get(`${API}/diagrams/${encodeURIComponent(HEADER)}/view?token=${TOKEN}`);
   expect((await r.json()).notes_on_shapes).toBe(true);
   await openDiagram(page, "header");
-  await expect(page.locator(".dg-srow").first()).toBeVisible();
+  await expect(shown).toHaveText(["Message header"]);
   // the model is not touched
   await expect(pending(page)).toHaveCount(0);
+});
+
+/** Open the session from the properties pane: rename Store (core::data), which focuses it on core::data. */
+async function sessionFromStore(page: Page) {
+  await page.goto(`/?token=${TOKEN}`);
+  await expand(page, "Model");
+  await expand(page, "core");
+  await expand(page, "data");
+  await row(page, "Store", "struct").click();
+  const name = page.locator(".props .ptitle input[aria-label='Name']");
+  await expect(name).toHaveValue("Store");
+  await name.fill("Shop");
+  await name.press("Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+}
+
+test("renaming an element of another package: widen the focus and retry", async ({
+  page,
+  request,
+}) => {
+  await sessionFromStore(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void d.accept();
+  });
+  await row(page, "identifier", "diagram").dblclick();
+  const name = node(page, IDENTIFIER).locator(".dg-name");
+  await name.dblclick();
+  const input = node(page, IDENTIFIER).locator("input.dg-rename");
+  await input.fill("Ident");
+  await input.press("Enter");
+  await expect(node(page, IDENTIFIER).locator(".dg-name")).toHaveText("types::Ident");
+  expect(asked).toEqual([
+    "Model::core::common::types is outside this session's focus — widen to include it and retry?",
+  ]);
+  // the earlier change is kept
+  await expect(pending(page)).toHaveText("● 2 pending");
+  const session = await (await request.get(`${API}/session?token=${TOKEN}`)).json();
+  expect(session.focus).toHaveLength(2);
+});
+
+test("declining to widen: eaedit's refusal in the status bar, nothing renamed", async ({
+  page,
+}) => {
+  await sessionFromStore(page);
+  page.on("dialog", (d) => void d.dismiss());
+  await row(page, "identifier", "diagram").dblclick();
+  await node(page, IDENTIFIER).locator(".dg-name").dblclick();
+  const input = node(page, IDENTIFIER).locator("input.dg-rename");
+  await input.fill("Ident");
+  await input.press("Enter");
+  await expect(page.locator(".notice[role='status']")).toContainText("is outside the focus");
+  await expect(node(page, IDENTIFIER).locator(".dg-name")).toHaveText("types::Identifier");
+  await expect(pending(page)).toHaveText("● 1 pending");
 });
 
 test("two tabs: a move in one shows in the other", async ({ browser }) => {

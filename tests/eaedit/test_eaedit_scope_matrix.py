@@ -124,3 +124,22 @@ def test_deletes_inside_a_package_created_in_the_session(nafv4_path, qea_copy, p
     for name in ("Model::core::N", "Model::core::N2", "Model::core::M"):
         with pytest.raises(NotFoundError):
             reopened.find(name)
+
+
+def _package_guid(session, name):
+    return session.working.resolve(session.find(name, kinds=("package",))).values["attr_ea_guid"]
+
+
+def test_scope_error_names_the_packages_outside(nafv4_path, qea_copy):
+    """A refusal carries the GUIDs of the packages the change reaches outside the focus: the ones to widen to."""
+    session = Session.open(qea_copy(nafv4_path), focus=[MESSAGE], policy="package", author="tester")
+    with pytest.raises(ScopeError) as refused:
+        session.run("delete_element", el=f"{OUT}::MeasurementTypeEnum")
+    assert refused.value.outside == [_package_guid(session, OUT)]
+    # a connector crossing into Model::core::data: only that end's package is outside
+    with pytest.raises(ScopeError) as refused:
+        session.run("connect", source=f"{IN}::Message", target=f"{OUT}::Measurement")
+    assert refused.value.outside == [_package_guid(session, OUT)]
+    # widening the focus to them lets the same change through
+    wide = Session.open(qea_copy(nafv4_path, "wide.qea"), focus=[MESSAGE, *refused.value.outside], policy="package")
+    wide.run("connect", source=f"{IN}::Message", target=f"{OUT}::Measurement")

@@ -134,7 +134,10 @@ class Scope:
         before: RecordSet,
         after: RecordSet,
         extra_before: Mapping[tuple[str, Key], Record] = {},
+        outside: set | None = None,
     ) -> list[str]:
+        """Why ``changes`` leave the focus, one line per row; ``outside``, when given, collects the keys of the
+        packages owning those rows that are not in the focus (the packages a wider focus would need)."""
         if self.policy == "off" or not self.focus:
             return []
         inside_before = self.focus_packages(before)
@@ -196,6 +199,8 @@ class Scope:
                 if parent is not None:
                     owners = owners | {parent}
             if not self._allowed(owners, via, inside):
+                if outside is not None:
+                    outside.update(o for o in owners if o not in inside)
                 problems.append(f"{verb} {table} {key_str(key)} {side}owned by {names(owners)} is outside the focus")
 
         for ins in changes.inserts:

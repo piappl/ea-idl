@@ -367,10 +367,6 @@ body {
   background: var(--accent-bg);
 }
 
-.dg-srow {
-  white-space: nowrap;
-}
-
 .dg-menu {
   position: absolute;
   z-index: 10;

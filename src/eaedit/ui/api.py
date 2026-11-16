@@ -8,6 +8,7 @@ from eaedit.diagrams.render import render_working
 from eaedit.ui import read
 from eaedit.ui.app import with_session
 from eaedit.ui.schemas import Details, DiagramEntry, DiagramView, TreeNode
+from eaedit.ui.view import view_settings
 
 router = APIRouter(prefix="/api/models/{model}")
 
@@ -34,7 +35,13 @@ def diagrams(request: Request, model: str) -> list[DiagramEntry]:
 
 @router.get("/diagrams/{guid}", response_model=DiagramView)
 def diagram(request: Request, guid: str, model: str) -> DiagramView:
-    return with_session(request, model, lambda session: read.diagram(session, guid))
+    """The diagram as the canvas draws it, with its view settings applied (notes on shapes)."""
+
+    def run(session) -> DiagramView:
+        notes = view_settings(request, model, session, guid).notes_on_shapes
+        return read.diagram(session, guid, notes_on_shapes=notes)
+
+    return with_session(request, model, run)
 
 
 @router.get("/diagrams/{guid}/svg")

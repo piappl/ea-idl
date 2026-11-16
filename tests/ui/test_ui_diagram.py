@@ -57,6 +57,32 @@ def test_objects_carry_their_duid(s):
     assert next(o for o in diagram(s, guid).objects if o.duid == moved.duid).rect == (left + 8, t, r + 8, b)
 
 
+def test_diagram_packages(s):
+    """The diagram's own package first, then every package owning an element shown on it: a canvas session's focus."""
+
+    def pkg(name):
+        return guid_of(s.working.resolve(s.find(name, kinds=("package",))))
+
+    v = diagram(s, _g(s, IDENT))
+    assert v.packages == [pkg("Model::core::data"), pkg("Model::core::common::types")]
+    l7 = next(guid_of(d) for d in s.working.records("t_diagram") if d.values.get("attr_name") == "L7")
+    assert diagram(s, l7).packages[0] == pkg("Model::L7")
+    assert pkg("Model::core::message") in diagram(s, l7).packages
+
+
+def test_notes_on_shapes(s):
+    """With the view option on, every class shows its notes as a placement set to show them does (Notes=1)."""
+    header = _g(s, HEADER)
+    off = {o.name: o for o in diagram(s, header).objects}
+    on = {o.name: o for o in diagram(s, header, notes_on_shapes=True).objects}
+    assert not any(c.kind == "notes" for o in off.values() for c in o.compartments)
+    notes = [c for c in on["MessageHeader"].compartments if c.kind == "notes"]
+    assert [r.text for r in notes[0].rows] == ["Message header"]
+    assert on["MessageHeader"].drawn_height >= off["MessageHeader"].drawn_height
+    # a diagram note is not a class: unchanged
+    assert all(o.compartments == [] for o in on.values() if o.kind == "Note")
+
+
 def test_message_diagram_counts(s):
     assert len(diagram(s, _g(s, MESSAGE)).objects) == 14
 

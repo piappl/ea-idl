@@ -130,6 +130,7 @@ def test_unknown_op_and_bad_arguments_400(client, model_copy):
     store = _guid(model_copy, STORE)
     r = client.post(f"{API}/ops", json={"op": "no_such_op", "args": {}})
     assert r.status_code == 400 and "no_such_op" in r.json()["detail"]
+    assert r.json().get("outside", []) == []
     r = client.post(f"{API}/ops", json={"op": "update_element", "args": {"element": store}})
     assert r.status_code == 400
     r = client.post(
@@ -146,6 +147,9 @@ def test_edit_outside_focus_refused(client, model_copy):
     assert r.status_code == 400
     assert "outside the focus" in r.json()["detail"]
     assert r.json()["detail"].endswith(WIDEN_HINT)
+    # the packages to widen to, by GUID: Name's own package (core::common::types)
+    types = _guid(model_copy, "Model::core::common::types", kinds=("package",))
+    assert r.json()["outside"] == [types]
     assert client.get(f"{API}/items/{outside}").json()["name"] == "Name"
     assert client.get(f"{API}/session").json()["pending"] == 0
 

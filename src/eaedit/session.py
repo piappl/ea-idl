@@ -378,13 +378,30 @@ class Session:
                 }
                 if changed:
                     changes.updates.append(Update(table, key, changed))
-        problems = self.scope.violations(changes, self.original, self.working, extra_before=extra_before)
+        outside: set = set()
+        problems = self.scope.violations(
+            changes, self.original, self.working, extra_before=extra_before, outside=outside
+        )
         if not problems:
             return
         if self.scope.policy in ("package", "connected"):
-            raise ScopeError("; ".join(problems))
+            raise ScopeError("; ".join(problems), self._package_guids(outside, extra_before))
         for problem in problems:
             op.warnings.append(EditWarning("scope", problem))
+
+    def _package_guids(self, keys: set, extra_before: dict | None = None) -> list[str]:
+        """The GUIDs of the ``t_package`` rows ``keys``, wherever they still stand (a deleted one: as it was)."""
+        found = []
+        for key in keys:
+            record = (
+                self.working.get("t_package", key)
+                or self.original.get("t_package", key)
+                or (extra_before or {}).get(("t_package", key))
+            )
+            guid = record.values.get("attr_ea_guid") if record is not None else None
+            if guid:
+                found.append(guid)
+        return found
 
     def _rollback(self, journal: list[JournalEntry]) -> None:
         self.version += 1
@@ -548,9 +565,10 @@ class Session:
 
     def commit(self) -> ChangeSet:
         changes = self.changes()
-        problems = self.scope.violations(changes, self.original, self.working)
+        outside: set = set()
+        problems = self.scope.violations(changes, self.original, self.working, outside=outside)
         if problems and self.scope.policy in ("package", "connected"):
-            raise ScopeError("; ".join(problems))
+            raise ScopeError("; ".join(problems), self._package_guids(outside))
         errors = [i for i in self._new_issues() if i.severity == "error"]
         if errors:
             raise CommitRefusedError(errors)

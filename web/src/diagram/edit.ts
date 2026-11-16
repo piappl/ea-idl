@@ -1,8 +1,6 @@
 import type { DiagramView } from "../api/client";
 import type { Selection } from "../state";
 import { bundleConnectors } from "./bundle";
-import type { DiagramObject } from "./labels";
-import { plainNote } from "./note";
 
 export type Rect = readonly [number, number, number, number];
 type XY = { x: number; y: number };
@@ -66,6 +64,15 @@ export function dragShown(d: Drag): XY {
 export const dragEnd = (d: Drag): [number, number, number, number] | null =>
   still(d) ? null : target(d);
 
+/**
+ * React Flow starts a drag at the first pointer move and measures from there: the pointer travel between the
+ * press and that start (screen px), in model px, to add back so the shape stays under the pointer.
+ */
+export function pressLag(pressed: XY | null, start: XY | null, zoom: number): XY {
+  if (!pressed || !start || !(zoom > 0)) return { x: 0, y: 0 };
+  return { x: (start.x - pressed.x) / zoom, y: (start.y - pressed.y) / zoom };
+}
+
 /** The name an in-place rename sends: null for empty (after trimming) or unchanged. */
 export function newName(typed: string, current: string | null): string | null {
   const name = typed.trim();
@@ -116,31 +123,3 @@ export function deleteFromModel(
     message: `Delete ${what} from the model? It disappears from every diagram.`,
   };
 }
-
-/** Approximate characters per line of note text in a box `width` px wide (as the prototype wraps). */
-const perLine = (width: number) => Math.max(1, Math.floor(width / 6.2));
-
-/**
- * The element notes drawn on a class with "notes on shapes" on, wrapped to the box; none when off, for diagram
- * notes, for no notes, or when the placement already shows them (the server's `notes` compartment).
- */
-export function shapeNoteLines(obj: DiagramObject, on: boolean): string[] {
-  if (!on || obj.kind === "Note" || obj.compartments.some((c) => c.kind === "notes")) return [];
-  const max = perLine(obj.rect[2] - obj.rect[0]);
-  const out: string[] = [];
-  for (const para of plainNote(obj.notes)) {
-    let line = "";
-    for (const word of para.split(" ")) {
-      if (line && line.length + 1 + word.length > max) {
-        out.push(line);
-        line = word;
-      } else line = line ? `${line} ${word}` : word;
-    }
-    if (line) out.push(line);
-  }
-  return out;
-}
-
-/** Height the shape-notes compartment adds: its top rule and padding (as `.dg-comp-notes`), then its lines. */
-export const SHAPE_NOTE_ROW = 13;
-export const shapeNotesHeight = (lines: number) => (lines ? 21 + lines * SHAPE_NOTE_ROW : 0);

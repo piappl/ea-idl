@@ -79,7 +79,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Diagram */
+        /**
+         * Diagram
+         * @description The diagram as the canvas draws it, with its view settings applied (notes on shapes).
+         */
         get: operations["diagram_api_models__model__diagrams__guid__get"];
         put?: never;
         post?: never;
@@ -633,6 +636,11 @@ export interface components {
             objects: components["schemas"]["DiagramObject"][];
             /** Package */
             package: string;
+            /**
+             * Packages
+             * @default []
+             */
+            packages: string[];
             /** Stereotype */
             stereotype: string | null;
             /** Type */
@@ -776,6 +784,19 @@ export interface components {
             };
             /** Op */
             op: string;
+        };
+        /**
+         * Refusal
+         * @description Why eaedit refused an op (a 400).
+         */
+        Refusal: {
+            /** Detail */
+            detail: string;
+            /**
+             * Outside
+             * @default []
+             */
+            outside: string[];
         };
         /**
          * ResumePreview
@@ -1339,6 +1360,15 @@ export interface operations {
                     "application/json": components["schemas"]["OpOutcome"];
                 };
             };
+            /** @description eaedit refused the op */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refusal"];
+                };
+            };
             /** @description no session */
             409: {
                 headers: {
@@ -1379,6 +1409,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpPreview"];
+                };
+            };
+            /** @description eaedit refused the op */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refusal"];
                 };
             };
             /** @description no session */

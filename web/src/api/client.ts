@@ -15,6 +15,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public detail: string,
+    /** For an edit outside the session's focus: GUIDs of the packages a wider focus would need. */
+    public outside: string[] = [],
   ) {
     super(`${status}: ${detail}`);
     this.name = "ApiError";
@@ -23,14 +25,18 @@ export class ApiError extends Error {
 
 async function failure(res: Response): Promise<ApiError> {
   let detail = res.statusText;
+  let outside: string[] = [];
   try {
     const body = await res.json();
     if (typeof body?.detail === "string") detail = body.detail;
     else if (body?.detail !== undefined) detail = JSON.stringify(body.detail);
+    if (Array.isArray(body?.outside)) {
+      outside = body.outside.filter((g: unknown): g is string => typeof g === "string");
+    }
   } catch {
     // non-JSON error body: keep statusText
   }
-  return new ApiError(res.status, detail);
+  return new ApiError(res.status, detail, outside);
 }
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {

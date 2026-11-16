@@ -325,14 +325,16 @@ def _settings(entry: Any) -> DiagramViewSettings:
     )
 
 
+def view_settings(request: Request, model: str, session, guid: str) -> DiagramViewSettings:
+    """The diagram's settings from the side file (defaults when it has none); called under the app lock."""
+    key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))  # a 404 for anything else
+    path = side_file(request.app.state.models.get(model).config.model)
+    return _settings(_read(path).get("diagrams", {}).get(key))
+
+
 @router.get("/diagrams/{guid}/view", response_model=DiagramViewSettings)
 def get_view(request: Request, model: str, guid: str) -> DiagramViewSettings:
-    def run(session) -> DiagramViewSettings:
-        key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))  # a 404 for anything else
-        path = side_file(request.app.state.models.get(model).config.model)
-        return _settings(_read(path).get("diagrams", {}).get(key))
-
-    return with_session(request, model, run)
+    return with_session(request, model, lambda session: view_settings(request, model, session, guid))
 
 
 @router.put("/diagrams/{guid}/view", response_model=DiagramViewSettings)

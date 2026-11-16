@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -21,7 +22,14 @@ class AmbiguousNameError(EaeditError, LookupError):
 
 
 class ScopeError(EaeditError):
-    """A change falls outside the session's focus."""
+    """A change falls outside the session's focus.
+
+    ``outside``: GUIDs of the packages owning what the change reached outside the focus (sorted), the packages a
+    wider focus would need; empty when they cannot be told (an owner that does not resolve)."""
+
+    def __init__(self, message: str, outside: Iterable[str] = ()) -> None:
+        super().__init__(message)
+        self.outside = sorted(set(outside))
 
 
 class InvalidOperationError(EaeditError, ValueError):

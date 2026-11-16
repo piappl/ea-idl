@@ -196,7 +196,7 @@ export function flash(message: string) {
  * Run ops on the current model; `focus` is the package a new session opens on (see `runOp`). Warnings go to
  * the status bar; failures are thrown for the caller to show next to its field.
  */
-export function useOp(focus: string) {
+export function useOp(focus: string | string[]) {
   const model = useUi((s) => s.model);
   const queryClient = useQueryClient();
   return useCallback(

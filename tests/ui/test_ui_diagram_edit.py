@@ -148,6 +148,22 @@ def test_view_settings_default_then_round_trip(tmp_path):
     assert yaml.safe_load(side.read_text()) == expected
 
 
+def test_notes_on_shapes_is_applied_by_the_server(tmp_path):
+    c, model = _client(tmp_path)
+    guid = _guid(model, "Model::core::message::header")
+
+    def notes():
+        objects = c.get(f"{API}/diagrams/{guid}").json()["objects"]
+        return {
+            o["name"]: [r["text"] for k in o["compartments"] if k["kind"] == "notes" for r in k["rows"]]
+            for o in objects
+        }
+
+    assert notes()["MessageHeader"] == []
+    c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True})
+    assert notes()["MessageHeader"] == ["Message header"]
+
+
 def test_view_settings_never_touch_the_model(tmp_path):
     c, model = _client(tmp_path)
     before = model.read_bytes()

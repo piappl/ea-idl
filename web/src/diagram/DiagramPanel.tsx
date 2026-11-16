@@ -16,11 +16,9 @@ import {
   diagramSvgPath,
   errorMessage,
   getDiagram,
-  getItem,
   loadError,
 } from "../api/client";
 import { Confirm, flash, messageOf, useOp } from "../panels/fields";
-import { focusOf } from "../panels/props/shared";
 import { type Selection, useUi } from "../state";
 import { bundleConnectors, bundleLines, pairKey } from "./bundle";
 import { edgeTypes, type LineEdge, Markers, type Rect } from "./edges";
@@ -35,8 +33,7 @@ import {
   hideOps,
   newName,
   type PlannedOp,
-  shapeNoteLines,
-  shapeNotesHeight,
+  pressLag,
 } from "./edit";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
 import { useViewSettings } from "./viewSettings";
@@ -55,15 +52,14 @@ function build(
   separate: string[],
   selection: Selection | null,
   moved: Record<string, XY>,
-  notesOnShapes: boolean,
+  editable: boolean,
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
     const [l, t, r, b] = obj.rect;
-    const shapeNotes = shapeNoteLines(obj, notesOnShapes);
     // EA grows a class box to show all its rows (lines meet the grown box); data-rect keeps the stored one
-    const height = Math.max(b - t, obj.drawn_height) + shapeNotesHeight(shapeNotes.length);
+    const height = Math.max(b - t, obj.drawn_height);
     let id = obj.element ?? `dangling:${i}`;
     if (rects.has(id)) id = `${id}#${i}`; // an element placed twice: lines go to the first
     // where a drag has the shape now, or where a finished move put it until the server's answer is in
@@ -77,9 +73,9 @@ function build(
       height,
       // EA draws a lower sequence on top
       zIndex: maxZ - obj.z,
-      data: { obj, shapeNotes },
+      data: { obj },
       selected: obj.element !== null && selection?.guid === obj.element,
-      draggable: obj.element !== null,
+      draggable: editable && obj.element !== null,
       connectable: false,
     };
   });
@@ -128,18 +124,14 @@ const typing = (t: EventTarget | null) => {
   );
 };
 
-/** Where a mouse or touch event happened on the screen. */
-function pointer(e: MouseEvent | TouchEvent): XY | null {
-  const p = "touches" in e ? (e.touches[0] ?? e.changedTouches[0]) : e;
-  return p ? { x: p.clientX, y: p.clientY } : null;
-}
-
 /** The right-click menu: where it opened, what it acts on, and what a delete from the model would remove. */
 type Menu = {
   x: number;
   y: number;
   sel: Selection;
   remove: { kind: "element" | "connector"; guid: string; what: string } | null;
+  /** A diagram note: "Hide" deletes it unless another diagram shows it. */
+  note: boolean;
 };
 
 function Canvas({ view, model }: { view: DiagramView; model: string }) {
@@ -147,19 +139,19 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const selection = useUi((s) => s.selection);
   const qc = useQueryClient();
   const { settings } = useViewSettings(view.guid);
-  // a session opened by an edit here is focused on the diagram's package
-  const { data: item } = useQuery({
-    queryKey: ["item", model, view.guid],
-    queryFn: ({ signal }) => getItem(model, view.guid, signal),
-  });
-  const run = useOp(item ? focusOf(item) : "");
+  // a session opened by an edit here is focused on the diagram's package and those of the elements on it;
+  // without them (nothing to open a session on) the canvas does not edit
+  const run = useOp(view.packages);
+  const editable = view.packages.length > 0;
   const wrap = useRef<HTMLDivElement>(null);
 
   // the drag in progress (a ref too: the release and Esc must see the latest one, not a render's)
   const dragRef = useRef<Drag | null>(null);
   // React Flow starts a drag at the first pointer move and measures from there: what the pointer moved
   // before that (since the press) is added back, so the shape stays under the pointer
+  // (both from pointer events: mouse events round the position to whole pixels, pointer events do not)
   const pressed = useRef<XY | null>(null);
+  const pointerAt = useRef<XY | null>(null);
   const lag = useRef<XY>({ x: 0, y: 0 });
   const flow = useRef<ReactFlowInstance<ObjectNode, LineEdge> | null>(null);
   const at = (position: XY): XY => ({
@@ -182,8 +174,8 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     [placed, drag],
   );
   const { nodes, edges, perPair } = useMemo(
-    () => build(view, settings.separate, selection, moved, settings.notes_on_shapes),
-    [view, settings, selection, moved],
+    () => build(view, settings.separate, selection, moved, editable),
+    [view, settings, selection, moved, editable],
   );
   const objOf = useCallback(
     (id: string) => nodes.find((n) => n.id === id)?.data.obj ?? null,
@@ -253,22 +245,25 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     if (await runAll(ops)) select({ guid: view.guid, kind: "diagram" });
   };
 
-  const edit: CanvasEdit = useMemo(
-    () => ({
-      renaming,
-      startRename: (node) => setRenaming(node),
-      endRename: (node, typed) => {
-        setRenaming(null);
-        wrap.current?.focus({ preventScroll: true });
-        const obj = objOf(node);
-        const name = typed === null || !obj?.element ? null : newName(typed, obj.name);
-        if (name !== null && obj?.element) {
-          void runAll([{ op: "update_element", args: { el: obj.element, name } }]);
-        }
-      },
-      pickAttribute: (attribute) => select({ guid: attribute, kind: "attribute" }),
-    }),
-    [renaming, objOf, runAll, select],
+  const edit: CanvasEdit | null = useMemo(
+    () =>
+      !editable
+        ? null
+        : {
+            renaming,
+            startRename: (node) => setRenaming(node),
+            endRename: (node, typed) => {
+              setRenaming(null);
+              wrap.current?.focus({ preventScroll: true });
+              const obj = objOf(node);
+              const name = typed === null || !obj?.element ? null : newName(typed, obj.name);
+              if (name !== null && obj?.element) {
+                void runAll([{ op: "update_element", args: { el: obj.element, name } }]);
+              }
+            },
+            pickAttribute: (attribute) => select({ guid: attribute, kind: "attribute" }),
+          },
+    [editable, renaming, objOf, runAll, select],
   );
 
   const pickNode = (node: ObjectNode): Selection => {
@@ -288,16 +283,21 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       : { guid: line.connectors[0], kind: "connector", diagram: view.guid, pair };
   };
 
-  const openMenu = (e: ReactMouseEvent, sel: Selection | null, remove: Menu["remove"]) => {
+  const openMenu = (
+    e: ReactMouseEvent,
+    sel: Selection | null,
+    remove: Menu["remove"],
+    note = false,
+  ) => {
     e.preventDefault();
-    if (!sel) return;
+    if (!sel || !editable) return;
     select(sel);
     const box = wrap.current?.getBoundingClientRect();
     if (!box) return;
     // inside the canvas (which clips), whichever corner was clicked
     const x = Math.max(0, Math.min(e.clientX - box.left, box.width - MENU_W));
     const y = Math.max(0, Math.min(e.clientY - box.top, box.height - MENU_H));
-    setMenu({ x, y, sel, remove });
+    setMenu({ x, y, sel, remove, note });
   };
 
   const nameOf = (guid: string) => view.objects.find((o) => o.element === guid)?.name ?? "?";
@@ -311,6 +311,8 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     }
     if (e.key !== "Delete" && e.key !== "Backspace") return;
     e.preventDefault();
+    // not while the menu or a confirm is up: they are about something already
+    if (!editable || menu || confirming) return;
     void hide(selection);
   };
 
@@ -322,9 +324,16 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
         className="panel dg-canvas"
         tabIndex={-1}
         onKeyDown={onKeyDown}
+        // where a press started and where the pointer is (mouse, pen or touch), for the drag lag (see pressLag)
+        onPointerDownCapture={(e) => {
+          pressed.current = { x: e.clientX, y: e.clientY };
+          pointerAt.current = pressed.current;
+        }}
+        onPointerMoveCapture={(e) => {
+          pointerAt.current = { x: e.clientX, y: e.clientY };
+        }}
         // the canvas keeps the keyboard focus after a click (the pane itself cancels the mousedown)
         onMouseDownCapture={(e) => {
-          pressed.current = { x: e.clientX, y: e.clientY };
           if (!typing(e.target) && !(e.target as HTMLElement).closest(".dg-menu, .confirm")) {
             wrap.current?.focus({ preventScroll: true });
             setMenu(null);
@@ -337,7 +346,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          nodesDraggable
+          nodesDraggable={editable}
           nodesConnectable={false}
           nodesFocusable={false}
           edgesFocusable={false}
@@ -359,14 +368,14 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           onInit={(instance) => {
             flow.current = instance;
           }}
-          onNodeDragStart={(e, node) => {
+          onNodeDragStart={(_, node) => {
             const obj = node.data.obj;
             if (!obj.element) return;
-            const zoom = flow.current?.getZoom() ?? 1;
-            const p = pointer(e);
-            const from = pressed.current;
-            lag.current =
-              p && from ? { x: (p.x - from.x) / zoom, y: (p.y - from.y) / zoom } : { x: 0, y: 0 };
+            lag.current = pressLag(
+              pressed.current,
+              pointerAt.current,
+              flow.current?.getZoom() ?? 1,
+            );
             const [l, t, r, b] = obj.rect;
             // from where the shape is drawn now, with the STORED size (never the grown drawn height)
             const origin = placed[node.id] ?? { x: l, y: t };
@@ -391,6 +400,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
               obj.element && obj.kind !== "Note"
                 ? { kind: "element", guid: obj.element, what: obj.name || "this element" }
                 : null,
+              obj.kind === "Note",
             );
           }}
           onEdgeContextMenu={(e, edge) => {
@@ -422,7 +432,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
                 void hide(menu.sel);
               }}
             >
-              Hide from diagram <kbd>Del</kbd>
+              {menu.note ? "Delete note" : "Hide from diagram"} <kbd>Del</kbd>
             </button>
             {menu.remove && (
               <button

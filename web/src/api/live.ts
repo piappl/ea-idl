@@ -15,11 +15,18 @@ export function keysFor(
   event: Pick<LiveEvent, "model" | "touched"> & { type?: LiveEvent["type"] },
 ): QueryKey[] {
   const model = event.model;
-  // a view-settings change touches only the settings of the diagrams it names, not the model
+  // a view-settings change touches only the diagrams it names, not the model
   if (event.type === "view") {
+    // the server draws "notes on shapes" into the diagram, so its drawing goes too
     return event.touched.length > 0
-      ? event.touched.map((guid) => ["view", model, guid])
-      : [["view", model]];
+      ? event.touched.flatMap((guid) => [
+          ["view", model, guid],
+          ["diagram", model, guid],
+        ])
+      : [
+          ["view", model],
+          ["diagram", model],
+        ];
   }
   const items: QueryKey[] =
     event.touched.length > 0

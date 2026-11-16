@@ -37,9 +37,15 @@ describe("keysFor", () => {
       ["item", "m", "{B}"],
     ]);
   });
-  it("a view event invalidates only the view settings of the diagrams it names", () => {
-    expect(keysFor({ model: "m", touched: ["{D}"], type: "view" })).toEqual([["view", "m", "{D}"]]);
-    expect(keysFor({ model: "m", touched: [], type: "view" })).toEqual([["view", "m"]]);
+  it("a view event invalidates the view settings and the drawing of the diagrams it names", () => {
+    expect(keysFor({ model: "m", touched: ["{D}"], type: "view" })).toEqual([
+      ["view", "m", "{D}"],
+      ["diagram", "m", "{D}"],
+    ]);
+    expect(keysFor({ model: "m", touched: [], type: "view" })).toEqual([
+      ["view", "m"],
+      ["diagram", "m"],
+    ]);
   });
   it("invalidates every item of the model when nothing is named", () => {
     expect(keysFor(ev("commit"))).toContainEqual(["item", "m"]);
@@ -113,6 +119,69 @@ describe("runOp", () => {
     });
     await runOp("m", "rename", {}, "{P}");
     expect(seen[0]).toMatchObject({ "X-Eaedit": "1" });
+  });
+  it("opens the session on every package of a default focus list", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [200, { open: true }],
+      [200, outcome],
+    ]);
+    await runOp("m", "rename", {}, ["{P}", "{Q}"]);
+    expect(calls[1].body).toMatchObject({ focus: ["{P}", "{Q}"], policy: "connected" });
+  });
+  it("outside the focus: asks with the package names, widens the focus and retries once", async () => {
+    const refusal = { detail: "outside the focus", outside: ["{T}"] };
+    const calls = mockFetch([
+      [400, refusal],
+      [200, { qualified_name: "Model::core::common::types" }],
+      [200, { open: true, focus: ["{P}"], policy: "package" }],
+      [200, { open: true }],
+      [200, outcome],
+    ]);
+    const asked: string[] = [];
+    const ask = async (q: string) => {
+      asked.push(q);
+      return true;
+    };
+    await expect(runOp("m", "rename", {}, "{P}", ask)).resolves.toEqual(outcome);
+    expect(asked).toEqual([
+      "Model::core::common::types is outside this session's focus — widen to include it and retry?",
+    ]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/models/m/ops",
+      "GET /api/models/m/items/%7BT%7D",
+      "GET /api/models/m/session",
+      "POST /api/models/m/session",
+      "POST /api/models/m/ops",
+    ]);
+    expect(calls[3].body).toEqual({ refocus: true, focus: ["{P}", "{T}"], policy: "package" });
+  });
+  it("outside the focus, declined: the refusal surfaces and nothing is widened", async () => {
+    const calls = mockFetch([
+      [400, { detail: "outside the focus", outside: ["{T}"] }],
+      [200, { qualified_name: "Model::T" }],
+    ]);
+    const err = await runOp("m", "rename", {}, "{P}", async () => false).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.outside).toEqual(["{T}"]);
+    expect(calls).toHaveLength(2);
+  });
+  it("outside the focus again after widening: surfaces, no second prompt", async () => {
+    const refusal = { detail: "outside the focus", outside: ["{T}"] };
+    mockFetch([
+      [400, refusal],
+      [200, { qualified_name: "Model::T" }],
+      [200, { open: true, focus: ["{P}"], policy: "connected" }],
+      [200, { open: true }],
+      [400, refusal],
+    ]);
+    let asked = 0;
+    const ask = async () => {
+      asked++;
+      return true;
+    };
+    await expect(runOp("m", "rename", {}, "{P}", ask)).rejects.toThrow("outside the focus");
+    expect(asked).toBe(1);
   });
   it("retries the op once when the open lost a race with another session", async () => {
     const calls = mockFetch([

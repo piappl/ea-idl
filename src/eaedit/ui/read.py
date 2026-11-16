@@ -617,8 +617,20 @@ def _compartments(texts: list[CompartmentText]) -> list[Compartment]:
     return result
 
 
+def _showing_notes(objectstyle: str | None) -> str:
+    """The placement's ObjectStyle with its notes compartment on (``Notes=1``), as EA writes it for that option."""
+    kept = [kv for kv in (objectstyle or "").split(";") if kv and not kv.startswith("Notes=")]
+    return ";".join([*kept, "Notes=1"]) + ";"
+
+
 def _diagram_object(
-    session, row: Record, off: dict[Ref, int], diagram: Record, style, placed: set[Ref]
+    session,
+    row: Record,
+    off: dict[Ref, int],
+    diagram: Record,
+    style,
+    placed: set[Ref],
+    notes_on_shapes: bool = False,
 ) -> DiagramObject:
     element = shown_element(session, row)
     left, top, right, bottom = from_ea(row.values)
@@ -658,7 +670,8 @@ def _diagram_object(
         name=name or "",
         display_context=context,
         parent_name=parent_name,
-        objectstyle=objectstyle,
+        # "notes on shapes" (a view option of the UI): every class as if its placement showed its notes
+        objectstyle=_showing_notes(objectstyle) if notes_on_shapes and kind != "Note" else objectstyle,
         rect=(left, -top, right, -bottom),
         note=values.get("attr_note"),
         attributes=_shown_attributes(session, element, shows_inherited(objectstyle)),
@@ -716,8 +729,10 @@ def _editable(session, record: Record, rows: list[Record]) -> bool:
     return record.values.get("attr_diagram_type") != "Sequence" and all(k in CANVAS_KINDS for k in kinds)
 
 
-def diagram(session, guid: str) -> DiagramView:
-    """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count."""
+def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
+    """A diagram's objects with geometry, the lines between them and each object's off-diagram connector count.
+
+    ``notes_on_shapes`` (the diagram's view setting): every class shows its notes compartment."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
     this = Ref("t_diagram", record.key)
     index = index_for(session)
@@ -726,7 +741,10 @@ def diagram(session, guid: str) -> DiagramView:
     off = _off_counts(session, placed)
     # the same style render_working gives the server renderer
     style = render_style(session)
-    objects = [_diagram_object(session, r, off, record, style, placed) for r in rows]
+    objects = [_diagram_object(session, r, off, record, style, placed, notes_on_shapes) for r in rows]
+    # in drawing order, so the list is stable
+    packages = [_package_guid(session, record)]
+    packages += [_package_guid(session, e) for e in (shown_element(session, r) for r in rows) if e is not None]
     links = {link.values.get("attr_connectorid"): link for link in index.links_by_diagram.get(this, [])}
     hidden = {conn for conn, link in links.items() if link.values.get("attr_hidden")}
     lines = []
@@ -777,6 +795,7 @@ def diagram(session, guid: str) -> DiagramView:
         type=kind,
         stereotype=record.values.get("attr_stereotype"),
         package=_package_of(session, record) or "",
+        packages=[p for p in dict.fromkeys(packages) if p],
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
