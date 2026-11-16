@@ -98,10 +98,10 @@ test("drag a shape: one set_bounds, snapped; the position survives a reload", as
   await openDiagram(page);
   const before = await stored(request, IDENT_DIAGRAM, IDENTIFIER);
   expect(before).toEqual([286, 387, 376, 457]);
-  await drag(page, node(page, IDENTIFIER), 40, 0);
+  await drag(page, node(page, IDENTIFIER), 42, 0);
   await expect(pending(page)).toHaveText("● 1 pending");
   const after = await stored(request, IDENT_DIAGRAM, IDENTIFIER);
-  // 286 + 40 and 387 snapped to the 4 px grid; the size is kept
+  // 286 + 42 (on a grid line, not halfway between two) and 387 snapped to the 4 px grid; the size is kept
   expect(after).toEqual([328, 388, 418, 458]);
   await expect(node(page, IDENTIFIER).locator(".dg-node")).toHaveAttribute(
     "data-rect",
@@ -143,7 +143,7 @@ test("Esc during a drag puts the shape back and sends nothing", async ({ page, r
   await expect(shape.locator(".dg-node")).toHaveAttribute("data-rect", "286,387,376,457");
   expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([286, 387, 376, 457]);
   // a real move afterwards: once it is in, the change list holds it alone (the cancelled drag sent nothing)
-  await drag(page, shape, 40, 0);
+  await drag(page, shape, 42, 0);
   await expect
     .poll(async () => {
       const r = await request.get(`${API}/changes?token=${TOKEN}`);
@@ -362,7 +362,7 @@ test("two tabs: a move in one shows in the other", async ({ browser }) => {
       "data-rect",
       "286,387,376,457",
     );
-    await drag(a, node(a, IDENTIFIER), 40, 0);
+    await drag(a, node(a, IDENTIFIER), 42, 0); // 286 + 42: on a grid line
     await expect(node(b, IDENTIFIER).locator(".dg-node")).toHaveAttribute(
       "data-rect",
       "328,388,418,458",

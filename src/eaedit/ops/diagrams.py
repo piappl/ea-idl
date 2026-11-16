@@ -365,25 +365,43 @@ def place(
     return new_duid
 
 
+def _default_name(session, package: str, label: str) -> str:
+    """``New<label><n>``: ``n`` the first number no element in ``package`` has with that name."""
+    ref = session.find(package, kinds=("package",))
+    taken = {
+        r.values.get("attr_name") for r in session.working.records("t_object") if r.values.get("attr_package_id") == ref
+    }
+    base = "New" + re.sub(r"[^\w]|_", "", label)
+    n = 1
+    while f"{base}{n}" in taken:
+        n += 1
+    return f"{base}{n}"
+
+
 @operation("create_and_place")
 def create_and_place(
     session,
     diagram: str,
     package: str,
-    name: str,
+    name: str | None = None,
     type: str | None = None,
     stereotypes: Sequence[str] = (),
     rect: Sequence[int] | None = None,
     guid: str | None = None,
     at: Sequence[int] | None = None,
+    label: str | None = None,
 ) -> str:
     """An element created in ``package`` and placed on ``diagram`` as one operation: one log entry, one undo.
 
     ``stereotypes`` are applied in order (the first one as ``create_element`` takes it, so it can decide the type);
-    ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot). Returns the element's GUID."""
+    ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot). ``name`` None: ``New<label><n>``, ``label``
+    (else ``type``) with its letters and digits only, ``n`` the first number no element of the package uses.
+    Returns the element's GUID."""
     if rect is not None and at is not None:
         raise InvalidOperationError("pass rect or at, not both")
     _diagram(session, diagram)  # refused before anything is created
+    if not name:
+        name = _default_name(session, package, label or type or "Element")
     first = stereotypes[0] if stereotypes else None
     element = create_element(session, package=package, name=name, stereotype=first, type=type, guid=guid)
     for extra in stereotypes[1:]:

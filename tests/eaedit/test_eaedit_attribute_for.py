@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from eacore.records import Ref
-from eaedit import InvalidOperationError, Session
+from eaedit import InvalidOperationError, NotFoundError, Session
 from eaedit.ops import query
 from eaedit.resolve import find, guid_of
 
@@ -37,7 +37,7 @@ def test_attribute_for_a_new_association_is_named_after_the_target(nafv4_path, q
     assert len(session.log) == 2 and session.log[1].name == "add_attribute_for"
     session.undo()
     assert _get(session, conn).values["attr_destrole"] in (None, "")
-    with pytest.raises(Exception):
+    with pytest.raises(NotFoundError):
         _get(session, attr)
 
 

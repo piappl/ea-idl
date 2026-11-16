@@ -115,7 +115,7 @@ def _element_tool(
         icon=icon,
         kind="element",
         op="create_and_place",
-        args={"diagram": diagram, "package": package, "type": type, "stereotypes": stereotypes},
+        args={"diagram": diagram, "package": package, "type": type, "stereotypes": stereotypes, "label": label},
         verified=known and kind.verified,
     )
 

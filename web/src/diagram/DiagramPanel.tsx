@@ -19,7 +19,6 @@ import {
   errorMessage,
   getDiagram,
   getToolbox,
-  getTree,
   loadError,
   type Tool,
 } from "../api/client";
@@ -275,23 +274,8 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
 
   /** An element or note tool used at `at`: create it there, select it, and put the user in its name or text. */
   const create = async (t: Tool, at: XY) => {
-    const pkg = typeof t.args.package === "string" ? t.args.package : null;
-    let names = new Set<string>();
-    if (pkg) {
-      try {
-        // the package's names as they are now (not a cached tree that may lag an edit in another tab)
-        const kids = await qc.fetchQuery({
-          queryKey: ["tree", model, pkg],
-          queryFn: ({ signal }) => getTree(model, pkg, signal),
-          staleTime: 0,
-        });
-        names = new Set(kids.map((k) => k.name ?? ""));
-      } catch (e) {
-        flash(messageOf(e));
-        return;
-      }
-    }
-    const guid = await runOne(createOp(t, at, names));
+    // eaedit names a new element (New<label><n>) and sizes its shape
+    const guid = await runOne(createOp(t, at));
     if (!guid) return;
     await refresh();
     select({
@@ -303,19 +287,23 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   };
 
   /** Create one connector (or note link); the new connector is selected. */
-  const connect = async (o: PlannedOp) => {
+  const connect = async (o: PlannedOp, notice?: string) => {
     const guid = await runOne(o);
     if (!guid) return;
+    if (notice) flash(notice);
     await refresh();
     select({ guid, kind: "connector", diagram: view.guid });
   };
+  // the handle's release listener is registered once per drag: it calls the latest of these
+  const latest = useRef({ connect, hitOf });
+  latest.current = { connect, hitOf };
 
   /** A click on the canvas (`node`: the shape clicked, if any) while a tool is in use. */
   const clickTool = (node: string | null, e: ReactMouseEvent) => {
     const r = clickWithTool(tool, hitOf(node), toDiagram(e.clientX, e.clientY));
     setTool(r.state);
     if (r.action?.kind === "create") void create(r.action.tool, r.action.at);
-    else if (r.action?.kind === "connect") void connect(r.action.op);
+    else if (r.action?.kind === "connect") void connect(r.action.op, r.action.notice);
   };
 
   // Esc puts the tool down or drops the connector being drawn
@@ -323,7 +311,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   useEffect(() => {
     if (!busy) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || typing(e.target)) return;
       setTool(cancelTool());
       setLink(null);
     };
@@ -345,6 +333,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       setLink(null);
       if (!l) return;
       const under = document.elementFromPoint(e.clientX, e.clientY)?.closest(".react-flow__node");
+      const { connect, hitOf } = latest.current;
       const o = handleOp(l.source, hitOf(under?.getAttribute("data-id")), e.shiftKey);
       if (o) void connect(o);
     };
@@ -354,7 +343,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
-  });
+  }, [linking, setLink]);
 
   const startLink = (node: string, e: ReactPointerEvent) => {
     const hit = hitOf(node);

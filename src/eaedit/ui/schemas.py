@@ -364,8 +364,9 @@ class Tool(BaseModel):
     label: str
     icon: Icon
     kind: Literal["element", "note", "connector"]
-    #: The eaedit operation to run; the client adds what the user chose (``name``, ``rect``, or ``source`` and
-    #: ``target``) to ``args``.
+    #: The eaedit operation to run; the client adds what the user chose (``at``, the clicked point, or ``source``
+    #: and ``target``) to ``args``. An element tool's ``args`` carry ``label``: eaedit names the new element
+    #: ``New<label><n>``.
     op: str
     args: dict[str, Any]
     #: False when eaedit has no EA-made sample of the thing and warns when writing it.

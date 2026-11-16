@@ -81,7 +81,7 @@ export function Hint({ state, packageName }: { state: ToolState; packageName: st
           Select a class and drag its <b className="dg-accent">→</b> handle to another class to
           connect (Shift = generalization). Drag shapes to move. Pick a tool, then click the canvas.
           Drag classes from the tree onto the canvas. Click empty canvas for diagram properties.{" "}
-          <kbd>Del</kbd> hides from diagram.
+          <kbd>Del</kbd> hides from diagram, <kbd>Ctrl+Z</kbd> undo.
         </>
       )}
     </div>

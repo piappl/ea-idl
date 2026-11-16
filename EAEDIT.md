@@ -91,11 +91,12 @@ Notes:
 - `replace_stereotype(target, old, new)` removes `old` and adds `new` as one operation: one log entry, one undo,
   and if either half fails neither is kept (e.g. switching an element's IDL kind from `IDL::idlStruct` to
   `IDL::idlUnion`).
-- `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None)` creates an element in `package`
+- `create_and_place(diagram, package, name=None, type=None, stereotypes=(), rect=None)` creates an element in `package`
   and places it on `diagram` as one operation (one log entry, one undo; if either half fails neither is kept). The
   first stereotype is applied as `create_element` takes it (so it can decide the type), the rest as
   `add_stereotype`; `rect=None` puts it in `place`'s free spot, `at=[left, top]` instead of `rect` takes the default
-  size for the kind. Returns the element's GUID.
+  size for the kind. Without `name`, eaedit names it `New<label><n>` (`label`, else `type`, letters and digits
+  only; `n` the first number no element of the package uses). Returns the element's GUID.
 - `add_attribute_for(conn, name=None)` creates the attribute an Association stands for, on its source: named `name`,
   else the target role, else the target's name in lowerCamel; typed by the target; bounded by the target
   multiplicity. The target role is set to the name, so the attribute and the association are linked. One log entry,
@@ -200,7 +201,7 @@ byte for byte.
 | Diagrams | `create_diagram(owner, name, type)`, `update_diagram`, `delete_diagram` |
 | Objects | `place(diagram, element, rect=None, at=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram` |
 | Connectors | `show_connector`, `hide_connector` |
-| Creating on a diagram | `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None, at=None)` |
+| Creating on a diagram | `create_and_place(diagram, package, name=None, type=None, stereotypes=(), rect=None, at=None, label=None)` |
 | Notes | `add_note(diagram, text, rect=None, at=None)`, `set_note_text`, `link_note(note, target)` |
 | Sequence messages | `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
 | Layout | `layout(diagram, spec)`; `plan_layout(session, diagram, spec)` computes the same positions without staging |

@@ -1455,20 +1455,27 @@ button.chip.focus {
   position: absolute;
   z-index: 2;
   top: 50%;
-  right: -9px;
-  width: 14px;
-  height: 14px;
-  margin-top: -9px;
+  right: -12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -12px;
   border: 2px solid var(--panel);
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   cursor: crosshair;
   user-select: none;
+}
+
+.dg-handle svg {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* the line drawn from a handle to the pointer */

@@ -7,7 +7,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from eaedit import Session
+from eaedit import InvalidOperationError, Session
 from eaedit.changefile import replay
 from eaedit.diagrams.geometry import from_ea
 from eaedit.mcp.models import Models
@@ -424,10 +424,42 @@ def test_place_at_a_point(s):
 
 
 def test_place_refuses_a_rect_and_a_point_together(s):
-    with pytest.raises(Exception, match="rect or at"):
+    with pytest.raises(InvalidOperationError, match="rect or at"):
         s.place(IDENT, "Model::core::message::MessageHeader", rect=[0, 0, 90, 70], at=[1, 1])
 
 
 def test_place_refuses_a_negative_point(s):
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidOperationError, match="0 <= left"):
         s.place(IDENT, "Model::core::message::MessageHeader", at=[-4, 0])
+
+
+# --- a default name: eaedit picks New<label><n>, the first n unused in the package ---
+
+
+def _name(s, guid):
+    return s.working.resolve(s.find(guid, kinds=("element",))).values["attr_name"]
+
+
+def test_create_and_place_without_a_name_takes_the_first_unused_number(s):
+    s.create_element(DATA_PACKAGE, "NewStruct1", type="Class")
+    s.create_element(DATA_PACKAGE, "NewStruct3", type="Class")
+    a = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Struct", at=[400, 40]).guid
+    b = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Struct", at=[500, 40]).guid
+    assert (_name(s, a), _name(s, b)) == ("NewStruct2", "NewStruct4")
+
+
+def test_default_name_without_a_label_uses_the_type(s):
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", at=[400, 40]).guid
+    assert _name(s, guid) == "NewClass1"
+
+
+def test_default_name_keeps_letters_and_digits_of_the_label(s):
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Resource Artifact", at=[400, 40]).guid
+    assert _name(s, guid) == "NewResourceArtifact1"
+
+
+def test_toolbox_element_tools_carry_their_label(idl_client):
+    c, model = idl_client
+    tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
+    assert tools["idl:struct"]["args"]["label"] == "Struct"
+    assert tools["plain:Class"]["args"]["label"] == "Class"

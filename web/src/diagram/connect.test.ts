@@ -8,7 +8,7 @@ import {
   hintText,
   IDLE,
   linkOp,
-  newElementName,
+  NOTE_ONLY_LINKED,
   pickTool,
   placeAt,
 } from "./connect";
@@ -89,6 +89,16 @@ describe("tool state", () => {
     expect(clickWithTool(picked.state, N, O).action).toEqual({
       kind: "connect",
       op: { op: "link_note", args: { note: "{N}", target: "{A}" } },
+      notice: NOTE_ONLY_LINKED,
+    });
+  });
+
+  test("the NoteLink tool onto a note: no notice", () => {
+    const noteLink = { ...assoc, id: "connector:NoteLink", args: { type: "NoteLink" } };
+    const picked = clickWithTool(pickTool(IDLE, noteLink), A, O);
+    expect(clickWithTool(picked.state, N, O).action).toEqual({
+      kind: "connect",
+      op: { op: "link_note", args: { note: "{N}", target: "{A}" } },
     });
   });
 });
@@ -120,19 +130,14 @@ describe("handle", () => {
 });
 
 describe("create", () => {
-  test("first unused number among the package's names", () => {
-    expect(newElementName("Struct", new Set())).toBe("NewStruct1");
-    expect(newElementName("Struct", new Set(["NewStruct1", "NewStruct3"]))).toBe("NewStruct2");
-    expect(newElementName("Resource Artifact", new Set())).toBe("NewResourceArtifact1");
-  });
-  test("an element tool's op: the tool's args, the name, the point (snapped, never negative)", () => {
-    expect(createOp(struct, { x: 41.3, y: -7 }, new Set(["NewStruct1"]))).toEqual({
+  test("an element tool's op: the tool's args and the point (snapped, never negative); eaedit names it", () => {
+    expect(createOp(struct, { x: 41.3, y: -7 })).toEqual({
       op: "create_and_place",
-      args: { ...struct.args, name: "NewStruct2", at: [40, 0] },
+      args: { ...struct.args, at: [40, 0] },
     });
   });
   test("a note tool's op: empty text at the point", () => {
-    expect(createOp(note, { x: 10, y: 22 }, new Set())).toEqual({
+    expect(createOp(note, { x: 10, y: 22 })).toEqual({
       op: "add_note",
       args: { diagram: "{D}", text: "", at: [12, 24] },
     });

@@ -30,7 +30,10 @@ export const cancelTool = (): ToolState => IDLE;
 /** What a click with a tool asks for: an element or note created at a point, or one connector. */
 export type ToolAction =
   | { kind: "create"; tool: Tool; at: XY }
-  | { kind: "connect"; op: PlannedOp };
+  | { kind: "connect"; op: PlannedOp; notice?: string };
+
+/** Said when a connector tool of another type ends on a note: a note can only be linked. */
+export const NOTE_ONLY_LINKED = "a note can only be linked — created a note link";
 
 /**
  * A click on the canvas (`hit`: the shape under it, null for empty canvas; `at`: the diagram point) with the tool
@@ -49,7 +52,13 @@ export function clickWithTool(
   if (s.step === "armed")
     return { state: { step: "source", tool: s.tool, source: hit }, action: null };
   const op = linkOp(s.tool.args, s.source, hit);
-  return op ? { state: IDLE, action: { kind: "connect", op } } : { state: s, action: null };
+  if (!op) return { state: s, action: null };
+  const notice =
+    op.op === "link_note" && s.tool.args.type !== "NoteLink" ? NOTE_ONLY_LINKED : undefined;
+  return {
+    state: IDLE,
+    action: notice ? { kind: "connect", op, notice } : { kind: "connect", op },
+  };
 }
 
 /**
@@ -75,14 +84,6 @@ export function linkOp(
 export const handleOp = (source: Hit, target: Hit | null, shift: boolean): PlannedOp | null =>
   linkOp({ type: shift ? "Generalization" : "Association" }, source, target);
 
-/** `New<Label><n>`, n the first number no name in `names` (the package's) uses. */
-export function newElementName(label: string, names: Set<string>): string {
-  const base = `New${label.replace(/[^\p{L}\p{N}_]/gu, "")}`;
-  let n = 1;
-  while (names.has(`${base}${n}`)) n++;
-  return `${base}${n}`;
-}
-
 /** A diagram point as eaedit takes it (`at`): on the grid, never negative (eaedit refuses a negative left/top). */
 export const placeAt = (p: XY): [number, number] => [
   Math.max(0, snap(p.x)),
@@ -91,13 +92,13 @@ export const placeAt = (p: XY): [number, number] => [
 
 /**
  * The op an element or note tool runs for a click at `p`: the tool's op and args (what to create, on which
- * diagram, in which package) with the name and the point; eaedit sizes the shape for its kind. A note starts
- * empty; `names`: those in the diagram's package.
+ * diagram, in which package, the label eaedit names it after) with the point; eaedit names the element and sizes
+ * the shape for its kind. A note starts empty.
  */
-export function createOp(tool: Tool, p: XY, names: Set<string>): PlannedOp {
+export function createOp(tool: Tool, p: XY): PlannedOp {
   const at = placeAt(p);
   if (tool.kind === "note") return { op: tool.op, args: { ...tool.args, text: "", at } };
-  return { op: tool.op, args: { ...tool.args, name: newElementName(tool.label, names), at } };
+  return { op: tool.op, args: { ...tool.args, at } };
 }
 
 /** The hint for the tool in use (null: none, the canvas's general hint shows). */

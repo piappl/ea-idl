@@ -229,6 +229,35 @@ test("the Association tool: click the source (outlined), then the target", async
   await expect(node(page, STORE)).not.toHaveClass(/dg-source/);
 });
 
+test("an unverified connector type is created with eaedit's warning in the status bar", async ({
+  page,
+  request,
+}) => {
+  await placeStore(request, []);
+  await openIdentifier(page);
+  await connectors(page);
+  await page.locator("[data-tool='connector:Dependency']").click();
+  await node(page, STORE).locator(".dg-name").click();
+  await node(page, IDENTIFIER).locator(".dg-name").click();
+  await expect(notice(page)).toContainText("is unverified");
+  await expect(page.locator(".props .ptitle b")).toHaveText("Dependency");
+  expect(await changes(request)).toEqual(["place", "connect"]);
+});
+
+test("an Association tool ending on a note makes a note link and says so", async ({
+  page,
+  request,
+}) => {
+  await openIdentifier(page);
+  await connectors(page);
+  await page.locator("[data-tool='connector:Association']").click();
+  await node(page, IDENTIFIER).locator(".dg-name").click();
+  await page.locator(".react-flow__node-note").first().click();
+  await expect(notice(page)).toHaveText("a note can only be linked — created a note link");
+  await expect(page.locator(".props .ptitle b")).toHaveText("NoteLink");
+  expect(await changes(request)).toEqual(["link_note"]);
+});
+
 test("the handle onto a note links the note", async ({ page, request }) => {
   await openIdentifier(page);
   const note = page.locator(".react-flow__node-note").first();

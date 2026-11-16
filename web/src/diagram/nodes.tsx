@@ -1,4 +1,4 @@
-import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import { Handle, type Node, type NodeProps, Position, useStore } from "@xyflow/react";
 import {
   createContext,
   type KeyboardEvent,
@@ -103,10 +103,13 @@ function Badge({ node, count }: { node: string; count: number }) {
 /** The → handle on the right edge of a selected shape: drag it onto another shape to connect. */
 function LinkHandle({ node, selected }: { node: string; selected: boolean }) {
   const edit = useContext(CanvasEditContext);
+  // the same size on screen at any zoom (never smaller than drawn at 100 %)
+  const zoom = useStore((s) => s.transform[2]);
   if (!edit || !selected || edit.toolInUse) return null;
   return (
     <span
       className="dg-handle nodrag nopan"
+      style={zoom < 1 ? { transform: `scale(${1 / zoom})` } : undefined}
       title="Drag to another element: association (Shift = generalization)"
       role="img"
       aria-label="Connect"
@@ -116,7 +119,9 @@ function LinkHandle({ node, selected }: { node: string; selected: boolean }) {
         edit.startLink(node, e);
       }}
     >
-      →
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path d="M2 8h10M8 3.5 12.5 8 8 12.5" />
+      </svg>
     </span>
   );
 }
