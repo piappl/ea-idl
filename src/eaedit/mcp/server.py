@@ -283,7 +283,10 @@ def _notify(
     empty: _State = (None, 0, {})
     who = actor()
     for name in [*before, *(n for n in after if n not in before)]:
-        note = change_note(tool, before.get(name, empty), after.get(name, empty), who)
+        if name not in after:  # the call closed the model: its browsers learn it is gone
+            note = ChangeNote("session", [], who)
+        else:
+            note = change_note(tool, before.get(name, empty), after.get(name, empty), who)
         if note is None:
             continue
         try:
@@ -537,8 +540,7 @@ def build_server(
         """Close an open model. Staged edits are not lost: its working file stays, and opening the model again
         then open_session(resume=true) brings them back. Example: close_model(name="source")"""
         workspace = registry.get(name)
-        if workspace.session is not None:
-            end_session(name)
+        end_session(name)  # also with no session: an author browser would lose its model
         was_default = registry.default == name
         count = registry.close(name)
         text = f"closed {name}"
@@ -730,6 +732,12 @@ def build_server(
     def undo(model: str | None = None) -> str:
         """Take back the last edit of the open session. Example: undo()"""
         workspace = ws(model)
+        session = workspace.session
+        last = session.log[-1].actor if session is not None and session.log else None
+        if last and not last.startswith(f"{ACTOR}:") and last != ACTOR:
+            raise _Reply(
+                f"error: the last change is {last}'s, not an agent's: ask the person to undo it, or revert it in the UI"
+            )
         text = f"undid {workspace.undo()}"
         return text + "\n" + STALE if workspace.stale() else text
 

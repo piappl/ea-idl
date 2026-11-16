@@ -47,7 +47,7 @@ def _label(name: str) -> str:
 
 
 #: eaidl's default names for the implied stereotype and the package that implies it (``ConfigurationStereotypes``);
-#: eaedit may not import eaidl outside ``mcp/idl.py``.
+#: eaedit may not import eaidl outside ``mcp/idl.py`` and ``diagrams/render.py``.
 _DEFAULT_NAMES = SimpleNamespace(main_class="DataElement", package="DataModel")
 
 

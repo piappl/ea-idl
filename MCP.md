@@ -72,8 +72,13 @@ claude mcp add --transport http eaedit http://127.0.0.1:8765/mcp --header "Autho
 - Only the author's bearer token works: a cookie or `?token=` gives 401, the reviewer token 403. The Host and Origin
   must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (http origins only). `--no-mcp` removes `/mcp`, and a
   review-only server has none.
-- Ops are logged with the actor `mcp:<clientInfo.name>`.
-- While an author browser has the model open, `commit`, `discard`, `close_model` with a session open and
+- Ops are logged with the actor `mcp:<clientInfo.name>`; a client without a name is recorded as `mcp`.
+  `apply_changes` keeps the actors recorded in the package. `undo` refuses when the last change is a person's
+  (`ui`) and not an agent's.
+- The author token also reaches `/mcp`: through it `open_model(path=...)`, `apply_changes(path)`, `idl_configs` and
+  `out=` read and write any path the server user can. On a non-loopback `--host`, treat the author URL like a
+  password, and use `--no-mcp` on shared hosts.
+- While an author browser has the model open, `commit`, `discard`, `close_model` (with or without a session) and
   `open_session(resume=true)` on a stale session (a rebase) answer `error: awaiting review in the UI`. Ask the person
   to commit or discard in the browser.
 - The stdio server above is a separate process with its own session; it does not share the browser's.

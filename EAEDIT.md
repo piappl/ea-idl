@@ -184,7 +184,8 @@ Notes:
     same-named stereotype row of another connector base, as EA does, and then warns `wrong-base-type`.
   - Transition is an alias for StateFlow. Change files that recorded `Transition` replay as StateFlow.
   - Extend and Include are refused ("not verified: Extend/Include connect use cases; not supported yet"); nothing
-    is written.
+    is written. Old change files with `connect(type="Extend"/"Include")` now fail to replay with that "not verified"
+    error.
   - Aggregation and Composition write Connector_Type `Aggregation` with SubType `Weak` or `Strong` and
     `DestIsAggregate` 1 or 2. Their defaults are not checked against EA-made data, so they warn
     `unverified-default`.
@@ -731,13 +732,16 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
     the MCP URL under the others unless one of these applies.
   - The UI and the agents share one session per model, under one lock. Each agent operation records the actor
     `mcp:<clientInfo.name>`, which the review screen shows. The browser shows an "agent <name> edited N item(s)"
-    chip that opens the review screen, and the model list refreshes when an agent opens a model.
-  - While an author browser has the model open, the agent's commit, discard, `close_model` with a session open and
+    chip that opens the review screen, and the model list is refetched when the person opens the model switcher (it is not pushed).
+  - While an author browser has the model open, the agent's commit, discard, `close_model` (with or without a session) and
     resume that would rebase a stale session are refused with "awaiting review in the UI": the person in the
     browser decides. Reviewer browsers do not count.
   - stdio `eaedit-mcp` is unchanged and does not share the browser's session. See [MCP.md](./MCP.md#over-http).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
-  can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
+  can read and edit the model, so use it only on a network you trust. The author token also reaches `/mcp`, and
+  through it `open_model(path=...)`, `apply_changes(path)`, `idl_configs` and `out=` read and write any path the
+  server user can. On a non-loopback `--host`, treat the author URL like a password, and use `--no-mcp` on shared
+  hosts. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
   `--idl-config` and `--author` work as in the other commands.
 

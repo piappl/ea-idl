@@ -228,3 +228,52 @@ def test_commit_without_session_is_not_the_guard(qea_copy, nafv4_path, tmp_path)
     [(err, text)] = _run(build_server(ws, may_end_session=guard), [("commit", {})])
     assert err and "awaiting review" not in text and "session" in text, text
     assert asked == []
+
+
+def test_undo_refuses_a_persons_edit(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    ws.open_session([CORE])
+    ws.run("create_element", {"package": MSG, "name": "Thing"}, actor="ui")
+    results = _run(build_server(ws), [("undo", {})])
+    err, text = results[0]
+    assert err
+    assert text == "error: the last change is ui's, not an agent's: ask the person to undo it, or revert it in the UI"
+    assert len(ws.session.log) == 1
+
+
+def test_undo_takes_back_an_agents_edit(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    ws.open_session([CORE])
+    ws.run("create_element", {"package": MSG, "name": "Thing"}, actor="mcp:x")
+    results = _run(build_server(ws), [("undo", {})])
+    assert not results[0][0], results
+    assert ws.session.log == []
+
+
+def test_close_model_without_session_refused_while_author_attached(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    models = Models.of(ws)
+    [name] = models.names()
+    asked: list[str] = []
+
+    def guard(model: str) -> str | None:
+        asked.append(model)
+        return "awaiting review in the UI"
+
+    err, text = _run(build_server(models, may_end_session=guard), [("close_model", {"name": name})])[0]
+    assert err and "awaiting review in the UI" in text
+    assert models.names() == [name] and asked == [name]
+
+
+def test_close_model_without_session_announces_it(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    models = Models.of(ws)
+    [name] = models.names()
+    notes: list[tuple[str, ChangeNote]] = []
+    server = build_server(
+        models, on_change=lambda model, note: notes.append((model, note)), may_end_session=lambda model: None
+    )
+    err, text = _run(server, [("close_model", {"name": name})])[0]
+    assert not err, text
+    assert models.names() == []
+    assert [(m, n.type, n.touched) for m, n in notes] == [(name, "session", [])]
