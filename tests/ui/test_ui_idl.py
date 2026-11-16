@@ -86,6 +86,10 @@ def test_broken_config_is_an_error_not_a_500(model_copy, tmp_path):
     _open(client)
     diff = client.get(f"{API}/review/idl").json()["diffs"][0]
     assert diff["error"] and diff["unified"] == ""
+    _add(client)
+    review = client.get(f"{API}/review")
+    assert review.status_code == 200
+    assert review.json()["groups"]
 
 
 def test_unknown_item_is_404(idl_client):

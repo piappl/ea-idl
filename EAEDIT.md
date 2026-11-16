@@ -674,8 +674,8 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   It carries a reviewer token (random, or `EAEDIT_UI_REVIEW_TOKEN`; it must differ from the author token) that gives
   read-only access. A reviewer browses the model, opens diagrams and text views, and sees the review screen, but the
   page offers no edit (no toolbox, no Commit or Discard, read-only properties and text) and the server refuses every
-  write with 403 `read-only review link`, whatever the body: ops, session, commit, discard, revert, text apply and
-  view settings. Comments are the one write a reviewer may make. The author cookie name carrying the reviewer token
+  write with 403 `read-only review link`: ops, session, commit, discard, revert, text apply and
+  view settings (the role is checked after the body is parsed, so malformed JSON sent as `application/json` is a 422 first, and that reveals nothing). Comments are the one write a reviewer may make. The author cookie name carrying the reviewer token
   does not make an author: each cookie is checked against its own role's token. `GET /api/me` answers
   `{"role": "author"}` or `{"role": "reviewer"}`. A browser holds one role at a time: opening a link replaces the
   cookie of the other role, so the link opened last wins. The CLI adds a hint under the link: with a loopback
@@ -696,7 +696,7 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   reason; K later operation(s) not replayed") and the operations before it are reviewed. Comments go to
   `changes.comments.yaml` beside the change file, which `apply_changes` and `eaedit apply` ignore; the package
   banner shows the package name.
-- A model opened read-only refuses view settings (`PUT .../view`) as it refuses any write; it used to write the side file.
+- A model opened read-only refuses view settings (`PUT .../view`) as it refuses any write; it used to write the side file. Comments are the exception: a read-only model and a review-only session take them, because they never go into the model. A comments side file that cannot be written is a 409 naming the file.
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
@@ -868,7 +868,7 @@ session the author is editing and refreshes with every change.
   only that change's items are marked. A diagram missing on one side says so. Diagrams drawn only as server SVG
   (sequence diagrams, diagrams with other element kinds) have no before/after: a note says so.
 - **Generated IDL** (with `--idl-config`): the properties of an element or attribute show the IDL eaidl generates for
-  it, and the review shows an IDL diff per config, before and after the session. The server caches each result per
+  it (from the first config only; the response names that config), and the review shows an IDL diff per config. Its "before" is the model file as it is on disk, not the session start as in the diagram review, so if the file changed on disk during the session the IDL diff can include those changes. The server caches each result per
   session version and generates outside the app lock, so editing and reading go on while it runs; concurrent asks
   for the same result share one run. An eaidl error is shown as text in place of the IDL, and the rest of the
   review keeps working.

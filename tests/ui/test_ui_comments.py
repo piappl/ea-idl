@@ -192,3 +192,13 @@ def test_concurrent_posts_lose_none(roles_app):
         with httpx.Client(base_url=base, cookies=cookies) as c:
             texts = sorted(x["text"] for x in c.get(f"{API}/comments").json())
     assert texts == sorted(f"comment {i}" for i in range(40))
+
+
+def test_an_unwritable_side_file_is_a_readable_409(author, monkeypatch):
+    def refuse(path, data):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(comments_module, "write_yaml", refuse)
+    r = _post(author, {"guid": STORE})
+    assert r.status_code == 409
+    assert "could not be written" in r.json()["detail"] and "comments.yaml" in r.json()["detail"]

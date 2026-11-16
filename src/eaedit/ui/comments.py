@@ -8,6 +8,9 @@ review-only session next to the change package it reviews (``<change file stem>.
 A comment on a change of a review-only session must name one of the package's changes (the log never changes there).
 In a live session the target is only checked for its shape: a change may be undone (its serial goes) and an element
 deleted after it was commented on, and the comment stays all the same.
+
+Comments are allowed next to a read-only model and in a review-only session: they are the one write such a model
+takes, because they never go into the model. A side file that cannot be written is a 409 naming the file.
 """
 
 from __future__ import annotations
@@ -96,7 +99,10 @@ def post_comment(request: Request, model: str, body: CommentIn) -> Comment:
             id=uuid.uuid4().hex, target=body.target, author=body.name, at=datetime.now(UTC), text=body.text
         )
         comments.append(comment)
-        write_yaml(path, {"comments": [c.model_dump(mode="json") for c in comments]})
+        try:
+            write_yaml(path, {"comments": [c.model_dump(mode="json") for c in comments]})
+        except OSError as exc:
+            raise HTTPException(409, detail=f"{path.name} could not be written: {exc.strerror or exc}") from None
         touched = [body.target.guid] if isinstance(body.target, ItemTarget) else []
         request.app.state.events.emit(model, "comment", touched, ACTOR)
         return comment
