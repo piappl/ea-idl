@@ -477,8 +477,15 @@ class TextPlanRequest(BaseModel):
 
 
 class TextApplyOutcome(BaseModel):
-    #: Plan items applied (one ``batch`` operation in all).
+    #: How many plan items ran (``PlanResult.items`` without the conflicts), all in one ``batch`` operation; an
+    #: item may hold several operations, and adding an attribute can plan a create and an attribute-order update.
     applied: int
     conflicts: list[PlanItemOut]
     #: The batch's outcome; None when nothing was left to apply.
     outcome: OpOutcome | None
+
+
+class TextRefusal(Refusal):
+    """Why a text was not applied: its errors, with a one-line summary in ``detail``."""
+
+    errors: list[TextErrorOut] = []

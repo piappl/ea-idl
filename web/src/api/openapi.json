@@ -1965,6 +1965,47 @@
         "title": "TextPlanRequest",
         "type": "object"
       },
+      "TextRefusal": {
+        "description": "Why a text was not applied: its errors, with a one-line summary in ``detail``.",
+        "properties": {
+          "depends_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TextErrorOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "outside": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outside",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "TextRefusal",
+        "type": "object"
+      },
       "TextView": {
         "properties": {
           "base": {
@@ -3411,11 +3452,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/TextRefusal"
                 }
               }
             },
-            "description": "eaedit refused the op"
+            "description": "the text has errors, or eaedit refused an op"
           },
           "409": {
             "description": "no session"

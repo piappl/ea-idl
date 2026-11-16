@@ -1073,6 +1073,26 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * TextRefusal
+         * @description Why a text was not applied: its errors, with a one-line summary in ``detail``.
+         */
+        TextRefusal: {
+            /** Depends On */
+            depends_on?: number | null;
+            /** Detail */
+            detail: string;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["TextErrorOut"][];
+            /**
+             * Outside
+             * @default []
+             */
+            outside: string[];
+        };
         /** TextView */
         TextView: {
             /** Base */
@@ -1973,13 +1993,13 @@ export interface operations {
                     "application/json": components["schemas"]["TextApplyOutcome"];
                 };
             };
-            /** @description eaedit refused the op */
+            /** @description the text has errors, or eaedit refused an op */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Refusal"];
+                    "application/json": components["schemas"]["TextRefusal"];
                 };
             };
             /** @description no session */

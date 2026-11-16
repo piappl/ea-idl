@@ -23,7 +23,7 @@ from eaedit.text import (
 )
 from eaedit.ui import changes
 from eaedit.ui.app import Refused, with_session
-from eaedit.ui.edit import ACTOR, REFUSED, _emit, _guids, _refused, _session, with_workspace
+from eaedit.ui.edit import ACTOR, _emit, _guids, _refused, _session, with_workspace
 from eaedit.ui.schemas import (
     OpOutcome,
     PlanItemOut,
@@ -31,6 +31,7 @@ from eaedit.ui.schemas import (
     TextApplyOutcome,
     TextErrorOut,
     TextPlanRequest,
+    TextRefusal,
     TextView,
 )
 
@@ -82,7 +83,10 @@ def plan_text(request: Request, model: str, scope: Scope, guid: str, body: TextP
 @router.post(
     "/apply",
     response_model=TextApplyOutcome,
-    responses={409: {"description": "no session"}, **REFUSED},
+    responses={
+        409: {"description": "no session"},
+        400: {"model": TextRefusal, "description": "the text has errors, or eaedit refused an op"},
+    },
 )
 def apply_text(request: Request, model: str, scope: Scope, guid: str, body: TextPlanRequest) -> TextApplyOutcome:
     """Plan the text again under the lock and run every item without a conflict as ONE ``batch``. Errors in the
@@ -93,7 +97,7 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
         result = _plan(session, scope, guid, body)
         if result.errors:
             detail = "; ".join(f"line {e.line}: {e.message}" for e in result.errors)
-            raise Refused(f"the text has errors: {detail}")
+            raise Refused(f"the text has errors: {detail}", errors=[_error(e).model_dump() for e in result.errors])
         conflicts = [_item(i) for i in result.conflicts]
         ops = batch_ops(result.items)
         if not ops:
