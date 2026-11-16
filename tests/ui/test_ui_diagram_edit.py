@@ -463,3 +463,21 @@ def test_toolbox_element_tools_carry_their_label(idl_client):
     tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
     assert tools["idl:struct"]["args"]["label"] == "Struct"
     assert tools["plain:Class"]["args"]["label"] == "Class"
+
+
+def test_a_default_name_is_logged_so_replay_onto_another_base_keeps_it(s, tmp_path):
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Struct", at=[400, 40]).guid
+    assert s.log[0].args["name"] == "NewStruct1"
+    log = list(s.log)
+    model = tmp_path / "other.qea"
+    shutil.copy(DATA / "nafv4.qea", model)
+    other = Session.open(model, focus=[], policy="off")
+    other.create_element(DATA_PACKAGE, "NewStruct1", type="Class")  # base B already has the name
+    replay(other, log)
+    assert _name(other, guid) == "NewStruct1"  # as recorded, not NewStruct2
+
+
+def test_default_name_counts_elements_only_not_sub_packages(s):
+    s.create_package(DATA_PACKAGE, "NewStruct1")
+    guid = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Struct", at=[400, 40]).guid
+    assert _name(s, guid) == "NewStruct1"

@@ -89,6 +89,8 @@ class _Running:
     at: datetime
     created: list[str]
     minted: list[str] = field(default_factory=list)
+    #: Arguments the operation decided itself (a default name), logged in place of what the caller passed.
+    resolved: dict[str, Any] = field(default_factory=dict)
 
 
 def _clone(record: Record) -> Record:
@@ -287,6 +289,13 @@ class Session:
     def created(self, guid: str) -> None:
         self._current().created.append(guid)
 
+    def resolved(self, key: str, value: Any) -> None:
+        """Log argument ``key`` of the running operation as ``value``: what it decided itself (a default name), so
+        replay reproduces it instead of deciding again against another model. Only an argument the top-level
+        operation takes is recorded."""
+        op = self._current()
+        op.resolved.setdefault(key, value)
+
     def new_guid(self) -> str:
         """The GUID for a new record: the next queued one, else a fresh one. Ops mint every GUID here."""
         op = self._current()
@@ -348,6 +357,10 @@ class Session:
             self._guid_queue = []
         if op.created and "guid" not in args and _takes_guid(fn):
             args["guid"] = op.created[0]
+        params = inspect.signature(fn).parameters
+        for key, value in op.resolved.items():
+            if key in params:
+                args[key] = _plain(value, f"{name}: argument {key!r}")
         self.log.append(LoggedOp(name, args, op.at, list(op.minted), actor))
         self._done.append(_Done(op.journal, op.warnings))
         self.warnings.extend(op.warnings)

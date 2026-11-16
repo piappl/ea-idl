@@ -366,10 +366,13 @@ def place(
 
 
 def _default_name(session, package: str, label: str) -> str:
-    """``New<label><n>``: ``n`` the first number no element in ``package`` has with that name."""
+    """``New<label><n>``: ``n`` the first number no element in ``package`` has with that name (its elements only: a
+    sub-package's object row and the package's diagrams do not count)."""
     ref = session.find(package, kinds=("package",))
     taken = {
-        r.values.get("attr_name") for r in session.working.records("t_object") if r.values.get("attr_package_id") == ref
+        r.values.get("attr_name")
+        for r in session.working.records("t_object")
+        if r.values.get("attr_package_id") == ref and r.values.get("attr_object_type") != "Package"
     }
     base = "New" + re.sub(r"[^\w]|_", "", label)
     n = 1
@@ -402,6 +405,7 @@ def create_and_place(
     _diagram(session, diagram)  # refused before anything is created
     if not name:
         name = _default_name(session, package, label or type or "Element")
+        session.resolved("name", name)  # logged: replay names it the same on any base
     first = stereotypes[0] if stereotypes else None
     element = create_element(session, package=package, name=name, stereotype=first, type=type, guid=guid)
     for extra in stereotypes[1:]:
