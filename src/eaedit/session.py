@@ -433,6 +433,40 @@ class Session:
         self.warnings = [w for w in self.warnings if id(w) not in undone]
         return self.log.pop()
 
+    def revert(self, index: int) -> LoggedOp:
+        """Take back logged operation ``index`` (0-based, any actor) as if it had never run, and return it.
+
+        The operations after it are taken back too (their journals) and replayed with their logged times, GUIDs,
+        resolved arguments and actors under the session's scope and follow-on rules; the operations before it stay
+        as they ran. If a later operation no longer applies (it named what the reverted one created, say), this
+        raises ``InvalidOperationError("change <n> (<op>) depends on it: ...")`` with ``n`` counted from 1, and the
+        session is exactly as before: the same working copy, log, warnings and version."""
+        from eaedit.changefile import replay  # the change file layer builds on this module
+
+        if self._running is not None:
+            raise InvalidOperationError("revert called while an operation is running")
+        if not 0 <= index < len(self.log):
+            raise NotFoundError(f"no change {index} to revert (the session has {len(self.log)})")
+        saved = (self.working, self.log, self._done, self.warnings, self.version, dict(self._last_rid))
+        reverted, later = self.log[index], self.log[index + 1 :]
+        number, op = None, None
+        try:
+            undone = {id(w) for done in self._done[index:] for w in done.warnings}
+            self.working = self.working.copy()
+            for done in reversed(self._done[index:]):
+                self._rollback(done.journal)
+            self.log, self._done = self.log[:index], self._done[:index]
+            self.warnings = [w for w in self.warnings if id(w) not in undone]
+            for number, op in enumerate(later, index + 2):
+                replay(self, [op])
+        except BaseException as exc:
+            self.working, self.log, self._done, self.warnings, self.version, self._last_rid = saved
+            if op is None or not isinstance(exc, Exception):
+                raise
+            raise InvalidOperationError(f"change {number} ({op.name}) depends on it: {exc}") from None
+        self.version += 1  # already past the saved one (rollbacks and replays count); one more for the revert
+        return reverted
+
     # --- queries (read the working copy; not operations, so not logged) ---
 
     def get(self, identifier: str) -> dict:

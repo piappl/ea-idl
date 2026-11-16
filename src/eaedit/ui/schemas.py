@@ -323,7 +323,7 @@ class ChangeEntry(BaseModel):
     touched: list[str]
 
 
-EventType = Literal["op", "undo", "session", "commit", "discard", "stale", "view"]
+EventType = Literal["op", "undo", "revert", "session", "commit", "discard", "stale", "view"]
 
 
 class TagInfo(BaseModel):

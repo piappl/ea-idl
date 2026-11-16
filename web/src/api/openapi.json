@@ -1098,6 +1098,7 @@
             "enum": [
               "op",
               "undo",
+              "revert",
               "session",
               "commit",
               "discard",
@@ -2644,6 +2645,71 @@
           }
         },
         "summary": "Undo Op"
+      }
+    },
+    "/api/models/{model}/ops/{index}/revert": {
+      "post": {
+        "description": "Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A\nlater change that depends on it refuses the revert (a 400 naming that change) and nothing changes.",
+        "operationId": "revert_op_api_models__model__ops__index__revert_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "eaedit refused the op"
+          },
+          "404": {
+            "description": "no change at that index"
+          },
+          "409": {
+            "description": "no session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revert Op"
       }
     },
     "/api/models/{model}/session": {

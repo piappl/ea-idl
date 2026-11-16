@@ -1,5 +1,5 @@
-"""Editing routes: the working session, operations run as actor ``ui``, undo of the browser's own edits, commit,
-discard, the change list and the change-event stream.
+"""Editing routes: the working session, operations run as actor ``ui``, undo of the browser's own edits, revert of
+any change, commit, discard, the change list and the change-event stream.
 
 Every write runs under the app lock in the request thread (``with_workspace``) and publishes its event before
 releasing it, so events reach the browsers in the order the edits were made.
@@ -362,6 +362,33 @@ def undo_op(request: Request, model: str) -> OpOutcome:
         workspace.undo()
         _emit(request, model, "undo", touched)
         return OpOutcome(index=index, guid=guid, warnings=[], touched=touched)
+
+    return with_workspace(request, model, run)
+
+
+@router.post(
+    "/ops/{index}/revert",
+    response_model=SessionInfo,
+    responses={404: {"description": "no change at that index"}, 409: {"description": "no session"}, **REFUSED},
+)
+def revert_op(request: Request, model: str, index: int) -> SessionInfo:
+    """Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A
+    later change that depends on it refuses the revert (a 400 naming that change) and nothing changes."""
+
+    def run(workspace: Workspace) -> SessionInfo:
+        session = _session(workspace)
+        if not 0 <= index < len(session.log):
+            raise HTTPException(404, detail=f"no change {index} (the session has {len(session.log)})")
+        op = session.log[index]
+        # before (a created item still stands) and after (a deleted one stands again) the revert
+        before = changes.with_neighbours(session, [*op.created, *changes.arg_guids(session, op.args)])
+        try:
+            workspace.revert(index)
+        except EaeditError as exc:
+            raise _refused(session, exc) from None
+        after = changes.with_neighbours(session, changes.arg_guids(session, op.args))
+        _emit(request, model, "revert", changes.merge([*before, *after]))
+        return _info(workspace)
 
     return with_workspace(request, model, run)
 

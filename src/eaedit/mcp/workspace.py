@@ -348,6 +348,13 @@ class Workspace:
         self.save()
         return undone.name
 
+    def revert(self, index: int) -> LoggedOp:
+        """Take back logged operation ``index`` whoever ran it (``Session.revert``) and save the working file; a
+        refusal leaves both as they were."""
+        reverted = self.require_session().revert(index)
+        self.save()
+        return reverted
+
     def stale(self) -> bool:
         """The model file differs from what it was when the session opened."""
         if self._session is None:

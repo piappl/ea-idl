@@ -142,7 +142,9 @@ Checks: `check` (integrity issues the session adds, or the model's errors), `idl
 Actors: each logged operation can carry an `actor`, the client that ran it. The browser UI (`eaedit serve`) records
 `ui`; operations run through `edit` carry none. The actor is saved in the working file and the change package's
 `changes.yaml` and is what lets the UI undo only its own last edit. The `undo` tool takes back the last
-operation whoever ran it; only the UI's undo is limited to its own.
+operation whoever ran it; only the UI's undo is limited to its own. The UI can also revert any one change,
+an agent's included (`Workspace.revert`, [EAEDIT.md](./EAEDIT.md#browser-ui)): the working file is rewritten without
+it.
 
 Nothing is written to the model except by `commit` and by the commit that follows `apply_changes`.
 

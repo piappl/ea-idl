@@ -21,7 +21,12 @@ print(s.preview().report)   # what would change, new integrity issues, warnings
 s.commit()                  # one transaction; nothing is written before this
 ```
 
-Operations return an `OpResult` (`guid`, `warnings`). `s.undo()` reverts the last operation.
+Operations return an `OpResult` (`guid`, `warnings`). `s.undo()` reverts the last operation. `s.revert(i)` takes
+back logged operation `i` (0-based, any operation, whoever ran it) as if it had never run: the operations after it
+are taken back and replayed with their logged times, GUIDs, arguments and actors, under the session's focus and
+policy. When a later operation no longer applies (it renames the element the reverted one created, say), the revert
+is refused with `change <n> (<op>) depends on it: <reason>` (`n` counted from 1) and the session is left exactly as
+it was. The log shrinks by one: a revert is not logged as an operation of its own.
 
 ```bash
 uv run eaedit preview model.qea changes.yaml -c profile.xml --focus Model::Demo   # model is not written
@@ -516,7 +521,11 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
   refused with a message and nothing is taken back.
-- **Live updates.** The server pushes an event for every operation, undo, session open, commit and discard, so other
+- **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index` as
+  `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the session info and
+  pushes a `revert` event. A later change that depends on it refuses the revert with a 400 naming that change, and
+  nothing changes; an index the session does not have is a 404. (The change list that offers it comes later.)
+- **Live updates.** The server pushes an event for every operation, undo, revert, session open, commit and discard, so other
   tabs show changes without a reload. Items that are new or changed in the session are labelled green or amber. An
   agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the same
   working file: its operations are not pushed to the browser (nor the browser's to it), and both sessions write the

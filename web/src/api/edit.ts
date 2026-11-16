@@ -29,6 +29,13 @@ export const commit = (model: string, expectedPending?: number): Promise<CommitO
 export const discard = (model: string, expectedPending?: number) =>
   discardSession(model, expectedPending);
 
+/**
+ * Revert change `index` (as `getChanges` numbers them), whoever made it, as if it had never run. The server
+ * answers 400 naming the later change that depends on it (nothing changes then), 404 for no such change.
+ */
+export const revert = (model: string, index: number) =>
+  send<SessionInfo>("POST", `${m(model)}/ops/${index}/revert`);
+
 /** Undo the user's own last edit; the server answers 409 when the last change is not theirs. */
 export const undo = (model: string) => send<OpOutcome>("POST", `${m(model)}/ops/undo`);
 

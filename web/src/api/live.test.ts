@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./client";
-import { previewOp, runOp } from "./edit";
+import { previewOp, revert, runOp } from "./edit";
 import { backoffMs, keysFor } from "./live";
 
 type Call = { method: string; url: string; body?: unknown };
@@ -52,6 +52,17 @@ describe("keysFor", () => {
   });
   it("without touched guids on an undo, invalidates all items", () => {
     expect(keysFor(ev("undo"))).toContainEqual(["item", "m"]);
+  });
+  it("a revert invalidates like an op: the model's broad keys and the items it names", () => {
+    expect(keysFor(ev("revert", ["{A}"]))).toEqual(keysFor(ev("op", ["{A}"])));
+  });
+});
+
+describe("revert", () => {
+  it("posts to the change's revert route", async () => {
+    const calls = mockFetch([[200, { open: true }]]);
+    await revert("m", 3);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/models/m/ops/3/revert"]);
   });
 });
 

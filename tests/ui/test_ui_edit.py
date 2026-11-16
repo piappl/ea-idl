@@ -705,3 +705,55 @@ def test_plain_type_name_resolves_on_the_server(client, model_copy, monkeypatch)
     for typed in (STORE, store, "long"):
         assert op("update_attribute", attr=attr, type=typed).status_code == 200
         assert sent[-1] == typed
+
+
+def test_revert_any_change(client, model_copy, monkeypatch):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    _workspace(client.app).run("update_element", {"el": store, "notes": "by an agent"}, actor="mcp:x")
+    events = []
+    monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
+    r = client.post(f"{API}/ops/0/revert")
+    assert r.status_code == 200, r.text
+    info = r.json()
+    assert info["open"] and info["pending"] == 1 and info["undoable"] is False
+    item = client.get(f"{API}/items/{store}").json()
+    assert item["name"] == "Store" and item["notes"] == "by an agent"
+    [(model, type_, touched, actor)] = events
+    assert (model, type_, actor) == ("nafv4", "revert", "ui") and store in touched
+    saved = yaml.safe_load(_workspace(client.app).working_file.read_text())
+    assert [op["actor"] for op in saved["ops"]] == ["mcp:x"]
+    # the agent's change too
+    assert client.post(f"{API}/ops/0/revert").status_code == 200
+    assert client.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_revert_refused_names_the_dependent_change(client, model_copy, monkeypatch):
+    _open(client)
+    r = client.post(f"{API}/ops", json={"op": "create_element", "args": {"package": DATA, "name": "Fresh"}})
+    assert r.status_code == 200, r.text
+    fresh = r.json()["guid"]
+    _rename(client, fresh, "Renamed")
+    working = _workspace(client.app).working_file.read_text()
+    events = []
+    monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
+    r = client.post(f"{API}/ops/0/revert")
+    assert r.status_code == 400
+    assert r.json()["detail"].startswith("change 2 (update_element) depends on it: ")
+    assert events == []
+    assert _workspace(client.app).working_file.read_text() == working
+    assert client.get(f"{API}/session").json()["pending"] == 2
+    assert client.get(f"{API}/items/{fresh}").json()["name"] == "Renamed"
+
+
+def test_revert_unknown_index_404(client, model_copy):
+    _open(client)
+    _rename(client, _guid(model_copy, STORE), "Shop")
+    r = client.post(f"{API}/ops/1/revert")
+    assert r.status_code == 404
+    assert "no change 1" in r.json()["detail"]
+
+
+def test_revert_without_session_409(client):
+    assert client.post(f"{API}/ops/0/revert").status_code == 409

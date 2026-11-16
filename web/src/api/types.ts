@@ -236,6 +236,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/ops/{index}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Op
+         * @description Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A
+         *     later change that depends on it refuses the revert (a 400 naming that change) and nothing changes.
+         */
+        post: operations["revert_op_api_models__model__ops__index__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/session": {
         parameters: {
             query?: never;
@@ -688,7 +709,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "op" | "undo" | "session" | "commit" | "discard" | "stale" | "view";
+            type: "op" | "undo" | "revert" | "session" | "commit" | "discard" | "stale" | "view";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1459,6 +1480,61 @@ export interface operations {
                 };
             };
             /** @description nothing to undo, or not yours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_op_api_models__model__ops__index__revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description eaedit refused the op */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refusal"];
+                };
+            };
+            /** @description no change at that index */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no session */
             409: {
                 headers: {
                     [name: string]: unknown;
