@@ -45,7 +45,9 @@ def _error(e: TextError) -> TextErrorOut:
 
 
 def _item(i: PlanItem) -> PlanItemOut:
-    return PlanItemOut(kind=i.kind, target=i.target, summary=i.summary, ops=i.ops, line=i.line, flip=i.flip)
+    return PlanItemOut(
+        kind=i.kind, target=i.target, summary=i.summary, ops=i.ops, line=i.line, flip=i.flip, flip_label=i.flip_label
+    )
 
 
 def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> PlanResult:
@@ -65,13 +67,32 @@ def _result(result: PlanResult) -> PlanResultOut:
     )
 
 
+def _view(session, scope: str, guid: str) -> TextView:
+    built = build_package(session, guid) if scope == "package" else build_diagram(session, guid)
+    return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
+
+
+def _created(items: list[PlanItem]) -> int:
+    """How many classes and typedefs ``items`` create (an attribute or literal is added, not created)."""
+    return sum(1 for i in items if i.kind == "create" and any(op["op"] == "create_element" for op in i.ops))
+
+
+def _next_base(view: TextView, conflicts: list[PlanItem], base: dict[str, str]) -> dict[str, str]:
+    """``view``'s fingerprints, but a conflicting item's as in ``base`` (left out when ``base`` has none)."""
+    result = dict(view.base)
+    for c in conflicts:
+        if c.base_key is None:
+            continue
+        if c.base_key in base:
+            result[c.base_key] = base[c.base_key]
+        else:
+            result.pop(c.base_key, None)
+    return result
+
+
 @router.get("", response_model=TextView)
 def get_text(request: Request, model: str, scope: Scope, guid: str) -> TextView:
-    def run(session) -> TextView:
-        built = build_package(session, guid) if scope == "package" else build_diagram(session, guid)
-        return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
-
-    return with_session(request, model, run)
+    return with_session(request, model, lambda session: _view(session, scope, guid))
 
 
 @router.post("/plan", response_model=PlanResultOut)
@@ -100,8 +121,20 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
             raise Refused(f"the text has errors: {detail}", errors=[_error(e).model_dump() for e in result.errors])
         conflicts = [_item(i) for i in result.conflicts]
         ops = batch_ops(result.items)
+
+        def outcome_of(applied: int, outcome: OpOutcome | None) -> TextApplyOutcome:
+            view = _view(session, scope, guid)
+            return TextApplyOutcome(
+                applied=applied,
+                conflicts=conflicts,
+                outcome=outcome,
+                created=_created(result.items) if applied else 0,
+                text=view.text,
+                base=_next_base(view, result.conflicts, body.base),
+            )
+
         if not ops:
-            return TextApplyOutcome(applied=0, conflicts=conflicts, outcome=None)
+            return outcome_of(0, None)
         try:
             ran = workspace.run("batch", {"ops": ops}, actor=ACTOR)
         except EaeditError as exc:
@@ -116,6 +149,6 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
             warnings=[str(w) for w in ran.warnings],
             touched=touched,
         )
-        return TextApplyOutcome(applied=len(result.items), conflicts=conflicts, outcome=outcome)
+        return outcome_of(len(result.items), outcome)
 
     return with_workspace(request, model, run)

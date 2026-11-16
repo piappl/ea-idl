@@ -9,6 +9,7 @@ beforeEach(() => {
     activeDiagram: null,
     openTexts: [],
     activeText: null,
+    editedTexts: [],
   });
 });
 
@@ -70,4 +71,21 @@ test("openText opens a text tab once and shows it; a diagram shown after it take
   expect(s.activeText).toBeNull();
   s.setModel("other");
   expect(useUi.getState().openTexts).toEqual([]);
+});
+
+test("edited texts are tracked until saved or closed", () => {
+  const ui = useUi.getState();
+  ui.openText("package", "p");
+  ui.openText("package", "q");
+  ui.setTextEdited("package:p", true);
+  ui.setTextEdited("package:p", true);
+  ui.setTextEdited("package:q", true);
+  expect(useUi.getState().editedTexts).toEqual(["package:p", "package:q"]);
+  ui.setTextEdited("package:q", false);
+  expect(useUi.getState().editedTexts).toEqual(["package:p"]);
+  ui.closeText("package:p");
+  expect(useUi.getState().editedTexts).toEqual([]);
+  ui.setTextEdited("package:q", true);
+  ui.setModel("m3");
+  expect(useUi.getState().editedTexts).toEqual([]);
 });

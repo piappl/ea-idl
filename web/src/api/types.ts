@@ -887,6 +887,8 @@ export interface components {
         PlanItemOut: {
             /** Flip */
             flip?: string | null;
+            /** Flip Label */
+            flip_label?: string | null;
             /**
              * Kind
              * @enum {string}
@@ -1036,9 +1038,20 @@ export interface components {
         TextApplyOutcome: {
             /** Applied */
             applied: number;
+            /** Base */
+            base: {
+                [key: string]: string;
+            };
             /** Conflicts */
             conflicts: components["schemas"]["PlanItemOut"][];
+            /**
+             * Created
+             * @default 0
+             */
+            created: number;
             outcome: components["schemas"]["OpOutcome"] | null;
+            /** Text */
+            text: string;
         };
         /**
          * TextErrorOut

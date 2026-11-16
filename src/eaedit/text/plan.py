@@ -63,6 +63,13 @@ UNKNOWN_SECTION = 'unknown package section "{}"'
 NOT_ON_DIAGRAM = "{} exists in {} but is not on this diagram – drag it on, or rename"
 CONFLICT = "! {} changed in the model since the text was loaded"
 
+#: What flipping an item does, for the button offering it.
+FLIP_SPLIT = "as delete + add"
+FLIP_NEW_CLASS = "as new class (old stays)"
+FLIP_RENAME = "as rename"
+FLIP_OFF = "turn off"
+FLIP_ON = "turn on"
+
 
 @dataclass
 class PlanItem:
@@ -77,6 +84,11 @@ class PlanItem:
     flip: str | None = None
     #: How many of ``ops`` must run before any other item's (creating or renaming what others refer to).
     early: int = field(default=0, repr=False, compare=False)
+    #: What passing ``flip`` back does (``FLIP_SPLIT`` …), for the button offering it; None without a flip.
+    flip_label: str | None = None
+    #: For a conflict: the ``base_version`` key of the item refused (a new base keeps its old fingerprint, so
+    #: the same edit is refused again); None otherwise.
+    base_key: str | None = field(default=None, compare=False)
 
 
 @dataclass
@@ -235,11 +247,12 @@ class _Planner:
     def error(self, line: int | None, message: str) -> None:
         self.result.errors.append(_line_error(line, message))
 
-    def conflict(self, name: str, guid: str | None, line: int | None) -> None:
-        self.result.conflicts.append(PlanItem("conflict", guid, CONFLICT.format(name), [], line))
+    def conflict(self, group: _Group, name: str, guid: str | None, line: int | None) -> None:
+        item = PlanItem("conflict", guid, CONFLICT.format(name), [], line, base_key=item_key(group.section, name))
+        self.result.conflicts.append(item)
 
-    def add(self, kind, target, summary, ops, line, flip=None, early=0) -> None:
-        self.items.append(PlanItem(kind, target, summary, ops, line, flip, early))
+    def add(self, kind, target, summary, ops, line, flip=None, early=0, flip_label=None) -> None:
+        self.items.append(PlanItem(kind, target, summary, ops, line, flip, early, flip_label))
 
     def changed_in_model(self, group: _Group, item: Item) -> bool:
         """Whether the model's ``item`` differs from the version the text was loaded from (only with a base)."""
@@ -369,7 +382,9 @@ class _Planner:
             return  # unchanged in the text
         guid = guid_of(self.record)
         if self.base is not None and self.base.get(NOTES_KEY) != fingerprint(self.current.notes or ""):
-            self.result.conflicts.append(PlanItem("conflict", guid, CONFLICT.format("notes"), [], 1))
+            self.result.conflicts.append(
+                PlanItem("conflict", guid, CONFLICT.format("notes"), [], 1, base_key=NOTES_KEY)
+            )
             return
         if self.scope == "package":
             summary = f"~ package {self.names.section(self.record.key)} notes"
@@ -409,7 +424,7 @@ class _Planner:
             elif target is None:
                 self.error(d.line, f"del {d.name}: no such class here")
             elif self.changed_in_model(group, target):
-                self.conflict(d.name, target.guid, d.line)
+                self.conflict(group, d.name, target.guid, d.line)
             else:
                 deleted.add(d.name)
                 deletes.append((d, target, group))
@@ -423,7 +438,7 @@ class _Planner:
             current = model_named.get(item.name)
             if current is None:
                 if self.base is not None and item_key(group.section, item.name) in self.base:
-                    self.conflict(item.name, None, item.line)  # gone or renamed in the model since
+                    self.conflict(group, item.name, None, item.line)  # gone or renamed in the model since
                 elif self.clash(group, item):
                     pass
                 else:
@@ -433,7 +448,7 @@ class _Planner:
                 what = "typedef" if isinstance(current, TypedefItem) else "class"
                 self.error(item.line, f"{item.name} is a {what} in the model: delete it and declare it again")
             elif self.changed_in_model(group, current):
-                self.conflict(item.name, current.guid, item.line)
+                self.conflict(group, item.name, current.guid, item.line)
             else:
                 pairs.append(_Pair(item, current, group))
 
@@ -462,7 +477,7 @@ class _Planner:
             if other.guid in self.flips:
                 news.append(_New(item, group, new_guid(), kept=other.name, flip=other.guid))
             elif self.changed_in_model(group, other):
-                self.conflict(other.name, other.guid, item.line)  # renamed in the text, changed in the model
+                self.conflict(group, other.name, other.guid, item.line)  # renamed in the text, changed in the model
             else:
                 pairs.append(_Pair(item, other, group, renamed=True))
         for _, item in unmatched:
@@ -604,6 +619,7 @@ class _Planner:
                 t.line,
                 flip=g,
                 early=1,
+                flip_label=FLIP_NEW_CLASS,
             )
         elif item_text(t) == item_text(m):
             return
@@ -797,13 +813,15 @@ class _Planner:
             if i in renames:
                 summary = f"~ {t.name}.{current.name} → {t.name}.{member.name}"
                 ops = [_op("update_attribute", attr=current.guid, name=member.name)]
-                self.add("rename", current.guid, summary, ops, member.line, flip=current.guid)
+                self.add("rename", current.guid, summary, ops, member.line, flip=current.guid, flip_label=FLIP_SPLIT)
         for member, current in matched:
             if current is not None:
                 self.member(t.name, member, current, package)
         for current in unmatched_model.values():
             ops = [_op("delete_attribute", attr=current.guid)]
-            self.add("delete", current.guid, f"− {t.name}.{current.name}", ops, t.line, flip=flip_of.get(current.guid))
+            flip = flip_of.get(current.guid)
+            label = FLIP_RENAME if flip else None
+            self.add("delete", current.guid, f"− {t.name}.{current.name}", ops, t.line, flip=flip, flip_label=label)
         deleted = {c.guid for c in unmatched_model.values()}
         order = [current.guid for current in model if current.guid not in deleted]
         wanted: list[str] = []
@@ -817,7 +835,8 @@ class _Planner:
             ops, guid, summary = added
             wanted.append(guid)
             order.append(guid)
-            self.add("create", guid, summary, ops, member.line, flip=flipped.get(i))
+            flip = flipped.get(i)
+            self.add("create", guid, summary, ops, member.line, flip=flip, flip_label=FLIP_RENAME if flip else None)
         moves = []
         for position, guid in enumerate(wanted):
             if order[position] != guid:
@@ -947,9 +966,10 @@ class _Planner:
         flip = f"retype:{guid}"
         summary = f"~ also update {len(found)} attribute(s) typed '{old}' by name"
         ops = [_op("update_attribute", attr=a, type=new) for a in found]
+        label = FLIP_OFF
         if flip in self.flips:
-            summary, ops = summary + " (off)", []
-        self.add("update", guid, summary, ops, pair.text.line, flip=flip)
+            summary, ops, label = summary + " (off)", [], FLIP_ON
+        self.add("update", guid, summary, ops, pair.text.line, flip=flip, flip_label=label)
 
     # --- creation ---
 
@@ -1017,7 +1037,8 @@ class _Planner:
         summary += _unset(len(unset))
         if new.kept:
             summary += f" — old class {new.kept} stays — write `del {new.kept}` to delete it"
-        item = PlanItem("create", g, summary, ops, t.line, new.flip, early=1)
+        label = FLIP_RENAME if new.flip else None
+        item = PlanItem("create", g, summary, ops, t.line, new.flip, early=1, flip_label=label)
         self.items.append(item)
         if isinstance(t, ClassItem):
             for member in [*t.attributes, *t.literals]:

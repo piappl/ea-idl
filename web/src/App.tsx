@@ -17,7 +17,7 @@ import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
 import { Tree } from "./panels/Tree";
-import { parseTextKey, type TextScope, useUi } from "./state";
+import { parseTextKey, type TextScope, textKey, useUi } from "./state";
 
 // The canvas (React Flow) loads with the first diagram opened, keeping it out of the initial chunk.
 const DiagramPanel = lazy(() =>
@@ -40,14 +40,8 @@ const TextPanel = lazy(() => import("./text/TextPanel").then((m) => ({ default: 
 /** A text tab: titled "<name> · text" once the package's or diagram's name is known. */
 function LazyText({ api, params }: IDockviewPanelProps<{ scope: TextScope; guid: string }>) {
   const model = useUi((s) => s.model);
-  const { data } = useQuery({
-    queryKey: ["item", model, params.guid],
-    queryFn: ({ signal }) => getItem(model as string, params.guid, signal),
-    enabled: model !== null,
-  });
-  useEffect(() => {
-    if (data?.name) api.setTitle(`${data.name} · text`);
-  }, [api, data?.name]);
+  const title = useTextTitle(params.guid);
+  useEffect(() => api.setTitle(title), [api, title]);
   if (model === null) return null;
   return (
     <PanelBoundary>
@@ -96,7 +90,50 @@ function FixedTab({ api }: IDockviewPanelHeaderProps) {
   return <div className="fixed-tab">{api.title}</div>;
 }
 
-const tabComponents = { fixed: FixedTab };
+/** Whether a text tab with edits not applied may close: the user is asked. */
+const mayClose = (key: string, title: string) =>
+  !useUi.getState().editedTexts.includes(key) ||
+  window.confirm(`Close ${title}? Your edits to it are not applied and will be lost.`);
+
+/** "<name> · text" for a text tab, once the package's or diagram's name is known. */
+function useTextTitle(guid: string) {
+  const model = useUi((s) => s.model);
+  const { data } = useQuery({
+    queryKey: ["item", model, guid],
+    queryFn: ({ signal }) => getItem(model as string, guid, signal),
+    enabled: model !== null,
+  });
+  return data?.name ? `${data.name} · text` : "text";
+}
+
+/** A text tab: its title, marked while the text holds edits not applied, and a close that asks first then. */
+function TextTab({ api, params }: IDockviewPanelHeaderProps<{ scope: TextScope; guid: string }>) {
+  const key = textKey(params.scope, params.guid);
+  const edited = useUi((s) => s.editedTexts.includes(key));
+  const title = useTextTitle(params.guid);
+  return (
+    <div className="text-tab">
+      <span className="text-tab-title" title={edited ? "Edited, not applied" : undefined}>
+        {edited ? "● " : ""}
+        {title}
+      </span>
+      <button
+        type="button"
+        className="text-tab-close"
+        aria-label="Close"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (mayClose(key, title)) api.close();
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+const tabComponents = { fixed: FixedTab, text: TextTab };
 
 const components = {
   tree: () => (
@@ -142,6 +179,7 @@ function sync(
     api.addPanel({
       id: textPanelId(key),
       component: "text",
+      tabComponent: "text",
       title: "text",
       params: parseTextKey(key),
       position: home ? { referencePanel: home, direction: "within" } : undefined,

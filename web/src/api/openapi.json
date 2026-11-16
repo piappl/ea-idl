@@ -1435,6 +1435,17 @@
             ],
             "title": "Flip"
           },
+          "flip_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flip Label"
+          },
           "kind": {
             "enum": [
               "create",
@@ -1876,12 +1887,24 @@
             "title": "Applied",
             "type": "integer"
           },
+          "base": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Base",
+            "type": "object"
+          },
           "conflicts": {
             "items": {
               "$ref": "#/components/schemas/PlanItemOut"
             },
             "title": "Conflicts",
             "type": "array"
+          },
+          "created": {
+            "default": 0,
+            "title": "Created",
+            "type": "integer"
           },
           "outcome": {
             "anyOf": [
@@ -1892,12 +1915,18 @@
                 "type": "null"
               }
             ]
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
           }
         },
         "required": [
           "applied",
           "conflicts",
-          "outcome"
+          "outcome",
+          "text",
+          "base"
         ],
         "title": "TextApplyOutcome",
         "type": "object"

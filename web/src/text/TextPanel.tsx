@@ -1,7 +1,7 @@
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, getItem } from "../api/client";
+import { getItem } from "../api/client";
 import {
   applyText,
   getText,
@@ -11,15 +11,17 @@ import {
   type TextScope,
   type TextView,
 } from "../api/edit";
-import { messageOf } from "../panels/fields";
-import { useUi } from "../state";
+import { messageOf, noteRefusedOpen } from "../panels/fields";
+import { textKey, useUi } from "../state";
+import { toMarkers } from "./markers";
 import { type Monaco, monaco } from "./monaco";
 import { PlanPanel } from "./PlanPanel";
 import {
   appliedSummary,
+  conflictNotice,
   createPlanner,
   EMPTY,
-  type PlanItem,
+  type PlanRequest,
   type PlanResult,
   type Shown,
   shownPlan,
@@ -31,20 +33,11 @@ type CodeEditor = Parameters<OnMount>[0];
 const OWNER = "eaedit";
 export const MODEL_CHANGED = "model changed; Reload to see it";
 
-/** Monaco markers for the server's errors and warnings: 1-based lines and UTF-16 columns, exclusive end. */
-function markers(errors: TextError[], severity: number) {
-  return errors.map((e) => ({
-    severity,
-    message: e.message,
-    startLineNumber: e.line,
-    startColumn: e.col,
-    endLineNumber: e.end_line,
-    // an empty span still marks a character
-    endColumn: e.end_line === e.line && e.end_col <= e.col ? e.col + 1 : e.end_col,
-  }));
-}
-
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+
+/** What a plan was made for: the text and the flips. */
+const planned = (body: Pick<PlanRequest, "text" | "flips">) =>
+  `${body.flips.join("\u0000")}\u0001${body.text}`;
 
 /**
  * A package or diagram as text: the editor, and beside it what the edited text would change (planned by the
@@ -53,7 +46,9 @@ const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?
  */
 export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
   const model = useUi((s) => s.model) as string;
+  const setTextEdited = useUi((s) => s.setTextEdited);
   const qc = useQueryClient();
+  const key = textKey(scope, guid);
   const queryKey = useMemo(() => ["text", model, scope, guid], [model, scope, guid]);
   const latest = useQuery({
     queryKey,
@@ -65,33 +60,39 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
   });
 
   const editorRef = useRef<CodeEditor | null>(null);
-  /** What the editor edits: the text and fingerprints it was loaded with. */
+  /** What the editor edits against: the model's text and the fingerprints Apply sends with the edited text. */
   const [loaded, setLoaded] = useState<TextView | null>(null);
   const [value, setValue] = useState("");
   const [flips, setFlips] = useState<string[]>([]);
   const [shown, setShown] = useState<Shown>(EMPTY);
+  /** What `shown` was planned for (`planned`): Apply plans afresh when the text changed since. */
+  const [plannedFor, setPlannedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [summary, setSummary] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  /** The conflicts the last apply refused (its text is reloaded, so they are no longer in the plan). */
-  const [refused, setRefused] = useState<PlanItem[]>([]);
   /** An apply or reload is running (a ref: a second Ctrl+Enter may come before the next render). */
   const busyRef = useRef(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [applyWarnings, setApplyWarnings] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const dirty = loaded !== null && value !== loaded.text;
+
+  // the tab shows the edited mark, and closing it (or switching models) asks first
+  useEffect(() => setTextEdited(key, dirty), [key, dirty, setTextEdited]);
+  useEffect(() => () => setTextEdited(key, false), [key, setTextEdited]);
 
   const mark = useCallback((errors: TextError[], warnings: TextError[]) => {
     const m = editorRef.current?.getModel();
     if (!m) return;
     monaco.editor.setModelMarkers(m, OWNER, [
-      ...markers(errors, monaco.MarkerSeverity.Error),
-      ...markers(warnings, monaco.MarkerSeverity.Warning),
+      ...toMarkers(errors, monaco.MarkerSeverity.Error),
+      ...toMarkers(warnings, monaco.MarkerSeverity.Warning),
     ]);
   }, []);
 
   const show = useCallback(
-    (result: PlanResult) => {
+    (result: PlanResult, body: PlanRequest | null) => {
       setShown((previous) => shownPlan(previous, result));
+      setPlannedFor(body ? planned(body) : null);
       mark(result.errors, result.warnings);
     },
     [mark],
@@ -101,15 +102,25 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     () =>
       createPlanner(
         (body) => planText(model, scope, guid, body),
-        (result) => {
+        (result, body) => {
           setFailure(null);
-          show(result);
+          show(result, body);
         },
         (e) => setFailure(messageOf(e)),
       ),
     [model, scope, guid, show],
   );
   useEffect(() => () => planner.cancel(), [planner]);
+
+  /** Put `text` in the editor as an edit of its own: undo and redo keep working across it. */
+  const replaceText = useCallback((text: string) => {
+    const editor = editorRef.current;
+    const m = editor?.getModel();
+    if (!editor || !m || m.getValue() === text) return;
+    editor.pushUndoStop();
+    editor.executeEdits(OWNER, [{ range: m.getFullModelRange(), text }]);
+    editor.pushUndoStop();
+  }, []);
 
   /** Show `view` in the editor as the new base: edits, flips and the plan go. */
   const load = useCallback(
@@ -119,16 +130,16 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
       setValue(view.text);
       setFlips([]);
       setShown(EMPTY);
+      setPlannedFor(null);
       setNotice(null);
       mark([], []);
-      const editor = editorRef.current;
-      if (editor && editor.getValue() !== view.text) editor.setValue(view.text);
+      replaceText(view.text);
     },
-    [planner, mark],
+    [planner, mark, replaceText],
   );
 
-  // The model's text changed (an apply here, another actor, a reconnect): reload an unedited text; over an
-  // edited one only say so (its base stays, so Apply still refuses what changed under it as conflicts).
+  // The model's text changed (another actor, an undo, a reconnect): reload an unedited text; over an edited one
+  // only say so (its base stays, so Apply refuses what changed under the edits as conflicts).
   useEffect(() => {
     const view = latest.data;
     if (!view) return;
@@ -136,9 +147,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
       load(view);
       return;
     }
-    if (view.text === loaded.text && JSON.stringify(view.base) === JSON.stringify(loaded.base)) {
-      return;
-    }
+    if (view.text === loaded.text) return;
     if (dirty) setNotice(MODEL_CHANGED);
     else load(view);
   }, [latest.data, loaded, dirty, load]);
@@ -152,53 +161,74 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     if (value === loaded.text && flips.length === 0) {
       planner.cancel();
       setShown((s) => (s.errors.length || s.items.length || s.conflicts.length ? EMPTY : s));
+      setPlannedFor(null);
       mark([], []);
       return;
     }
-    setRefused([]);
     planner.schedule({ text: value, base: loaded.base, flips });
   }, [value, flips, loaded, planner, mark, modelVersion]);
 
-  /** The latest text from the server, made the editor's base. */
-  const reloadFromModel = useCallback(async () => {
-    const view = await qc.fetchQuery({
-      queryKey,
-      queryFn: () => getText(model, scope, guid),
-      staleTime: 0,
-    });
-    load(view);
-  }, [qc, queryKey, model, scope, guid, load]);
-
+  // A diagram text's session opens on the diagram's package: Apply waits until it is known.
+  const ready = scope === "package" || item.data !== undefined;
   const focus = scope === "package" ? guid : (item.data?.refs.package ?? []);
 
   const apply = useCallback(async () => {
-    if (busyRef.current || loaded === null || shown.errors.length > 0 || shown.stale) return;
+    if (busyRef.current || loaded === null || !ready) return;
     const text = editorRef.current?.getValue() ?? value;
     if (text === loaded.text && flips.length === 0) return;
+    const body = { text, base: loaded.base, flips };
     busyRef.current = true;
     setBusy(true);
     setFailure(null);
     setSummary(null);
-    setRefused([]);
-    const items = shown.items;
+    setApplyWarnings([]);
     try {
-      const out = await applyText(model, scope, guid, { text, base: loaded.base, flips }, focus);
-      await reloadFromModel();
-      setSummary(appliedSummary(out.applied, out.conflicts.length, items, scope));
-      setRefused(out.conflicts);
+      // apply only what the panel shows: a text changed since its plan (Ctrl+Enter right after typing) is
+      // planned first
+      const errors =
+        plannedFor === planned(body) ? shown.errors : (await planner.flush(body)).errors;
+      if (errors.length > 0) return;
+      const out = await applyText(model, scope, guid, body, focus);
+      setSummary(appliedSummary(out.applied, out.created, scope));
+      setApplyWarnings(out.outcome?.warnings ?? []);
+      const view = { ...loaded, text: out.text, base: out.base };
+      // the model's text is known now: an older copy arriving late would look like another change
+      qc.setQueryData(queryKey, view);
+      if (out.conflicts.length > 0) {
+        // the refused edits stay in the editor, against a base that refuses them again
+        planner.cancel();
+        setLoaded(view);
+        setFlips([]);
+        setNotice(conflictNotice(out.conflicts.length));
+      } else {
+        load(view);
+      }
     } catch (e) {
       const errors = refusalErrors(e);
-      if (errors.length > 0) show({ items: [], conflicts: [], errors, warnings: [] });
+      if (errors.length > 0) show({ items: [], conflicts: [], errors, warnings: [] }, body);
       else setFailure(messageOf(e));
-      // a refused session open (changes saved from an earlier session): the top bar offers Resume / Discard
-      if (e instanceof ApiError && e.status === 409) {
-        qc.invalidateQueries({ queryKey: ["session", model] });
-      }
+      noteRefusedOpen(qc, model, e);
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [loaded, shown, value, flips, model, scope, guid, focus, reloadFromModel, show, qc]);
+  }, [
+    loaded,
+    ready,
+    value,
+    flips,
+    plannedFor,
+    shown,
+    planner,
+    model,
+    scope,
+    guid,
+    focus,
+    load,
+    show,
+    qc,
+    queryKey,
+  ]);
 
   const applyRef = useRef(apply);
   applyRef.current = apply;
@@ -215,21 +245,23 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     setBusy(true);
     setFailure(null);
     setSummary(null);
-    setRefused([]);
+    setApplyWarnings([]);
     try {
-      await reloadFromModel();
+      load(
+        await qc.fetchQuery({ queryKey, queryFn: () => getText(model, scope, guid), staleTime: 0 }),
+      );
     } catch (e) {
       setFailure(messageOf(e));
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [dirty, reloadFromModel]);
+  }, [dirty, qc, queryKey, model, scope, guid, load]);
 
   const onMount: OnMount = (editor, m: Monaco) => {
     editorRef.current = editor;
     editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => void applyRef.current());
-    if (loaded && editor.getValue() !== value) editor.setValue(value);
+    if (editor.getValue() !== value) editor.setValue(value);
   };
 
   if (latest.error && loaded === null) {
@@ -270,15 +302,14 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
         )}
       </div>
       <PlanPanel
-        shown={
-          refused.length > 0 ? { ...shown, conflicts: [...shown.conflicts, ...refused] } : shown
-        }
-        flips={flips}
+        shown={shown}
         onFlip={(id) => setFlips((f) => toggleFlip(f, id))}
         onApply={() => void apply()}
         onReload={() => void reload()}
         busy={busy}
+        ready={ready}
         summary={summary}
+        applyWarnings={applyWarnings}
         notice={notice}
         failure={failure}
       />

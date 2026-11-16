@@ -3,23 +3,22 @@ import { describe, expect, it } from "vitest";
 import { PlanPanel, type PlanPanelProps } from "./PlanPanel";
 import type { PlanItem } from "./planner";
 
-const item = (kind: PlanItem["kind"], summary: string, flip: string | null = null): PlanItem => ({
-  kind,
-  target: "{T}",
-  summary,
-  ops: [],
-  line: 3,
-  flip,
-});
+const item = (
+  kind: PlanItem["kind"],
+  summary: string,
+  flip: string | null = null,
+  flip_label: string | null = null,
+): PlanItem => ({ kind, target: "{T}", summary, ops: [], line: 3, flip, flip_label });
 
 const props = (extra: Partial<PlanPanelProps> = {}): PlanPanelProps => ({
   shown: { items: [], conflicts: [], errors: [], warnings: [], stale: false },
-  flips: [],
   onFlip: () => {},
   onApply: () => {},
   onReload: () => {},
   busy: false,
+  ready: true,
   summary: null,
+  applyWarnings: [],
   notice: null,
   failure: null,
   ...extra,
@@ -34,7 +33,7 @@ describe("PlanPanel", () => {
         shown: {
           items: [
             item("create", "+ Store.extra: long"),
-            item("rename", "~ Store.one → Store.uno", "{A}"),
+            item("rename", "~ Store.one → Store.uno", "{A}", "as delete + add"),
             item("delete", "− Store.gone"),
           ],
           conflicts: [],
@@ -80,5 +79,19 @@ describe("PlanPanel", () => {
     expect(out).toContain("model changed; Reload to see it");
     expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
     expect(out).toContain("<kbd>Ctrl+Enter</kbd>");
+  });
+
+  it("keeps Apply off until the text can be applied, and shows an apply's warnings", () => {
+    const shown = {
+      items: [item("create", "+ Store.extra: long")],
+      conflicts: [],
+      errors: [],
+      warnings: [],
+      stale: false,
+    };
+    expect(html(props({ shown, ready: false }))).toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+    const out = html(props({ shown, applyWarnings: ["type 'lng' names no element"] }));
+    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+    expect(out).toContain('<div class="pi chg">⚠ type &#x27;lng&#x27; names no element</div>');
   });
 });

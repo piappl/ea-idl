@@ -36,8 +36,8 @@ test.beforeEach(async ({ request }) => discard(request));
 test.afterEach(async ({ request }) => discard(request));
 
 /** Open core::data's package text from its properties. */
-async function openDataText(page: Page) {
-  page.on("dialog", (d) => d.accept());
+async function openDataText(page: Page, acceptDialogs = true) {
+  if (acceptDialogs) page.on("dialog", (d) => d.accept());
   await page.goto(`/?token=${TOKEN}`);
   await expand(page, "Model");
   await expand(page, "core");
@@ -116,6 +116,24 @@ test("rename an attribute in the text keeps its GUID", async ({ page }) => {
   expect(after?.guid).toBe(before?.guid);
 });
 
+test("a class rename offers the flip the server names", async ({ page }) => {
+  await openDataText(page);
+  const header = editor(page).locator(".view-line", { hasText: "class FlexibleName(Struct):" });
+  await header.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Control+ArrowRight");
+  await page.keyboard.press("Control+ArrowRight");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.type("Flex");
+  const rename = panel(page).locator(".pi.chg", { hasText: "~ rename FlexibleName → Flex" });
+  await expect(rename).toBeVisible();
+  await rename.getByRole("button", { name: "as new class (old stays)" }).click();
+  const created = panel(page).locator(".pi.add", { hasText: "+ struct Flex in core.data" });
+  await expect(created).toBeVisible();
+  await created.getByRole("button", { name: "as rename" }).click();
+  await expect(rename).toBeVisible();
+});
+
 test("a syntax error is marked in the editor and disables Apply", async ({ page }) => {
   await openDataText(page);
   await cursorAfter(page, "class Store(Struct):");
@@ -188,15 +206,85 @@ test("Apply refuses what the model changed under the edits and applies the rest"
   await expect(conflicts).toContainText("changed in the model since you opened the text");
   await expect(conflicts).toContainText("Store");
   await page.keyboard.press("Control+Enter");
-  await expect(panel(page).locator(".summary")).toContainText("1 conflict(s) not applied");
-  await expect(conflicts).toContainText("Store");
-  // the rest applied: the reloaded text has FlexibleName's attribute, not the refused one; Store keeps the agent's
+  const notice =
+    "1 item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.";
+  await expect(panel(page)).toContainText(notice);
+  await expect(panel(page).locator(".summary")).toContainText("Applied 2 change(s).");
+  // the refused edit stays in the editor and is still refused; FlexibleName's is applied (no longer planned)
   const lines = page.locator(".textview .view-lines");
+  await expect(lines).toContainText("extra: long");
   await expect(lines).toContainText("other: long");
-  await expect(lines).not.toContainText("extra: long");
+  await expect(conflicts).toContainText("Store");
+  await expect(panel(page).locator(".pi.add", { hasText: "FlexibleName.other" })).toHaveCount(0);
+  await expect(page.locator(".dv-tab", { hasText: "● data · text" })).toBeVisible();
+  await expect(panel(page)).not.toContainText("model changed");
+  // applied again: refused again, the agent's change is never overwritten
+  await page.keyboard.press("Control+Enter");
+  await expect(panel(page)).toContainText(notice);
+  await expect(panel(page).locator(".summary")).toContainText("Nothing applied.");
   const names = (await storeAttributes(page)).map((a) => a.name);
   expect(names).toContain("agent_attr");
   expect(names).not.toContain("extra");
+  await expect(pending(page)).toHaveText("● 2 pending");
+});
+
+test("Ctrl+Z in the editor undoes text, not the model", async ({ page }) => {
+  await openDataText(page);
+  await cursorAfter(page, "class Store(Struct):");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("extra: long");
+  await expect(panel(page).locator(".pi.add", { hasText: "+ Store.extra: long" })).toBeVisible();
+  await page.keyboard.press("Control+Enter");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  await expect(panel(page)).toContainText("No changes.");
+  await editor(page).locator(".view-line", { hasText: "class Store(Struct):" }).click();
+  await page.keyboard.press("Control+z");
+  // the editor's own undo: the text loses (part of) what was typed, the model keeps the attribute
+  await expect(page.locator(".textview .view-lines")).not.toContainText("extra: long");
+  await expect(pending(page)).toHaveText("● 1 pending");
+  expect((await storeAttributes(page)).map((a) => a.name)).toContain("extra");
+  // and redo brings it back: the apply's reload did not cut the editor's history
+  await page.keyboard.press("Control+Shift+z");
+  await expect(page.locator(".textview .view-lines")).toContainText("extra: long");
+  await expect(panel(page).locator(".pi.err")).toHaveCount(0);
+  await expect(panel(page)).toContainText("No changes.");
+});
+
+test("closing an edited text tab asks first; the tab shows it is edited", async ({ page }) => {
+  await openDataText(page, false);
+  await cursorAfter(page, "class Store(Struct):");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("extra: long");
+  const tab = page.locator(".dv-tab", { hasText: "● data · text" });
+  await expect(tab).toBeVisible();
+  page.once("dialog", (d) => d.dismiss());
+  await tab.getByRole("button", { name: "Close" }).click();
+  await expect(tab).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await tab.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".dv-tab", { hasText: "data · text" })).toHaveCount(0);
+});
+
+test("the editor works offline: nothing is fetched from another host", async ({ page }) => {
+  const outside: string[] = [];
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === "127.0.0.1" || url.protocol === "data:" || url.protocol === "blob:") {
+      return route.continue();
+    }
+    outside.push(url.href);
+    return route.abort();
+  });
+  await openDataText(page);
+  await cursorAfter(page, "class Store(Struct):");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("extra: long");
+  await expect(panel(page).locator(".pi.add", { hasText: "+ Store.extra: long" })).toBeVisible();
+  // Python highlighting (a lazily loaded tokenizer) works too
+  await expect(
+    editor(page).locator(".view-line", { hasText: "class Store" }).locator("span span").first(),
+  ).toHaveAttribute("class", /mtk\d+/);
+  expect(outside).toEqual([]);
 });
 
 test("a diagram's text opens from its tab", async ({ page }) => {

@@ -107,7 +107,22 @@ export function TopBar() {
     <div className="bar">
       <span className="brand">eaedit</span>
       {data && (
-        <select value={model ?? ""} onChange={(e) => setModel(e.target.value)} aria-label="Model">
+        <select
+          value={model ?? ""}
+          onChange={(e) => {
+            const edited = useUi.getState().editedTexts.length;
+            if (
+              edited > 0 &&
+              !window.confirm(
+                `${edited} text tab(s) hold edits not applied; switching models loses them. Switch?`,
+              )
+            ) {
+              return;
+            }
+            setModel(e.target.value);
+          }}
+          aria-label="Model"
+        >
           {data.map((m) => (
             <option key={m.name} value={m.name}>
               {m.name}

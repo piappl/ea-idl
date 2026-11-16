@@ -15,6 +15,8 @@ export const PLAN_DELAY_MS = 300;
 export type Planner = {
   /** Plan `body` once nothing newer is scheduled for `PLAN_DELAY_MS`. */
   schedule: (body: PlanRequest) => void;
+  /** Plan `body` now (a scheduled plan is dropped); the answer also goes to `onResult`. */
+  flush: (body: PlanRequest) => Promise<PlanResult>;
   /** Forget a scheduled plan and any answer still on its way. */
   cancel: () => void;
 };
@@ -45,6 +47,13 @@ export function createPlanner(
           },
         );
       }, delay);
+    },
+    async flush(body) {
+      clearTimeout(timer);
+      const ticket = ++latest;
+      const result = await request(body);
+      if (ticket === latest) onResult(result, body);
+      return result;
     },
     cancel() {
       clearTimeout(timer);
@@ -100,34 +109,16 @@ export function itemClass(item: PlanItem): "add" | "chg" | "del" | "err" {
   }
 }
 
-const RETYPE = "retype:";
-
-/**
- * The flip an item offers: a rename can be planned as delete + add instead (and back: both halves of a flipped
- * pair carry its id); a retype by name can be turned off (and on). None for an item without a flip id.
- */
-export function flipAction(item: PlanItem, flips: string[]): { id: string; label: string } | null {
-  const id = item.flip;
-  if (!id) return null;
-  const flipped = flips.includes(id);
-  if (id.startsWith(RETYPE)) return { id, label: flipped ? "turn on" : "turn off" };
-  return { id, label: flipped ? "as rename" : "as delete + add" };
+/** The flip an item offers, as the server names it (a rename planned as delete + add instead, and back; a retype
+ * by name turned off and on); none for an item without one. */
+export function flipAction(item: PlanItem): { id: string; label: string } | null {
+  return item.flip && item.flip_label ? { id: item.flip, label: item.flip_label } : null;
 }
 
-/** A created class or typedef (not an attribute or literal): the server's summary counts its attributes. */
-const createsClass = (item: PlanItem) =>
-  item.kind === "create" && /\(\d+ attr\)/.test(item.summary);
-
-/** The line shown after an apply: how many items ran, the classes created and where they went, conflicts. */
-export function appliedSummary(
-  applied: number,
-  conflicts: number,
-  items: PlanItem[],
-  scope: TextScope,
-): string {
-  if (applied === 0 && conflicts === 0) return "Nothing to apply.";
+/** The line shown after an apply: how many items ran, and the classes it created (`created`, from the server). */
+export function appliedSummary(applied: number, created: number, scope: TextScope): string {
+  if (applied === 0) return "Nothing applied.";
   const parts = [`Applied ${applied} change(s).`];
-  const created = items.filter(createsClass).length;
   if (created > 0) {
     parts.push(
       scope === "diagram"
@@ -135,6 +126,9 @@ export function appliedSummary(
         : `Created ${created} class(es) – drag them from the tree onto a diagram.`,
     );
   }
-  if (conflicts > 0) parts.push(`${conflicts} conflict(s) not applied.`);
   return parts.join(" ");
 }
+
+/** The notice after an apply that refused `n` conflicting items: their edits stay in the editor. */
+export const conflictNotice = (n: number) =>
+  `${n} item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.`;

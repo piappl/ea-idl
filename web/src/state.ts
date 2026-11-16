@@ -37,6 +37,8 @@ type Ui = {
   openTexts: string[];
   /** The text tab shown over the active diagram; null when a diagram (or the home tab) is shown. */
   activeText: string | null;
+  /** The text tabs whose editor holds edits not applied (closing them, or switching models, asks first). */
+  editedTexts: string[];
   /** The model changed on disk under the session (a `stale` event); cleared on the next non-stale event. */
   stale: boolean;
   /** A transient status-bar message. */
@@ -51,6 +53,7 @@ type Ui = {
   openText: (scope: TextScope, guid: string) => void;
   closeText: (key: string) => void;
   activateText: (key: string) => void;
+  setTextEdited: (key: string, edited: boolean) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
@@ -60,6 +63,7 @@ export const useUi = create<Ui>((set) => ({
   activeDiagram: null,
   openTexts: [],
   activeText: null,
+  editedTexts: [],
   stale: false,
   notice: null,
   setStale: (stale) => set({ stale }),
@@ -75,6 +79,7 @@ export const useUi = create<Ui>((set) => ({
             activeDiagram: null,
             openTexts: [],
             activeText: null,
+            editedTexts: [],
             stale: false,
           },
     ),
@@ -109,6 +114,14 @@ export const useUi = create<Ui>((set) => ({
     set((s) => ({
       openTexts: s.openTexts.filter((k) => k !== key),
       activeText: s.activeText === key ? null : s.activeText,
+      editedTexts: s.editedTexts.filter((k) => k !== key),
     })),
   activateText: (activeText) => set({ activeText }),
+  setTextEdited: (key, edited) =>
+    set((s) => {
+      if (s.editedTexts.includes(key) === edited) return s;
+      return {
+        editedTexts: edited ? [...s.editedTexts, key] : s.editedTexts.filter((k) => k !== key),
+      };
+    }),
 }));

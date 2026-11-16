@@ -145,7 +145,14 @@ def test_diagram_text_plan_and_apply(client, model_copy):
     # an unchanged text applies nothing
     r = client.post(f"{API}/text/diagram/{guid}/apply", json=same)
     assert r.status_code == 200
-    assert r.json() == {"applied": 0, "conflicts": [], "outcome": None}
+    same_body = r.json()
+    assert {k: same_body[k] for k in ("applied", "conflicts", "outcome", "created")} == {
+        "applied": 0,
+        "conflicts": [],
+        "outcome": None,
+        "created": 0,
+    }
+    assert (same_body["text"], same_body["base"]) == (view["text"], view["base"])
     assert client.get(f"{API}/session").json()["pending"] == 0
 
 
@@ -216,6 +223,33 @@ def test_apply_conflict_is_listed_and_the_rest_applied(client, data):
     now = _view(client, data)["text"]
     assert "other_note" in now and "extra_note" not in now
     assert [c["op"] for c in client.get(f"{API}/changes").json()] == ["add_attribute", "batch"]
+    # the new base and text: the model's after the apply, except the refused class keeps the base the edits had
+    after = _view(client, data)
+    assert body["text"] == after["text"]
+    store_key = next(k for k in view["base"] if k.endswith("/Store"))
+    assert body["base"][store_key] == view["base"][store_key] != after["base"][store_key]
+    assert {k: v for k, v in body["base"].items() if k != store_key} == {
+        k: v for k, v in after["base"].items() if k != store_key
+    }
+    assert body["created"] == 0
+    # applied again over the new base, the kept edits are refused again: the model's change is never overwritten
+    r = client.post(_url(data, "/apply"), json={"text": text, "base": body["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    again = r.json()
+    assert again["applied"] == 0 and [c["kind"] for c in again["conflicts"]] == ["conflict"]
+    assert "sneaky" in _view(client, data)["text"]
+
+
+def test_apply_counts_created_classes_and_returns_the_new_text(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"] + "\nclass Brand(Struct):\n    a: long\n"
+    r = client.post(_url(data, "/apply"), json={"text": text, "base": view["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["created"] == 1
+    after = _view(client, data)
+    assert (body["text"], body["base"]) == (after["text"], after["base"])
 
 
 def test_apply_outside_focus_is_refused_with_outside(client, data, model_copy):

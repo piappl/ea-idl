@@ -3,30 +3,25 @@ import { flipAction, itemClass, type PlanItem, type Shown } from "./planner";
 
 export type PlanPanelProps = {
   shown: Shown;
-  flips: string[];
   onFlip: (id: string) => void;
   onApply: () => void;
   onReload: () => void;
   /** An apply or reload is running. */
   busy: boolean;
+  /** What Apply needs is known (for a diagram text: the package a session opens on). */
+  ready: boolean;
   /** The line after the last apply. */
   summary: string | null;
+  /** eaedit's warnings from the last apply. */
+  applyWarnings: string[];
   /** The model changed under an edited text. */
   notice: string | null;
   /** Why the last apply or load failed. */
   failure: string | null;
 };
 
-function Item({
-  item,
-  flips,
-  onFlip,
-}: {
-  item: PlanItem;
-  flips: string[];
-  onFlip: (id: string) => void;
-}) {
-  const flip = flipAction(item, flips);
+function Item({ item, onFlip }: { item: PlanItem; onFlip: (id: string) => void }) {
+  const flip = flipAction(item);
   return (
     <div className={`pi ${itemClass(item)}`}>
       {item.summary}
@@ -47,16 +42,17 @@ function Item({
 /** "Changes from text": what Apply would do, the text's errors, the conflicts it would refuse, and the notation. */
 export function PlanPanel({
   shown,
-  flips,
   onFlip,
   onApply,
   onReload,
   busy,
+  ready,
   summary,
+  applyWarnings,
   notice,
   failure,
 }: PlanPanelProps) {
-  const canApply = !busy && shown.errors.length === 0 && shown.items.length > 0;
+  const canApply = ready && !busy && shown.errors.length === 0 && shown.items.length > 0;
   return (
     <div className="txtside">
       <div className="h4">
@@ -92,6 +88,11 @@ export function PlanPanel({
           </div>
         )}
         {summary && <div className="pi add summary">{summary}</div>}
+        {applyWarnings.map((w) => (
+          <div key={w} className="pi chg">
+            ⚠ {w}
+          </div>
+        ))}
         {shown.errors.map((e) => (
           <div key={`${e.line}:${e.col}:${e.message}`} className="pi err">
             ✕ line {e.line}: {e.message}
@@ -117,7 +118,6 @@ export function PlanPanel({
               <Item
                 key={`${item.kind}:${item.target}:${item.summary}`}
                 item={item}
-                flips={flips}
                 onFlip={onFlip}
               />
             ))

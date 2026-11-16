@@ -450,8 +450,11 @@ class PlanItemOut(BaseModel):
     #: ``{op, args}`` operations, in the order they run.
     ops: list[dict[str, Any]]
     line: int | None
-    #: Id of a rename pairing; send it back in ``flips`` to plan the pair as delete + add.
+    #: Id of a rename pairing (or a retype by name); send it back in ``flips`` to plan it the other way.
     flip: str | None = None
+    #: What sending ``flip`` back does ("as delete + add", "as new class (old stays)", "as rename", "turn off",
+    #: "turn on"), for the button offering it; None without a flip.
+    flip_label: str | None = None
 
 
 class PlanResultOut(BaseModel):
@@ -483,6 +486,13 @@ class TextApplyOutcome(BaseModel):
     conflicts: list[PlanItemOut]
     #: The batch's outcome; None when nothing was left to apply.
     outcome: OpOutcome | None
+    #: How many classes and typedefs the apply created.
+    created: int = 0
+    #: The text as the model reads after the apply, and the base to edit on: its fingerprints, except that a
+    #: refused (conflicting) item keeps the one the request had, so the edits kept for it are refused again
+    #: instead of overwriting what changed in the model.
+    text: str
+    base: dict[str, str]
 
 
 class TextRefusal(Refusal):

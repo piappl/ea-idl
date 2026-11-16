@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appliedSummary,
+  conflictNotice,
   createPlanner,
   flipAction,
   itemClass,
@@ -12,14 +13,12 @@ import {
   toggleFlip,
 } from "./planner";
 
-const item = (kind: PlanItem["kind"], summary: string, flip: string | null = null): PlanItem => ({
-  kind,
-  target: "{T}",
-  summary,
-  ops: [],
-  line: 3,
-  flip,
-});
+const item = (
+  kind: PlanItem["kind"],
+  summary: string,
+  flip: string | null = null,
+  flip_label: string | null = null,
+): PlanItem => ({ kind, target: "{T}", summary, ops: [], line: 3, flip, flip_label });
 const result = (extra: Partial<PlanResult> = {}): PlanResult => ({
   items: [],
   errors: [],
@@ -80,6 +79,24 @@ describe("planner", () => {
     expect(got).toEqual(["new"]);
   });
 
+  it("flush plans at once, delivers the answer and drops a pending one", async () => {
+    const sent: string[] = [];
+    const got: string[] = [];
+    const p = createPlanner(
+      async (b) => {
+        sent.push(b.text);
+        return result({ items: [item("create", b.text)] });
+      },
+      (r) => got.push(r.items[0].summary),
+    );
+    p.schedule(body("typed"));
+    const r = await p.flush(body("now"));
+    expect(r.items[0].summary).toBe("now");
+    await vi.advanceTimersByTimeAsync(PLAN_DELAY_MS * 2);
+    expect(sent).toEqual(["now"]);
+    expect(got).toEqual(["now"]);
+  });
+
   it("cancel stops a pending plan", async () => {
     const request = vi.fn(async () => result());
     const p = createPlanner(request, () => {});
@@ -130,34 +147,32 @@ describe("plan display", () => {
     expect(fixed).toMatchObject({ stale: false, items: [], errors: [] });
   });
 
-  it("offers a rename's flip both ways, and a retype's on/off", () => {
-    expect(flipAction(item("rename", "~ A.one → A.uno", "{G}"), [])).toEqual({
+  it("offers the flip the server names", () => {
+    expect(flipAction(item("rename", "~ A.one → A.uno", "{G}", "as delete + add"))).toEqual({
       id: "{G}",
       label: "as delete + add",
     });
-    expect(flipAction(item("delete", "− A.one", "{G}"), ["{G}"])).toEqual({
-      id: "{G}",
-      label: "as rename",
+    expect(flipAction(item("update", "~ also update", "retype:{G}", "turn off"))).toEqual({
+      id: "retype:{G}",
+      label: "turn off",
     });
-    expect(flipAction(item("update", "~ also update", "retype:{G}"), [])?.label).toBe("turn off");
-    expect(
-      flipAction(item("update", "~ also update (off)", "retype:{G}"), ["retype:{G}"])?.label,
-    ).toBe("turn on");
-    expect(flipAction(item("create", "+ A.x: long"), [])).toBeNull();
+    expect(flipAction(item("create", "+ A.x: long"))).toBeNull();
   });
 
-  it("summarises an apply", () => {
-    const items = [
-      item("create", "+ struct New in core::data (0 attr)"),
-      item("create", "+ Store.extra: long"),
-    ];
-    expect(appliedSummary(2, 0, items, "package")).toBe(
+  it("summarises an apply with the server's count of created classes", () => {
+    expect(appliedSummary(2, 1, "package")).toBe(
       "Applied 2 change(s). Created 1 class(es) – drag them from the tree onto a diagram.",
     );
-    expect(appliedSummary(2, 1, items, "diagram")).toBe(
-      "Applied 2 change(s). Created 1 class(es) and placed them on the diagram. 1 conflict(s) not applied.",
+    expect(appliedSummary(3, 2, "diagram")).toBe(
+      "Applied 3 change(s). Created 2 class(es) and placed them on the diagram.",
     );
-    expect(appliedSummary(1, 0, [items[1]], "package")).toBe("Applied 1 change(s).");
-    expect(appliedSummary(0, 0, [], "package")).toBe("Nothing to apply.");
+    expect(appliedSummary(1, 0, "package")).toBe("Applied 1 change(s).");
+    expect(appliedSummary(0, 0, "package")).toBe("Nothing applied.");
+  });
+
+  it("says which edits a conflict kept", () => {
+    expect(conflictNotice(2)).toBe(
+      "2 item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.",
+    );
   });
 });

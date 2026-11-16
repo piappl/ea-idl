@@ -227,6 +227,8 @@ def test_attribute_rename_pairs_by_position_and_flips(s):
     assert [i.kind for i in flipped.items] == ["delete", "create", "update"]
     assert summaries(flipped) == ["− Store.one", '+ Store.first: "Identifier"', "~ Store attribute order"]
     assert [i.flip for i in flipped.items[:2]] == [item.flip, item.flip]  # either one flips it back
+    assert item.flip_label == "as delete + add"
+    assert [i.flip_label for i in flipped.items] == ["as rename", "as rename", None]
     apply(s, result)
     assert guid_of(attribute(s, f"{CORE_DATA}::Store", "first")) == one
     assert text_of(s, "package", CORE_DATA) == new
@@ -295,6 +297,7 @@ def test_class_rename_keeps_identity_and_references(s):
     assert created.summary.startswith("+ struct Flex in core.data (1 attr)")
     assert created.summary.endswith(" — old class FlexibleName stays — write `del FlexibleName` to delete it")
     assert created.flip == flex
+    assert (item.flip_label, created.flip_label) == ("as new class (old stays)", "as rename")
     apply(s, result)
     assert guid_of(element(s, f"{CORE_DATA}::Flex")) == flex
     values = attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")
@@ -651,10 +654,12 @@ def test_rename_offers_to_retype_attributes_typed_by_name(s):
     assert rename.summary == "~ rename Identifier → Ident"
     assert follow.summary == f"~ also update {len(by_name)} attribute(s) typed 'Identifier' by name"
     assert follow.flip == f"retype:{ident}"
+    assert (rename.flip_label, follow.flip_label) == ("as new class (old stays)", "turn off")
     assert {op["args"]["attr"] for op in follow.ops} == {guid_of(a) for a in by_name}
     assert all(op["args"]["type"] == "Ident" for op in follow.ops)
     off = planned(s, "package", TYPES, new, flips={follow.flip})
     assert off.items[1].summary.endswith("(off)") and off.items[1].ops == []
+    assert off.items[1].flip_label == "turn on"
     apply(s, result)
     assert attribute(s, f"{CORE_DATA}::Store", "one").values["attr_type"] == "Ident"
 

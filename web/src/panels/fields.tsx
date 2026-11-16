@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -207,15 +207,22 @@ export function useOp(focus: string | string[]) {
         if (r.warnings.length > 0) flash(r.warnings.join("; "));
         return r;
       } catch (e) {
-        // a refused session open (changes saved from an earlier session): the top bar offers Resume / Discard
-        if (e instanceof ApiError && e.status === 409) {
-          queryClient.invalidateQueries({ queryKey: ["session", model] });
-        }
+        noteRefusedOpen(queryClient, model, e);
         throw e;
       }
     },
     [model, focus, queryClient],
   );
+}
+
+/**
+ * After an edit failed with `e`: a 409 may be a refused session open (changes saved from an earlier session), so
+ * the session is fetched again and the top bar offers Resume / Discard.
+ */
+export function noteRefusedOpen(queryClient: QueryClient, model: string, e: unknown) {
+  if (e instanceof ApiError && e.status === 409) {
+    queryClient.invalidateQueries({ queryKey: ["session", model] });
+  }
 }
 
 /** Preview ops on the current model (see `previewOp`); `focus` as for `useOp`. */
