@@ -168,8 +168,9 @@ def _apply(copy: Path, changes) -> None:
 
 class Prepared:
     """What generating a session's IDL needs, taken from the session at one moment: a copy of its model file and its
-    staged changes. Taking it is quick (the caller may hold a lock for it); generating from it is slow and needs
-    nothing of the session, so another thread may change the session meanwhile. ``close`` removes the copy."""
+    staged changes. Taking it costs a file copy (a fraction of a second for an XMI model, which is materialised), so
+    a caller may hold a lock for it; generating from it takes seconds and needs nothing of the session, so another
+    thread may change the session meanwhile. ``close`` removes the copy."""
 
     def __init__(self, session) -> None:
         self.name = Path(session.path).stem

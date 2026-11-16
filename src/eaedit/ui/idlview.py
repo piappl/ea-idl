@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar, cast
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -46,7 +46,8 @@ class _Job:
     @classmethod
     def claim(cls, key: tuple, session) -> _Job:
         """The running job for ``key``, else a new one whose input is taken from ``session`` now (call under the app
-        lock: the copy and the changes are of one version)."""
+        lock: the copy and the changes are of one version). Never raises: a failure to take the input fails the job,
+        and ``result`` raises it (for this asker and any waiting on the same key)."""
         with _RUNNING_LOCK:
             running = _RUNNING.get(key)
             if running is not None:
@@ -55,26 +56,48 @@ class _Job:
             _RUNNING[key] = future
         try:
             prepared = idl.Prepared(session)
-        except BaseException as exc:
-            future.set_exception(exc)
-            with _RUNNING_LOCK:
-                _RUNNING.pop(key, None)
-            raise
+        except BaseException as exc:  # handed to every asker through the future
+            _finish(key, future, exc)
+            return cls(key, future, None)
         return cls(key, future, prepared)
 
     def result(self, work: Callable[[idl.Prepared], T]) -> T:
         """``work`` run on the prepared input (by the job that claimed it), else the result of the job running it."""
-        if self.prepared is None:
+        prepared, self.prepared = self.prepared, None
+        if prepared is None:
             return self.future.result()
         try:
-            self.future.set_result(work(self.prepared))
-        except BaseException as exc:
-            self.future.set_exception(exc)
+            outcome: Any = work(prepared)
+        except BaseException as exc:  # handed to every asker through the future
+            outcome = exc
         finally:
-            self.prepared.close()
-            with _RUNNING_LOCK:
-                _RUNNING.pop(self.key, None)
+            prepared.close()
+        _finish(self.key, self.future, outcome)
         return self.future.result()
+
+    def abandon(self) -> None:
+        """Give up a claimed job that will not run (the request failed before running it): its waiters get an error,
+        its copy is removed."""
+        prepared, self.prepared = self.prepared, None
+        if prepared is not None:
+            prepared.close()
+            _finish(self.key, self.future, RuntimeError("IDL generation abandoned"))
+
+
+def _finish(key: tuple, future: Future, outcome: Any) -> None:
+    """Take the job off the running ones, then hand its outcome (a result, or an exception) to its askers: one asking
+    after this starts a new job rather than finding a finished one."""
+    with _RUNNING_LOCK:
+        if _RUNNING.get(key) is future:
+            del _RUNNING[key]
+    if isinstance(outcome, BaseException):
+        future.set_exception(outcome)
+    else:
+        future.set_result(outcome)
+
+
+def _failure(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {idl.error_text(exc)}"
 
 
 def _text(prepared: idl.Prepared, path: Path) -> tuple[str, str | None]:
@@ -82,17 +105,31 @@ def _text(prepared: idl.Prepared, path: Path) -> tuple[str, str | None]:
     try:
         return idl.prepared_text(prepared, idl.load(path)), None
     except Exception as exc:  # eaidl raises whatever it likes on a model it cannot generate from
-        return "", f"{type(exc).__name__}: {idl.error_text(exc)}"
+        return "", _failure(exc)
 
 
-def _keep(request: Request, model: str, session, version: int, store: Callable[[dict], None]) -> None:
+def _keep(request: Request, model: str, session, version: int, store: Callable[[], None]) -> None:
     """Keep a result in ``session``'s per-version cache, unless the session moved on while it was generated."""
 
     def run(_workspace: Workspace) -> None:
         if session.version == version:
-            store(index_for(session).derived)
+            store()
 
     with_workspace(request, model, run, write=False)
+
+
+def _derived(session) -> dict[str, Any]:
+    return index_for(session).derived
+
+
+def _texts(session) -> dict[Path, tuple[str, str | None]]:
+    """The session's per-version cache of generated IDL (and eaidl's error), by config path."""
+    return cast("dict[Path, tuple[str, str | None]]", _derived(session).setdefault(_TEXT, {}))
+
+
+def _diffs(session) -> dict[Path, IdlDiffOut]:
+    """The session's per-version cache of IDL diffs, by config path."""
+    return cast("dict[Path, IdlDiffOut]", _derived(session).setdefault(_DIFF, {}))
 
 
 def _item(session, guid: str) -> tuple[str, list[str], str | None]:
@@ -135,7 +172,7 @@ def item_idl(request: Request, model: str, guid: str) -> IdlItem:
             return IdlItem(available=False)
         session = workspace.session or workspace.snapshot()
         found = _item(session, guid)
-        cached = index_for(session).derived.get(_TEXT, {}).get(paths[0])
+        cached = _texts(session).get(paths[0])
         if cached is not None:
             return answer(paths[0], *cached, *found)
         job = _Job.claim((_TEXT, id(session), session.version, paths[0]), session)
@@ -145,10 +182,11 @@ def item_idl(request: Request, model: str, guid: str) -> IdlItem:
     if isinstance(started, IdlItem):
         return started
     session, version, path, found, job = started
-    text, error = job.result(lambda prepared: _text(prepared, path))
-    _keep(
-        request, model, session, version, lambda derived: derived.setdefault(_TEXT, {}).__setitem__(path, (text, error))
-    )
+    try:
+        text, error = job.result(lambda prepared: _text(prepared, path))
+    except Exception as exc:  # the model could not be copied: an IDL error, the rest of the page still works
+        return IdlItem(available=True, error=_failure(exc), config=path.name)
+    _keep(request, model, session, version, lambda: _texts(session).__setitem__(path, (text, error)))
     return answer(path, text, error, *found)
 
 
@@ -163,15 +201,20 @@ def review_idl(request: Request, model: str) -> IdlReview:
         session = workspace.session
         if session is None:
             return IdlReview(available=True, diffs=[])
-        derived = index_for(session).derived
-        diffs, texts = derived.get(_DIFF, {}), derived.get(_TEXT, {})
-        work = []
-        for path in paths:
-            if path in diffs:
-                work.append((path, diffs[path], None, None))
-            else:
-                job = _Job.claim((_DIFF, id(session), session.version, path), session)
-                work.append((path, None, texts.get(path), job))
+        diffs, texts = _diffs(session), _texts(session)
+        work: list[tuple[Path, IdlDiffOut | None, tuple[str, str | None] | None, _Job | None]] = []
+        try:
+            for path in paths:
+                if path in diffs:
+                    work.append((path, diffs[path], None, None))
+                else:
+                    job = _Job.claim((_DIFF, id(session), session.version, path), session)
+                    work.append((path, None, texts.get(path), job))
+        except BaseException:
+            for *_, job in work:
+                if job is not None:
+                    job.abandon()
+            raise
         return session, session.version, work
 
     started = with_workspace(request, model, start, write=False)
@@ -180,6 +223,8 @@ def review_idl(request: Request, model: str) -> IdlReview:
     session, version, work = started
     out: list[IdlDiffOut] = []
     texts: dict[Path, tuple[str, str | None]] = {}
+    #: generated now and kept for the version; a failed copy is not (it may work on the next ask)
+    made: dict[Path, IdlDiffOut] = {}
     for path, done, after_cached, job in work:
         if done is not None:
             out.append(done)
@@ -190,19 +235,19 @@ def review_idl(request: Request, model: str) -> IdlReview:
             result = idl.prepared_diff(prepared, path, None if after[1] else after[0])
             return IdlDiffOut(config=path.name, unified=result.diff, error=result.error), after
 
+        assert job is not None  # not done yet: claimed
         try:
             result, after = job.result(diff)
-        except Exception as exc:  # prepared_diff does not raise; a guard against a 500 all the same
-            result, after = IdlDiffOut(config=path.name, error=idl.error_text(exc)), None
+        except Exception as exc:  # the model could not be copied (prepared_diff itself does not raise)
+            out.append(IdlDiffOut(config=path.name, error=_failure(exc)))
+            continue
         out.append(result)
-        if after is not None:
-            texts[path] = after
+        made[path] = result
+        texts[path] = after
 
-    def store(derived: dict) -> None:
-        derived.setdefault(_TEXT, {}).update(texts)
-        cache = derived.setdefault(_DIFF, {})
-        for (path, *_), result in zip(work, out, strict=True):
-            cache[path] = result
+    def store() -> None:
+        _texts(session).update(texts)
+        _diffs(session).update(made)
 
     _keep(request, model, session, version, store)
     return IdlReview(available=True, diffs=out)

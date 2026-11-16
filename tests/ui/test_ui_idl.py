@@ -241,3 +241,93 @@ def test_generation_does_not_hold_the_lock(model_copy, monkeypatch):
         # generated for the old version: not kept, the next ask generates the new one
         assert "zazolc" in call(base, "GET", f"/items/{STORE}/idl")["text"]
         assert len(calls) == 2
+
+
+def _fail_second_prepare(monkeypatch):
+    """``Prepared`` raises on its second use only (a model copy that fails once)."""
+    from eaedit.mcp import idl as gen
+
+    real, uses = gen.Prepared, []
+
+    def prepared(session):
+        uses.append(1)
+        if len(uses) == 2:
+            raise OSError("disk full")
+        return real(session)
+
+    monkeypatch.setattr(gen, "Prepared", prepared)
+
+
+def test_a_failed_copy_is_an_idl_error_and_leaves_no_job_behind(model_copy, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    second = tmp_path / "second.yaml"
+    second.write_text(CONFIG.read_text())
+    client = _client(model_copy, [CONFIG, second])
+    _open(client)
+    _add(client)
+    _fail_second_prepare(monkeypatch)
+    with ThreadPoolExecutor(1) as pool:
+        body = pool.submit(lambda: client.get(f"{API}/review/idl")).result(timeout=120).json()
+        assert [d["config"] for d in body["diffs"]] == ["config.yaml", "second.yaml"]
+        assert body["diffs"][0]["error"] is None and "zazolc" in body["diffs"][0]["unified"]
+        assert body["diffs"][1]["error"] == "OSError: disk full"
+        # nothing claimed is left waiting: the next ask runs (the copy works again)
+        again = pool.submit(lambda: client.get(f"{API}/review/idl")).result(timeout=120).json()
+    assert [d["error"] for d in again["diffs"]] == [None, None]
+    from eaedit.ui import idlview
+
+    assert idlview._RUNNING == {}
+
+
+def test_a_failed_copy_for_an_item_is_its_error(idl_client, monkeypatch):
+    from eaedit.mcp import idl as gen
+
+    def broken(session):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gen, "Prepared", broken)
+    body = idl_client.get(f"{API}/items/{STORE}/idl").json()
+    assert body == {"available": True, "text": "", "error": "OSError: disk full", "config": "config.yaml"}
+
+
+def test_concurrent_asks_share_one_generation(model_copy, monkeypatch):
+    import json
+    import threading
+    import time
+    import urllib.request
+
+    from ui_server import serve
+
+    from eaedit.mcp import idl as gen
+
+    models = Models()
+    models.add(Config(model=model_copy, idl_configs=[CONFIG]), name="nafv4", default=True)
+    app = create_app(models, "t")
+    started, release = threading.Event(), threading.Event()
+    real, calls = gen._generate, []
+
+    def slow(*a, **k):
+        calls.append(1)
+        started.set()
+        assert release.wait(20), "never released"
+        return real(*a, **k)
+
+    monkeypatch.setattr(gen, "_generate", slow)
+    with serve(app) as base:
+
+        def ask():
+            with urllib.request.urlopen(f"{base}{API}/items/{STORE}/idl?token=t", timeout=60) as r:
+                return json.loads(r.read())
+
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(ask())) for _ in range(2)]
+        threads[0].start()
+        assert started.wait(15)
+        threads[1].start()
+        time.sleep(0.5)  # the second ask is in, waiting on the first's generation
+        release.set()
+        for t in threads:
+            t.join(60)
+    assert len(results) == 2 and all("struct Store" in r["text"] for r in results)
+    assert len(calls) == 1
