@@ -286,6 +286,133 @@ def test_partial_apply_text_shows_the_model_but_the_refused_items(client, data):
     assert "agent_y" in model and "sneaky" in model and "extra_note" not in model
 
 
+MESSAGE_PKG = "{3522A830-8853-4c52-9908-40871435BB3B}"
+STORE_CONFLICT = "! Store changed in the model since the text was loaded"
+
+
+def _guid(client, package, name):
+    return next(i for i in client.get(f"{API}/tree", params={"parent": package}).json() if i["name"] == name)["guid"]
+
+
+def _op(client, op, **args):
+    r = client.post(f"{API}/ops", json={"op": op, "args": args})
+    assert r.status_code == 200, r.text
+
+
+def _add(text, header, line):
+    """``text`` with ``line`` as the first attribute under ``header``."""
+    assert header in text
+    return text.replace(header, f"{header}    {line}\n", 1)
+
+
+def _apply(client, url, text, base):
+    r = client.post(url, json={"text": text, "base": base, "flips": []})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _replan(client, url, body):
+    r = client.post(url, json={"text": body["text"], "base": body["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _classes(text):
+    return [line.split("(")[0].split(":")[0][6:] for line in text.splitlines() if line.startswith("class ")]
+
+
+def test_refused_renames_keep_their_place_and_are_refused_again(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = _add(view["text"], "class FlexibleName(Struct):\n", "flex_note: string")
+    text = text.replace("class FlexibleName(Struct):", "class FlexibleNameNew(Struct):", 1)
+    text = _add(text, "class IdentifierOrName(Union):\n", "ident_note: string")
+    text = text.replace("class IdentifierOrName(Union):", "class IdentifierOrNameNew(Union):", 1)
+    text = _add(text, "class Store(Struct):\n", "extra_note: string")
+    # meanwhile an agent changes both renamed classes and renames Store
+    _op(client, "add_attribute", el=_guid(client, data, "FlexibleName"), name="agent_f", type="long")
+    _op(client, "add_attribute", el=_guid(client, data, "IdentifierOrName"), name="agent_i", type="long")
+    _op(client, "update_element", el=_guid(client, data, "Store"), name="StoreZ")
+    body = _apply(client, _url(data, "/apply"), text, view["base"])
+    assert body["applied"] == 0 and len(body["conflicts"]) == 3
+    # every refused item where the user had it: the renamed ones in the model items' places, Store (gone from
+    # the model) after the item before it in the user's text
+    order = _classes(body["text"])
+    assert order.index("FlexibleNameNew") < order.index("FlexibleNameValues") < order.index("IdentifierOrNameNew")
+    assert order.index("MeasurementTypeEnum") + 1 == order.index("Store")
+    assert "FlexibleName" not in order and "IdentifierOrName" not in order and "StoreZ" in order
+    # planned again: the same three conflicts, nothing to do; applied again: nothing created
+    plan = _replan(client, _url(data, "/plan"), body)
+    assert plan["items"] == [] and plan["errors"] == [] and len(plan["conflicts"]) == 3
+    again = _apply(client, _url(data, "/apply"), body["text"], body["base"])
+    assert (again["applied"], again["created"], len(again["conflicts"])) == (0, 0, 3)
+    names = _classes(_view(client, data)["text"])
+    assert "FlexibleNameNew" not in names and "IdentifierOrNameNew" not in names
+    assert {"FlexibleName", "IdentifierOrName", "StoreZ"} <= set(names)
+
+
+def test_refused_rename_round(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"].replace("class Store(Struct):", "class Shop(Struct):", 1)
+    _op(client, "add_attribute", el=_guid(client, data, "Store"), name="sneaky", type="long")
+    body = _apply(client, _url(data, "/apply"), text, view["base"])
+    assert [c["summary"] for c in body["conflicts"]] == [STORE_CONFLICT]
+    order = _classes(body["text"])
+    assert "Shop" in order and "Store" not in order
+    assert order.index("MeasurementTypeEnum") + 1 == order.index("Shop")
+    plan = _replan(client, _url(data, "/plan"), body)
+    assert plan["items"] == [] and [c["summary"] for c in plan["conflicts"]] == [STORE_CONFLICT]
+    again = _apply(client, _url(data, "/apply"), body["text"], body["base"])
+    assert (again["applied"], again["created"]) == (0, 0)
+    names = _classes(_view(client, data)["text"])
+    assert "Store" in names and "Shop" not in names
+
+
+def test_refused_del_stays_and_is_refused_again(client, data):
+    _open(client)
+    view = _view(client, data)
+    brand = "class Brand(Struct):\n    a: long\n"
+    _apply(client, _url(data, "/apply"), view["text"] + "\n" + brand, view["base"])
+    view = _view(client, data)
+    text = view["text"].replace(brand, "del Brand\n", 1)
+    _op(client, "add_attribute", el=_guid(client, data, "Brand"), name="b", type="long")
+    body = _apply(client, _url(data, "/apply"), text, view["base"])
+    assert [c["summary"] for c in body["conflicts"]] == ["! Brand changed in the model since the text was loaded"]
+    assert "del Brand" in body["text"] and "class Brand(" not in body["text"]
+    plan = _replan(client, _url(data, "/plan"), body)
+    assert plan["items"] == [] and plan["errors"] == [] and len(plan["conflicts"]) == 1
+    again = _apply(client, _url(data, "/apply"), body["text"], body["base"])
+    assert (again["applied"], len(again["conflicts"])) == (0, 1)
+    assert "class Brand(" in _view(client, data)["text"]
+
+
+def test_refused_items_in_two_diagram_sections(client, model_copy, data):
+    s = Session.open(model_copy, focus=[], policy="off")
+    try:
+        diagram = guid_of(s.working.resolve(s.find("Model::core::message::message", kinds=("diagram",))))
+    finally:
+        s.backend.close()
+    _open(client, focus=(DATA, "Model::core::message"))
+    view = _dview(client, diagram)
+    text = _add(view["text"], "class Options(Map):\n", "opt_note: string")
+    text = _add(text, "class FlexibleName(Struct):\n", "flex_note: string")
+    text = _add(text, "class Message(Struct):\n", "msg_note: string")  # applied
+    _op(client, "add_attribute", el=_guid(client, MESSAGE_PKG, "Options"), name="agent_o", type="long")
+    _op(client, "add_attribute", el=_guid(client, data, "FlexibleName"), name="agent_f", type="long")
+    url = f"{API}/text/diagram/{diagram}"
+    body = _apply(client, f"{url}/apply", text, view["base"])
+    assert len(body["conflicts"]) == 2 and body["applied"] >= 1
+    message_part, data_part = body["text"].split("# %% core.data", 1)
+    assert "opt_note" in message_part and "agent_o" not in message_part and "msg_note" in message_part
+    assert "flex_note" in data_part and "agent_f" not in data_part
+    assert message_part.count("# %% core.message") == 1
+    plan = _replan(client, f"{url}/plan", body)
+    assert plan["items"] == [] and plan["errors"] == [] and len(plan["conflicts"]) == 2
+    again = _apply(client, f"{url}/apply", body["text"], body["base"])
+    assert (again["applied"], again["created"], len(again["conflicts"])) == (0, 0, 2)
+
+
 def test_apply_counts_created_classes_and_returns_the_new_text(client, data):
     _open(client)
     view = _view(client, data)

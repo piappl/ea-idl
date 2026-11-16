@@ -12,6 +12,7 @@ from eaedit.text import (
     PlanItem,
     PlanResult,
     TextError,
+    TextModel,
     batch_ops,
     build_diagram,
     build_package,
@@ -51,12 +52,13 @@ def _item(i: PlanItem) -> PlanItemOut:
     )
 
 
-def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> PlanResult:
-    """The plan of ``body.text`` over ``session``; a text that does not parse is a result carrying only its errors."""
+def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> tuple[PlanResult, TextModel | None]:
+    """The plan of ``body.text`` over ``session``, and the parsed text it was made from (its conflicts point into
+    it); a text that does not parse is a result carrying only its errors, and no text."""
     parsed = parse(body.text, profile_for(session))
     if parsed.model is None or parsed.errors:
-        return PlanResult(errors=list(parsed.errors))
-    return plan(session, scope, guid, parsed.model, body.base, set(body.flips))
+        return PlanResult(errors=list(parsed.errors)), None
+    return plan(session, scope, guid, parsed.model, body.base, set(body.flips)), parsed.model
 
 
 def _result(result: PlanResult) -> PlanResultOut:
@@ -103,7 +105,7 @@ def get_text(request: Request, model: str, scope: Scope, guid: str) -> TextView:
 @router.post("/plan", response_model=PlanResultOut)
 def plan_text(request: Request, model: str, scope: Scope, guid: str, body: TextPlanRequest) -> PlanResultOut:
     """What the edited text would change; nothing is run."""
-    return with_session(request, model, lambda session: _result(_plan(session, scope, guid, body)))
+    return with_session(request, model, lambda session: _result(_plan(session, scope, guid, body)[0]))
 
 
 @router.post(
@@ -120,7 +122,7 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
 
     def run(workspace: Workspace) -> TextApplyOutcome:
         session = _session(workspace)
-        result = _plan(session, scope, guid, body)
+        result, edited = _plan(session, scope, guid, body)
         if result.errors:
             detail = "; ".join(f"line {e.line}: {e.message}" for e in result.errors)
             raise Refused(f"the text has errors: {detail}", errors=[_error(e).model_dump() for e in result.errors])
@@ -131,11 +133,9 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
             built = _build(session, scope, guid)
             view = TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
             text = view.text
-            if result.conflicts:
-                # the model as it reads now, but the refused items as the user wrote them
-                edited = parse(body.text, profile_for(session)).model
-                if edited is not None:
-                    text = format_text(keep_refused(built, edited, result.conflicts))
+            if result.conflicts:  # a text with conflicts parsed: `edited` is its model
+                # the model as it reads now, but the refused items as the user wrote them, where they wrote them
+                text = format_text(keep_refused(built, edited, result.conflicts))
             return TextApplyOutcome(
                 applied=applied,
                 conflicts=conflicts,
