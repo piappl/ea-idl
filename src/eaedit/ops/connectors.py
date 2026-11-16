@@ -7,10 +7,17 @@ import re
 from eacore.catalogue import AmbiguousStereotype
 from eacore.embedded import duid
 from eacore.records import Key, Record, Ref
-from eaedit.defaults import apply_fields, kind_for, new_record
+from eacore.embedded import Stereotype
+from eaedit.defaults import UNSUPPORTED_CONNECTORS, apply_fields, kind_for, new_record
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
-from eaedit.ops.common import apply_stereotype, package_twin, primary_guid, stereotype_names
+from eaedit.ops.common import (
+    apply_stereotype,
+    package_twin,
+    primary_guid,
+    stereotype_names,
+    write_stereotypes,
+)
 from eaedit.ops.elements import clear_references, connector_details
 from eaedit.resolve import guid_of
 
@@ -129,15 +136,23 @@ def connect(
     name: str | None = None,
     direction: str | None = None,
     guid: str | None = None,
+    source_attribute: str | None = None,
+    target_attribute: str | None = None,
     **fields,
 ) -> str:
+    """A ``type`` connector from ``source`` to ``target`` (``stereotype``'s relationship, else Association).
+    ``source_attribute`` / ``target_attribute`` link that end to an attribute of its element (``link_feature_end``)."""
     start, end = _end(session, source), _end(session, target)
     metaclass = type or _metaclass(session, stereotype)
+    if metaclass in UNSUPPORTED_CONNECTORS:
+        raise InvalidOperationError(UNSUPPORTED_CONNECTORS[metaclass])
     kind, known = kind_for(metaclass)
     if kind.table != "t_connector":
         raise InvalidOperationError(f"{metaclass} is not a relationship: use create_element")
     if not known or not kind.verified:
         session.warn("unverified-kind", f"{metaclass} stored as Connector_Type {kind.type_value!r} is unverified")
+    if kind.class_ends_unusual and all(e.values.get("attr_object_type") == "Class" for e in (start, end)):
+        session.warn("unusual-ends", f"{metaclass} belongs between activity nodes, ports or states, not two classes")
     if direction is None and stereotype:
         resolved = _resolved(session, stereotype)
         direction = resolved.definition.properties.get("direction") if resolved is not None else None
@@ -155,10 +170,46 @@ def connect(
     record = new_record(session, "t_connector", values, kind.type_value)
     record.values.update(apply_fields("t_connector", record.values, fields))
     session.put(record)
+    if kind.stereotype is not None:
+        # The kind's own stereotype, written as EA does without a catalogue entry for it.
+        bare = kind.stereotype.rpartition("::")[2]
+        write_stereotypes(session, "t_connector", record, [Stereotype(bare, kind.stereotype, None)])
     if stereotype:
         apply_stereotype(session, "t_connector", record, stereotype)
         check_ends(session, session.working.get("t_connector", record.key))
+    for end_name, attribute in (("source", source_attribute), ("target", target_attribute)):
+        if attribute is not None:
+            link_feature_end(session, guid, end_name, attribute)
     return guid
+
+
+#: StyleEx key and side letter of an attribute-level end. The letters are what the probe wrote and eaidl's reader
+#: requires (EA's documented meaning: the side of the element the link attaches at); the GUI's choice is unverified.
+_FEATURE_KEYS = {"source": ("LFSP", "R", "attr_start_object_id"), "target": ("LFEP", "L", "attr_end_object_id")}
+
+
+@operation("link_feature_end")
+def link_feature_end(session, connector: str, end: str, attribute: str | None = None) -> str:
+    """Attach ``end`` (``source`` or ``target``) of an Association to ``attribute`` of that end's element, or
+    detach it (``attribute`` None). EA keeps it in the connector's StyleEx (LFSP / LFEP); the ends stay the classes."""
+    if end not in _FEATURE_KEYS:
+        raise InvalidOperationError(f"end must be 'source' or 'target', not {end!r}")
+    record = _connector(session, connector)
+    if record.values.get("attr_connector_type") != "Association":
+        raise InvalidOperationError("only an Association's end can be linked to an attribute")
+    key, side, column = _FEATURE_KEYS[end]
+    style = re.sub(rf"(?:(?<=;)|^){key}=[^;]*(?:;|$)", "", record.values.get("attr_styleex") or "")
+    if attribute is not None:
+        owned = session.working.resolve(session.find(attribute, kinds=("attribute",)))
+        if owned.values.get("attr_object_id") != record.values.get(column):
+            name = owned.values.get("attr_name")
+            raise InvalidOperationError(f"attribute {name!r} does not belong to the connector's {end} element")
+        if style and not style.endswith(";"):
+            style += ";"
+        style += f"{key}={owned.values.get('attr_ea_guid')}{side};"
+        session.warn("unverified-default", "feature end side letter: EA's GUI choice of L/R is not verified")
+    session.put(Record("t_connector", record.key, {**record.values, "attr_styleex": style or None}, record.rid))
+    return guid_of(record)
 
 
 @operation("update_connector")

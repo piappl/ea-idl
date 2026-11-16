@@ -24,14 +24,24 @@ class Kind:
     type_value: str
     extra: dict[str, Any] = field(default_factory=dict)
     verified: bool = False
+    #: Stereotype (``Profile::Name``) EA applies with this kind (``Trace`` is a stereotyped Abstraction).
+    stereotype: str | None = None
+    #: The kind belongs between activity nodes, ports or states: warn ``unusual-ends`` between two classes.
+    class_ends_unusual: bool = False
 
 
 def _element(type_value: str, verified: bool = False, **extra: Any) -> Kind:
     return Kind("t_object", "attr_object_type", type_value, extra, verified)
 
 
-def _connector(type_value: str, verified: bool = False, **extra: Any) -> Kind:
-    return Kind("t_connector", "attr_connector_type", type_value, extra, verified)
+def _connector(
+    type_value: str,
+    verified: bool = False,
+    stereotype: str | None = None,
+    class_ends_unusual: bool = False,
+    **extra: Any,
+) -> Kind:
+    return Kind("t_connector", "attr_connector_type", type_value, extra, verified, stereotype, class_ends_unusual)
 
 
 #: MDG metaclass name (``<Apply type=...>``) -> where and how EA stores it.
@@ -62,23 +72,40 @@ EA_KINDS: dict[str, Kind] = {
     "NoteLink": _connector("NoteLink", True),
     # A sequence message: Connector_Type "Sequence" (nafv4.qea 'Message1').
     "Message": _connector("Sequence", True),
-    "Dependency": _connector("Dependency"),
-    "Realisation": _connector("Realisation"),
-    "Realization": _connector("Realisation"),
-    "Usage": _connector("Usage"),
-    "Aggregation": _connector("Aggregation", attr_subtype="Weak"),
-    "Composition": _connector("Aggregation", attr_subtype="Strong"),
-    "InformationFlow": _connector("InformationFlow"),
-    "ControlFlow": _connector("ControlFlow"),
-    "ObjectFlow": _connector("ObjectFlow"),
-    "Connector": _connector("Connector"),
+    # Connector_Type, SubType, Direction and the Navigable= end styles below are from EA 16.x's API (a connector
+    # probe between two classes); the constant columns are the GUI-made rows' (DEFAULTS).
+    "Dependency": _connector("Dependency", True),
+    "Realisation": _connector("Realisation", True),
+    "Realization": _connector("Realisation", True),
+    "Usage": _connector("Usage", True),
+    "InformationFlow": _connector("InformationFlow", True),
+    "Instantiation": _connector("Instantiation", True),
+    "Nesting": _connector("Nesting", True),
+    "Connector": _connector("Connector", True),
+    # EA stores a Trace as an Abstraction with StandardProfileL2's Trace stereotype.
+    "Trace": _connector("Abstraction", True, stereotype="StandardProfileL2::Trace"),
+    "ControlFlow": _connector("ControlFlow", True, class_ends_unusual=True),
+    "ObjectFlow": _connector("ObjectFlow", True, class_ends_unusual=True),
+    "Assembly": _connector("Assembly", True, class_ends_unusual=True),
+    "Delegate": _connector("Delegate", True, class_ends_unusual=True),
+    "StateFlow": _connector("StateFlow", True, class_ends_unusual=True),
+    # EA stores a UML Transition as StateFlow (between classes the API turns it into a Dependency).
+    "Transition": _connector("StateFlow", True, class_ends_unusual=True),
+    # The whole is the target. The flag column and values are EA's; that the GUI pairs SubType with the flag, and
+    # marks this end, is not shown yet: their DEFAULTS stay unverified.
+    "Aggregation": _connector("Aggregation", True, attr_subtype="Weak", attr_destisaggregate=1),
+    "Composition": _connector("Aggregation", True, attr_subtype="Strong", attr_destisaggregate=2),
 }
 
-#: Relationship metaclasses: an unknown one of these still belongs in t_connector.
-CONNECTOR_NAMES = frozenset(
-    {name for name, kind in EA_KINDS.items() if kind.table == "t_connector"}
-    | {"Trace", "Nesting", "Assembly", "Delegate", "Extend", "Include", "Transition", "StateFlow", "Instantiation"}
-)
+#: Relationship metaclasses eaedit writes.
+CONNECTOR_NAMES = frozenset(name for name, kind in EA_KINDS.items() if kind.table == "t_connector")
+
+#: Relationship metaclasses eaedit refuses to write, with the reason. Still relationships (not elements) to kind_for.
+UNSUPPORTED_CONNECTORS = {
+    # Between classes EA's API stored an Association with a stereotype from whatever MDG was active.
+    "Extend": "not verified: Extend/Include connect use cases; not supported yet",
+    "Include": "not verified: Extend/Include connect use cases; not supported yet",
+}
 
 
 def kind_for(metaclass: str) -> tuple[Kind, bool]:
@@ -86,7 +113,7 @@ def kind_for(metaclass: str) -> tuple[Kind, bool]:
     kind = EA_KINDS.get(metaclass)
     if kind is not None:
         return kind, True
-    if metaclass in CONNECTOR_NAMES:
+    if metaclass in UNSUPPORTED_CONNECTORS:
         return _connector(metaclass), False
     return _element(metaclass), False
 
@@ -169,9 +196,45 @@ _PLAIN_STYLE = {
     "attr_sourcestyle": "Union=0;Derived=0;AllowDuplicates=0;",
     "attr_deststyle": "Union=0;Derived=0;AllowDuplicates=0;",
 }
-_NAVIGABLE_STYLE = {
-    "attr_sourcestyle": "Union=0;Derived=0;AllowDuplicates=0;Owned=0;Navigable=Non-Navigable;",
-    "attr_deststyle": "Union=0;Derived=0;AllowDuplicates=0;Owned=0;Navigable=Navigable;",
+
+
+def _navigable(source: str, target: str) -> dict[str, str]:
+    """SourceStyle / DestStyle with each end's ``Navigable=`` value, in the GUI-made rows' form."""
+    style = "Union=0;Derived=0;AllowDuplicates=0;Owned=0;Navigable={};"
+    return {"attr_sourcestyle": style.format(source), "attr_deststyle": style.format(target)}
+
+
+_NAVIGABLE_STYLE = _navigable("Non-Navigable", "Navigable")
+# Kinds whose storage comes from EA's API (the connector probe), with the GUI-made rows' constant columns.
+_DIRECTED = {**_CONNECTOR, **_DIAGRAM_FREE, "attr_virtualinheritance": "0", **_NAVIGABLE_STYLE}
+_PROBED = {
+    **{
+        kind: Defaults(_DIRECTED, True)
+        for kind in (
+            "Dependency",
+            "Realisation",
+            "Usage",
+            "InformationFlow",
+            "Instantiation",
+            "ControlFlow",
+            "ObjectFlow",
+            "Assembly",
+            "Delegate",
+            "StateFlow",
+        )
+    },
+    "Nesting": Defaults({**_DIRECTED, **_navigable("Navigable", "Unspecified")}, True),
+    "Connector": Defaults(
+        {
+            **_DIRECTED,
+            **_navigable("Unspecified", "Unspecified"),
+            "attr_direction": "Unspecified",
+            "attr_destisnavigable": 0,
+        },
+        True,
+    ),
+    # Which end the GUI marks, and whether it writes SubType with the flag, is not shown yet (see EA_KINDS).
+    "Aggregation": Defaults({**_DIRECTED, **_navigable("Navigable", "Unspecified")}, False),
 }
 
 # Constant columns of hand-made diagrams. The page size is the value most hand-made Custom rows have (cx 776, cy 1126;
@@ -257,6 +320,7 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
         },
         True,
     ),
+    **{("t_connector", kind): entry for kind, entry in _PROBED.items()},
     ("t_connector", "*"): Defaults({**_CONNECTOR, **_DIAGRAM_FREE, **_PLAIN_STYLE}, False),
     ("t_attribute", "*"): Defaults(
         {

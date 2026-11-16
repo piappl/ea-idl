@@ -95,11 +95,15 @@ def test_toolbox_has_a_note_and_every_connector_kind_with_verified(idl_client):
     assert tools["note"]["args"] == {"diagram": _guid(model, IDENT)}
     connectors = {t["args"]["type"]: t for t in tools.values() if t["kind"] == "connector"}
     wanted = {n for n, k in EA_KINDS.items() if k.table == "t_connector"} | CONNECTOR_NAMES
-    assert wanted - {"Realization"} <= set(connectors)
+    # Aliases are not offered: Realization is Realisation, Transition is StateFlow.
+    assert wanted - {"Realization", "Transition"} <= set(connectors)
+    assert not {"Realization", "Transition", "Extend", "Include"} & set(connectors)
     assert connectors["Association"]["verified"] is True
     assert connectors["Generalization"]["verified"] is True
-    assert connectors["Dependency"]["verified"] is False
-    assert connectors["Trace"]["verified"] is False
+    # Verified by EA's connector probe; an aggregation's end flag is not yet.
+    assert connectors["Dependency"]["verified"] is True
+    assert connectors["Trace"]["verified"] is True
+    assert connectors["Aggregation"]["verified"] is False
     assert all(t["op"] == "connect" for t in connectors.values())
 
 

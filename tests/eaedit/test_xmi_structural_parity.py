@@ -285,8 +285,9 @@ KNOWN: dict[tuple, tuple[str, Any, Any]] = {
         _GUI_DEFAULTS,
         [("t_connector", USES)],
         {
-            "attr_sourcestyle": (_PLAIN_STYLE, "Navigable=Non-Navigable;Owned=0;"),
-            "attr_deststyle": (_PLAIN_STYLE, "Navigable=Navigable;Owned=0;"),
+            # Same Navigable= values as EA's (the connector probe); eaedit adds the GUI rows' prefix.
+            "attr_sourcestyle": (_PLAIN_STYLE + "Owned=0;Navigable=Non-Navigable;", "Navigable=Non-Navigable;Owned=0;"),
+            "attr_deststyle": (_PLAIN_STYLE + "Owned=0;Navigable=Navigable;", "Navigable=Navigable;Owned=0;"),
         },
     ),
     **_known(

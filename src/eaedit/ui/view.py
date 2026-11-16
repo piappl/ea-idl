@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype, CatalogueSet
 from eacore.records import Record, Ref
-from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS, kind_for
+from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind_for
 from eaedit.diagrams.svg import diagram_type
 from eaedit.diagrams.views import resolve_view
 from eaedit.errors import EaeditError
@@ -38,8 +38,8 @@ router = APIRouter(prefix="/api/models/{model}")
 SIDE_SUFFIX = ".eaedit-view.yaml"
 #: Element types a plain (stereotype-less) class diagram offers.
 _PLAIN = ("Class", "Interface", "Enumeration")
-#: Spellings of one kind in ``EA_KINDS``: only the first is offered.
-_ALIASES = {"Realization"}
+#: Spellings of one kind in ``EA_KINDS``: only the first is offered (EA stores a Transition as StateFlow).
+_ALIASES = {"Realization", "Transition"}
 
 
 def _label(name: str) -> str:
@@ -132,7 +132,7 @@ def _connector_tool(tool_id: str, label: str, type: str, stereotype: str | None 
         kind="connector",
         op="connect",
         args=args,
-        verified=known and kind.verified,
+        verified=known and kind.verified and defaults_for(kind.table, kind.type_value).verified,
     )
 
 
@@ -224,7 +224,7 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
     stereotyped = []
     for fq in session.catalogues.fqnames():
         applies = _applies(session.catalogues, fq)
-        if fq in skip or not applies or not _is_connector(applies[0]):
+        if fq in skip or not applies or not _is_connector(applies[0]) or applies[0] in UNSUPPORTED_CONNECTORS:
             continue
         if fq.rpartition("::")[0] == UNKNOWN_PROFILE and any(
             other.rpartition("::")[2] == _label(fq) for other in session.catalogues.fqnames() if other != fq

@@ -115,7 +115,7 @@ def write_stereotypes(session, table: str, target: Record, entries: list[Stereot
     primary = entries[0].name if entries else None
     values = {**owner.values, "attr_stereotype": primary}
     if owner.table == "t_connector":
-        values["attr_btm_mid_label"] = _connector_label(owner, primary)
+        values["attr_btm_mid_label"] = _connector_label(owner, entries[0] if entries else None)
     if values != owner.values:
         session.put(Record(owner.table, owner.key, values, owner.rid))
     xref = _stereotype_xref(session, owner)
@@ -136,13 +136,19 @@ def write_stereotypes(session, table: str, target: Record, entries: list[Stereot
         session.put(Record("t_xref", xref.key, {**xref.values, "attr_description": description}, xref.rid))
 
 
-def _connector_label(connector: Record, primary: str | None) -> str | None:
+#: Label EA gives a connector whose primary stereotype is one of these, whatever its type (EA 16.x API: a Trace).
+_STANDARD_LABELS = {"StandardProfileL2::Trace": "\u00abtrace\u00bb"}
+
+
+def _connector_label(connector: Record, primary: Stereotype | None) -> str | None:
     """The label EA keeps for a stereotyped connector (nafv4.qea; EA 16.1 API): ``«S»``, an Abstraction's with
     ``«abstraction»`` above it. Sequence messages get none."""
     kind = connector.values.get("attr_connector_type")
     if primary is None or kind == "Sequence":
         return None
-    return ("\u00ababstraction\u00bb \n" if kind == "Abstraction" else "") + f"\u00ab{primary}\u00bb"
+    if primary.fqname in _STANDARD_LABELS:
+        return _STANDARD_LABELS[primary.fqname]
+    return ("\u00ababstraction\u00bb \n" if kind == "Abstraction" else "") + f"\u00ab{primary.name}\u00bb"
 
 
 def _base_type(owner: Record) -> str:
@@ -169,13 +175,18 @@ def _values_note(tag: TagDef) -> str | None:
     return note or None
 
 
-def _stereotype_guid(session, name: str, base: str) -> str | None:
-    """GUID of the ``t_stereotypes`` row for ``name`` applying to ``base`` (EA writes ``class``, ``Class``)."""
+def _stereotype_row(session, name: str, base: str, any_base: bool = False) -> Record | None:
+    """The ``t_stereotypes`` row for ``name`` applying to ``base`` (EA writes ``class``, ``Class``); with
+    ``any_base`` and no such row, the first row of that name for another base."""
+    other = None
     for row in session.working.records("t_stereotypes"):
         values = row.values
-        if values.get("attr_stereotype") == name and (values.get("attr_appliesto") or "").lower() == base.lower():
-            return values.get("attr_ea_guid")
-    return None
+        if values.get("attr_stereotype") != name:
+            continue
+        if (values.get("attr_appliesto") or "").lower() == base.lower():
+            return row
+        other = other or (row if any_base else None)
+    return other
 
 
 def _entry(session, owner: Record, name: str, fqname: str | None) -> Stereotype:
@@ -183,7 +194,12 @@ def _entry(session, owner: Record, name: str, fqname: str | None) -> Stereotype:
     if fqname is not None and fqname.rpartition("::")[0] != UNKNOWN_PROFILE:
         return Stereotype(name, fqname, None)
     base = _base_type(owner)
-    guid = _stereotype_guid(session, name, base)
+    # EA 16.x names a connector's stereotype by the row of that name even when it applies to another base.
+    row = _stereotype_row(session, name, base, any_base=owner.table == "t_connector")
+    guid = row.values.get("attr_ea_guid") if row is not None else None
+    applies = (row.values.get("attr_appliesto") or "") if row is not None else base
+    if row is not None and fqname is None and applies.lower() != base.lower():
+        session.warn("wrong-base-type", f"{name} applies to {applies}, not {base}", name)
     if guid is None and fqname is None:
         # A stereotype new to the model: EA 16.1 adds it to its stereotype list when first applied. Profile-less
         # ones the model already uses without such a row (nafv4.qea's 'collapse') stay as they are.

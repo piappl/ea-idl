@@ -9,8 +9,51 @@ from eacore.records import Ref, TextRefs
 from eaedit import InvalidOperationError
 from eaedit.defaults import DEFAULTS, EA_KINDS, TYPE_COLUMNS, apply_fields, defaults_for, kind_for, new_guid, timestamp
 
+#: Rows EA 16.x's API made in a connector probe (between two classes); nafv4.qea has none of these types.
+_PROBE = "EA connector probe (API-made rows)"
+
 #: Verified kinds whose type value nafv4.qea does not contain: name -> why they are verified anyway.
-VERIFIED_ELSEWHERE: dict[str, str] = {}
+VERIFIED_ELSEWHERE: dict[str, str] = {
+    name: _PROBE
+    for name in (
+        "Dependency",
+        "Realisation",
+        "Realization",
+        "Usage",
+        "InformationFlow",
+        "Instantiation",
+        "Nesting",
+        "Connector",
+        "ControlFlow",
+        "ObjectFlow",
+        "Assembly",
+        "Delegate",
+        "StateFlow",
+        "Transition",
+        "Aggregation",
+        "Composition",
+    )
+}
+
+#: Verified connector defaults whose type nafv4.qea does not contain: their probe values are pinned in
+#: test_eaedit_connectors.py instead.
+DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
+    ("t_connector", kind): _PROBE
+    for kind in (
+        "Dependency",
+        "Realisation",
+        "Usage",
+        "InformationFlow",
+        "Instantiation",
+        "Nesting",
+        "Connector",
+        "ControlFlow",
+        "ObjectFlow",
+        "Assembly",
+        "Delegate",
+        "StateFlow",
+    )
+}
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.
 PROJECT_SETTINGS = {"attr_gentype"}
@@ -41,7 +84,7 @@ def _plain_style(text):
 
 def test_verified_defaults_match_ea_rows(nafv4):
     for (table, type_value), entry in DEFAULTS.items():
-        if not entry.verified:
+        if not entry.verified or (table, type_value) in DEFAULTS_VERIFIED_ELSEWHERE:
             continue
         rows = _rows(nafv4, table, type_value)
         assert rows, f"no evidence: no EA-made {table} rows of type {type_value!r}"
@@ -160,11 +203,14 @@ def test_kind_for_known_and_unknown():
     assert known and (kind.table, kind.type_value, kind.extra) == (
         "t_connector",
         "Aggregation",
-        {"attr_subtype": "Strong"},
+        {"attr_subtype": "Strong", "attr_destisaggregate": 2},
     )
     kind, known = kind_for("Gizmo")
     assert not known and (kind.table, kind.type_column, kind.type_value) == ("t_object", "attr_object_type", "Gizmo")
     kind, known = kind_for("Trace")
+    assert known and (kind.type_value, kind.stereotype) == ("Abstraction", "StandardProfileL2::Trace")
+    # Refused by connect, but still a relationship (never an element named Extend).
+    kind, known = kind_for("Extend")
     assert not known and (kind.table, kind.type_column) == ("t_connector", "attr_connector_type")
 
 

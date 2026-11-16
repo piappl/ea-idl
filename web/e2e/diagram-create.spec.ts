@@ -130,7 +130,7 @@ test("the toolbox lists the server's tools; unverified connector types are marke
   await expect(box.locator("[data-tool='connector:Association']")).toHaveCount(0);
   await connectors(page);
   await expect(box.locator("[data-tool='connector:Association'] .dg-unverified")).toHaveCount(0);
-  await expect(box.locator("[data-tool='connector:Dependency']")).toHaveAttribute(
+  await expect(box.locator("[data-tool='connector:Aggregation']")).toHaveAttribute(
     "title",
     /EA storage for this type is not verified yet/,
   );
@@ -236,11 +236,12 @@ test("an unverified connector type is created with eaedit's warning in the statu
   await placeStore(request, []);
   await openIdentifier(page);
   await connectors(page);
-  await page.locator("[data-tool='connector:Dependency']").click();
+  // EA's probe verified most kinds; an aggregation's end flag is still unverified.
+  await page.locator("[data-tool='connector:Aggregation']").click();
   await node(page, STORE).locator(".dg-name").click();
   await node(page, IDENTIFIER).locator(".dg-name").click();
-  await expect(notice(page)).toContainText("is unverified");
-  await expect(page.locator(".props .ptitle b")).toHaveText("Dependency");
+  await expect(notice(page)).toContainText("no EA-verified defaults");
+  await expect(page.locator(".props .ptitle b")).toHaveText("Aggregation");
   expect(await changes(request)).toEqual(["place", "connect"]);
 });
 
