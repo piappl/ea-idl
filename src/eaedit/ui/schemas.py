@@ -355,6 +355,73 @@ class ChangeEntry(BaseModel):
     touched: list[str]
 
 
+#: How a review group's item differs from the model file: inserted by the session, changed, or gone.
+ReviewChangeKind = Literal["new", "modified", "deleted"]
+
+
+class ReviewChange(BaseModel):
+    """One logged change, as the review lists it under its item."""
+
+    index: int
+    serial: int
+    actor: str | None
+    at: datetime
+    summary: str
+    op: str
+    #: GUIDs of the diagrams it affects: one showing an element it changed, one showing both ends of a connector it
+    #: changed, one whose own row, objects or links it changed (as shown before or after the session).
+    diagrams: list[str]
+
+
+class ReviewGroup(BaseModel):
+    """The changes about one item (an attribute's go to its element), in the order they ran."""
+
+    guid: str
+    kind: Literal["package", "element", "attribute", "connector", "diagram"]
+    #: As it is now; a deleted item's as in the model file.
+    name: str | None
+    icon: Icon = "other"
+    change: ReviewChangeKind
+    changes: list[ReviewChange]
+
+
+class IssueOut(BaseModel):
+    """An integrity issue the session's changes would add."""
+
+    severity: str
+    rule: str
+    message: str
+    #: GUID of the item it is about, when it names one that still stands.
+    item: str | None = None
+
+
+class Review(BaseModel):
+    #: Ordered by each group's first change.
+    groups: list[ReviewGroup]
+    issues: list[IssueOut]
+    warnings: list[str]
+    #: Packages (qualified names) the changes reach outside the session's focus.
+    outside_focus: list[str]
+    pending: int
+    session_id: str | None = None
+
+
+class ReviewMarks(BaseModel):
+    """What differs on a diagram between the model file and the session, by element (objects) and connector (lines)
+    GUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed
+    (shown only before)."""
+
+    added: list[str] = []
+    changed: list[str] = []
+    removed: list[str] = []
+
+
+class ReviewDiagram(BaseModel):
+    #: The diagram on the side asked for; None when it does not exist there (a new diagram before, a deleted after).
+    view: DiagramView | None
+    marks: ReviewMarks
+
+
 EventType = Literal["op", "undo", "revert", "session", "commit", "discard", "stale", "view"]
 
 

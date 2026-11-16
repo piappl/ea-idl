@@ -490,6 +490,11 @@ class Session:
             if before is not None and self.working.get(table, key) is None
         ]
 
+    def changed_rows(self, index: int) -> list[JournalEntry]:
+        """The rows logged operation ``index`` (0-based) changed, each ``(table, key, row before it)`` (None: it
+        inserted the row), in the order it first changed them."""
+        return list(self._done[index].journal)
+
     def undo(self) -> LoggedOp:
         if not self._done:
             raise InvalidOperationError("nothing to undo")

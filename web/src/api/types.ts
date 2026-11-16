@@ -260,6 +260,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review */
+        get: operations["review_api_models__model__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/review/diagrams/{guid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Diagram
+         * @description Diagram ``guid`` as the model file has it (``before``) or as the session has it (``after``), with the marks
+         *     of what differs between the two; ``change`` (a serial): only the marks of the items that change touched.
+         */
+        get: operations["review_diagram_api_models__model__review_diagrams__guid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/session": {
         parameters: {
             query?: never;
@@ -786,6 +824,20 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * IssueOut
+         * @description An integrity issue the session's changes would add.
+         */
+        IssueOut: {
+            /** Item */
+            item?: string | null;
+            /** Message */
+            message: string;
+            /** Rule */
+            rule: string;
+            /** Severity */
+            severity: string;
+        };
+        /**
          * ItemRef
          * @description Another element, as a list in the details pane shows it.
          */
@@ -964,6 +1016,100 @@ export interface components {
             serial: number;
             /** Session Id */
             session_id: string;
+        };
+        /** Review */
+        Review: {
+            /** Groups */
+            groups: components["schemas"]["ReviewGroup"][];
+            /** Issues */
+            issues: components["schemas"]["IssueOut"][];
+            /** Outside Focus */
+            outside_focus: string[];
+            /** Pending */
+            pending: number;
+            /** Session Id */
+            session_id?: string | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
+         * ReviewChange
+         * @description One logged change, as the review lists it under its item.
+         */
+        ReviewChange: {
+            /** Actor */
+            actor: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Diagrams */
+            diagrams: string[];
+            /** Index */
+            index: number;
+            /** Op */
+            op: string;
+            /** Serial */
+            serial: number;
+            /** Summary */
+            summary: string;
+        };
+        /** ReviewDiagram */
+        ReviewDiagram: {
+            marks: components["schemas"]["ReviewMarks"];
+            view: components["schemas"]["DiagramView"] | null;
+        };
+        /**
+         * ReviewGroup
+         * @description The changes about one item (an attribute's go to its element), in the order they ran.
+         */
+        ReviewGroup: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "new" | "modified" | "deleted";
+            /** Changes */
+            changes: components["schemas"]["ReviewChange"][];
+            /** Guid */
+            guid: string;
+            /**
+             * Icon
+             * @default other
+             * @enum {string}
+             */
+            icon: "package" | "diagram" | "struct" | "enum" | "typedef" | "union" | "map" | "class" | "interface" | "enumeration" | "note" | "part" | "activity" | "other";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "package" | "element" | "attribute" | "connector" | "diagram";
+            /** Name */
+            name: string | null;
+        };
+        /**
+         * ReviewMarks
+         * @description What differs on a diagram between the model file and the session, by element (objects) and connector (lines)
+         *     GUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed
+         *     (shown only before).
+         */
+        ReviewMarks: {
+            /**
+             * Added
+             * @default []
+             */
+            added: string[];
+            /**
+             * Changed
+             * @default []
+             */
+            changed: string[];
+            /**
+             * Removed
+             * @default []
+             */
+            removed: string[];
         };
         /**
          * Row
@@ -1764,6 +1910,79 @@ export interface operations {
             };
             /** @description no session, or the change at that index is not the one named */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_models__model__review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_diagram_api_models__model__review_diagrams__guid__get: {
+        parameters: {
+            query: {
+                side: "before" | "after";
+                change?: number | null;
+            };
+            header?: never;
+            path: {
+                model: string;
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDiagram"];
+                };
+            };
+            /** @description no such diagram on either side, or no change with that serial */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

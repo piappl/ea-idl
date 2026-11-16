@@ -1165,6 +1165,41 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "IssueOut": {
+        "description": "An integrity issue the session's changes would add.",
+        "properties": {
+          "item": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "rule",
+          "message"
+        ],
+        "title": "IssueOut",
+        "type": "object"
+      },
       "ItemRef": {
         "description": "Another element, as a list in the details pane shows it.",
         "properties": {
@@ -1680,6 +1715,248 @@
           "session_id"
         ],
         "title": "RevertRequest",
+        "type": "object"
+      },
+      "Review": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "outside_focus": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outside Focus",
+            "type": "array"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "issues",
+          "warnings",
+          "outside_focus",
+          "pending"
+        ],
+        "title": "Review",
+        "type": "object"
+      },
+      "ReviewChange": {
+        "description": "One logged change, as the review lists it under its item.",
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "diagrams": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Diagrams",
+            "type": "array"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "serial",
+          "actor",
+          "at",
+          "summary",
+          "op",
+          "diagrams"
+        ],
+        "title": "ReviewChange",
+        "type": "object"
+      },
+      "ReviewDiagram": {
+        "properties": {
+          "marks": {
+            "$ref": "#/components/schemas/ReviewMarks"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagramView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "view",
+          "marks"
+        ],
+        "title": "ReviewDiagram",
+        "type": "object"
+      },
+      "ReviewGroup": {
+        "description": "The changes about one item (an attribute's go to its element), in the order they ran.",
+        "properties": {
+          "change": {
+            "enum": [
+              "new",
+              "modified",
+              "deleted"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "icon": {
+            "default": "other",
+            "enum": [
+              "package",
+              "diagram",
+              "struct",
+              "enum",
+              "typedef",
+              "union",
+              "map",
+              "class",
+              "interface",
+              "enumeration",
+              "note",
+              "part",
+              "activity",
+              "other"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "package",
+              "element",
+              "attribute",
+              "connector",
+              "diagram"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "guid",
+          "kind",
+          "name",
+          "change",
+          "changes"
+        ],
+        "title": "ReviewGroup",
+        "type": "object"
+      },
+      "ReviewMarks": {
+        "description": "What differs on a diagram between the model file and the session, by element (objects) and connector (lines)\nGUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed\n(shown only before).",
+        "properties": {
+          "added": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "changed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "removed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          }
+        },
+        "title": "ReviewMarks",
         "type": "object"
       },
       "Row": {
@@ -3182,6 +3459,126 @@
           }
         },
         "summary": "Revert Op"
+      }
+    },
+    "/api/models/{model}/review": {
+      "get": {
+        "operationId": "review_api_models__model__review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review"
+      }
+    },
+    "/api/models/{model}/review/diagrams/{guid}": {
+      "get": {
+        "description": "Diagram ``guid`` as the model file has it (``before``) or as the session has it (``after``), with the marks\nof what differs between the two; ``change`` (a serial): only the marks of the items that change touched.",
+        "operationId": "review_diagram_api_models__model__review_diagrams__guid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "side",
+            "required": true,
+            "schema": {
+              "enum": [
+                "before",
+                "after"
+              ],
+              "title": "Side",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "change",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Change"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDiagram"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "no such diagram on either side, or no change with that serial"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Diagram"
       }
     },
     "/api/models/{model}/session": {
