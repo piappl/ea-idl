@@ -202,3 +202,29 @@ def test_may_end_session_refuses_rebase(qea_copy, nafv4_path, tmp_path):
     [(err, text)] = _run(server, [("open_session", {"resume": True})])
     assert err and "awaiting review in the UI" in text
     assert ws.session is session and len(session.log) == 1
+
+
+def test_refused_edit_gives_no_note(qea_copy, nafv4_path, tmp_path):
+    """An edit that fails is rolled back (the version moves, the log does not): no change to announce."""
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    notes: list[ChangeNote] = []
+    server = build_server(ws, on_change=lambda model, note: notes.append(note))
+    bad = ("edit", {"op": "create_element", "args": {"package": "Model::nowhere", "name": "Thing"}})
+    (_, _), (err, text) = _run(server, [("open_session", {"focus": [CORE]}), bad])
+    assert err and text.startswith("error:"), text
+    assert [n.type for n in notes] == ["session"]
+    assert ws.session.log == []
+
+
+def test_commit_without_session_is_not_the_guard(qea_copy, nafv4_path, tmp_path):
+    """With no session, commit says so; the guard is not asked."""
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    asked: list[str] = []
+
+    def guard(model: str) -> str:
+        asked.append(model)
+        return "awaiting review in the UI"
+
+    [(err, text)] = _run(build_server(ws, may_end_session=guard), [("commit", {})])
+    assert err and "awaiting review" not in text and "session" in text, text
+    assert asked == []

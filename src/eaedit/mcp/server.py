@@ -155,6 +155,8 @@ def change_note(tool: str, before: _State, after: _State, who: str) -> ChangeNot
     kind = tool if tool in ("undo", "revert") else "op"  # type: ignore[assignment]
     came = [op for serial, op in a_log.items() if b_log.get(serial) is not op]
     went = [op for serial, op in b_log.items() if a_log.get(serial) is not op]
+    if not came and not went:
+        return None  # a refused operation rolled back: the version moved, the log did not
     return ChangeNote(kind, merge(g for op in [*came, *went] for g in op_touched(a_session, op)), who)
 
 
@@ -431,7 +433,10 @@ def build_server(
     """The MCP server over ``models``. A host sharing them passes its own ``lock`` (tools and its routes then run
     one at a time), ``on_change(model, note)`` to hear what each tool call changed, and ``may_end_session(model)``,
     asked before a tool commits, discards, replaces or drops an open session: a reason refuses the call with
-    ``error: <reason>`` and nothing changes; None allows it. The defaults: a private lock, no hook, always allowed."""
+    ``error: <reason>`` and nothing changes; None allows it. The defaults: a private lock, no hook, always allowed.
+
+    ``on_change`` and ``may_end_session`` run in a worker thread, holding ``lock``: they must not take ``lock``
+    themselves, and must hand anything for the event loop over thread-safely (``loop.call_soon_threadsafe``)."""
     load_all()
     server = _Server("eaedit", instructions=INSTRUCTIONS)
     registry = Models.of(models) if isinstance(models, Workspace) else models
@@ -759,6 +764,7 @@ def build_server(
             if workspace.config.model not in committed:
                 raise _Reply("error: no commit report yet; commit() first")
             return _paged(committed[workspace.config.model], page, False)
+        workspace.require_session()  # no session: that error, not the guard's
         end_session(model)
         report = package.commit_with_report(workspace)
         committed[workspace.config.model] = report.rstrip("\n")
