@@ -5,7 +5,14 @@ import { create } from "zustand";
  * when several connectors of one type join the same pair, the pair key (see `pairKey`);
  * `kind: "bundle"` has `guid` = the drawn line's id (see `bundleId` / `bundleConnectors`).
  */
-export type Selection = { guid: string; kind: string; diagram?: string; pair?: string };
+export type Selection = {
+  guid: string;
+  kind: string;
+  diagram?: string;
+  pair?: string;
+  /** The placement (DUID) picked on the diagram, for an element placed there more than once. */
+  placement?: string;
+};
 
 type Ui = {
   model: string | null;

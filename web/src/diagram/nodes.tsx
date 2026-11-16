@@ -1,10 +1,60 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import { createContext, type KeyboardEvent, useContext, useRef } from "react";
+import { useUi } from "../state";
 import { type Compartment, type DiagramObject, splitSign, stereotypeLabel } from "./labels";
 import { plainNote } from "./note";
 
 export type { DiagramObject };
 
-export type ObjectNode = Node<{ obj: DiagramObject }, "cls" | "note" | "dangling">;
+export type ObjectNode = Node<
+  {
+    obj: DiagramObject;
+    /** Element notes drawn on the shape ("notes on shapes"), wrapped; empty when not shown. */
+    shapeNotes: string[];
+  },
+  "cls" | "note" | "dangling"
+>;
+
+/** What the canvas lets its shapes do; without a provider (read-only) the shapes do nothing. */
+export type CanvasEdit = {
+  /** The node whose name is being edited in place. */
+  renaming: string | null;
+  startRename: (node: string) => void;
+  /** End an in-place rename: `typed` null = cancelled. */
+  endRename: (node: string, typed: string | null) => void;
+  /** An attribute row was clicked. */
+  pickAttribute: (attribute: string) => void;
+};
+
+export const CanvasEditContext = createContext<CanvasEdit | null>(null);
+
+/** The name as an input over the header: Enter or leaving it commits, Esc cancels. */
+function RenameInput({ node, name }: { node: string; name: string }) {
+  const edit = useContext(CanvasEditContext);
+  const done = useRef(false);
+  const end = (typed: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    edit?.endRename(node, typed);
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.key === "Enter") end(e.currentTarget.value);
+    else if (e.key === "Escape") end(null);
+  };
+  return (
+    <input
+      className="dg-rename nodrag nopan"
+      aria-label="Name on diagram"
+      defaultValue={name}
+      // biome-ignore lint/a11y/noAutofocus: the user asked to edit this name by double-clicking it
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onKeyDown={onKey}
+      onBlur={(e) => end(e.currentTarget.value)}
+    />
+  );
+}
 
 export const rectAttr = (obj: DiagramObject) => obj.rect.join(",");
 
@@ -29,6 +79,8 @@ function Badge({ count }: { count: number }) {
 
 /** One compartment as the server SVG draws it: its heading, then its rows. */
 function CompartmentView({ c }: { c: Compartment }) {
+  const edit = useContext(CanvasEditContext);
+  const picked = useUi((s) => (s.selection?.kind === "attribute" ? s.selection.guid : null));
   return (
     <div className={`dg-comp dg-comp-${c.kind}`}>
       {c.title && <div className="dg-ctitle">{c.title}</div>}
@@ -43,7 +95,20 @@ function CompartmentView({ c }: { c: Compartment }) {
         }
         const [sign, text] = splitSign(r.text);
         return (
-          <div key={r.attribute ?? i} className="dg-row" data-attribute={r.attribute ?? undefined}>
+          // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a mouse shortcut; the properties pane lists the same attributes
+          <div
+            key={r.attribute ?? i}
+            className={`dg-row${r.attribute && r.attribute === picked ? " selected" : ""}`}
+            data-attribute={r.attribute ?? undefined}
+            onClick={
+              edit && r.attribute
+                ? (e) => {
+                    e.stopPropagation();
+                    edit.pickAttribute(r.attribute as string);
+                  }
+                : undefined
+            }
+          >
             <span className="dg-vis">{sign}</span>
             {text}
           </div>
@@ -53,10 +118,12 @@ function CompartmentView({ c }: { c: Compartment }) {
   );
 }
 
-export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
-  const { obj } = data;
+export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
+  const { obj, shapeNotes } = data;
+  const edit = useContext(CanvasEditContext);
   const stereo = stereotypeLabel(obj.stereotypes);
   const parts = obj.compartments;
+  const rows = parts.length > 0 || shapeNotes.length > 0;
   return (
     <div
       className={`dg-node dg-class${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
@@ -67,18 +134,45 @@ export function ClassNode({ data, selected }: NodeProps<ObjectNode>) {
     >
       <Anchors />
       <div
-        className={`dg-head${stereo || obj.parent_name ? "" : " plain"}${obj.parent_name ? " parent" : ""}${parts.length ? "" : " bare"}`}
+        className={`dg-head${stereo || obj.parent_name ? "" : " plain"}${obj.parent_name ? " parent" : ""}${rows ? "" : " bare"}`}
       >
         {obj.parent_name && <div className="dg-parent">{obj.parent_name}</div>}
         {stereo && <div className="dg-stereo">{stereo}</div>}
-        <div className="dg-name">{obj.display_name ?? obj.name}</div>
+        {edit?.renaming === id ? (
+          <RenameInput node={id} name={obj.name ?? ""} />
+        ) : (
+          // biome-ignore lint/a11y/noStaticElementInteractions: double-click to rename, as in EA; the properties pane has the field
+          <div
+            className="dg-name"
+            onDoubleClick={
+              edit && obj.element
+                ? (e) => {
+                    e.stopPropagation();
+                    edit.startRename(id);
+                  }
+                : undefined
+            }
+          >
+            {obj.display_name ?? obj.name}
+          </div>
+        )}
       </div>
-      {parts.length > 0 && (
+      {rows && (
         <div className="dg-rows">
           {parts.map((c, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: compartments have no id of their own
             <CompartmentView key={i} c={c} />
           ))}
+          {shapeNotes.length > 0 && (
+            <div className="dg-comp dg-comp-notes dg-shape-notes">
+              {shapeNotes.map((line, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: note lines may repeat
+                <div key={i} className="dg-srow">
+                  {line}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <Badge count={obj.off_diagram} />

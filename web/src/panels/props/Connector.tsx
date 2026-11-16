@@ -1,20 +1,16 @@
-import { useState } from "react";
 import type { Details } from "../../api/client";
-import { type Selection, useUi } from "../../state";
+import type { Selection } from "../../state";
 import {
-  Confirm,
   cardText,
   Field,
-  FieldError,
   NotesBox,
   StereotypeChips,
   sameCard,
   Tags,
   TextField,
-  useAction,
   useOp,
 } from "../fields";
-import { focusOf, ItemLink, lastName, SeparateToggle, text } from "./shared";
+import { DeleteFromModel, focusOf, ItemLink, lastName, SeparateToggle, text } from "./shared";
 
 /** A connector end's multiplicity: the attribute parser and messages; sent as EA's card text. */
 function CardField({
@@ -45,18 +41,11 @@ function CardField({
 
 export function Connector({ d, sel }: { d: Details; sel: Selection }) {
   const run = useOp(focusOf(d));
-  const select = useUi((s) => s.select);
-  const action = useAction();
-  const [confirming, setConfirming] = useState(false);
   const f = d.fields;
   const update = (field: string) => (value: string) =>
     run("update_connector", { conn: d.guid, [field]: value });
   const source = lastName(f.source);
   const target = lastName(f.target);
-  const remove = async () => {
-    setConfirming(false);
-    if (await action.run(() => run("delete_connector", { conn: d.guid }))) select(null);
-  };
   return (
     <>
       <div className="ptitle">
@@ -120,19 +109,12 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
       </Field>
       <NotesBox label="Connector notes" value={d.notes} save={update("notes")} />
       <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
-      <div className="actions">
-        <button type="button" onClick={() => setConfirming(true)}>
-          Delete this connector
-        </button>
-      </div>
-      {confirming && (
-        <Confirm
-          message={`Delete the ${d.type ?? "connector"} ${source} → ${target}${f.target_role ? ` (role ${text(f.target_role)})` : ""} from the model?`}
-          choices={[{ label: "Delete", primary: true, act: remove }]}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
-      <FieldError error={action.error} />
+      <DeleteFromModel
+        kind="connector"
+        guid={d.guid}
+        what={`the ${d.type ?? "connector"} ${source} → ${target}${f.target_role ? ` (role ${text(f.target_role)})` : ""}`}
+        run={run}
+      />
     </>
   );
 }

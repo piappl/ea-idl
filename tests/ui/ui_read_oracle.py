@@ -22,7 +22,7 @@ from eaedit.diagrams.render import (
     object_fill,
     render_style,
 )
-from eacore.embedded import parse_kv
+from eacore.embedded import duid, parse_kv
 from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ui.read import _compartment_attribute, _compartments  # pure: texts and records to schema values
 from eaedit.ui.schemas import (
@@ -441,6 +441,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
     base = dict(
         rect=(left, top, right, bottom),
         z=_int(row, "attr_sequence"),
+        duid=duid(row.values.get("attr_objectstyle")),
     )
     if element is None:
         return DiagramObject(

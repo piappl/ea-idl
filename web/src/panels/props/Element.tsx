@@ -13,7 +13,7 @@ import {
 } from "../fields";
 import { KindIcon } from "../KindIcon";
 import { AttributeGrid } from "./AttributeGrid";
-import { Connectors, focusOf, ItemLink, text } from "./shared";
+import { Connectors, DeleteFromModel, focusOf, ItemLink, text } from "./shared";
 
 /** The one op a kind choice sends: a replace when the element has a kind, else an add; null for no change. */
 export function kindChange(
@@ -132,6 +132,7 @@ export function Element({ d }: { d: Details }) {
         )}
       </div>
       <Connectors rows={d.connectors} />
+      <DeleteFromModel kind="element" guid={d.guid} what={d.name || "this element"} run={run} />
     </>
   );
 }

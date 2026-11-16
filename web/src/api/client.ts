@@ -9,6 +9,7 @@ export type DiagramEntry = S["DiagramEntry"];
 export type SessionInfo = S["SessionInfo"];
 export type CommitOutcome = S["CommitOutcome"];
 export type ResumePreview = S["ResumePreview"];
+export type ViewSettings = S["DiagramViewSettings"];
 
 export class ApiError extends Error {
   constructor(
@@ -85,6 +86,16 @@ export const diagramSvgPath = (model: string, guid: string) =>
 
 export const getDiagram = (model: string, guid: string, signal?: AbortSignal) =>
   api<DiagramView>(`${m(model)}/diagrams/${encodeURIComponent(guid)}`, signal);
+
+const viewPath = (model: string, guid: string) =>
+  `${m(model)}/diagrams/${encodeURIComponent(guid)}/view`;
+
+/** How the diagram is shown (kept next to the model, never in it): connectors drawn separately, notes on shapes. */
+export const getViewSettings = (model: string, guid: string, signal?: AbortSignal) =>
+  api<ViewSettings>(viewPath(model, guid), signal);
+
+export const putViewSettings = (model: string, guid: string, settings: ViewSettings) =>
+  send<ViewSettings>("PUT", viewPath(model, guid), settings);
 
 export const getDiagrams = (model: string, signal?: AbortSignal) =>
   api<DiagramEntry[]>(`${m(model)}/diagrams`, signal);

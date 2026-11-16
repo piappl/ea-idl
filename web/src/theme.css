@@ -341,7 +341,84 @@ body {
 .dg-canvas {
   position: relative;
   overflow: hidden;
+  outline: none;
   --xy-background-color: var(--dg-canvas);
+}
+
+/* editing on the canvas: rename in place, attribute rows to pick, the right-click menu, a confirm */
+.dg-rename {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+}
+
+.dg-row[data-attribute] {
+  cursor: pointer;
+}
+
+.dg-row.selected {
+  outline: 1px solid var(--accent);
+  background: var(--accent-bg);
+}
+
+.dg-srow {
+  white-space: nowrap;
+}
+
+.dg-menu {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: 200px;
+  box-sizing: border-box;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.dg-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dg-menu button:hover {
+  background: var(--accent-bg);
+}
+
+.dg-menu button.danger {
+  color: var(--danger);
+}
+
+.dg-menu kbd {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.dg-overlay {
+  position: absolute;
+  z-index: 10;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 80%;
+  color: var(--text);
 }
 
 .dg-svg {
@@ -1259,4 +1336,10 @@ button.chip.focus {
 .props .footnote {
   font-size: 11px;
   margin-top: 4px;
+}
+
+/* a confirm on the canvas floats over it */
+.dg-overlay .confirm {
+  margin: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }

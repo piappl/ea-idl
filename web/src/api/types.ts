@@ -580,6 +580,8 @@ export interface components {
              * @default 0
              */
             drawn_height: number;
+            /** Duid */
+            duid?: string | null;
             /** Element */
             element: string | null;
             /** Fill */

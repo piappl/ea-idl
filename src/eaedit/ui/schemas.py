@@ -158,6 +158,9 @@ class DiagramObject(BaseModel):
     rect: tuple[int, int, int, int]
     z: int
     notes: str | None
+    #: The placement's DUID (EA's ObjectStyle ``DUID``): names this object to the diagram ops when its element is
+    #: placed more than once. None when the row has none.
+    duid: str | None = None
     #: Below the header, top to bottom, as the server renderer draws them (empty for notes and other shapes).
     compartments: list[Compartment] = []
     #: The general class the server renderer names above the header (italic): a generalization target that is

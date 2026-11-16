@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { Details } from "../../api/client";
-import { useSeparate } from "../../diagram/separate";
+import { deleteFromModel } from "../../diagram/edit";
+import { toggleSeparate, useViewSettings } from "../../diagram/viewSettings";
 import { useUi } from "../../state";
+import { Confirm, FieldError, useAction } from "../fields";
 
 export type Attr = Details["attributes"][number];
 export type Run = (op: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -88,12 +90,54 @@ export function Connectors({ rows }: { rows: Details["connectors"] }) {
 
 /** The "draw separately" switch for connectors of one type joining the same pair on a diagram. */
 export function SeparateToggle({ diagram, pair }: { diagram: string; pair: string }) {
-  const on = useSeparate((s) => (s.byDiagram[diagram] ?? []).includes(pair));
-  const toggle = useSeparate((s) => s.toggle);
+  const { settings, save } = useViewSettings(diagram);
   return (
     <label className="toggle">
-      <input type="checkbox" checked={on} onChange={() => toggle(diagram, pair)} />
+      <input
+        type="checkbox"
+        checked={settings.separate.includes(pair)}
+        onChange={() => void save((v) => toggleSeparate(v, pair))}
+      />
       Draw separately on this diagram (with role labels)
     </label>
+  );
+}
+
+/** "Delete from model…": confirmed, then the element or connector is gone from the model and every diagram. */
+export function DeleteFromModel({
+  kind,
+  guid,
+  what,
+  run,
+}: {
+  kind: "element" | "connector";
+  guid: string;
+  what: string;
+  run: Run;
+}) {
+  const select = useUi((s) => s.select);
+  const action = useAction();
+  const [confirming, setConfirming] = useState(false);
+  const planned = deleteFromModel(kind, guid, what);
+  const remove = async () => {
+    setConfirming(false);
+    if (await action.run(() => run(planned.op, planned.args))) select(null);
+  };
+  return (
+    <>
+      <div className="actions">
+        <button type="button" onClick={() => setConfirming(true)}>
+          Delete from model…
+        </button>
+      </div>
+      {confirming && (
+        <Confirm
+          message={planned.message}
+          choices={[{ label: "Delete", primary: true, act: remove }]}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+      <FieldError error={action.error} />
+    </>
   );
 }

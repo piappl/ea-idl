@@ -797,6 +797,17 @@
             "title": "Drawn Height",
             "type": "integer"
           },
+          "duid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duid"
+          },
           "element": {
             "anyOf": [
               {

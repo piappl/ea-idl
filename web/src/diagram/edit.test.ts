@@ -1,0 +1,160 @@
+import { describe, expect, test } from "vitest";
+import type { DiagramView } from "../api/client";
+import {
+  type Drag,
+  deleteFromModel,
+  dragCancel,
+  dragEnd,
+  dragMove,
+  dragShown,
+  dragStart,
+  hideOps,
+  movedRect,
+  newName,
+  shapeNoteLines,
+  snap,
+} from "./edit";
+
+describe("movedRect", () => {
+  test("moves the stored rect by the delta, snapped to 4 px, size kept", () => {
+    expect(movedRect([100, 50, 220, 174], 41, -3)).toEqual([140, 48, 260, 172]);
+    expect(snap(42)).toBe(44);
+    expect(snap(41)).toBe(40);
+  });
+
+  test("never leaves the shape at a negative left or top", () => {
+    expect(movedRect([10, 6, 50, 30], -40, -40)).toEqual([0, 0, 40, 24]);
+  });
+
+  test("an unsnapped stored rect lands on the grid without changing its size", () => {
+    expect(movedRect([101, 51, 221, 175], 0, 0)).toEqual([100, 52, 220, 176]);
+  });
+});
+
+describe("drag", () => {
+  const RECT = [100, 50, 220, 174] as const;
+  const start = (): Drag => dragStart("n1", RECT, { x: 100, y: 50 });
+
+  test("a drag moved and released gives one rect from the stored one (never the drawn height)", () => {
+    let d = start();
+    d = dragMove(d, { x: 140.5, y: 61 });
+    expect(dragShown(d)).toEqual({ x: 140, y: 60 });
+    expect(dragEnd(d)).toEqual([140, 60, 260, 184]);
+  });
+
+  test("Esc cancels: the shape goes back, later moves are ignored, release sends nothing", () => {
+    let d = start();
+    d = dragMove(d, { x: 180, y: 90 });
+    d = dragCancel(d);
+    expect(dragShown(d)).toEqual({ x: 100, y: 50 });
+    d = dragMove(d, { x: 300, y: 300 });
+    expect(dragShown(d)).toEqual({ x: 100, y: 50 });
+    expect(dragEnd(d)).toBeNull();
+  });
+
+  test("a release where it started (after snapping) sends nothing", () => {
+    expect(dragEnd(dragMove(start(), { x: 101, y: 51 }))).toBeNull();
+    expect(dragEnd(start())).toBeNull();
+  });
+
+  test("dragged far up and left: the release is clamped to 0", () => {
+    expect(dragEnd(dragMove(start(), { x: -500, y: -20 }))).toEqual([0, 0, 120, 124]);
+    expect(dragShown(dragMove(start(), { x: -500, y: -20 }))).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("newName", () => {
+  test("empty or unchanged is ignored, else trimmed", () => {
+    expect(newName("", "Store")).toBeNull();
+    expect(newName("   ", "Store")).toBeNull();
+    expect(newName("Store", "Store")).toBeNull();
+    expect(newName(" Shop ", "Store")).toBe("Shop");
+    expect(newName("Shop", null)).toBe("Shop");
+  });
+});
+
+const obj = (element: string, duid: string, kind = "Class") =>
+  ({ element, duid, kind, name: element, rect: [0, 0, 10, 10] }) as DiagramView["objects"][number];
+
+describe("hideOps", () => {
+  const view = {
+    guid: "{D}",
+    objects: [
+      obj("{A}", "AAAAAAAA"),
+      obj("{N}", "NNNNNNNN", "Note"),
+      obj("{T}", "T1111111"),
+      obj("{T}", "T2222222"),
+    ],
+  } as DiagramView;
+
+  test("an element on this diagram is removed from it (by its placement)", () => {
+    expect(hideOps({ guid: "{A}", kind: "element", diagram: "{D}" }, view)).toEqual([
+      { op: "remove_from_diagram", args: { diagram: "{D}", element: "AAAAAAAA" } },
+    ]);
+  });
+
+  test("a diagram note goes the same way (eaedit deletes a note shown nowhere else)", () => {
+    expect(hideOps({ guid: "{N}", kind: "element", diagram: "{D}" }, view)).toEqual([
+      { op: "remove_from_diagram", args: { diagram: "{D}", element: "NNNNNNNN" } },
+    ]);
+  });
+
+  test("an element placed twice: the picked placement", () => {
+    expect(
+      hideOps({ guid: "{T}", kind: "element", diagram: "{D}", placement: "T2222222" }, view),
+    ).toEqual([{ op: "remove_from_diagram", args: { diagram: "{D}", element: "T2222222" } }]);
+  });
+
+  test("a connector is hidden; a bundle hides each of its connectors", () => {
+    expect(hideOps({ guid: "{C}", kind: "connector", diagram: "{D}" }, view)).toEqual([
+      { op: "hide_connector", args: { diagram: "{D}", connector: "{C}" } },
+    ]);
+    expect(hideOps({ guid: "b:{C1},{C2}", kind: "bundle", diagram: "{D}" }, view)).toEqual([
+      { op: "hide_connector", args: { diagram: "{D}", connector: "{C1}" } },
+      { op: "hide_connector", args: { diagram: "{D}", connector: "{C2}" } },
+    ]);
+  });
+
+  test("nothing for another diagram's pick, an attribute, the diagram itself, or nothing picked", () => {
+    expect(hideOps({ guid: "{A}", kind: "element", diagram: "{OTHER}" }, view)).toEqual([]);
+    expect(hideOps({ guid: "{A}", kind: "element" }, view)).toEqual([]);
+    expect(hideOps({ guid: "{X}", kind: "attribute", diagram: "{D}" }, view)).toEqual([]);
+    expect(hideOps({ guid: "{D}", kind: "diagram" }, view)).toEqual([]);
+    expect(hideOps(null, view)).toEqual([]);
+    expect(hideOps({ guid: "{GONE}", kind: "element", diagram: "{D}" }, view)).toEqual([]);
+  });
+});
+
+describe("shapeNoteLines", () => {
+  test("wraps a class's notes to the box width; none when off, empty, or already a compartment", () => {
+    const o = {
+      ...obj("{A}", "A"),
+      rect: [0, 0, 64, 40],
+      notes: "one two three four",
+      compartments: [],
+    };
+    expect(shapeNoteLines(o as never, false)).toEqual([]);
+    expect(shapeNoteLines(o as never, true)).toEqual(["one two", "three four"]);
+    expect(shapeNoteLines({ ...o, notes: "" } as never, true)).toEqual([]);
+    expect(
+      shapeNoteLines({ ...o, compartments: [{ kind: "notes", rows: [] }] } as never, true),
+    ).toEqual([]);
+    expect(shapeNoteLines({ ...o, kind: "Note" } as never, true)).toEqual([]);
+  });
+});
+
+describe("deleteFromModel", () => {
+  test("the op and the confirm text for an element and a connector", () => {
+    expect(deleteFromModel("element", "{A}", "Identifier")).toEqual({
+      op: "delete_element",
+      args: { el: "{A}" },
+      message: "Delete Identifier from the model? It disappears from every diagram.",
+    });
+    expect(deleteFromModel("connector", "{C}", "the Association Store → Identifier")).toEqual({
+      op: "delete_connector",
+      args: { conn: "{C}" },
+      message:
+        "Delete the Association Store → Identifier from the model? It disappears from every diagram.",
+    });
+  });
+});

@@ -21,7 +21,7 @@ from eaedit.diagrams.render import (
     shows_inherited,
 )
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
-from eacore.embedded import parse_kv
+from eacore.embedded import duid, parse_kv
 from eaedit.ops.diagrams import shown_element
 from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
@@ -630,6 +630,7 @@ def _diagram_object(
     base = dict(
         rect=(left, top, right, bottom),
         z=_int(row, "attr_sequence"),
+        duid=duid(row.values.get("attr_objectstyle")),
     )
     if element is None:
         return DiagramObject(

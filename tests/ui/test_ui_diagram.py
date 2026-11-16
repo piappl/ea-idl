@@ -44,6 +44,19 @@ def test_identifier_diagram_objects(s):
     assert sum(o.kind == "Note" for o in v.objects) == 1
 
 
+def test_objects_carry_their_duid(s):
+    """The canvas names a placement by its DUID: an element placed twice is otherwise ambiguous to the ops."""
+    guid = _g(s, IDENT)
+    v = diagram(s, guid)
+    duids = [o.duid for o in v.objects]
+    assert all(d and re.fullmatch(r"[0-9A-F]{8}", d) for d in duids)
+    assert len(set(duids)) == len(duids)
+    moved = next(o for o in v.objects if o.name == "IdentifierOrName")
+    left, t, r, b = moved.rect
+    s.run("set_bounds", diagram=guid, element=moved.duid, rect=[left + 8, t, r + 8, b])
+    assert next(o for o in diagram(s, guid).objects if o.duid == moved.duid).rect == (left + 8, t, r + 8, b)
+
+
 def test_message_diagram_counts(s):
     assert len(diagram(s, _g(s, MESSAGE)).objects) == 14
 
