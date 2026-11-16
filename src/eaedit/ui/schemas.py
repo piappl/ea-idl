@@ -474,11 +474,16 @@ class TextView(BaseModel):
     base: dict[str, str]
     scope: Literal["package", "diagram"]
     target: str
+    #: The kind words a class header may name (``class X(Struct):``) in this model's text profile; none for a model
+    #: without the stereotypes they stand for.
+    kind_words: list[str] = []
 
 
 class TextPlanRequest(BaseModel):
     text: str
-    base: dict[str, str] = {}
+    #: The ``base`` the text was loaded with (``TextView.base``); without it nothing is checked for conflicts, and
+    #: every difference from the model is planned.
+    base: dict[str, str] | None = None
     flips: list[str] = []
 
 

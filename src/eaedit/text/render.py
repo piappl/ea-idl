@@ -54,6 +54,11 @@ def visible_tags(session, record: Record, entries: list[Entry], index) -> dict[s
     return {k: v for k, v in tags_of(session, record, index).items() if v not in (None, "") or k not in defined}
 
 
+def _age(element: Record) -> tuple[str, str]:
+    """Sorts elements oldest first: by creation time, then key."""
+    return str(element.values.get("attr_createddate") or ""), str(element.key)
+
+
 class _Builder:
     def __init__(self, session) -> None:
         self.session = session
@@ -65,6 +70,7 @@ class _Builder:
         for word, fqname in self.profile.kind_words.items():
             self.word_of.setdefault(fqname, word)
         self._package_entries: dict[Key, list[Entry]] = {}
+        self._duplicates: set[Key] | None = None
 
     # --- stereotypes ---
 
@@ -112,7 +118,8 @@ class _Builder:
             self.session.working.get("t_object", ref.key) if isinstance(ref, Ref) and ref.table == "t_object" else None
         )
 
-    def stub(self, element: Record) -> StubItem:
+    def stub(self, element: Record, reason: str | None = None) -> StubItem:
+        """``element``'s stub line, ending in ``(reason)`` when it says why the text can't declare it."""
         values = element.values
         kind = values.get("attr_object_type") or "Element"
         name = values.get("attr_name")
@@ -126,14 +133,50 @@ class _Builder:
             if len(note) > STUB_NOTE_CHARS:
                 note = note[:STUB_NOTE_CHARS].rstrip() + "…"
             text = f'{kind} "{note}"' if note else kind
+        if reason:
+            text += f" ({reason})"
         return StubItem(one_line(STUB_PREFIX + text), guid_of(element))
 
-    def covered(self, element: Record) -> bool:
+    def stub_reason(self, element: Record) -> str | None:
+        """Why the text lists ``element`` as a stub: None when it declares it, "" for a kind it does not cover (the
+        stub line names the kind), else what keeps it from declaring it."""
         values = element.values
-        if values.get("attr_object_type") not in ("Class", *ELEMENT_WORDS) or not is_name(values.get("attr_name")):
-            return False
-        attributes = self.index.attributes_by_owner.get(Ref("t_object", element.key), [])
-        return all(is_name(a.values.get("attr_name")) for a in attributes)
+        if values.get("attr_object_type") not in ("Class", *ELEMENT_WORDS):
+            return ""
+        reason = self.name_problem(element)
+        if reason is None and element.key in self.duplicates():
+            return "duplicate name"
+        return reason
+
+    def name_problem(self, element: Record) -> str | None:
+        """What in ``element``'s names the notation can't write: its own name or an attribute's; None when none."""
+        name = element.values.get("attr_name")
+        if not name:
+            return "no name"
+        if not is_name(name):
+            return "name is not a Python name"
+        for a in self.index.attributes_by_owner.get(Ref("t_object", element.key), []):
+            if not is_name(a.values.get("attr_name")):
+                return f"attribute '{a.values.get('attr_name') or ''}' has no Python name"
+        return None
+
+    def duplicates(self) -> set[Key]:
+        """Elements the text could declare but for an older element of the same name in their package (EA allows
+        that): the text declares only the oldest one of a name, so that the rest of the package stays editable."""
+        if self._duplicates is None:
+            self._duplicates = set()
+            for elements in self.index.elements_by_package.values():
+                seen: set[str] = set()
+                for element in sorted(elements, key=_age):
+                    values = element.values
+                    if values.get("attr_object_type") not in ("Class", *ELEMENT_WORDS):
+                        continue
+                    if self.name_problem(element) is not None:
+                        continue
+                    if values["attr_name"] in seen:
+                        self._duplicates.add(element.key)
+                    seen.add(values["attr_name"])
+        return self._duplicates
 
     def ref(self, element: Record, package: Key | None) -> TypeRef:
         """``element`` as a type or base written in ``package``: bare, dotted, or by qualified name."""
@@ -159,8 +202,9 @@ class _Builder:
 
     def item(self, element: Record, package: Key | None) -> Item:
         """The text item for ``element``, written as seen from ``package``."""
-        if not self.covered(element):
-            return self.stub(element)
+        reason = self.stub_reason(element)
+        if reason is not None:
+            return self.stub(element, reason)
         values = element.values
         name = values["attr_name"]
         entries = self.entries(element)

@@ -23,6 +23,7 @@ from eaedit.text import (
     plan,
     profile_for,
 )
+from eaedit.text.profile import class_kind_words
 from eaedit.ui import changes
 from eaedit.ui.app import Refused, with_session
 from eaedit.ui.edit import ACTOR, _emit, _guids, _refused, _session, with_workspace
@@ -58,7 +59,16 @@ def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> tuple[PlanRe
     parsed = parse(body.text, profile_for(session))
     if parsed.model is None or parsed.errors:
         return PlanResult(errors=list(parsed.errors)), None
-    return plan(session, scope, guid, parsed.model, body.base, set(body.flips)), parsed.model
+    return plan(session, scope, guid, parsed.model, body.base, set(body.flips), _focus(session)), parsed.model
+
+
+def _focus(session):
+    """The packages ``session`` may edit (keys), for the plan's focus warnings; None when its scope is the whole
+    model or not enforced (no session open: the read-only snapshot's)."""
+    scope = session.scope
+    if not scope.focus or scope.policy == "off":
+        return None
+    return scope.focus_packages(session.working)
 
 
 def _result(result: PlanResult) -> PlanResultOut:
@@ -76,17 +86,21 @@ def _build(session, scope: str, guid: str):
 
 def _view(session, scope: str, guid: str) -> TextView:
     built = _build(session, scope, guid)
-    return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
+    words = class_kind_words(profile_for(session))
+    return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid, kind_words=words)
 
 
 def _created(items: list[PlanItem]) -> int:
-    """How many classes and typedefs ``items`` create (an attribute or literal is added, not created)."""
-    return sum(1 for i in items if i.kind == "create" and any(op["op"] == "create_element" for op in i.ops))
+    """How many classes and typedefs ``items`` create (an attribute or literal is added, not created): in package
+    text by ``create_element``, in diagram text by ``create_and_place``."""
+    creates = {"create_element", "create_and_place"}
+    return sum(1 for i in items if i.kind == "create" and any(op["op"] in creates for op in i.ops))
 
 
-def _next_base(view: TextView, conflicts: list[PlanItem], base: dict[str, str]) -> dict[str, str]:
+def _next_base(view: TextView, conflicts: list[PlanItem], base: dict[str, str] | None) -> dict[str, str]:
     """``view``'s fingerprints, but a conflicting item's as in ``base`` (left out when ``base`` has none)."""
     result = dict(view.base)
+    base = base or {}
     for c in conflicts:
         if c.base_key is None:
             continue

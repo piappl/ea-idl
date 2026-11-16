@@ -1973,12 +1973,18 @@
       "TextPlanRequest": {
         "properties": {
           "base": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "default": {},
-            "title": "Base",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
           },
           "flips": {
             "default": [],
@@ -2054,6 +2060,14 @@
             },
             "title": "Base",
             "type": "object"
+          },
+          "kind_words": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Kind Words",
+            "type": "array"
           },
           "scope": {
             "enum": [

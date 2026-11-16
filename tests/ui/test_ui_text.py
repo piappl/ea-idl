@@ -63,6 +63,7 @@ def test_get_text_is_the_render(client, data, model_copy):
         s.backend.close()
     assert view["scope"] == "package"
     assert view["target"] == data
+    assert view["kind_words"] == ["Struct", "Union", "Enum", "Map"]
     assert "#notes" in view["base"]
 
 
@@ -434,3 +435,40 @@ def test_apply_outside_focus_is_refused_with_outside(client, data, model_copy):
     assert body["outside"]
     assert "errors" not in body  # only a text with errors carries them
     assert client.get(f"{API}/session").json()["pending"] == 0
+
+
+def test_diagram_apply_counts_created_classes(client, model_copy):
+    guid = _diagram(model_copy)
+    _open(client, focus=(), policy="connected")
+    view = _dview(client, guid)
+    text = view["text"] + "\nclass Brand(Struct):\n    a: long\n"
+    r = client.post(f"{API}/text/diagram/{guid}/apply", json={"text": text, "base": view["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] == 1
+    assert "class Brand" in _dview(client, guid)["text"]
+
+
+def test_rename_follow_on_outside_the_session_focus_is_warned(client, data):
+    view = _view(client, data)
+    body = {"text": view["text"].replace("class FlexibleName", "class FlexName"), "base": view["base"], "flips": []}
+    # no session: the whole model, no warning
+    plan = client.post(_url(data, "/plan"), json=body).json()
+    assert plan["warnings"] == []
+    assert plan["items"][0]["summary"].endswith("also sets type text of 1 attribute(s) in core.message")
+    _open(client)  # focus core.data, policy package
+    plan = client.post(_url(data, "/plan"), json=body).json()
+    [warning] = plan["warnings"]
+    assert warning["message"].endswith("widen the focus to include core.message before applying")
+
+
+def test_request_without_base_plans_edits_without_conflicts(client, data):
+    view = _view(client, data)
+    text = view["text"].replace("class FlexibleName", "class FlexName")
+    text = _add(text, "class Store(Struct):\n", "extra_note: string")
+    r = client.post(_url(data, "/plan"), json={"text": text})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert plan["conflicts"] == [] and plan["errors"] == []
+    summaries = [i["summary"] for i in plan["items"]]
+    assert any(s.startswith("~ rename FlexibleName → FlexName") for s in summaries)
+    assert any(s.startswith("+ Store.extra_note") for s in summaries)

@@ -17,6 +17,7 @@ from eaedit.text import (
     render_package,
 )
 from eaedit.text.names import Names
+from eaedit.text.profile import class_kind_words
 from eaedit.text.notation import (
     decode_docstring,
     docstring_lines,
@@ -348,6 +349,7 @@ def test_profile_has_idl_words_and_naf_rule(session):
     profile = profile_for(session)
     assert profile.kind_words["Struct"] == "IDL::idlStruct"
     assert profile.kind_words["Typedef"] == "IDL::idlTypedef"
+    assert class_kind_words(profile) == ["Struct", "Union", "Enum", "Map"]  # a typedef is written X = T
     assert {(r.package_stereotype, r.element_stereotype) for r in profile.implied} >= {
         ("NAFv4-Core::DataModel", "NAFv4-Core::DataElement")
     }
@@ -357,6 +359,7 @@ def test_model_without_idl_stereotypes_gets_no_kind_words(nafv4_path):
     s = Session.open(nafv4_path, infer=False)
     try:
         assert profile_for(s).kind_words == {}
+        assert class_kind_words(profile_for(s)) == []
         lines = lines_of(render_package(s, "Model::core::data"))
         assert "class Store:" in lines
         assert not any("(Struct)" in line for line in lines)

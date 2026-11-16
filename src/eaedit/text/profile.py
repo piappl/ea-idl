@@ -33,6 +33,12 @@ def profile_for(session) -> TextProfile:
     return merged.model_copy(update={"kind_words": words})
 
 
+def class_kind_words(profile: TextProfile) -> list[str]:
+    """The kind words a class header may name (``class X(Struct):``), in profile order: a typedef's kind is written
+    ``X = T`` instead, so its word is left out."""
+    return [w for w, st in profile.kind_words.items() if st not in profile.typedef_stereotypes]
+
+
 def matches(entry: tuple[str, str | None], fqname: str) -> bool:
     """Whether a stereotype entry ``(name, fqname)`` is ``fqname``; one stored without a profile matches by name."""
     name, fq = entry

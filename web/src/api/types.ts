@@ -1073,13 +1073,10 @@ export interface components {
         };
         /** TextPlanRequest */
         TextPlanRequest: {
-            /**
-             * Base
-             * @default {}
-             */
-            base: {
+            /** Base */
+            base?: {
                 [key: string]: string;
-            };
+            } | null;
             /**
              * Flips
              * @default []
@@ -1112,6 +1109,11 @@ export interface components {
             base: {
                 [key: string]: string;
             };
+            /**
+             * Kind Words
+             * @default []
+             */
+            kind_words: string[];
             /**
              * Scope
              * @enum {string}

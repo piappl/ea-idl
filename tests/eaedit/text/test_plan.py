@@ -291,7 +291,8 @@ def test_class_rename_keeps_identity_and_references(s):
     result, new = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):")
     ok(result)
     (item,) = result.items
-    assert (item.kind, item.summary, item.flip, item.target) == ("rename", "~ rename FlexibleName → Flex", flex, flex)
+    summary = "~ rename FlexibleName → Flex — also sets type text of 1 attribute(s) in core.message"
+    assert (item.kind, item.summary, item.flip, item.target) == ("rename", summary, flex, flex)
     flipped = planned(s, "package", CORE_DATA, new, flips={flex})
     (created,) = flipped.items  # FlexibleName itself is left alone
     assert created.summary.startswith("+ struct Flex in core.data (1 attr)")
@@ -692,7 +693,7 @@ def test_type_matching_no_element_is_quoted_and_warned(ro):
     )
     assert summaries(ok(result)) == ['+ Options.other: "Identifer"']
     (warning,) = result.warnings
-    assert warning.message == "type 'Identifer' matches no element; kept as text"
+    assert warning.message == "type 'Identifer' matches no classifier; kept as text"
     assert (warning.col, warning.end_col) == (12, 21)
     result, _ = edit(
         ro, "package", CORE_MESSAGE, "    value: OptionValue\n", "    value: OptionValue\n    other: long\n"
@@ -706,3 +707,121 @@ def test_references_name_classifiers_only(ro):
     assert ok(result).items[0].ops[0]["args"]["type"] == "Asset1"
     result, _ = edit(ro, "package", CORE_MESSAGE, "(AbstractMessageHeader):", "(Asset1):")
     assert messages(result) == ['MessageHeader: unknown base "Asset1"']
+
+
+# --- whole-plan review fixes ---
+
+
+def package_key(session, qualified):
+    return session.find(qualified, kinds=("package",)).key
+
+
+def test_rename_summary_counts_the_attributes_its_follow_on_retypes(s):
+    # DataMessage.values (core.message) is typed by FlexibleName by classifier: eaedit's rename follow-on retypes it
+    result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):")
+    (item,) = ok(result).items
+    assert item.summary == "~ rename FlexibleName → Flex — also sets type text of 1 attribute(s) in core.message"
+    assert result.warnings == []  # no focus: the whole model
+
+
+def test_rename_follow_on_outside_the_focus_is_warned(s):
+    focus = {package_key(s, CORE_DATA)}
+    result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):", focus=focus)
+    (item,) = ok(result).items
+    (warning,) = result.warnings
+    assert warning.message == (
+        "rename FlexibleName → Flex also sets type text of attributes in core.message, outside the session focus"
+        " – widen the focus to include core.message before applying"
+    )
+    assert warning.line == item.line
+    # the focus covering it: no warning
+    wide = {package_key(s, CORE_DATA), package_key(s, CORE_MESSAGE)}
+    result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):", focus=wide)
+    assert result.warnings == []
+
+
+def test_rename_at_follow_on_level_1_counts_nothing(s):
+    s.follow_ons = 1
+    result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):")
+    assert summaries(ok(result)) == ["~ rename FlexibleName → Flex"]
+
+
+def test_rename_follow_on_item_retypes_typedef_bases_too(s):
+    name = guid_of(element(s, f"{TYPES}::Name"))
+    time_ = guid_of(element(s, f"{TYPES}::Time"))
+    s.update_element(el=name, genlinks="Parent=Identifier;")
+    s.update_element(el=time_, genlinks="Implements=Identifier;")
+    result, new = edit(s, "package", TYPES, "\nIdentifier = ", "\nIdent = ")
+    ok(result)
+    follow = next(i for i in result.items if i.flip and i.flip.startswith("retype:"))
+    assert follow.summary.endswith(" and 2 typedef base(s) naming 'Identifier'")
+    genlinks = {op["args"]["el"]: op["args"]["genlinks"] for op in follow.ops if op["op"] == "update_element"}
+    assert genlinks == {name: "Parent=Ident;", time_: "Implements=Ident;"}
+    off = planned(s, "package", TYPES, new, flips={follow.flip})
+    assert next(i for i in off.items if i.flip == follow.flip).ops == []
+    apply(s, result)
+    assert element(s, f"{TYPES}::Name").values["attr_genlinks"] == "Parent=Ident;"
+
+
+def test_attribute_rename_pairs_when_an_attribute_is_inserted_above(s):
+    one = guid_of(attribute(s, f"{CORE_DATA}::Store", "sequence_bound"))
+    text = text_of(s, "package", CORE_DATA)
+    new = text.replace("class Store(Struct):\n", "class Store(Struct):\n    zero: string\n", 1).replace(
+        "    sequence_bound: conlist(", "    bound_sequence: conlist("
+    )
+    result = ok(planned(s, "package", CORE_DATA, new))
+    rename = next(i for i in result.items if i.kind == "rename")
+    assert rename.summary == "~ Store.sequence_bound → Store.bound_sequence" and rename.target == one
+    apply(s, result)
+    assert guid_of(attribute(s, f"{CORE_DATA}::Store", "bound_sequence")) == one
+    assert text_of(s, "package", CORE_DATA) == new
+
+
+def test_attribute_rename_pairs_the_only_removed_and_added_one(s):
+    one = guid_of(attribute(s, f"{CORE_DATA}::Store", "one"))
+    text = text_of(s, "package", CORE_DATA)
+    # `one` renamed and moved below `sequence_regular`: positions do not line up
+    new = text.replace(
+        '    one: "Identifier"\n    sequence_regular: list["Identifier"]\n',
+        '    sequence_regular: list["Identifier"]\n    sequence_regular_x: string\n',
+    )
+    new = new.replace("    sequence_regular_x: string\n", '    first: "Identifier"\n')
+    result = ok(planned(s, "package", CORE_DATA, new))
+    rename = next(i for i in result.items if i.kind == "rename")
+    assert rename.summary == "~ Store.one → Store.first" and rename.target == one
+    apply(s, result)
+    assert guid_of(attribute(s, f"{CORE_DATA}::Store", "first")) == one
+    assert text_of(s, "package", CORE_DATA) == new
+
+
+def test_typedef_base_typo_is_warned(ro):
+    result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = strnig\n")
+    (warning,) = ok(result).warnings
+    assert warning.message == "type 'strnig' matches no classifier; kept as text"
+    result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = string\n\nNick = strnig\n")
+    (warning,) = ok(result).warnings
+    assert warning.message == "type 'strnig' matches no classifier; kept as text"
+    result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = float\n")
+    assert ok(result).warnings == []  # another typedef's base
+
+
+def test_duplicate_class_names_render_the_others_as_stubs(s):
+    pkg = guid_of(s.working.resolve(s.find(CORE_DATA, kinds=("package",))))
+    s.create_element(package=pkg, name="Store", type="Class")
+    text = text_of(s, "package", CORE_DATA)
+    assert text.count("class Store") == 1
+    assert "# read-only: Class Store (duplicate name)" in text
+    assert ok(planned(s, "package", CORE_DATA, text)).items == []
+    result, _ = edit(s, "package", CORE_DATA, "    value: string\n", "    value: long\n")
+    assert summaries(ok(result)) == ["~ FlexibleName.value type string → long"]
+
+
+def test_stub_says_why_the_text_cannot_edit_it(s):
+    pkg = guid_of(s.working.resolve(s.find(CORE_DATA, kinds=("package",))))
+    odd = s.create_element(package=pkg, name="Odd", type="Class").guid
+    s.add_attribute(el=odd, name="has space", type="string")
+    s.create_element(package=pkg, name="not a name", type="Class")
+    text = text_of(s, "package", CORE_DATA)
+    assert "# read-only: Class Odd (attribute 'has space' has no Python name)" in text
+    assert "# read-only: Class not a name (name is not a Python name)" in text
+    assert ok(planned(s, "package", CORE_DATA, text)).items == []

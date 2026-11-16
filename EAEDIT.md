@@ -567,7 +567,10 @@ Types and bases come in three forms:
 Words the notation uses itself (`Annotated`, `Field`, `conlist`, `list`, `stereotype`, `tags`, `None`, the element
 words and the profile's kind words) are never written bare as a name: an element called so is written dotted
 (`pkg.Field`) or by qualified name. An element whose own name is not a Python name (or one of whose attributes is
-not) is not declared by the text but listed as a stub.
+not) is not declared by the text but listed as a stub that says why (`(name is not a Python name)`,
+`(attribute 'has space' has no Python name)`). So is every element of a package but the oldest one of each name
+(EA allows two classes of one name in a package): `(duplicate name)`, so that the rest of the package stays
+editable.
 
 **Stubs.** Elements the notation does not cover (activities, parts, notes, any element type but Class, Enumeration
 and DataType, nested elements, child packages) are listed as comment lines
@@ -594,21 +597,27 @@ out changes nothing; a stub line the model does not have is an error.
   the one element of that name in the model. Where there are several, the text must use the dotted package path (the
   shortest that names exactly one element, e.g. `L7.Message` against `core.message.Message`; the test model has
   both). The renderer writes that form itself; the planner reports an unknown or ambiguous name as an error at its
-  position. Only classifiers are accepted as bases and as linked types. A type name no element has is kept as type
-  text, with a warning (a typo shows up that way).
+  position. Only classifiers are accepted as bases and as linked types. A bare type name that names no classifier
+  and is no type text the model already uses (an attribute's type, a typedef's base) is kept as type text, with
+  the warning "type 'X' matches no classifier; kept as text" (a typo shows up that way); a typedef's base gets the
+  same warning.
 - **Missing classes are left alone.** A class the text leaves out stays in the model; only `del X` deletes one
   (`del X` of a name the package does not hold, or one that is also declared, is an error). **Missing attributes
   are deleted**, and so are missing enumeration literals.
 - **Rename pairing.** A rename in the text must not become delete + create (GUID, notes and connectors would be
   lost). Of the classes and typedefs of a package that the text leaves out and the new ones it adds, a pair at the
   same position (else the only one of each) is planned as a rename (`update_element(name=)`, with the follow-on
-  below). Within a class, a removed and an added attribute (or literal) at the same position are planned as a rename
-  of the attribute. The plan item carries a flip the user can turn on: a **class** pair then becomes add-only (the
+  below). Within a class, a removed and an added attribute (or literal) are planned as a rename of the attribute
+  when they are at the same position, else when they are the only ones between the same two attributes the text
+  keeps (an attribute inserted above does not break the pairing), else when they are the only ones in the class. The plan item carries a flip the user can turn on: a **class** pair then becomes add-only (the
   new class is created and the old one stays, since only `del X` deletes a class; "as new class (old stays)"), an
   **attribute** pair becomes delete + add ("as delete + add"). When a class is renamed, the attributes typed by its
-  old name as text only (no classifier) are offered as one more item, `retype`, on by default; flipping it leaves
-  them as they are. Attributes typed by classifier follow by eaedit's own rename follow-on (see
-  [Operations](#operations)).
+  old name as text only (no classifier) and the typedefs whose base (`Parent=`/`Implements=`) names it are offered
+  as one more item, `retype`, on by default; flipping it leaves them as they are. Attributes typed by classifier
+  follow by eaedit's own rename follow-on (see [Operations](#operations)); the rename item says how many and in
+  which packages ("also sets type text of 2 attribute(s) in core.message"). When the session has a focus and any of
+  those packages is outside it, the plan warns "... outside the session focus – widen the focus to include
+  <packages> before applying", since the apply would be refused there.
 - **Stereotype default tags.** A tag that one of the element's stereotypes defines and that is empty is not written
   in the text (EA adds those itself). Removing a tag a stereotype defines leaves it unset on the element (`set_tag`
   with no value) instead of deleting it; any other removed tag is deleted.
@@ -629,8 +638,8 @@ package's or diagram's GUID; the token and `X-Eaedit` rules are those of the [Br
 
 | Route | Does |
 |---|---|
-| `GET` | `{text, base, scope, target}`: the text and its fingerprints, from the session's working copy when one is open. |
-| `POST .../plan` | Body `{text, base, flips}`; answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items) and the warnings. Runs nothing. |
+| `GET` | `{text, base, scope, target, kind_words}`: the text and its fingerprints, from the session's working copy when one is open, and the kind words a class header may name in this model (none without the stereotypes they stand for; the browser's cheat sheet lists them). |
+| `POST .../plan` | Body `{text, base, flips}` (`base` left out: nothing is checked for conflicts, every difference from the model is planned); answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items) and the warnings. Runs nothing. |
 | `POST .../apply` | Same body; plans again under the lock and runs every item without a conflict as ONE `batch` operation (actor `ui`: one undo, one revert). Needs a session (409 `no session`; the browser opens one on the package). |
 
 The apply answers `{applied, conflicts, outcome, created, text, model_text, base}`: `applied` the plan items that

@@ -61,6 +61,8 @@ NOTES_KEY = "#notes"
 NONE = "∅"
 
 UNKNOWN_SECTION = 'unknown package section "{}"'
+NO_CLASSIFIER = "type '{}' matches no classifier; kept as text"
+OUTSIDE_FOCUS = "{} in {}, outside the session focus – widen the focus to include {} before applying"
 NOT_ON_DIAGRAM = "{} exists in {} but is not on this diagram – drag it on, or rename"
 CONFLICT = "! {} changed in the model since the text was loaded"
 
@@ -147,6 +149,45 @@ def _put(section: Section, name: str, item: Item, text: TextModel) -> None:
             section.items.insert(names.index(previous) + 1, item)
             return
     section.items.insert(0, item)
+
+
+def _rename_pairs(text: list, model: list, model_named: dict, text_names: set) -> dict[int, int]:
+    """Members of one class proposed as renames, text position -> model position: of the text members the model
+    has no member of that name for and the model members the text leaves out, a pair at the same position; then,
+    between the same two members both keep, the only one of each; then the only one of each in the class."""
+    free_text = [i for i, member in enumerate(text) if member.name not in model_named]
+    free_model = [k for k, member in enumerate(model) if member.name not in text_names]
+    pairs: dict[int, int] = {}
+
+    def take(i: int, k: int) -> None:
+        pairs[i] = k
+        free_text.remove(i)
+        free_model.remove(k)
+
+    for i in list(free_text):
+        if i in free_model:
+            take(i, i)
+
+    def gaps(members: list, kept) -> dict[int, int]:
+        """Position -> how many kept members come before it."""
+        found, count = {}, 0
+        for position, member in enumerate(members):
+            if kept(member):
+                count += 1
+            else:
+                found[position] = count
+        return found
+
+    text_gap = gaps(text, lambda m: m.name in model_named)
+    model_gap = gaps(model, lambda m: m.name in text_names)
+    for gap in sorted({text_gap[i] for i in free_text}):
+        ts = [i for i in free_text if text_gap[i] == gap]
+        ks = [k for k in free_model if model_gap[k] == gap]
+        if len(ts) == 1 and len(ks) == 1:
+            take(ts[0], ks[0])
+    if len(free_text) == 1 and len(free_model) == 1:
+        take(free_text[0], free_model[0])
+    return pairs
 
 
 def batch_ops(items: list[PlanItem]) -> list[dict]:
@@ -267,13 +308,16 @@ class _New:
 
 
 class _Planner:
-    def __init__(self, session, scope: str, target: str, base: dict[str, str] | None, flips: set[str]) -> None:
+    def __init__(
+        self, session, scope: str, target: str, base: dict[str, str] | None, flips: set[str], focus: set[Key] | None
+    ) -> None:
         if scope not in ("package", "diagram"):
             raise ValueError(f"scope must be package or diagram, not {scope!r}")
         self.session = session
         self.scope = scope
         self.base = base
         self.flips = set(flips)
+        self.focus = focus
         self.b = _Builder(session)
         self.names = self.b.names
         self.index = self.b.index
@@ -289,6 +333,7 @@ class _Planner:
         self.pending: dict[str, list[_Target]] = {}
         self._sections: dict[str, list[Key]] | None = None
         self._shown: set[Key] | None = None
+        self._type_texts: set[str] | None = None
 
     # --- errors and conflicts ---
 
@@ -603,10 +648,46 @@ class _Planner:
         if problem:
             self.result.errors.append(_ref_error(ref, line, problem))
             return None, False
-        if target is None and not ref.quoted and ref.text not in self.index.attributes_by_type_name:
-            message = f"type '{ref.text}' matches no element; kept as text"
-            self.result.warnings.append(_ref_error(ref, line, message))
+        if target is None:
+            self.warn_unknown(ref, line)
         return target, True
+
+    def type_texts(self) -> set[str]:
+        """Type text the model already uses without naming a classifier: attributes' and typedef bases'."""
+        if self._type_texts is None:
+            self._type_texts = set(self.index.attributes_by_type_name)
+            for elements in self.index.elements_by_name.values():
+                for element in elements:
+                    found = TYPEDEF_BASE.search(element.values.get("attr_genlinks") or "")
+                    if found:
+                        self._type_texts.add(found.group(1))
+        return self._type_texts
+
+    def known_text(self, ref: TypeRef) -> bool:
+        """Whether ``ref``, linked to no classifier, is still worth no warning: quoted, or type text in use."""
+        return ref.quoted or ref.text in self.type_texts()
+
+    def warn_unknown(self, ref: TypeRef, line: int) -> None:
+        """A warning for a bare type that names no classifier and no type text the model uses: a typo, likely."""
+        if not self.known_text(ref):
+            self.result.warnings.append(_ref_error(ref, line, NO_CLASSIFIER.format(ref.text)))
+
+    def warn_typedef_base(self, ref: TypeRef | None, package: Key | None, line: int) -> None:
+        """The typo warning for a typedef's base (raw text in ``genlinks``, never linked) that names no classifier."""
+        if ref is None or self.known_text(ref):
+            return
+        target, problem = self.resolve(ref, package, "")
+        if target is None and problem is None:
+            self.warn_unknown(ref, line)
+
+    def outside_focus(self, packages, line: int | None, what: str) -> None:
+        """A warning when ``packages`` (keys) reach outside the session's focus: apply would be refused there."""
+        if self.focus is None:
+            return
+        outside = sorted({self.names.section(p) for p in packages if p is not None and p not in self.focus})
+        if outside:
+            listed = ", ".join(outside)
+            self.result.warnings.append(_line_error(line, OUTSIDE_FOCUS.format(what, listed, listed)))
 
     # --- stereotypes and kinds ---
 
@@ -670,10 +751,18 @@ class _Planner:
         t, m, group = pair.text, pair.model, pair.group
         g = m.guid
         if pair.renamed:
+            summary = f"~ rename {m.name} → {t.name}"
+            followed = self.rename_followed(g, t.name)
+            if followed:
+                packages = {self.names.package_of(owner) for owner in followed}
+                listed = ", ".join(sorted(self.names.section(p) for p in packages))
+                summary += f" — also sets type text of {len(followed)} attribute(s) in {listed}"
+                what = f"rename {m.name} → {t.name} also sets type text of attributes"
+                self.outside_focus(packages, t.line, what)
             self.add(
                 "rename",
                 g,
-                f"~ rename {m.name} → {t.name}",
+                summary,
                 [_op("update_element", el=g, name=t.name)],
                 t.line,
                 flip=g,
@@ -715,6 +804,22 @@ class _Planner:
             self.add("update", g, f"~ {name} notes", [_op("update_element", el=g, notes=_model_notes(t.notes))], t.line)
         if isinstance(t, ClassItem):
             self.members(t, m, g, group.package)
+
+    def rename_followed(self, guid: str, name: str) -> list[Record]:
+        """The owners of the attributes eaedit's rename follow-on retypes when element ``guid`` is renamed to
+        ``name``, one per attribute: those typed by it (classifier) whose type text is not ``name`` already. None
+        below follow-on level 2, where a rename does not follow."""
+        if self.session.follow_ons < 2:
+            return []
+        me = Ref("t_object", self.record_of(guid).key)
+        owners = []
+        for attribute in self.session.working.records("t_attribute"):
+            values = attribute.values
+            if values.get("attr_classifier") == me and values.get("attr_type") != name:
+                owner = self.b.element(values.get("attr_object_id"))
+                if owner is not None:
+                    owners.append(owner)
+        return owners
 
     def kind(self, t: ClassItem, g: str, record: Record, entry, new: str | None) -> None:
         old = (entry[1] or entry[0]) if entry else None
@@ -779,6 +884,7 @@ class _Planner:
         if new is not None and ";" in new:
             self.error(t.line, f"{t.name}: a typedef's type can't hold ;")
             return
+        self.warn_typedef_base(t.base, self.names.package_of(record), t.line)
         genlinks = record.values.get("attr_genlinks") or ""
         found = TYPEDEF_BASE.search(genlinks)
         if new is None:
@@ -850,22 +956,20 @@ class _Planner:
         model_named = {member.name: member for member in model}
         text_names = {member.name for member in text}
         unmatched_model = {i: member for i, member in enumerate(model) if member.name not in text_names}
-        matched: list[tuple[AttrItem | LiteralItem, AttrItem | LiteralItem | None]] = []
+        currents: list[AttrItem | LiteralItem | None] = [model_named.get(member.name) for member in text]
         renames: set[int] = set()
         #: Flipped renames: text position -> flip id, on both the deletion and the addition.
         flipped: dict[int, str] = {}
         flip_of: dict[str, str] = {}
-        for i, member in enumerate(text):
-            current = model_named.get(member.name)
-            if current is None:
-                other = unmatched_model.get(i)
-                if other is not None and other.guid in self.flips:
-                    flipped[i] = flip_of[other.guid] = other.guid
-                elif other is not None:
-                    renames.add(i)
-                    del unmatched_model[i]
-                    current = other
-            matched.append((member, current))
+        for i, k in _rename_pairs(text, model, model_named, text_names).items():
+            other = unmatched_model[k]
+            if other.guid in self.flips:
+                flipped[i] = flip_of[other.guid] = other.guid
+            else:
+                renames.add(i)
+                del unmatched_model[k]
+                currents[i] = other
+        matched = list(zip(text, currents))
 
         # Renames, changes, deletions, additions; then the moves into text order, against the final membership.
         for i, (member, current) in enumerate(matched):
@@ -944,7 +1048,7 @@ class _Planner:
         (a typo shows; ``string`` stays bare)."""
         if ref is None:
             return NONE
-        if target is None and not ref.quoted and ref.text not in self.index.attributes_by_type_name:
+        if target is None and not self.known_text(ref):
             return py_str(ref.text)
         return type_source(ref)
 
@@ -1008,26 +1112,52 @@ class _Planner:
             for op in item.ops
             if op["op"] == "delete_attribute" or (op["op"] == "update_attribute" and "type" in op["args"])
         }
-        found = []
+        handled |= {
+            op["args"]["el"]
+            for item in self.items
+            for op in item.ops
+            if op["op"] == "delete_element" or (op["op"] == "update_element" and "genlinks" in op["args"])
+        }
+        named = [r for r in self.index.elements_by_name.get(old, []) if r.values.get("attr_object_type") in CLASSIFIERS]
+
+        def names_it(package: Key | None) -> bool:
+            """Whether ``old`` written in ``package`` names the renamed element, by eaedit's link rule."""
+            found = [r for r in named if self.names.package_of(r) == package] or named
+            return [r.key for r in found] == [element.key]
+
+        attributes, packages = [], set()
         for attribute in self.index.attributes_by_type_name.get(old, []):
             if self.b.element(attribute.values.get("attr_classifier")) is not None or guid_of(attribute) in handled:
                 continue
             owner = self.b.element(attribute.values.get("attr_object_id"))
             package = self.names.package_of(owner) if owner is not None else None
-            named = [
-                r for r in self.index.elements_by_name.get(old, []) if r.values.get("attr_object_type") in CLASSIFIERS
-            ]
-            named = [r for r in named if self.names.package_of(r) == package] or named
-            if [r.key for r in named] == [element.key]:
-                found.append(guid_of(attribute))
-        if not found:
+            if names_it(package):
+                attributes.append(guid_of(attribute))
+                packages.add(package)
+        typedefs: list[tuple[str, str]] = []
+        for elements in self.index.elements_by_name.values():
+            for typedef in elements:
+                genlinks = typedef.values.get("attr_genlinks") or ""
+                found = TYPEDEF_BASE.search(genlinks)
+                if found is None or found.group(1) != old or typedef.key == element.key or guid_of(typedef) in handled:
+                    continue
+                package = self.names.package_of(typedef)
+                if names_it(package):
+                    typedefs.append((guid_of(typedef), genlinks[: found.start(1)] + new + genlinks[found.end(1) :]))
+                    packages.add(package)
+        if not attributes and not typedefs:
             return
         flip = f"retype:{guid}"
-        summary = f"~ also update {len(found)} attribute(s) typed '{old}' by name"
-        ops = [_op("update_attribute", attr=a, type=new) for a in found]
+        parts = [f"{len(attributes)} attribute(s) typed '{old}' by name"] if attributes else []
+        parts += [f"{len(typedefs)} typedef base(s) naming '{old}'"] if typedefs else []
+        summary = f"~ also update {' and '.join(parts)}"
+        ops = [_op("update_attribute", attr=a, type=new) for a in attributes]
+        ops += [_op("update_element", el=t, genlinks=value) for t, value in sorted(typedefs)]
         label = FLIP_OFF
         if flip in self.flips:
             summary, ops, label = summary + " (off)", [], FLIP_ON
+        else:
+            self.outside_focus(packages, pair.text.line, f"also updating what names '{old}' by name")
         self.add("update", guid, summary, ops, pair.text.line, flip=flip, flip_label=label)
 
     # --- creation ---
@@ -1057,6 +1187,7 @@ class _Planner:
             if t.base is not None and ";" in t.base.text:
                 self.error(t.line, f"{t.name}: a typedef's type can't hold ;")
                 return
+            self.warn_typedef_base(t.base, package, t.line)
             word, element_type, count, bases = "typedef", "Class", 0, []
         stereotypes: list[str] = []
         seen: set[str] = set()
@@ -1113,7 +1244,11 @@ def plan(
     model: TextModel,
     base_version: dict[str, str] | None = None,
     flips: set[str] = frozenset(),
+    focus: set[Key] | None = None,
 ) -> PlanResult:
-    """What applying ``model`` (a parsed text of package or diagram ``target``) changes; changes nothing itself."""
-    planner = _Planner(session, scope, target, base_version, flips)
+    """What applying ``model`` (a parsed text of package or diagram ``target``) changes; changes nothing itself.
+
+    ``focus``: the packages (keys) the session may edit; a plan item that reaches outside them (a class rename's
+    follow-ons) gets a warning, since apply would be refused there. None: the whole model."""
+    planner = _Planner(session, scope, target, base_version, flips, focus)
     return planner.run(model)
