@@ -150,6 +150,8 @@ class Section:
     #: Dotted package path (``core.data``) of a diagram text's section; None: the package of a package text.
     package: str | None
     items: list[Item] = field(default_factory=list)
+    #: Line of the section marker (0: none); not part of the section's value.
+    line: int = field(default=0, compare=False, repr=False)
 
 
 @dataclass

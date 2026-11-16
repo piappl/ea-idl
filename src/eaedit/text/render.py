@@ -304,8 +304,14 @@ def _stereotype_call(stereotypes: list[str]) -> str:
 
 
 class _Writer:
-    def __init__(self) -> None:
+    def __init__(self, mark: bool = True) -> None:
         self.lines: list[str] = []
+        #: Whether to set each item's ``line`` to the line declaring it.
+        self.mark = mark
+
+    def at(self, item, line: int) -> None:
+        if self.mark:
+            item.line = line
 
     def add(self, line: str) -> int:
         self.lines.append(line)
@@ -317,9 +323,9 @@ class _Writer:
 
     def item(self, item: Item) -> None:
         if isinstance(item, StubItem):
-            item.line = self.add(item.text)
+            self.at(item, self.add(item.text))
         elif isinstance(item, DelItem):
-            item.line = self.add(f"del {item.name}")
+            self.at(item, self.add(f"del {item.name}"))
         elif isinstance(item, TypedefItem):
             self.typedef(item)
         else:
@@ -333,7 +339,7 @@ class _Writer:
         if item.stereotypes:
             parts.append(_stereotype_call(item.stereotypes))
         rhs = f"Annotated[{', '.join(parts)}]" if len(parts) > 1 else base
-        item.line = self.add(f"{item.name} = {rhs}")
+        self.at(item, self.add(f"{item.name} = {rhs}"))
         self.doc(item.notes, "")
 
     def klass(self, item: ClassItem) -> None:
@@ -344,7 +350,7 @@ class _Writer:
         bases = [ELEMENT_WORDS[item.element_type]] if item.element_type in ELEMENT_WORDS else []
         bases += [item.kind_word] if item.kind_word else []
         bases += [type_source(base) for base in item.bases]
-        item.line = self.add(f"class {item.name}({', '.join(bases)}):" if bases else f"class {item.name}:")
+        self.at(item, self.add(f"class {item.name}({', '.join(bases)}):" if bases else f"class {item.name}:"))
         self.doc(item.notes, "    ")
         for a in item.attributes:
             annotation = multiplicity_source(type_source(a.type), a.lower, a.upper)
@@ -356,13 +362,15 @@ class _Writer:
                 line += f" = Field({', '.join(default + _kwargs(a.tags, reserved=('default',)))})"
             elif a.default is not None:
                 line += f" = {value_source(a.default)}"
-            a.line = self.add(line)
+            self.at(a, self.add(line))
             self.doc(a.notes, "    ")
         for lit in item.literals:
-            lit.line = self.add(f"    {lit.name}" + (f" = {value_source(lit.value)}" if lit.value is not None else ""))
+            self.at(
+                lit, self.add(f"    {lit.name}" + (f" = {value_source(lit.value)}" if lit.value is not None else ""))
+            )
             self.doc(lit.notes, "    ")
         for stub in item.stubs:
-            stub.line = self.add(f"    {stub.text}")
+            self.at(stub, self.add(f"    {stub.text}"))
         if item.notes is None and not item.attributes and not item.literals:
             self.add("    ...")
 
@@ -376,7 +384,7 @@ def format_text(model: TextModel) -> str:
     for section in model.sections:
         if section.package is not None:
             w.add("")
-            w.add(f"# %% {section.package}")
+            w.add(one_line(f"# %% {section.package}"))
         previous = None
         for item in section.items:
             if not (isinstance(item, StubItem) and isinstance(previous, StubItem)):
@@ -384,6 +392,13 @@ def format_text(model: TextModel) -> str:
             w.item(item)
             previous = item
     return "\n".join(w.lines) + "\n"
+
+
+def item_text(item: Item) -> str:
+    """The text of one item, as ``format_text`` writes it; the item's lines are left as they are."""
+    w = _Writer(mark=False)
+    w.item(item)
+    return "\n".join(w.lines)
 
 
 def build_package(session, package: str) -> TextModel:

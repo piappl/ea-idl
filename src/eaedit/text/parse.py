@@ -288,7 +288,7 @@ class _Parser:
         elif comment.kind == "marker":
             if len(model.sections) == 1 and model.sections[0].package is None and not model.sections[0].items:
                 model.sections.pop()
-            model.sections.append(Section(_MARKER.match(comment.text).group(1).strip()))
+            model.sections.append(Section(_MARKER.match(comment.text).group(1).strip(), line=comment.line))
             return None, comment
         else:
             stub = self.stub(comment)

@@ -1,0 +1,973 @@
+"""Text -> plan: the eaedit operations that make the model read as an edited package or diagram text.
+
+The planner compares the parsed text (``TextModel``) with the text items the model renders as now (the renderer's
+own items, built from one read index), item by item, and plans only what differs; so a text read back unchanged
+plans nothing, and the data the notation leaves out stays as it is ("Planner invariants" in
+``eaedit.text.notation``). It changes nothing itself: ``batch_ops`` puts the items' operations in the order one
+``batch`` operation runs them.
+
+Matching: a text class or typedef is the model's item of the same name in the same package (the section's). Of the
+rest, a model item the text leaves out and a new text item at the same position (else the only one of each) are
+proposed as a rename (``flip``: its id; flipped, the text item is created and the model item left alone). A model
+item the text leaves out is left alone; only ``del X`` deletes. Attributes and literals pair the same way within
+their class, by position; one the text leaves out is deleted.
+
+Types and bases resolve as the notation says, against the model as the plan leaves it (a class the text renames or
+creates is found by its new name). Only a changed type text is resolved again.
+
+Conflicts: ``base_version`` (``fingerprints`` of the items the text was rendered from) tells what the text changed.
+A text item equal to its loaded version is not planned at all, whatever the model did since; one changed in the text
+whose model item changed since (or appeared, disappeared or was renamed) is a conflict, planned as nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from typing import Literal
+
+from eacore.catalogue import AmbiguousStereotype
+from eacore.records import Key, Record, Ref
+from eaedit.defaults import new_guid
+from eaedit.ops.common import stereotype_tags
+from eaedit.ops.query import tags_of
+from eaedit.resolve import guid_of
+from eaedit.text.notation import (
+    AttrItem,
+    ClassItem,
+    DelItem,
+    Item,
+    LiteralItem,
+    StubItem,
+    TextModel,
+    TypedefItem,
+    TypeRef,
+    multiplicity_source,
+    one_line,
+    type_source,
+    value_source,
+)
+from eaedit.text.parse import TextError, stub_error
+from eaedit.text.render import TYPEDEF_BASE, _Builder, item_text
+
+#: ``base_version`` key of the package's or diagram's notes.
+NOTES_KEY = "#notes"
+NONE = "∅"
+
+UNKNOWN_SECTION = 'unknown package section "{}"'
+NOT_ON_DIAGRAM = "{} exists in {} but is not on this diagram – drag it on, or rename"
+CONFLICT = "! {} changed in the model since the text was loaded"
+
+
+@dataclass
+class PlanItem:
+    kind: Literal["create", "update", "delete", "rename", "place", "conflict"]
+    #: GUID of what the item changes (for a create, the GUID it will have); None for the package or diagram itself.
+    target: str | None
+    summary: str
+    #: ``{op, args}`` operations, in the order they run.
+    ops: list[dict]
+    line: int | None
+    #: Id of a rename pairing; passed back in ``flips``, the pair is planned as delete + add.
+    flip: str | None = None
+    #: How many of ``ops`` must run before any other item's (creating or renaming what others refer to).
+    early: int = field(default=0, repr=False, compare=False)
+
+
+@dataclass
+class PlanResult:
+    items: list[PlanItem] = field(default_factory=list)
+    #: Apply only when there are none: an item is planned without what an error stopped.
+    errors: list[TextError] = field(default_factory=list)
+    conflicts: list[PlanItem] = field(default_factory=list)
+
+
+def batch_ops(items: list[PlanItem]) -> list[dict]:
+    """The operations of ``items`` as one ``batch`` runs them: every item's early ones first, then the rest."""
+    return [op for i in items for op in i.ops[: i.early]] + [op for i in items for op in i.ops[i.early :]]
+
+
+# --- fingerprints ---
+
+
+def section_key(section: str | None) -> str:
+    return one_line(section or "").strip()
+
+
+def item_key(section: str | None, name: str) -> str:
+    """``base_version`` key of a class or typedef: its section and its name."""
+    return f"{section_key(section)}/{name}"
+
+
+def fingerprint(text: str) -> str:
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=12).hexdigest()
+
+
+def fingerprints(model: TextModel) -> dict[str, str]:
+    """``base_version`` for a text rendered from ``model``: a fingerprint of each class, typedef and the notes."""
+    found = {NOTES_KEY: fingerprint(model.notes or "")}
+    for section in model.sections:
+        for item in section.items:
+            if isinstance(item, (ClassItem, TypedefItem)):
+                found[item_key(section.package, item.name)] = fingerprint(item_text(item))
+    return found
+
+
+# --- helpers ---
+
+
+def _op(op: str, /, **args) -> dict:
+    return {"op": op, "args": args}
+
+
+def _model_notes(notes: str | None) -> str | None:
+    """Notes as EA stores them (CRLF line ends); no notes: None."""
+    return notes.replace("\n", "\r\n") if notes else None
+
+
+def _card(lower: str, upper: str) -> str:
+    return lower if lower == upper else f"{lower}..{upper}"
+
+
+def _type_text(ref: TypeRef | None) -> str:
+    return NONE if ref is None else type_source(ref)
+
+
+def _value(value: str | None) -> str:
+    return value_source(value)
+
+
+def _line_error(line: int | None, message: str) -> TextError:
+    """An error marking the whole of ``line``."""
+    line = line or 1
+    return TextError(line, 1, line + 1, 1, message)
+
+
+@dataclass
+class _Target:
+    """An element a type or base may name, as the plan leaves the model."""
+
+    guid: str
+    package: Key | None
+    name: str
+    record: Record | None = None
+    #: The text item of an element the plan creates.
+    item: Item | None = None
+
+
+@dataclass
+class _Group:
+    """The text and model items of one package."""
+
+    package: Key
+    section: str  # the key's section text ("" in package text)
+    label: str  # the package's dotted path, for summaries
+    text: list[Item] = field(default_factory=list)
+    model: list[Item] = field(default_factory=list)
+
+
+@dataclass
+class _Pair:
+    text: ClassItem | TypedefItem
+    model: ClassItem | TypedefItem
+    group: _Group
+    renamed: bool = False
+
+
+@dataclass
+class _New:
+    text: ClassItem | TypedefItem
+    group: _Group
+    guid: str
+
+
+class _Planner:
+    def __init__(self, session, scope: str, target: str, base: dict[str, str] | None, flips: set[str]) -> None:
+        if scope not in ("package", "diagram"):
+            raise ValueError(f"scope must be package or diagram, not {scope!r}")
+        self.session = session
+        self.scope = scope
+        self.base = base
+        self.flips = set(flips)
+        self.b = _Builder(session)
+        self.names = self.b.names
+        self.index = self.b.index
+        self.profile = self.b.profile
+        kind = "package" if scope == "package" else "diagram"
+        self.record = session.working.resolve(session.find(target, kinds=(kind,)))
+        self.current = self.b.package(target) if scope == "package" else self.b.diagram(target)
+        self.result = PlanResult()
+        self.items = self.result.items
+        #: Elements the plan renames or deletes: not found by their model name any more.
+        self.gone: set[str] = set()
+        #: Elements the plan creates or renames, by their new name.
+        self.pending: dict[str, list[_Target]] = {}
+        self._sections: dict[str, list[Key]] | None = None
+        self._shown: set[Key] | None = None
+
+    # --- errors and conflicts ---
+
+    def error(self, line: int | None, message: str) -> None:
+        self.result.errors.append(_line_error(line, message))
+
+    def conflict(self, name: str, guid: str | None, line: int | None) -> None:
+        self.result.conflicts.append(PlanItem("conflict", guid, CONFLICT.format(name), [], line))
+
+    def add(self, kind, target, summary, ops, line, flip=None, early=0) -> None:
+        self.items.append(PlanItem(kind, target, summary, ops, line, flip, early))
+
+    def changed_in_model(self, group: _Group, item: Item) -> bool:
+        """Whether the model's ``item`` differs from the version the text was loaded from (only with a base)."""
+        if self.base is None:
+            return False
+        return self.base.get(item_key(group.section, item.name)) != fingerprint(item_text(item))
+
+    def unchanged_in_text(self, group: _Group, item: Item) -> bool:
+        if self.base is None:
+            return False
+        return self.base.get(item_key(group.section, item.name)) == fingerprint(item_text(item))
+
+    # --- packages and sections ---
+
+    def package_guid(self, key: Key) -> str:
+        return guid_of(self.session.working.get("t_package", key))
+
+    def sections(self) -> dict[str, list[Key]]:
+        """Packages by their section text, normalised as a marker is read."""
+        if self._sections is None:
+            by_section: dict[str, list[Key]] = {}
+            by_path: dict[str, list[Key]] = {}
+            for children in self.index.children_packages.values():
+                for p in children:
+                    by_section.setdefault(section_key(self.names.section(p.key)), []).append(p.key)
+                    by_path.setdefault(section_key(".".join(self.names.path(p.key))), []).append(p.key)
+            self._sections = {**by_path, **by_section}
+        return self._sections
+
+    def groups(self, model: TextModel) -> list[_Group]:
+        groups: dict[Key, _Group] = {}
+        own = self.record.key if self.scope == "package" else self.package_of_diagram()
+
+        def group(key: Key) -> _Group:
+            if key not in groups:
+                section = "" if self.scope == "package" else section_key(self.names.section(key))
+                groups[key] = _Group(key, section, self.names.section(key))
+            return groups[key]
+
+        if self.scope == "package":
+            group(own).model = list(self.current.sections[0].items)
+        else:
+            for section in self.current.sections:
+                keys = self.sections().get(section_key(section.package), [])
+                if len(keys) == 1:
+                    group(keys[0]).model = list(section.items)
+        for section in model.sections:
+            if section.package is None:
+                key = own
+            elif self.scope == "package":
+                self.error(section.line, "section markers belong in diagram text")
+                continue
+            else:
+                keys = self.sections().get(section_key(section.package), [])
+                if len(keys) != 1:
+                    message = UNKNOWN_SECTION.format(section.package)
+                    if keys:
+                        message = f'package section "{section.package}" is ambiguous – write the full path'
+                    self.error(section.line, message)
+                    continue
+                key = keys[0]
+            group(key).text.extend(section.items)
+        return list(groups.values())
+
+    def package_of_diagram(self) -> Key | None:
+        package = self.record.values.get("attr_package_id")
+        return package.key if isinstance(package, Ref) else None
+
+    def shown(self) -> set[Key]:
+        if self._shown is None:
+            self._shown = set()
+            for obj in self.index.objects_by_diagram.get(Ref("t_diagram", self.record.key), []):
+                ref = obj.values.get("attr_object_id")
+                if isinstance(ref, Ref):
+                    self._shown.add(ref.key)
+        return self._shown
+
+    # --- the whole plan ---
+
+    def run(self, model: TextModel) -> PlanResult:
+        self.notes(model)
+        groups = self.groups(model)
+        pairs: list[_Pair] = []
+        news: list[_New] = []
+        deletes: list[tuple[DelItem, Item, _Group]] = []
+        for group in groups:
+            self.match(group, pairs, news, deletes)
+        for pair in pairs:
+            if pair.renamed:
+                self.gone.add(pair.model.guid)
+                self.pending.setdefault(pair.text.name, []).append(
+                    _Target(pair.model.guid, pair.group.package, pair.text.name, item=pair.text)
+                )
+        for new in news:
+            self.pending.setdefault(new.text.name, []).append(
+                _Target(new.guid, new.group.package, new.text.name, item=new.text)
+            )
+        for _, item, _ in deletes:
+            self.gone.add(item.guid)
+        # Items in text order, a group at a time; deletions last.
+        order = {id(item): n for group in groups for n, item in enumerate(group.text)}
+        work = sorted(
+            [(order[id(p.text)], p) for p in pairs] + [(order[id(n.text)], n) for n in news], key=lambda w: w[0]
+        )
+        for _, what in work:
+            if isinstance(what, _Pair):
+                self.update(what)
+            else:
+                self.create(what)
+        for d, item, group in deletes:
+            self.add(
+                "delete",
+                item.guid,
+                f"− delete class {item.name} from the model",
+                [_op("delete_element", el=item.guid)],
+                d.line,
+            )
+        return self.result
+
+    def notes(self, model: TextModel) -> None:
+        if (model.notes or None) == (self.current.notes or None):
+            return
+        if self.base is not None and self.base.get(NOTES_KEY) == fingerprint(model.notes or ""):
+            return  # unchanged in the text
+        guid = guid_of(self.record)
+        if self.base is not None and self.base.get(NOTES_KEY) != fingerprint(self.current.notes or ""):
+            self.result.conflicts.append(PlanItem("conflict", guid, CONFLICT.format("notes"), [], 1))
+            return
+        if self.scope == "package":
+            summary = f"~ package {self.names.section(self.record.key)} notes"
+            op = _op("update_package", pkg=guid, notes=_model_notes(model.notes))
+        else:
+            summary = f"~ diagram {one_line(self.record.values.get('attr_name') or '')} notes"
+            op = _op("update_diagram", diagram=guid, notes=_model_notes(model.notes))
+        self.add("update", guid, summary, [op], 1)
+
+    # --- matching ---
+
+    def match(self, group: _Group, pairs: list[_Pair], news: list[_New], deletes: list) -> None:
+        model_named: dict[str, Item] = {}
+        model_stubs: set[str] = set()
+        for item in group.model:
+            if isinstance(item, StubItem):
+                model_stubs.add(item.text)
+            elif isinstance(item, (ClassItem, TypedefItem)):
+                model_named.setdefault(item.name, item)
+        text_named: dict[str, Item] = {}
+        dels: list[DelItem] = []
+        for item in group.text:
+            if isinstance(item, StubItem):
+                if item.text not in model_stubs:
+                    self.result.errors.append(stub_error(item))
+            elif isinstance(item, DelItem):
+                dels.append(item)
+            elif item.name in text_named:
+                self.error(item.line, f"class {item.name} declared twice")
+            else:
+                text_named[item.name] = item
+        deleted: set[str] = set()
+        for d in dels:
+            target = model_named.get(d.name)
+            if d.name in text_named:
+                self.error(d.line, f"{d.name} is both declared and deleted")
+            elif target is None:
+                self.error(d.line, f"del {d.name}: no such class here")
+            elif self.changed_in_model(group, target):
+                self.conflict(d.name, target.guid, d.line)
+            else:
+                deleted.add(d.name)
+                deletes.append((d, target, group))
+
+        unmatched: list[tuple[int, Item]] = []
+        for position, item in enumerate(group.text):
+            if not isinstance(item, (ClassItem, TypedefItem)) or text_named.get(item.name) is not item:
+                continue
+            if self.unchanged_in_text(group, item):
+                continue
+            current = model_named.get(item.name)
+            if current is None:
+                if self.base is not None and item_key(group.section, item.name) in self.base:
+                    self.conflict(item.name, None, item.line)  # gone or renamed in the model since
+                elif self.clash(group, item):
+                    pass
+                else:
+                    unmatched.append((position, item))
+                continue
+            if type(current) is not type(item):
+                what = "typedef" if isinstance(current, TypedefItem) else "class"
+                self.error(item.line, f"{item.name} is a {what} in the model: delete it and declare it again")
+            elif self.changed_in_model(group, current):
+                self.conflict(item.name, current.guid, item.line)
+            else:
+                pairs.append(_Pair(item, current, group))
+
+        # Rename pairing: model items the text leaves out (and the text knew), by position, else one of each.
+        missing = {
+            position: item
+            for position, item in enumerate(group.model)
+            if isinstance(item, (ClassItem, TypedefItem))
+            and item.name not in text_named
+            and item.name not in deleted
+            and item.guid not in self.flips
+            and (self.base is None or not self.changed_in_model(group, item))
+        }
+        paired: list[tuple[Item, Item]] = []
+        for position, item in list(unmatched):
+            other = missing.get(position)
+            if other is not None and type(other) is type(item):
+                paired.append((item, other))
+                unmatched.remove((position, item))
+                del missing[position]
+        if len(unmatched) == 1 and len(missing) == 1:
+            (position, item), other = unmatched[0], next(iter(missing.values()))
+            if type(other) is type(item):
+                paired.append((item, other))
+                unmatched.clear()
+        for item, other in paired:
+            pairs.append(_Pair(item, other, group, renamed=True))
+        for _, item in unmatched:
+            news.append(_New(item, group, new_guid()))
+
+    def clash(self, group: _Group, item: Item) -> bool:
+        """Whether ``item`` (not matched) names an element of its package that the text cannot declare."""
+        for element in self.index.elements_by_name.get(item.name, []):
+            parent = element.values.get("attr_parentid")
+            if self.names.package_of(element) != group.package or (
+                isinstance(parent, Ref) and parent.table == "t_object"
+            ):
+                continue  # in another package, or nested in an element
+            if self.scope == "diagram" and element.key not in self.shown():
+                self.error(item.line, NOT_ON_DIAGRAM.format(item.name, group.label))
+            else:
+                kind = element.values.get("attr_object_type") or "element"
+                self.error(item.line, f"{item.name} exists in {group.label} as a {kind} the text can't edit – rename")
+            return True
+        return False
+
+    # --- resolution ---
+
+    def candidates(self, name: str) -> list[_Target]:
+        found = [
+            _Target(guid_of(r), self.names.package_of(r), name, record=r)
+            for r in self.index.elements_by_name.get(name, [])
+            if guid_of(r) not in self.gone
+        ]
+        return found + self.pending.get(name, [])
+
+    def reference(self, target: _Target, package: Key | None) -> str:
+        if target.record is not None:
+            return self.names.reference(target.record, package)
+        return f"{self.names.section(target.package)}.{target.name}"
+
+    def resolve(self, ref: TypeRef, package: Key | None, what: str) -> tuple[_Target | None, str | None]:
+        """The element ``ref`` names (None: type text), or an error message."""
+        if ref.raw:
+            return None, None
+        if ref.qualified:
+            *path, name = ref.text.split("::")
+            found = [c for c in self.candidates(name) if self.names.path(c.package) == tuple(path)]
+        else:
+            *prefix, name = ref.text.split(".")
+            found = self.candidates(name)
+            if prefix:
+                suffix = tuple(prefix)
+                found = [c for c in found if self.names.path(c.package)[-len(suffix) :] == suffix]
+                if not found:
+                    return None, f'{what}: unknown type "{ref.text}"'
+            else:
+                found = [c for c in found if c.package == package] or found
+        if len(found) > 1:
+            refs = [self.reference(c, package) for c in found]
+            refs.sort()
+            written = " or ".join([", ".join(refs[:-1]), refs[-1]])
+            return None, f'{what}: "{ref.text}" is ambiguous – write {written}'
+        return (found[0] if found else None), None
+
+    def typing(self, ref: TypeRef | None, package: Key | None, what: str) -> tuple[str | None, str | None]:
+        """``type=`` for add/update_attribute: the element's GUID, else the type text; and an error."""
+        if ref is None:
+            return None, None
+        target, problem = self.resolve(ref, package, what)
+        if problem:
+            return None, problem
+        return (target.guid if target is not None else ref.text), None
+
+    # --- stereotypes and kinds ---
+
+    def fq(self, name: str) -> str:
+        """A stereotype as written, by the name the catalogues know it by (to compare short and full names)."""
+        try:
+            found = self.session.catalogues.lookup(name)
+        except AmbiguousStereotype:
+            return name
+        return found or name
+
+    def record_of(self, guid: str, kinds=("element",)) -> Record:
+        return self.session.working.resolve(self.session.find(guid, kinds=kinds))
+
+    def kind_of(self, target: _Target) -> str | None:
+        if target.record is not None:
+            found = self.b.kind(self.b.entries(target.record))
+            return found[1] if found else None
+        if isinstance(target.item, ClassItem) and target.item.kind_word:
+            return self.profile.kind_words.get(target.item.kind_word)
+        if isinstance(target.item, TypedefItem):
+            return self.typedef_stereotype()
+        return None
+
+    def typedef_stereotype(self) -> str | None:
+        return self.profile.typedef_stereotypes[0] if self.profile.typedef_stereotypes else None
+
+    def word(self, fqname: str | None) -> str:
+        if fqname is None:
+            return NONE
+        return self.b.word_of.get(fqname, fqname.rpartition("::")[2])
+
+    def bases(self, item: ClassItem, package: Key) -> list[_Target] | None:
+        """The elements ``item``'s bases name; None after an error."""
+        found = []
+        for base in item.bases:
+            target, problem = self.resolve(base, package, item.name)
+            if problem:
+                self.error(item.line, problem)
+                return None
+            if target is None:
+                self.error(item.line, f'{item.name}: unknown base "{base.text}"')
+                return None
+            found.append(target)
+        return found
+
+    def text_kind(self, item: ClassItem, bases: list[_Target], current: str | None) -> str | None:
+        """The kind stereotype a text class has: its kind word's, else one inherited from a base (the current one
+        where a base has it)."""
+        if item.kind_word:
+            return self.profile.kind_words.get(item.kind_word)
+        inherited = [k for k in (self.kind_of(b) for b in bases) if k is not None]
+        if current in inherited:
+            return current
+        return inherited[0] if inherited else None
+
+    def is_enum(self, item: ClassItem, kind: str | None) -> bool:
+        return item.element_type == "Enumeration" or (kind is not None and kind in self.profile.enum_stereotypes)
+
+    # --- updates ---
+
+    def update(self, pair: _Pair) -> None:
+        t, m, group = pair.text, pair.model, pair.group
+        g = m.guid
+        if pair.renamed:
+            self.add(
+                "rename",
+                g,
+                f"~ rename {m.name} → {t.name}",
+                [_op("update_element", el=g, name=t.name)],
+                t.line,
+                flip=g,
+                early=1,
+            )
+        elif item_text(t) == item_text(m):
+            return
+        name = t.name
+        record = self.record_of(g)
+        if isinstance(t, TypedefItem):
+            self.typedef_base(t, m, record)
+        else:
+            if t.element_type != m.element_type:
+                self.error(t.line, f"{name}: the element type ({m.element_type}) can't be changed in text")
+                return
+            for stub in t.stubs:
+                if stub.text not in {s.text for s in m.stubs}:
+                    self.result.errors.append(stub_error(stub))
+            entries = self.b.entries(record)
+            have = self.b.kind(entries)
+            have_fq = have[1] if have else None
+            kind = have_fq
+            if t.kind_word != m.kind_word or t.bases != m.bases:
+                bases = self.bases(t, group.package)
+                if bases is None:
+                    return
+                kind = self.text_kind(t, bases, have_fq)
+                if kind != have_fq:
+                    self.kind(t, g, record, have and entries[have[0]], kind)
+                if t.bases != m.bases:
+                    self.generalizations(t, m, g, record, bases)
+            enum = self.is_enum(t, kind)
+            if not self.members_valid(t, enum):
+                return
+        self.stereotypes(name, g, t.line, m.stereotypes, t.stereotypes, t.tags, record)
+        self.tags(name, g, t.line, record, m.tags, t.tags)
+        if t.notes != m.notes:
+            self.add("update", g, f"~ {name} notes", [_op("update_element", el=g, notes=_model_notes(t.notes))], t.line)
+        if isinstance(t, ClassItem):
+            self.members(t, m, g, group.package)
+
+    def kind(self, t: ClassItem, g: str, record: Record, entry, new: str | None) -> None:
+        old = (entry[1] or entry[0]) if entry else None
+        if old and new:
+            ops = [_op("replace_stereotype", target=g, old=old, new=new)]
+        elif new:
+            ops = [_op("add_stereotype", target=g, name=new)]
+        else:
+            ops = [_op("remove_stereotype", target=g, name=old)]
+        ops += self.cleared(g, [new] if new else [], t.tags, record)
+        self.add("update", g, f"~ {t.name} kind {self.word(old)} → {self.word(new)}", ops, t.line)
+
+    def cleared(self, g: str, stereotypes: list[str], text_tags: dict, record: Record | None) -> list[dict]:
+        """Unset the tags that applying ``stereotypes`` adds with a default (see ``apply_stereotype``) where the text
+        does not give them: the text names every tag that has a value."""
+        existing = set(tags_of(self.session, record, self.index)) if record is not None else set()
+        names: list[str] = []
+        for stereotype in stereotypes:
+            try:
+                resolved = self.session.catalogues.resolved(stereotype)
+            except AmbiguousStereotype:
+                continue
+            for tag in resolved.tags if resolved is not None else []:
+                if tag.default and tag.name not in text_tags and tag.name not in existing and tag.name not in names:
+                    names.append(tag.name)
+        return [_op("set_tag", target=g, name=n, value=None) for n in names]
+
+    def generalization_links(self, record: Record) -> list[tuple[str, str]]:
+        """``(target guid, connector guid)`` of each generalization from ``record``."""
+        me = Ref("t_object", record.key)
+        found = []
+        for c in self.index.connectors_by_end.get(me, []):
+            values = c.values
+            if values.get("attr_connector_type") == "Generalization" and values.get("attr_start_object_id") == me:
+                end = values.get("attr_end_object_id")
+                target = self.b.element(end)
+                if target is not None:
+                    found.append((guid_of(target), guid_of(c)))
+        return found
+
+    def generalizations(self, t: ClassItem, m: ClassItem, g: str, record: Record, bases: list[_Target]) -> None:
+        current = self.generalization_links(record)
+        wanted = [b.guid for b in bases]
+        ops = [_op("delete_connector", conn=conn) for target, conn in current if target not in wanted]
+        have = {target for target, _ in current}
+        seen = set()
+        for guid in wanted:
+            if guid not in have and guid not in seen:
+                ops.append(_op("connect", source=g, target=guid, type="Generalization"))
+            seen.add(guid)
+        if ops:
+            old = ", ".join(type_source(b) for b in m.bases) or NONE
+            new = ", ".join(type_source(b) for b in t.bases) or NONE
+            self.add("update", g, f"~ {t.name} base {old} → {new}", ops, t.line)
+
+    def typedef_base(self, t: TypedefItem, m: TypedefItem, record: Record) -> None:
+        old = m.base.text if m.base is not None else None
+        new = t.base.text if t.base is not None else None
+        if old == new:
+            return
+        if new is not None and ";" in new:
+            self.error(t.line, f"{t.name}: a typedef's type can't hold ;")
+            return
+        genlinks = record.values.get("attr_genlinks") or ""
+        found = TYPEDEF_BASE.search(genlinks)
+        if new is None:
+            value = (genlinks[: found.start()] + genlinks[found.end() :]) if found else genlinks
+        elif found:
+            value = genlinks[: found.start(1)] + new + genlinks[found.end(1) :]
+        else:
+            value = genlinks + f"Parent={new};"
+        summary = f"~ {t.name} base {_type_text(m.base)} → {_type_text(t.base)}"
+        self.add("update", m.guid, summary, [_op("update_element", el=m.guid, genlinks=value or None)], t.line)
+
+    def stereotypes(
+        self, name: str, g: str, line: int, old: list[str], new: list[str], tags: dict, record: Record
+    ) -> None:
+        old_fq = {self.fq(s): s for s in old}
+        new_fq = {self.fq(s): s for s in new}
+        if set(old_fq) == set(new_fq):
+            return
+        ops = [_op("remove_stereotype", target=g, name=s) for fq, s in old_fq.items() if fq not in new_fq]
+        added = [s for fq, s in new_fq.items() if fq not in old_fq]
+        ops += [_op("add_stereotype", target=g, name=s) for s in added]
+        ops += self.cleared(g, added, tags, record)
+        self.add("update", g, f"~ {name} stereotypes → {', '.join(new) or NONE}", ops, line)
+
+    def tags(self, name: str, g: str, line: int, record: Record | None, old: dict, new: dict) -> None:
+        for key, value in new.items():
+            if key not in old or old[key] != value:
+                op = _op("set_tag", target=g, name=key, value=value)
+                self.add("update", g, f"~ {name} tag {key} = {value_source(value, bare_names=False)}", [op], line)
+        removed = [key for key in old if key not in new]
+        if not removed:
+            return
+        # A tag the element's stereotypes define stays, unset (EA keeps it); any other is deleted.
+        defined = stereotype_tags(self.session, self.b.entries(record)) if record is not None else set()
+        for key in removed:
+            if key in defined:
+                op = _op("set_tag", target=g, name=key, value=None)
+            else:
+                op = _op("delete_tag", target=g, name=key)
+            self.add("update", g, f"~ {name} tag {key} = (removed)", [op], line)
+
+    # --- members ---
+
+    def members_valid(self, t: ClassItem, enum: bool) -> bool:
+        ok = True
+        if not enum:
+            for lit in t.literals:
+                self.error(lit.line, f"{t.name}.{lit.name}: enum literal in a class that is not an enum")
+                ok = False
+        else:
+            for a in t.attributes:
+                self.error(a.line, f"{t.name}.{a.name}: attribute in enum {t.name} – write the literal bare")
+                ok = False
+        seen: set[str] = set()
+        for member in [*t.attributes, *t.literals]:
+            if member.name in seen:
+                self.error(member.line, f"{t.name}.{member.name} declared twice")
+                ok = False
+            seen.add(member.name)
+        return ok
+
+    def members(self, t: ClassItem, m: ClassItem | None, g: str, package: Key) -> None:
+        text = list(t.literals or t.attributes)
+        model = list(m.literals or m.attributes) if m is not None else []
+        if text and model and type(text[0]) is not type(model[0]):
+            self.error(t.line, f"{t.name}: change its kind between enum and class with no members, then add them")
+            return
+        model_named = {member.name: member for member in model}
+        text_names = {member.name for member in text}
+        matched: list[tuple[AttrItem | LiteralItem, AttrItem | LiteralItem | None]] = []
+        unmatched_model = {i: member for i, member in enumerate(model) if member.name not in text_names}
+        renames: dict[int, AttrItem | LiteralItem] = {}
+        for i, member in enumerate(text):
+            current = model_named.get(member.name)
+            if current is None:
+                other = unmatched_model.get(i)
+                if other is not None and other.guid not in self.flips:
+                    renames[i] = other
+                    del unmatched_model[i]
+                    current = other
+            matched.append((member, current))
+
+        # Renames first, then changes, deletions, additions (each followed by the moves that put it in place).
+        for i, (member, current) in enumerate(matched):
+            if i in renames:
+                summary = f"~ {t.name}.{current.name} → {t.name}.{member.name}"
+                ops = [_op("update_attribute", attr=current.guid, name=member.name)]
+                self.add("rename", current.guid, summary, ops, member.line, flip=current.guid)
+        for member, current in matched:
+            if current is not None:
+                self.member(t.name, member, current, package)
+        for current in unmatched_model.values():
+            self.add(
+                "delete",
+                current.guid,
+                f"− {t.name}.{current.name}",
+                [_op("delete_attribute", attr=current.guid)],
+                t.line,
+            )
+
+        deleted = {c.guid for c in unmatched_model.values()}
+        order = [current.guid for current in model if current.guid not in deleted]
+        wanted: list[str | None] = []
+        added: dict[str, PlanItem] = {}
+        for member, current in matched:
+            if current is not None:
+                wanted.append(current.guid)
+                continue
+            ops, guid = self.new_member(t.name, g, member, package)
+            wanted.append(guid)
+            if ops is None:
+                continue
+            order.append(guid)
+            added[guid] = PlanItem("create", guid, self.member_summary(t.name, member), ops, member.line)
+            self.items.append(added[guid])
+        # The moves that put the members in text order, each with the addition it places, if any.
+        for position, guid in enumerate([w for w in wanted if w in order]):
+            if order[position] == guid:
+                continue
+            order.remove(guid)
+            order.insert(position, guid)
+            op = _op("move_attribute", attr=guid, position=position)
+            if guid in added:
+                added[guid].ops.append(op)
+            else:
+                self.add("update", guid, f"~ {t.name} attribute order", [op], t.line)
+
+    def member_summary(self, owner: str, member: AttrItem | LiteralItem) -> str:
+        if isinstance(member, LiteralItem):
+            value = f" = {value_source(member.value)}" if member.value is not None else ""
+            return f"+ {owner}.{member.name}{value}"
+        annotation = multiplicity_source(type_source(member.type), member.lower, member.upper)
+        return f"+ {owner}.{member.name}: {annotation}" + (" ¶" if member.notes else "")
+
+    def new_member(self, owner: str, g: str, member: AttrItem | LiteralItem, package: Key):
+        """Operations adding ``member`` to element ``g``; None after an error."""
+        guid = new_guid()
+        args: dict = {"el": g, "name": member.name}
+        if isinstance(member, LiteralItem):
+            if member.value is not None:
+                args["default"] = member.value
+            if member.notes:
+                args["notes"] = _model_notes(member.notes)
+            return [_op("add_attribute", **args, guid=guid)], guid
+        type_value, problem = self.typing(member.type, package, f"{owner}.{member.name}")
+        if problem:
+            self.error(member.line, problem)
+            return None, guid
+        if type_value is not None:
+            args["type"] = type_value
+        if (member.lower, member.upper) != ("1", "1"):
+            args["lower"], args["upper"] = member.lower, member.upper
+        if member.default is not None:
+            args["default"] = member.default
+        if member.stereotypes:
+            args["stereotype"] = member.stereotypes[0]
+        if member.notes:
+            args["notes"] = _model_notes(member.notes)
+        ops = [_op("add_attribute", **args, guid=guid)]
+        ops += [_op("add_stereotype", target=guid, name=s) for s in member.stereotypes[1:]]
+        ops += self.cleared(guid, member.stereotypes, member.tags, None)
+        ops += [_op("set_tag", target=guid, name=k, value=v) for k, v in member.tags.items()]
+        return ops, guid
+
+    def member(self, owner: str, t: AttrItem | LiteralItem, m: AttrItem | LiteralItem, package: Key) -> None:
+        g, label, line = m.guid, f"{owner}.{t.name}", t.line
+        if isinstance(t, LiteralItem):
+            if t.value != m.value:
+                ops = [_op("update_attribute", attr=g, default=t.value)]
+                self.add("update", g, f"~ {label} value {_value(m.value)} → {_value(t.value)}", ops, line)
+            if t.notes != m.notes:
+                self.add(
+                    "update",
+                    g,
+                    f"~ {label} notes",
+                    [_op("update_attribute", attr=g, notes=_model_notes(t.notes))],
+                    line,
+                )
+            return
+        if t.type != m.type:
+            self.retype(label, t, m, package)
+        if (t.lower, t.upper) != (m.lower, m.upper):
+            summary = f"~ {label} mult {_card(m.lower, m.upper)} → {_card(t.lower, t.upper)}"
+            self.add("update", g, summary, [_op("update_attribute", attr=g, lower=t.lower, upper=t.upper)], line)
+        if t.default != m.default:
+            summary = f"~ {label} default {_value(m.default)} → {_value(t.default)}"
+            self.add("update", g, summary, [_op("update_attribute", attr=g, default=t.default)], line)
+        if t.notes != m.notes:
+            self.add(
+                "update", g, f"~ {label} notes", [_op("update_attribute", attr=g, notes=_model_notes(t.notes))], line
+            )
+        if t.tags != m.tags or set(t.stereotypes) != set(m.stereotypes):
+            record = self.record_of(g, kinds=("attribute",))
+            self.stereotypes(label, g, line, m.stereotypes, t.stereotypes, t.tags, record)
+            self.tags(label, g, line, record, m.tags, t.tags)
+
+    def retype(self, label: str, t: AttrItem, m: AttrItem, package: Key) -> None:
+        """A changed type text, resolved again; planned unless the attribute already reads so."""
+        record = self.record_of(m.guid, kinds=("attribute",))
+        classifier = self.b.element(record.values.get("attr_classifier"))
+        type_text = record.values.get("attr_type")
+        if t.type is None:
+            value, same = None, not type_text and classifier is None
+        else:
+            target, problem = self.resolve(t.type, package, label)
+            if problem:
+                self.error(t.line, problem)
+                return
+            if target is not None:
+                value = target.guid
+                same = classifier is not None and guid_of(classifier) == value and type_text == target.name
+            else:
+                value = t.type.text
+                same = classifier is None and type_text == value
+        if not same:
+            summary = f"~ {label} type {_type_text(m.type)} → {_type_text(t.type)}"
+            self.add("update", m.guid, summary, [_op("update_attribute", attr=m.guid, type=value)], t.line)
+
+    # --- creation ---
+
+    def create(self, new: _New) -> None:
+        t, group, g = new.text, new.group, new.guid
+        package = group.package
+        if isinstance(t, ClassItem):
+            for stub in t.stubs:
+                self.result.errors.append(stub_error(stub))
+            bases = self.bases(t, package)
+            if bases is None:
+                return
+            kind = self.text_kind(t, bases, None)
+            if not self.members_valid(t, self.is_enum(t, kind)):
+                return
+            word = (self.word(kind).lower() if kind else None) or (
+                t.element_type.lower() if t.element_type != "Class" else "class"
+            )
+            element_type = t.element_type
+            count = len(t.attributes) + len(t.literals)
+        else:
+            kind = self.typedef_stereotype()
+            if kind is None:
+                self.error(t.line, f"{t.name}: the text profile has no typedef stereotype")
+                return
+            if t.base is not None and ";" in t.base.text:
+                self.error(t.line, f"{t.name}: a typedef's type can't hold ;")
+                return
+            word, element_type, count, bases = "typedef", "Class", 0, []
+        stereotypes: list[str] = []
+        seen: set[str] = set()
+        for name in [*map(self.fq, self.b.implied(package)), *([self.fq(kind)] if kind else []), *t.stereotypes]:
+            if self.fq(name) not in seen:
+                seen.add(self.fq(name))
+                stereotypes.append(name)
+        package_guid = self.package_guid(package)
+        if self.scope == "diagram":
+            first = _op(
+                "create_and_place",
+                diagram=guid_of(self.record),
+                package=package_guid,
+                name=t.name,
+                type=element_type,
+                stereotypes=stereotypes,
+                guid=g,
+            )
+            ops = [first] + ([_op("update_element", el=g, notes=_model_notes(t.notes))] if t.notes else [])
+        else:
+            args = {"package": package_guid, "name": t.name, "type": element_type}
+            if stereotypes:
+                args["stereotype"] = stereotypes[0]
+            if t.notes:
+                args["notes"] = _model_notes(t.notes)
+            ops = [_op("create_element", **args, guid=g)]
+            ops += [_op("add_stereotype", target=g, name=s) for s in stereotypes[1:]]
+        ops += self.cleared(g, stereotypes, t.tags, None)
+        if isinstance(t, TypedefItem) and t.base is not None:
+            ops.append(_op("update_element", el=g, genlinks=f"Parent={t.base.text};"))
+        ops += [_op("set_tag", target=g, name=k, value=v) for k, v in t.tags.items()]
+        ops += [_op("connect", source=g, target=b.guid, type="Generalization") for b in bases]
+        summary = f"+ {word} {t.name} in {group.label} ({count} attr)"
+        if self.scope == "diagram":
+            summary += " · placed on diagram"
+        item = PlanItem("create", g, summary, ops, t.line, early=1)
+        self.items.append(item)
+        if isinstance(t, ClassItem):
+            for member in [*t.attributes, *t.literals]:
+                more, _ = self.new_member(t.name, g, member, package)
+                if more is not None:
+                    item.ops.extend(more)
+
+
+def plan(
+    session,
+    scope: Literal["package", "diagram"],
+    target: str,
+    model: TextModel,
+    base_version: dict[str, str] | None = None,
+    flips: set[str] = frozenset(),
+) -> PlanResult:
+    """What applying ``model`` (a parsed text of package or diagram ``target``) changes; changes nothing itself."""
+    planner = _Planner(session, scope, target, base_version, flips)
+    return planner.run(model)

@@ -422,6 +422,8 @@ FIELDS: dict[str, dict[str, str]] = {
         "root": "attr_isroot",
         "active": "attr_isactive",
         "gentype": "attr_gentype",
+        # EA's "Parent=X;" / "Implements=X;" links to a type it does not model (an IDL typedef's aliased type).
+        "genlinks": "attr_genlinks",
     },
     # The alias and other element properties of a package live on its t_object twin (FIELDS["t_object"]).
     "t_package": {"name": "attr_name", "notes": "attr_notes", "version": "attr_version"},
