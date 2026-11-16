@@ -428,6 +428,10 @@ package stereotypes, dates and more. A no-diagrams export can still be edited (w
 no-extensions exports cannot. On a PNG export a moved or resized diagram object gets its new `Left/Top/Right/Bottom`
 and keeps its `imgL...` values as they were; the images themselves are not redrawn. A PNG export also writes each
 diagram object at the size EA draws it, not the size stored in the model (5 objects differed in EA 16.1's test
-export, e.g. a class's Bottom 146 where the model holds 120), so reading or importing one can change object sizes;
-exporting does not change the model itself. The other flags of `ExportPackageXMIEx` (4 to 512) change nothing in the
-file.
+export, e.g. a class's Bottom 146 where the model holds 120), so reading one gives the drawn sizes and importing one
+presumably stores them (not tested); exporting does not change the model itself. The other flags of
+`ExportPackageXMIEx` (4 to 512) change nothing in the file.
+
+eacore detects the options as EA 16's exports show them, an assumption not yet checked on a version-controlled
+package: `stubs` when any `flags` in EA's root `xmi:Extension` has `savedasstub="TRUE"`, `no-extensions` when that
+extension has no `elements` (or is missing), `no-diagrams` when it has no `diagrams`.

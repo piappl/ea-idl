@@ -216,3 +216,69 @@ def test_preview_carries_format_warning(xmi_format):
     assert "xmi-format: this export has no diagrams" in text
     assert "## Unwritable" not in text
     session.backend.close()
+
+
+NOEXT = "this export was made without EA's extensions"
+
+
+def test_mcp_names_a_lossy_export_before_preview(xmi_format, xmi, config, tmp_path):
+    """open_model, session_status and idl carry an export's format warning, before any preview."""
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from mcp.client import Client
+
+    from eaedit.mcp.models import Models
+    from eaedit.mcp.server import build_server
+
+    noext = xmi_format("t11-noext")
+    models = Models.of(Workspace(Config(xmi, out_dir=tmp_path / "out")))
+
+    async def go():
+        async with Client(build_server(models)) as client:
+            out = []
+            for name, args in [
+                ("open_model", {"path": str(noext), "name": "noext", "idl_configs": [str(config)]}),
+                ("session_status", {"model": "noext"}),
+                ("idl", {"model": "noext"}),
+                ("open_session", {"model": "noext", "policy": "off"}),
+                ("session_status", {"model": "noext"}),
+                ("session_status", {}),
+            ]:
+                result = await client.call_tool(name, args)
+                out.append((result.is_error, "\n".join(c.text for c in result.content)))
+            return out
+
+    results = asyncio.run(go())
+    (_, opened), (_, status), (idl_failed, idl), _, (_, open_status), (_, default_status) = results
+    assert not any(err for err, _ in results[:2] + results[3:]), results
+    for text in (opened, status, idl, open_status):
+        assert f"warning xmi-format: {NOEXT}" in text, text
+    # eaidl cannot generate from this export (a diagram's package is missing); the error still names the format
+    assert idl_failed and idl.startswith("error: config.yaml: eaidl failed: DanglingReferenceError")
+    assert "xmi-format" not in default_status  # the full 2.1 export warns of nothing
+
+
+def test_mcp_idl_prepends_the_format_warning(xmi_format, config, tmp_path):
+    """IDL eaidl does generate from a lossy export comes after the export's format warnings."""
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from mcp.client import Client
+
+    from eaedit.mcp.models import Models
+    from eaedit.mcp.server import build_server
+
+    nodiagrams = xmi_format("t11-nodiagrams")
+    models = Models.of(Workspace(Config(nodiagrams, out_dir=tmp_path / "out", idl_configs=[config])))
+
+    async def go():
+        async with Client(build_server(models)) as client:
+            result = await client.call_tool("idl", {})
+            return result.is_error, "\n".join(c.text for c in result.content)
+
+    failed, text = asyncio.run(go())
+    assert not failed, text
+    first, second = text.split("\n")[:2]
+    assert first.startswith("warning xmi-format: this export has no diagrams")
+    assert second == "" and "IDL (config.yaml):" in text

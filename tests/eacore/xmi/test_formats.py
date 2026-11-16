@@ -92,6 +92,37 @@ def test_unknown_uml_namespace_refused(tmp_path):
         open_xmi(path)
 
 
+_XMI_21 = "http://schema.omg.org/spec/XMI/2.1"
+_UML_21 = "http://schema.omg.org/spec/UML/2.1"
+
+
+def _minimal(tmp_path, xmi_ns=_XMI_21, uml_ns: str | None = _UML_21) -> Path:
+    """An EA-documented XMI 2.1 root with an empty model and no xmi:Extension, in ``xmi_ns`` and ``uml_ns``."""
+    uml = f' xmlns:uml="{uml_ns}"' if uml_ns else ""
+    path = tmp_path / "minimal.xmi"
+    path.write_text(
+        f'<?xml version="1.0" encoding="windows-1252"?>\n<xmi:XMI xmi:version="2.1"{uml} xmlns:xmi="{xmi_ns}">'
+        '<xmi:Documentation exporter="Enterprise Architect" exporterVersion="6.5" exporterID="1628"/>'
+        '<uml:Model xmlns:uml="http://schema.omg.org/spec/UML/2.1" name="EA_Model"/></xmi:XMI>',
+        encoding="windows-1252",
+    )
+    return path
+
+
+def test_root_without_extension_has_no_extensions_and_no_diagrams(tmp_path):
+    assert open_xmi(_minimal(tmp_path)).info.options == {"no-extensions", "no-diagrams"}
+
+
+def test_xmi_root_in_unknown_namespace_refused(tmp_path):
+    with pytest.raises(UnsupportedXmiError, match=re.escape("<{http://example.org/XMI/9.9}XMI> is not supported")):
+        open_xmi(_minimal(tmp_path, xmi_ns="http://example.org/XMI/9.9"))
+
+
+def test_root_without_uml_namespace_refused(tmp_path):
+    with pytest.raises(UnsupportedXmiError, match=re.escape("UML namespace (none) is not supported")):
+        open_xmi(_minimal(tmp_path, uml_ns=None))
+
+
 @pytest.mark.parametrize("name", ["t00-xmi11", "t20-bpmn", "t24-native"])
 def test_open_backend_sends_any_xml_to_the_xmi_backend(xmi_format, name):
     # an XML file EA wrote in a format eacore refuses is named as such, not read as a bad database

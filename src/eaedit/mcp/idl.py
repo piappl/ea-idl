@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from eacore.backends import XmiBackend, is_xmi
 from eacore.backends.sql import SqlBackend
+from eacore.backends.xmi import format_warnings
 from eacore.changes import Delete, Insert, Update
 from eacore.records import RecordSet, Ref
 from eacore.xmi.materialise import materialise
@@ -134,6 +135,14 @@ def _outside_roots(session, changes, roots: list[str]) -> list[str]:
         elif not _under(rs, package, keys):
             outside[resolve.qualified_name(rs, package)] = None
     return [*sorted(outside), *([REPOSITORY_WIDE] if repository_wide else [])]
+
+
+def format_lines(session) -> list[str]:
+    """``warning xmi-format: ...`` lines for an XMI export in a lossy format or made with a lossy option
+    (``format_warnings``); empty for a repository or a full XMI 2.1 export. The copy eaidl reads does not carry them."""
+    if not isinstance(session.backend, XmiBackend):
+        return []
+    return [f"warning xmi-format: {w.removeprefix('WARNING: ')}" for w in format_warnings(session.backend.info)]
 
 
 def _copy_model(path: Path, directory: str) -> Path:

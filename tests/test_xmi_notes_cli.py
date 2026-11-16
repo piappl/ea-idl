@@ -469,14 +469,6 @@ def test_write_back_names_every_unwritable_change_as_eaedit_does(tmp_path):
     assert xmi.read_bytes() == before
 
 
-def _format_copy(tmp_path: Path, name: str) -> Path:
-    import gzip
-
-    dest = tmp_path / f"{name}.xmi"
-    dest.write_bytes(gzip.decompress((DATA / "xmi-formats" / f"{name}.xmi.gz").read_bytes()))
-    return dest
-
-
 def _import_refused(tmp_path: Path, source: Path, *flags: str):
     """import-notes of an edited Time note into ``source``: the result, after checking the format warning is shown
     once on stderr and is not repeated as a Python warning."""
@@ -495,8 +487,8 @@ def _import_refused(tmp_path: Path, source: Path, *flags: str):
     return result
 
 
-def test_import_into_lossy_format_refused(tmp_path):
-    source = _format_copy(tmp_path, "t17-xmi241")
+def test_import_into_lossy_format_refused(tmp_path, xmi_format):
+    source = xmi_format("t17-xmi241")
     original = source.read_bytes()
 
     result = _import_refused(tmp_path, source, "--allow-unverified")
@@ -508,9 +500,9 @@ def test_import_into_lossy_format_refused(tmp_path):
     assert not (tmp_path / "t17-xmi241.notes-imported.xmi").exists()
 
 
-def test_no_allow_unverified_hint_when_format_refused(tmp_path):
+def test_no_allow_unverified_hint_when_format_refused(tmp_path, xmi_format):
     # an unverified exporter and a lossy format: --allow-unverified cannot help, so it is not suggested
-    source = _format_copy(tmp_path, "t17-xmi241")
+    source = xmi_format("t17-xmi241")
     source.write_bytes(source.read_bytes().replace(b'exporterID="1628"', b'exporterID="9999"', 1))
     original = source.read_bytes()
 
@@ -523,12 +515,14 @@ def test_no_allow_unverified_hint_when_format_refused(tmp_path):
     assert source.read_bytes() == original
 
 
-def test_xmi_source_warns_no_extensions(tmp_path):
-    source = _format_copy(tmp_path, "t11-noext")
+def test_xmi_source_warns_no_extensions(tmp_path, xmi_format):
+    source = xmi_format("t11-noext")
     config = _config(tmp_path, f"xmi://{source}")
     # a real process: pytest records Python warnings instead of showing them, the CLI user sees them on stderr
     command = [sys.executable, "-c", "from eaidl.cli import cli; cli()", "export-notes", "--config", str(config)]
     result = subprocess.run([*command, "--output", str(tmp_path / "n.yaml")], capture_output=True, text=True)
     # the warning comes first; the read then fails, named, on a diagram whose package a no-extensions export lacks
-    assert result.returncode in (0, 1) and "Traceback" not in result.stderr, result.stderr
+    assert result.returncode == 1 and "Traceback" not in result.stderr, result.stderr
+    assert "Error: cannot read the XMI model:" in result.stderr
+    assert "attr_package_id refers to t_package" in result.stderr and "which is not in the export" in result.stderr
     assert result.stderr.count("WARNING: this export was made without EA's extensions") == 1, result.stderr

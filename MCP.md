@@ -94,7 +94,8 @@ eacore can place them exactly; kinds EA was not observed writing, and sequence-m
 [EAEDIT.md](./EAEDIT.md#xmi-exports)); deletes and reconnects edit the diagram objects and links they affect. `preview` lists every staged change
 that cannot be written under an `Unwritable` heading, and `commit` refuses until they are undone. A provisional EA15
 exporter adds a `provisional-exporter` warning, and an export in another format than XMI 2.1 (type 11) or with a
-lossy option an `xmi-format` warning; commits to it are refused, except to a no-diagrams export (see
+lossy option an `xmi-format` warning (also shown by `open_model`, `session_status` and `idl`, before any preview);
+commits to it are refused, except to a no-diagrams export (see
 [XMI.md](./XMI.md#formats-and-export-options)). On a file from an exporter eacore has not verified, edits can still
 be staged and previewed, and `preview` lists the exporter gate under `Unwritable`; only `commit` refuses, unless
 `--allow-unverified` (or `allow_unverified=true` on `open_model`) is given. `idl`, `idl_diff` and IDL in `preview`

@@ -29,6 +29,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
 from eacore.backends.sql import ConcurrentModificationError, NotAnEaRepositoryError, RepositoryLockedError
+from eacore.backends import is_xmi
 from eacore.backends.xmi import XmiPatchError
 from eacore.catalogue import AmbiguousStereotype
 from eacore.integrity import check as integrity_check
@@ -523,6 +524,8 @@ def build_server(
         text += "; read-only" if config.read_only else ""
         text += "; default" if registry.default == opened else ""
         text += f"; catalogues: {', '.join(p.name for p in config.catalogues) or 'none'}"
+        if is_xmi(config.model):
+            text = "\n".join([text, *idl_gen.format_lines(workspace.session or workspace.snapshot())])
         try:
             count = saved_count(workspace)
         except EaeditError as exc:  # the model is open; its working file needs the agent's attention
@@ -656,20 +659,23 @@ def build_server(
         workspace = ws(model)
         session = workspace.session
         if session is None:
+            formats = idl_gen.format_lines(workspace.snapshot()) if is_xmi(workspace.config.model) else []
+            status = "no session open"
             saved = workspace.working_file
             if saved.is_file():
                 try:
                     count = len(workspace.saved_ops())
                 except EaeditError as exc:
-                    return f"no session open; {words(_line(exc), model)}"
+                    count, status = 0, f"no session open; {words(_line(exc), model)}"
                 if count:
-                    return f"no session open; a saved one with {count} operations exists: open_session(resume=true) or discard()"
-            return "no session open"
+                    status = f"no session open; a saved one with {count} operations exists: open_session(resume=true) or discard()"
+            return "\n".join([status, *formats])
         names = [resolve.qualified_name(session.working, ref) for ref in session.scope.focus]
         lines = [f"session open; focus: {', '.join(names) or '(none)'}; policy: {session.scope.policy}"]
         ops = [op.name for op in session.log]
         lines.append(f"{len(ops)} operations" + (": " + ", ".join(ops) if ops else ""))
         lines += [f"warning {words(str(w), model)}" for w in session.warnings]
+        lines += idl_gen.format_lines(session)
         if workspace.stale():
             lines.append(STALE)
         return "\n".join(lines)
@@ -885,11 +891,15 @@ def build_server(
         workspace = ws(model)
         session = workspace.session or workspace.snapshot()
         parts = []
+        formats = idl_gen.format_lines(session)  # the generated IDL says nothing of a lossy export
+        if formats:
+            parts.append("\n".join(formats))
         for name, loaded in _idl_configs(workspace, config, overrides):
             try:
                 text = idl_gen.idl_text(session, loaded)
             except Exception as exc:  # eaidl raises whatever it likes on a model it cannot generate from
-                raise _Reply(f"error: {name}: eaidl failed: {type(exc).__name__}: {idl_gen.error_text(exc)}") from None
+                failed = f"error: {name}: eaidl failed: {type(exc).__name__}: {idl_gen.error_text(exc)}"
+                raise _Reply("\n".join([failed, *formats])) from None
             parts.append(f"IDL ({name}):\n{text.rstrip(chr(10))}")
         paged = explore.page_lines("\n\n".join(parts).split("\n"), page, IDL_PAGE_SIZE, clip=False)
         return paged + "\n\n" + STALE if workspace.session is not None and workspace.stale() else paged
