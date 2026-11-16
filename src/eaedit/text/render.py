@@ -1,0 +1,379 @@
+"""Model -> text: a package or a diagram in the pydantic-style notation (``eaedit.text.notation``).
+
+One read index per call; output depends only on the model and the session's catalogues (deterministic).
+"""
+
+from __future__ import annotations
+
+import re
+
+from eacore.catalogue import AmbiguousStereotype
+from eacore.records import Key, Record, Ref
+from eaedit.ops.common import stereotype_names, stereotype_tags
+from eaedit.ops.query import _tags
+from eaedit.resolve import guid_of
+from eaedit.text.names import Names
+from eaedit.text.notation import (
+    ELEMENT_WORDS,
+    STUB_PREFIX,
+    AttrItem,
+    ClassItem,
+    DelItem,
+    Item,
+    LiteralItem,
+    Section,
+    StubItem,
+    TextModel,
+    TypedefItem,
+    docstring_lines,
+    is_name,
+    multiplicity_source,
+    normal_bounds,
+    notes_text,
+    py_str,
+    type_source,
+    value_source,
+)
+from eaedit.text.profile import matches, profile_for
+from eaedit.ui.index import index_for
+
+#: How eaidl reads a typedef's aliased type (``load.py``, ``_parse_class_basic_metadata``).
+TYPEDEF_BASE = re.compile(r"(?:Parent|Implements)=(.*?);")
+#: Longest note text a stub line quotes.
+STUB_NOTE_CHARS = 60
+
+Entry = tuple[str, str | None]
+
+
+def visible_tags(session, record: Record, entries: list[Entry], index) -> dict[str, str | None]:
+    """Tags the text writes: all but the empty ones a stereotype of ``record`` defines (EA adds those itself)."""
+    defined = stereotype_tags(session, entries)
+    return {k: v for k, v in _tags(session, record, index).items() if v not in (None, "") or k not in defined}
+
+
+class _Builder:
+    def __init__(self, session) -> None:
+        self.session = session
+        self.index = index_for(session)
+        self.profile = profile_for(session)
+        self.names = Names(session, self.index, reserved=self.profile.kind_words)
+        #: kind stereotype -> its word; the first word for a stereotype wins.
+        self.word_of: dict[str, str] = {}
+        for word, fqname in self.profile.kind_words.items():
+            self.word_of.setdefault(fqname, word)
+        self._package_entries: dict[Key, list[Entry]] = {}
+
+    # --- stereotypes ---
+
+    def entries(self, record: Record) -> list[Entry]:
+        return stereotype_names(self.session, record, self.index)
+
+    def package_entries(self, package: Key | None) -> list[Entry]:
+        if package not in self._package_entries:
+            twin = self.index.twin_of_package.get(package)
+            self._package_entries[package] = self.entries(twin) if twin is not None else []
+        return self._package_entries[package]
+
+    def kind(self, entries: list[Entry]) -> tuple[int, str] | None:
+        """Position and stereotype of the first entry the profile has a kind word for."""
+        for position, entry in enumerate(entries):
+            for fqname in self.word_of:
+                if matches(entry, fqname):
+                    return position, fqname
+        return None
+
+    def implied(self, package: Key | None) -> list[str]:
+        """Element stereotypes a package's own stereotypes imply."""
+        own = self.package_entries(package)
+        return [
+            rule.element_stereotype
+            for rule in self.profile.implied
+            if any(matches(entry, rule.package_stereotype) for entry in own)
+        ]
+
+    def written(self, entry: Entry) -> str:
+        """A stereotype as text names it: the short name where the catalogues read it back as this one."""
+        name, fqname = entry
+        if not fqname:
+            return name
+        try:
+            found = self.session.catalogues.lookup(name)
+        except AmbiguousStereotype:
+            found = None
+        return name if found == fqname else fqname
+
+    # --- elements ---
+
+    def element(self, ref) -> Record | None:
+        return (
+            self.session.working.get("t_object", ref.key) if isinstance(ref, Ref) and ref.table == "t_object" else None
+        )
+
+    def stub(self, element: Record) -> StubItem:
+        values = element.values
+        kind = values.get("attr_object_type") or "Element"
+        name = values.get("attr_name")
+        if name:
+            text = f"{kind} {name}"
+            stereotypes = [n for n, _ in self.entries(element)]
+            if stereotypes:
+                text += f" «{', '.join(stereotypes)}»"
+        else:
+            note = (notes_text(values.get("attr_note")) or "").strip().split("\n")[0].strip()
+            if len(note) > STUB_NOTE_CHARS:
+                note = note[:STUB_NOTE_CHARS].rstrip() + "…"
+            text = f'{kind} "{note}"' if note else kind
+        return StubItem(STUB_PREFIX + text, guid_of(element))
+
+    def covered(self, element: Record) -> bool:
+        values = element.values
+        if values.get("attr_object_type") not in ("Class", *ELEMENT_WORDS) or not is_name(values.get("attr_name")):
+            return False
+        attributes = self.index.attributes_by_owner.get(Ref("t_object", element.key), [])
+        return all(is_name(a.values.get("attr_name")) for a in attributes)
+
+    def generalizations(self, element: Record) -> list[Record]:
+        me = Ref("t_object", element.key)
+        found = []
+        for c in self.index.connectors_by_end.get(me, []):
+            if c.values.get("attr_connector_type") == "Generalization" and c.values.get("attr_start_object_id") == me:
+                target = self.element(c.values.get("attr_end_object_id"))
+                if target is not None:
+                    found.append(target)
+        return found
+
+    def item(self, element: Record, package: Key | None) -> Item:
+        """The text item for ``element``, written as seen from ``package``."""
+        if not self.covered(element):
+            return self.stub(element)
+        values = element.values
+        name = values["attr_name"]
+        entries = self.entries(element)
+        kind = self.kind(entries)
+        implied = self.implied(self.names.package_of(element))
+        extras = [
+            self.written(entry)
+            for position, entry in enumerate(entries)
+            if (kind is None or position != kind[0]) and not any(matches(entry, fq) for fq in implied)
+        ]
+        tags = visible_tags(self.session, element, entries, self.index)
+        notes = notes_text(values.get("attr_note"))
+        attributes = self.index.attributes_by_owner.get(Ref("t_object", element.key), [])
+        nested = self.index.nested_by_parent.get(element.key, [])
+        bases = self.generalizations(element)
+        kind_fq = kind[1] if kind else None
+
+        if kind_fq in self.profile.typedef_stereotypes and values.get("attr_object_type") == "Class":
+            if not attributes and not nested and not bases:
+                found = TYPEDEF_BASE.search(values.get("attr_genlinks") or "")
+                return TypedefItem(name, found.group(1) if found else None, tags, extras, notes, guid=guid_of(element))
+
+        inherited = kind_fq is not None and any(
+            (k := self.kind(self.entries(base))) is not None and k[1] == kind_fq for base in bases
+        )
+        item = ClassItem(
+            name,
+            kind_word=self.word_of[kind_fq] if kind_fq and not inherited else None,
+            bases=[self.names.reference(base, package) for base in bases],
+            stereotypes=extras,
+            tags=tags,
+            notes=notes,
+            element_type=values.get("attr_object_type"),
+            stubs=[self.stub(n) for n in nested],
+            guid=guid_of(element),
+        )
+        if item.element_type == "Enumeration" or kind_fq in self.profile.enum_stereotypes:
+            item.literals = [
+                LiteralItem(
+                    a.values["attr_name"],
+                    a.values.get("attr_default") or None,
+                    notes_text(a.values.get("attr_notes")),
+                    guid=guid_of(a),
+                )
+                for a in attributes
+            ]
+        else:
+            item.attributes = [self.attribute(a, package) for a in attributes]
+        return item
+
+    def attribute(self, attribute: Record, package: Key | None) -> AttrItem:
+        values = attribute.values
+        entries = self.entries(attribute)
+        type_text = values.get("attr_type")
+        classifier = self.element(values.get("attr_classifier"))
+        if classifier is not None and type_text and classifier.values.get("attr_name") == type_text:
+            type_text = self.names.reference(classifier, package)
+        lower, upper = normal_bounds(values.get("attr_lowerbound"), values.get("attr_upperbound"))
+        return AttrItem(
+            values["attr_name"],
+            type_text or None,
+            lower,
+            upper,
+            values.get("attr_default") or None,
+            visible_tags(self.session, attribute, entries, self.index),
+            notes_text(values.get("attr_notes")),
+            stereotypes=[self.written(e) for e in entries],
+            guid=guid_of(attribute),
+        )
+
+    # --- views ---
+
+    def package(self, identifier: str) -> TextModel:
+        record = self.session.working.resolve(self.session.find(identifier, kinds=("package",)))
+        twin = self.index.twin_of_package.get(record.key)
+        notes = notes_text(twin.values.get("attr_note") if twin is not None else record.values.get("attr_notes"))
+        header = f"# package {self.names.section(record.key)}"
+        own = [n for n, _ in self.package_entries(record.key)]
+        if own:
+            header += f" «{', '.join(own)}»"
+        implied = [fq.rpartition("::")[2] for fq in self.implied(record.key)]
+        if implied:
+            header += f" ({', '.join(implied)} implied)"
+        items: list[Item] = [
+            StubItem(f"{STUB_PREFIX}package {p.values.get('attr_name')}", guid_of(p))
+            for p in self.index.children_packages.get(record.key, [])
+        ]
+        items += [self.item(e, record.key) for e in self.index.elements_by_package.get(record.key, [])]
+        return TextModel(notes, [Section(None, items)], header)
+
+    def diagram(self, identifier: str) -> TextModel:
+        record = self.session.working.resolve(self.session.find(identifier, kinds=("diagram",)))
+        own = record.values.get("attr_package_id")
+        own_key = own.key if isinstance(own, Ref) else None
+        shown: dict[Key, Record] = {}
+        for obj in self.index.objects_by_diagram.get(Ref("t_diagram", record.key), []):
+            element = self.element(obj.values.get("attr_object_id"))
+            if element is not None:
+                shown.setdefault(element.key, element)
+        by_package: dict[Key | None, list[Record]] = {own_key: []}
+        for element in shown.values():
+            parent = element.values.get("attr_parentid")
+            if isinstance(parent, Ref) and parent.table == "t_object" and parent.key in shown:
+                continue  # listed inside the element nesting it
+            by_package.setdefault(self.names.package_of(element), []).append(element)
+        order = [own_key] + sorted((k for k in by_package if k != own_key), key=lambda k: self.names.section(k))
+        sections = []
+        for key in order:
+            elements = sorted(by_package[key], key=lambda e: (e.values.get("attr_name") or "", str(e.key)))
+            sections.append(Section(self.names.section(key), [self.item(e, key) for e in elements]))
+        header = f"# diagram {record.values.get('attr_name')} in {self.names.section(own_key)}"
+        return TextModel(notes_text(record.values.get("attr_notes")), sections, header)
+
+
+# --- formatting ---
+
+
+def _kwargs(values: dict[str, str | None], reserved: tuple[str, ...] = ()) -> list[str]:
+    """``k=v`` for every name-like key, the rest in one trailing ``**{...}``."""
+    plain = [f"{k}={value_source(v, bare_names=False)}" for k, v in values.items() if is_name(k) and k not in reserved]
+    other = [
+        f"{py_str(k)}: {value_source(v, bare_names=False)}"
+        for k, v in values.items()
+        if not is_name(k) or k in reserved
+    ]
+    return plain + ([f"**{{{', '.join(other)}}}"] if other else [])
+
+
+def _stereotype_call(stereotypes: list[str]) -> str:
+    return f"stereotype({', '.join(py_str(s) for s in stereotypes)})"
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def add(self, line: str) -> int:
+        self.lines.append(line)
+        return len(self.lines)
+
+    def doc(self, notes: str | None, indent: str) -> None:
+        if notes is not None:
+            self.lines.extend(docstring_lines(notes, indent))
+
+    def item(self, item: Item) -> None:
+        if isinstance(item, StubItem):
+            item.line = self.add(item.text)
+        elif isinstance(item, DelItem):
+            item.line = self.add(f"del {item.name}")
+        elif isinstance(item, TypedefItem):
+            self.typedef(item)
+        else:
+            self.klass(item)
+
+    def typedef(self, item: TypedefItem) -> None:
+        base = type_source(item.base) if item.base is not None else "..."
+        parts = [base]
+        if item.tags:
+            parts.append(f"Field({', '.join(_kwargs(item.tags))})")
+        if item.stereotypes:
+            parts.append(_stereotype_call(item.stereotypes))
+        rhs = f"Annotated[{', '.join(parts)}]" if len(parts) > 1 else base
+        item.line = self.add(f"{item.name} = {rhs}")
+        self.doc(item.notes, "")
+
+    def klass(self, item: ClassItem) -> None:
+        if item.stereotypes:
+            self.add(f"@{_stereotype_call(item.stereotypes)}")
+        if item.tags:
+            self.add(f"@tags({', '.join(_kwargs(item.tags))})")
+        bases = [ELEMENT_WORDS[item.element_type]] if item.element_type in ELEMENT_WORDS else []
+        bases += [item.kind_word] if item.kind_word else []
+        bases += item.bases
+        item.line = self.add(f"class {item.name}({', '.join(bases)}):" if bases else f"class {item.name}:")
+        self.doc(item.notes, "    ")
+        for a in item.attributes:
+            annotation = multiplicity_source(type_source(a.type), a.lower, a.upper)
+            if a.stereotypes:
+                annotation = f"Annotated[{annotation}, {_stereotype_call(a.stereotypes)}]"
+            line = f"    {a.name}: {annotation}"
+            if a.tags:
+                default = [f"default={value_source(a.default)}"] if a.default is not None else []
+                line += f" = Field({', '.join(default + _kwargs(a.tags, reserved=('default',)))})"
+            elif a.default is not None:
+                line += f" = {value_source(a.default)}"
+            a.line = self.add(line)
+            self.doc(a.notes, "    ")
+        for lit in item.literals:
+            lit.line = self.add(f"    {lit.name}" + (f" = {value_source(lit.value)}" if lit.value is not None else ""))
+            self.doc(lit.notes, "    ")
+        for stub in item.stubs:
+            stub.line = self.add(f"    {stub.text}")
+        if item.notes is None and not item.attributes and not item.literals:
+            self.add("    ...")
+
+
+def format_text(model: TextModel) -> str:
+    """The text of ``model``; sets every item's ``line`` (1-based) to the line that declares it."""
+    w = _Writer()
+    if model.header:
+        w.add(model.header)
+    w.doc(model.notes, "")
+    for section in model.sections:
+        if section.package is not None:
+            w.add("")
+            w.add(f"# %% {section.package}")
+        previous = None
+        for item in section.items:
+            if not (isinstance(item, StubItem) and isinstance(previous, StubItem)):
+                w.add("")
+            w.item(item)
+            previous = item
+    return "\n".join(w.lines) + "\n"
+
+
+def build_package(session, package: str) -> TextModel:
+    """Everything ``package`` (qualified name or GUID) owns, as text items; lines are set by ``format_text``."""
+    return _Builder(session).package(package)
+
+
+def build_diagram(session, diagram: str) -> TextModel:
+    """The elements ``diagram`` shows, by owning package, the diagram's own package first."""
+    return _Builder(session).diagram(diagram)
+
+
+def render_package(session, package: str) -> str:
+    return format_text(build_package(session, package))
+
+
+def render_diagram(session, diagram: str) -> str:
+    return format_text(build_diagram(session, diagram))

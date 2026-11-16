@@ -72,6 +72,26 @@ class Source(_Model):
     errata: list[str] = Field(default_factory=list)
 
 
+class ImpliedStereotype(_Model):
+    """Elements in a package with ``package_stereotype`` carry ``element_stereotype`` without text naming it."""
+
+    package_stereotype: str
+    element_stereotype: str
+
+
+class TextProfile(_Model):
+    """How the text notation writes this profile's stereotypes (all names are ``Profile::Name``)."""
+
+    #: Word written as the class's first base -> the stereotype it stands for (``Struct`` -> ``IDL::idlStruct``).
+    kind_words: dict[str, str] = Field(default_factory=dict)
+    #: Stereotypes the text leaves out where they follow from the owning package's stereotype.
+    implied: list[ImpliedStereotype] = Field(default_factory=list)
+    #: Kind stereotypes written as ``Name = Base`` (an alias of another type) instead of a class.
+    typedef_stereotypes: list[str] = Field(default_factory=list)
+    #: Kind stereotypes whose attributes are enumeration literals.
+    enum_stereotypes: list[str] = Field(default_factory=list)
+
+
 class Catalogue(_Model):
     profile: str
     source: Source
@@ -79,6 +99,7 @@ class Catalogue(_Model):
     relationships: list[Relationship] = Field(default_factory=list)
     diagrams: list[DiagramDef] = Field(default_factory=list)
     toolboxes: list[Toolbox] = Field(default_factory=list)
+    text: TextProfile = Field(default_factory=TextProfile)
 
     @classmethod
     def load_yaml(cls, path: str | Path) -> Catalogue:

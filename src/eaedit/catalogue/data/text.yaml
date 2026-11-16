@@ -1,0 +1,19 @@
+# Default text-notation profiles. Only the text section is given: the stereotypes themselves come from the
+# model (inferred) or from the catalogues a session loads; a word whose stereotype no catalogue knows is unused.
+- profile: IDL
+  source: {kind: yaml}
+  text:
+    kind_words:
+      Struct: IDL::idlStruct
+      Union: IDL::idlUnion
+      Enum: IDL::idlEnum
+      Map: IDL::idlMap
+      Typedef: IDL::idlTypedef
+    typedef_stereotypes: [IDL::idlTypedef]
+    enum_stereotypes: [IDL::idlEnum]
+- profile: NAFv4-Core
+  source: {kind: yaml}
+  text:
+    implied:
+      - package_stereotype: NAFv4-Core::DataModel
+        element_stereotype: NAFv4-Core::DataElement

@@ -1,6 +1,6 @@
 """Combine catalogues from several sources; the most authoritative source wins per stereotype."""
 
-from eacore.catalogue import Catalogue, CatalogueSet
+from eacore.catalogue import Catalogue, CatalogueSet, TextProfile
 
 PRECEDENCE = {"yaml": 0, "eaidl": 0, "mdg": 1, "inferred": 2}
 
@@ -35,6 +35,22 @@ def by_profile(catalogues: CatalogueSet) -> list[Catalogue]:
                 relationships=first_by((r for c in cats for r in c.relationships), lambda r: (r.metaclass, r.target)),
                 diagrams=first_by((d for c in cats for d in c.diagrams), lambda d: d.name),
                 toolboxes=first_by((t for c in cats for t in c.toolboxes), lambda t: t.name),
+                text=merge_text(c.text for c in cats),
             )
         )
     return result
+
+
+def merge_text(profiles) -> TextProfile:
+    """One text profile from several, earlier ones first: per word the first meaning wins, rules are kept once."""
+    words: dict[str, str] = {}
+    implied: list = []
+    typedefs: list[str] = []
+    enums: list[str] = []
+    for profile in profiles:
+        for word, stereotype in profile.kind_words.items():
+            words.setdefault(word, stereotype)
+        implied.extend(rule for rule in profile.implied if rule not in implied)
+        typedefs.extend(s for s in profile.typedef_stereotypes if s not in typedefs)
+        enums.extend(s for s in profile.enum_stereotypes if s not in enums)
+    return TextProfile(kind_words=words, implied=implied, typedef_stereotypes=typedefs, enum_stereotypes=enums)

@@ -53,7 +53,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 eacore = ["data/*.qea"]
-eaedit = ["ui/static/**/*"]
+eaedit = ["ui/static/**/*", "catalogue/data/*.yaml"]
 
 [dependency-groups]
 # Development only: never published, installed by default by `uv sync`.
