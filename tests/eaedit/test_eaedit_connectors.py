@@ -575,3 +575,53 @@ def test_feature_end_renders_at_the_attribute(nafv4_path, qea_copy):
     fourth = next(y for text, y in texts.items() if "fourth" in text)
     assert y1 != y0
     assert second < y1 < fourth or abs(y1 - row) < abs(row - second)
+
+
+def test_reconnect_drops_the_moved_ends_feature_link(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    guid = session.connect(
+        source=MESSAGE, target=MEASUREMENT, source_attribute=MESSAGE_UUID, target_attribute=MEASUREMENT_PRIMITIVE
+    ).guid
+    session.reconnect(conn=guid, target=MEASUREMENT)  # not moved: the link stays
+    assert _styleex(session, guid) == f"LFSP={MESSAGE_UUID}R;LFEP={MEASUREMENT_PRIMITIVE}L;"
+    session.reconnect(conn=guid, target=TIME)
+    assert _styleex(session, guid) == f"LFSP={MESSAGE_UUID}R;"
+    session.reconnect(conn=guid, source=MESSAGE_TYPE)
+    assert _styleex(session, guid) is None
+
+
+def test_connector_stereotype_does_not_reuse_an_element_row(nafv4_path, qea_copy):
+    path = qea_copy(nafv4_path)
+    element_row = "{0C0C0C0C-1111-4222-8333-944455556666}"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO t_stereotypes (Stereotype, AppliesTo, Description, MFEnabled, ea_guid) "
+            "VALUES ('gizmo', 'class', 'gizmo', 0, ?)",
+            (element_row,),
+        )
+    session = _open(path)
+    result = session.connect(source=MESSAGE, target=MEASUREMENT, type="Abstraction", stereotype="gizmo")
+    (xref,) = [x.values for x in session.working.records("t_xref") if x.values["attr_client"] == result.guid]
+    assert element_row not in xref["attr_description"]
+    (row,) = [
+        r.values
+        for r in session.working.records("t_stereotypes")
+        if r.values["attr_stereotype"] == "gizmo" and r.values["attr_appliesto"] == "Abstraction"
+    ]
+    assert xref["attr_description"] == f"@STEREO;Name=gizmo;GUID={row['attr_ea_guid']};@ENDSTEREO;"
+
+
+def test_trace_is_drawn_as_ea_labels_it(nafv4_path, qea_copy):
+    from eaedit.diagrams.render import render_working
+    from eaedit.ui import read
+
+    session = _open(qea_copy(nafv4_path))
+    diagram = session.create_diagram(owner="Model::core", name="traces").guid
+    session.place(diagram, MESSAGE, rect=(50, 50, 250, 150))
+    session.place(diagram, MEASUREMENT, rect=(500, 50, 700, 150))
+    trace = session.connect(source=MESSAGE, target=MEASUREMENT, type="Trace").guid
+    session.show_connector(diagram, trace)
+    svg = render_working(session, [diagram])[diagram].svg
+    assert "«trace»" in svg and "«Trace»" not in svg
+    (line,) = [line for line in read.diagram(session, diagram).lines if line.connector == trace]
+    assert line.mid_bottom == "«trace»"

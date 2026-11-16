@@ -13,6 +13,7 @@ from eaedit.diagrams.render import (
     CompartmentText,
     colorref_css,
     connector_ends,
+    connector_stereotype_label,
     line_dash,
     hides_attributes,
     label_slots,
@@ -701,7 +702,9 @@ def _diagram_object(
 _STEREOTYPE_LABELLED = ("Abstraction", "Generalization", "Dependency", "Usage")
 
 
-def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: str | None) -> tuple:
+def _mid_labels(
+    kind: str, name: str | None, stereotype: str | None, geometry: str | None, label: str | None = None
+) -> tuple:
     """The texts the server renderer draws at a connector's middle: (name above, «stereotype» below).
 
     Associations show each only when the diagram link has that label slot (LMT, LMB) and it is not hidden;
@@ -711,7 +714,7 @@ def _mid_labels(kind: str, name: str | None, stereotype: str | None, geometry: s
     def shown(slot: str) -> bool:
         return slot in slots and not slots[slot]
 
-    stereo = f"«{stereotype}»" if stereotype else None
+    stereo = connector_stereotype_label(stereotype, label)
     if kind == "Association":
         top = name if name and name.strip() and shown("LMT") else None
         return top, stereo if stereo and shown("LMB") else None
@@ -760,7 +763,11 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         stereotype = v.get("attr_stereotype") or None
         link = links.get(_ref(c))
         mid_top, mid_bottom = _mid_labels(
-            ref.type or "", ref.name, stereotype, link.values.get("attr_geometry") if link else None
+            ref.type or "",
+            ref.name,
+            stereotype,
+            link.values.get("attr_geometry") if link else None,
+            v.get("attr_btm_mid_label"),
         )
         source_end, target_end = connector_ends(
             ref.type or "",

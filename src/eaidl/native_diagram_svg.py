@@ -2087,6 +2087,17 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
         ).text = line
 
 
+def connector_stereotype_label(stereotype: Optional[str], bottom_mid_label: Optional[str]) -> Optional[str]:
+    """The «stereotype» text of a connector: EA's own label (Btm_Mid_Label) when it is that one stereotype in
+    another case (EA draws a Trace's ``Trace`` stereotype as «trace»), else ``«stereotype»``."""
+    if not stereotype:
+        return None
+    label = (bottom_mid_label or "").strip()
+    if label.lower() == f"\u00ab{stereotype}\u00bb".lower():
+        return label
+    return f"\u00ab{stereotype}\u00bb"
+
+
 def connector_dash(ctype: str, ea_detail_nodes: bool) -> Optional[str]:
     """The ``stroke-dasharray`` a connector of type *ctype* is drawn with; None for a solid line."""
     if ctype == "NoteLink":
@@ -2591,7 +2602,8 @@ def _render_connector(
         if label_position is None or not label_position.hidden:
             midpoint = _polyline_midpoint(all_pts)
             label_x, label_y = midpoint[0] + 1, midpoint[1] + 12
-            label_width = label_position.cx if label_position else _ea_text_width(f"«{conn.stereotype}»", 10)
+            stereotype_text = connector_stereotype_label(conn.stereotype, conn.bottom_mid_label)
+            label_width = label_position.cx if label_position else _ea_text_width(stereotype_text, 10)
             first_dx = all_pts[1][0] - all_pts[0][0]
             first_dy = all_pts[1][1] - all_pts[0][1]
             if ctype == "Generalization" and len(all_pts) > 2 and abs(first_dy) > 2 * abs(first_dx):
@@ -2610,13 +2622,13 @@ def _render_connector(
                 x=str(label_x + (label_position.ox if label_position else 0)),
                 y=str(label_y + (label_position.oy if label_position else 0)),
                 **{"font-family": style.font_family, "font-size": "10", "fill": detail_label_color},
-            ).text = f"«{conn.stereotype}»"
+            ).text = stereotype_text
 
     if style.ea_detail_nodes and ctype == "Association":
         midpoint = _polyline_midpoint(all_pts)
         for label, slot_name, offset in (
             (conn.name, "LMT", -4),
-            (f"«{conn.stereotype}»" if conn.stereotype else None, "LMB", 13),
+            (connector_stereotype_label(conn.stereotype, conn.bottom_mid_label), "LMB", 13),
         ):
             slot = conn.geometry.labels.get(slot_name)
             if label and label.strip() and slot and not slot.hidden:

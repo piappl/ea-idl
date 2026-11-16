@@ -188,6 +188,11 @@ def connect(
 _FEATURE_KEYS = {"source": ("LFSP", "R", "attr_start_object_id"), "target": ("LFEP", "L", "attr_end_object_id")}
 
 
+def _without_feature_key(styleex: str | None, key: str) -> str:
+    """``styleex`` without its ``key`` (LFSP / LFEP) entry; "" when nothing is left."""
+    return re.sub(rf"(?:(?<=;)|^){key}=[^;]*(?:;|$)", "", styleex or "")
+
+
 @operation("link_feature_end")
 def link_feature_end(session, connector: str, end: str, attribute: str | None = None) -> str:
     """Attach ``end`` (``source`` or ``target``) of an Association to ``attribute`` of that end's element, or
@@ -198,7 +203,7 @@ def link_feature_end(session, connector: str, end: str, attribute: str | None = 
     if record.values.get("attr_connector_type") != "Association":
         raise InvalidOperationError("only an Association's end can be linked to an attribute")
     key, side, column = _FEATURE_KEYS[end]
-    style = re.sub(rf"(?:(?<=;)|^){key}=[^;]*(?:;|$)", "", record.values.get("attr_styleex") or "")
+    style = _without_feature_key(record.values.get("attr_styleex"), key)
     if attribute is not None:
         owned = session.working.resolve(session.find(attribute, kinds=("attribute",)))
         if owned.values.get("attr_object_id") != record.values.get(column):
@@ -238,6 +243,10 @@ def reconnect(session, conn: str, source: str | None = None, target: str | None 
     for given, column, style_key in ((source, "attr_start_object_id", "SOID"), (target, "attr_end_object_id", "EOID")):
         if given is not None:
             end = _end(session, given)
+            if values.get(column) != Ref("t_object", end.key):
+                # The attribute an end was linked to belongs to the element it leaves.
+                feature_key = _FEATURE_KEYS["source" if column == "attr_start_object_id" else "target"][0]
+                values["attr_styleex"] = _without_feature_key(values.get("attr_styleex"), feature_key) or None
             values[column] = Ref("t_object", end.key)
             moved[style_key] = end.key
     session.put(Record("t_connector", record.key, values, record.rid))

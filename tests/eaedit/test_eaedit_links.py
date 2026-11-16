@@ -480,3 +480,16 @@ def test_mcp_level_1_working_file_resumes_at_level_1(nafv4_path, qea_copy, tmp_p
     assert ws.session.follow_ons == 1
     assert _attr(ws.session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"
     assert changefile.follow_on_level(ws.working_file) == 1
+
+
+def test_retype_drops_the_moved_ends_feature_link(session):
+    conn = guid_of(_linked(session, STORE, "one"))
+    store_attr = guid_of(_attr(session, STORE, "one"))
+    target = session.working.resolve(Ref("t_object", _conn(session, conn)["attr_end_object_id"].key))
+    feature = session.add_attribute(el=guid_of(target), name="feature").guid
+    session.link_feature_end(connector=conn, end="source", attribute=store_attr)
+    session.link_feature_end(connector=conn, end="target", attribute=feature)
+    session.update_attribute(attr=f"{STORE}.one", type=MESSAGE)
+    assert _conn(session, conn)["attr_end_object_id"] == _key(session, MESSAGE)
+    # The target's attribute belongs to the element the end left; the source end did not move.
+    assert _conn(session, conn)["attr_styleex"] == f"LFSP={store_attr}R;"

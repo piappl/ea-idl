@@ -6,7 +6,7 @@ from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype, TagDef
 from eacore.embedded import Stereotype, is_guid, parse_stereotypes
 from eacore.integrity import STEREO_XREF_TYPES
 from eacore.records import Record, Ref
-from eaedit.defaults import kind_for, new_record
+from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS, kind_for, new_record
 from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.resolve import guid_of
 
@@ -177,7 +177,7 @@ def _values_note(tag: TagDef) -> str | None:
 
 def _stereotype_row(session, name: str, base: str, any_base: bool = False) -> Record | None:
     """The ``t_stereotypes`` row for ``name`` applying to ``base`` (EA writes ``class``, ``Class``); with
-    ``any_base`` and no such row, the first row of that name for another base."""
+    ``any_base`` and no such row, the first row of that name for another connector base."""
     other = None
     for row in session.working.records("t_stereotypes"):
         values = row.values
@@ -185,8 +185,17 @@ def _stereotype_row(session, name: str, base: str, any_base: bool = False) -> Re
             continue
         if (values.get("attr_appliesto") or "").lower() == base.lower():
             return row
-        other = other or (row if any_base else None)
+        if any_base and other is None and _is_connector_base(values.get("attr_appliesto")):
+            other = row
     return other
+
+
+def _is_connector_base(applies_to: str | None) -> bool:
+    """Whether a ``t_stereotypes`` AppliesTo names a connector type (EA writes ``dependency``, ``Abstraction``)."""
+    return (applies_to or "").lower() in {
+        name.lower()
+        for name in (*CONNECTOR_NAMES, *(k.type_value for k in EA_KINDS.values() if k.table == "t_connector"))
+    }
 
 
 def _entry(session, owner: Record, name: str, fqname: str | None) -> Stereotype:

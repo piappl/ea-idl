@@ -31,6 +31,7 @@ from eaidl.native_diagram_svg import (  # the renderer's own node types: eaedit 
     NativeDiagramNode,
     connector_dash,
     connector_end_markers,
+    connector_stereotype_label,  # noqa: F401 - for ui/read.py, which may not import eaidl
     ea_compartment_texts,
     ea_drawn_node,
     ea_text_width,

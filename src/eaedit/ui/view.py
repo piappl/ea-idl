@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype, CatalogueSet
 from eacore.records import Record, Ref
-from eaedit.defaults import CONNECTOR_NAMES, EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind_for
+from eaedit.defaults import EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind_for
 from eaedit.diagrams.svg import diagram_type
 from eaedit.diagrams.views import resolve_view
 from eaedit.errors import EaeditError
@@ -214,11 +214,6 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
         _connector_tool(f"connector:{name}", name, name)
         for name, kind in EA_KINDS.items()
         if kind.table == "t_connector" and name not in _ALIASES
-    ]
-    plain += [
-        _connector_tool(f"connector:{name}", name, name)
-        for name in sorted(CONNECTOR_NAMES)
-        if name not in EA_KINDS and name not in _ALIASES
     ]
     sections = [ToolSection(title="Connectors", items=plain)]
     stereotyped = []
