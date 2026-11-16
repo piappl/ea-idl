@@ -124,6 +124,18 @@ def test_end_to_end(qea_copy, nafv4_path, tmp_path):
     assert ws.session is None
 
 
+def test_edit_batch_replies_each_result(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    steps = [
+        {"op": "create_element", "args": {"package": MSG, "name": "One"}},
+        {"op": "create_element", "args": {"package": MSG, "name": "Two"}},
+    ]
+    results = _run(ws, [("open_session", {"focus": [CORE]}), ("edit", {"op": "batch", "args": {"ops": steps}})])
+    assert not any(err for err, _ in results), results
+    assert re.fullmatch(r"ok \{[0-9A-F-]+\} \{[0-9A-F-]+\}", results[1][1].splitlines()[0])
+    assert [op.name for op in ws.session.log] == ["batch"]
+
+
 def test_edit_errors(qea_copy, nafv4_path, tmp_path):
     ws = _workspace(qea_copy, nafv4_path, tmp_path)
     (before, before_text), (_, _), (unknown, unknown_text), (bad, bad_text), (json_err, json_text) = _run(

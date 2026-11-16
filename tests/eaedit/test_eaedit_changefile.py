@@ -234,6 +234,7 @@ def test_extra_keys_are_kept_beside_the_log(nafv4_path, qea_copy, tmp_path):
         "source": session.path.name,
         "author": "tester",
         "follow_ons": 1,  # new files say they were recorded with the attribute-link follow-on rules
+        "next_serial": 2,
         "focus": ["{X}"],
         "policy": "advisory",
     }
@@ -264,3 +265,34 @@ def test_changefile_without_actor_loads(nafv4_path, qea_copy, tmp_path):
     session = Session.open(qea_copy(nafv4_path))
     replay(session, changes_file)
     assert session.log[0].actor is None
+
+
+def test_serials_never_reused_and_round_trip(nafv4_path, qea_copy, tmp_path):
+    session = Session.open(qea_copy(nafv4_path, "a.qea"))
+    session.create_element(package="Model::core::message", name="One")
+    session.create_element(package="Model::core::message", name="Two")
+    session.undo()
+    session.create_element(package="Model::core::message", name="Three")
+    assert [op.serial for op in session.log] == [1, 3]
+    assert session.next_serial == 4
+    changes_file = tmp_path / "changes.yaml"
+    save(session, changes_file)
+    data = yaml.safe_load(changes_file.read_text())
+    assert data["next_serial"] == 4 and [op["serial"] for op in data["ops"]] == [1, 3]
+    assert [op.serial for op in load(changes_file)] == [1, 3]
+    # another session replaying the file numbers the operations itself
+    other = Session.open(qea_copy(nafv4_path, "b.qea"))
+    other.create_element(package="Model::core::message", name="Own")
+    replay(other, changes_file)
+    assert [op.serial for op in other.log] == [1, 2, 3]
+    # a resume keeps them (keep_serials), and its counter goes on from the file's
+    resumed = Session.open(qea_copy(nafv4_path, "c.qea"))
+    replay(resumed, changes_file, keep_serials=True)
+    assert [op.serial for op in resumed.log] == [1, 3] and resumed.next_serial == 4
+
+
+def test_changefile_without_serials_numbers_them_in_order(tmp_path):
+    changes_file = tmp_path / "old.yaml"
+    op = "- op: create_element\n  at: '2026-01-02 03:04:05'\n  args: {package: 'Model::core::message', name: Old}\n"
+    changes_file.write_text("eaedit: 1\nops:\n" + op * 3)
+    assert [o.serial for o in load(changes_file)] == [1, 2, 3]

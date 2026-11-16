@@ -82,6 +82,15 @@ def test_cli_author_option(nafv4_path, qea_copy, tmp_path):
     assert authors == {"reviewer", "tester"}  # without --author: the change file's
 
 
+def test_cli_author_option_wins_over_per_op_authors(nafv4_path, qea_copy, tmp_path):
+    model = qea_copy(nafv4_path)
+    op = {**_op("create_element", package="Model::core::message", name="Theirs"), "author": "packager"}
+    changes = _changes(tmp_path / "c.yaml", [op])
+    result = CliRunner().invoke(cli, ["apply", str(model), str(changes), "--author", "reviewer"])
+    assert result.exit_code == 0, result.output
+    assert Session.open(model).get("Model::core::message::Theirs")["author"] == "reviewer"
+
+
 def test_cli_catalogue_build_and_show(mini_mdg_path, tmp_path):
     runner = CliRunner()
     out = tmp_path / "mini.yaml"

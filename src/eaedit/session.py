@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import functools
 import getpass
@@ -9,7 +10,7 @@ import inspect
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from eacore.backends import XmiBackend, open_backend
@@ -62,6 +63,9 @@ class LoggedOp:
     #: The author its rows record, when replay ran it as someone other than the session's author (a change package
     #: applied with its own author); ``None`` means the session's. Replay prefers it.
     author: str | None = None
+    #: Names this operation in its session for good: never given to another one, not after an undo, a revert or a
+    #: resume either (``Session.next_serial``), so a change list gone stale cannot name another change. 0: none yet.
+    serial: int = 0
 
 
 @dataclass
@@ -197,6 +201,8 @@ class Session:
     #: session that replays a change file recorded before the rule existed, so that file keeps producing what it
     #: produced.
     follow_ons: bool
+    #: The serial (``LoggedOp.serial``) the next new operation gets; it only grows.
+    next_serial: int
 
     def __init__(
         self,
@@ -225,6 +231,9 @@ class Session:
         #: GUIDs ``new_guid`` hands out before minting fresh ones (replay seeds it per operation).
         self._guid_queue: list[str] = []
         self.follow_ons = True
+        self.next_serial = 1
+        #: The serial the next operation keeps instead of a new one (replay of the session's own log seeds it).
+        self._queued_serial: int | None = None
         #: the last row id ``new_rid`` handed out, per table (from the records' largest; cleared on commit)
         self._last_rid: dict[str, int] = {}
 
@@ -307,6 +316,17 @@ class Session:
         op = self._current()
         op.resolved.setdefault(key, value)
 
+    @contextlib.contextmanager
+    def inner(self) -> Iterator[dict[str, Any]]:
+        """For an operation that runs others (``batch``): within it, ``resolved`` records into the dict it yields,
+        the inner operation's own, not the running operation's."""
+        op = self._current()
+        outer, op.resolved = op.resolved, {}
+        try:
+            yield op.resolved
+        finally:
+            op.resolved = outer
+
     def new_guid(self) -> str:
         """The GUID for a new record: the next queued one, else a fresh one. Ops mint every GUID here."""
         op = self._current()
@@ -336,6 +356,11 @@ class Session:
         """GUIDs for the next operation's ``new_guid`` calls, in order (replay reproduces an operation's GUIDs)."""
         self._guid_queue = list(guids)
 
+    def queue_serial(self, serial: int | None) -> None:
+        """The serial the next operation keeps (replay of the session's own log: a revert, a resume); the counter
+        moves past it. ``None``: a new one."""
+        self._queued_serial = serial
+
     def columns(self, table: str) -> list[str]:
         return self.backend.columns(table)
 
@@ -346,6 +371,7 @@ class Session:
             # The queue belongs to the running operation, whose own run clears it when it ends.
             raise InvalidOperationError(f"{name!r} called while another operation is running")
         fn = OPERATIONS.get(name)
+        serial, self._queued_serial = self._queued_serial, None
         if fn is None:
             self._guid_queue = []
             raise InvalidOperationError(f"unknown operation {name!r}")
@@ -372,7 +398,10 @@ class Session:
         for key, value in op.resolved.items():
             if key in params:
                 args[key] = _plain(value, f"{name}: argument {key!r}")
-        self.log.append(LoggedOp(name, args, op.at, list(op.minted), actor))
+        if serial is None:
+            serial = self.next_serial
+        self.next_serial = max(self.next_serial, serial + 1)
+        self.log.append(LoggedOp(name, args, op.at, list(op.minted), actor, serial=serial))
         self._done.append(_Done(op.journal, op.warnings))
         self.warnings.extend(op.warnings)
         self.version += 1
@@ -435,6 +464,17 @@ class Session:
             if before is not None:
                 self.working.add(_clone(before))
 
+    def last_deleted(self) -> list[Record]:
+        """The rows the last logged operation deleted (from its journal: there before it, gone after), as they
+        were; empty when nothing is logged."""
+        if not self._done:
+            return []
+        return [
+            before
+            for table, key, before in self._done[-1].journal
+            if before is not None and self.working.get(table, key) is None
+        ]
+
     def undo(self) -> LoggedOp:
         if not self._done:
             raise InvalidOperationError("nothing to undo")
@@ -448,8 +488,8 @@ class Session:
         """Take back logged operation ``index`` (0-based, any actor) as if it had never run, and return it.
 
         The operations after it are taken back too (their journals) and replayed with their logged times, GUIDs,
-        resolved arguments and actors under the session's scope and follow-on rules; the operations before it stay
-        as they ran. If a later operation no longer applies (it named what the reverted one created, say), this
+        resolved arguments, actors and serials under the session's scope and follow-on rules; the operations before
+        it stay as they ran. If a later operation no longer applies (it named what the reverted one created, say), this
         raises ``DependsOnError("change <n> (<op>) depends on it: ...")`` (an ``InvalidOperationError``) with ``n``
         counted from 1 and ``depends_on`` the failing operation's 0-based index, chained to its own error; the session
         is as before: the same working copy, log and warnings, and ``version`` bumped (it never goes back). Anything
@@ -471,7 +511,7 @@ class Session:
             self.log, self._done = self.log[:index], self._done[:index]
             self.warnings = [w for w in self.warnings if id(w) not in undone]
             for number, op in enumerate(later, index + 2):
-                replay(self, [op])
+                replay(self, [op], keep_serials=True)
         except BaseException as exc:
             self.working, self.log, self._done, self.warnings, _, self._last_rid = saved
             self.version += 1

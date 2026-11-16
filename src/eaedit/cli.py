@@ -107,7 +107,10 @@ def _session_options(fn):
     fn = click.option(
         "--policy", type=click.Choice(POLICIES), default="connected", show_default=True, help="Scope policy."
     )(fn)
-    fn = click.option("--author", help="Record this author instead of the change file's.")(fn)
+    fn = click.option(
+        "--author",
+        help="Record this author for every operation, instead of the change file's and the per-operation ones.",
+    )(fn)
     fn = click.option(
         "--allow-unverified",
         is_flag=True,
@@ -155,7 +158,7 @@ def _report(session: Session, out: str | None = None, render: bool | None = None
 
 def _replayed(model, changes, catalogues, focus, policy, author, allow_unverified, out=None, render=None) -> Session:
     session = Session.open(model, focus=focus, policy=policy, catalogues=catalogues, allow_unverified=allow_unverified)
-    replay(session, changes, author=author)
+    replay(session, changes, author=author, author_wins=True)  # an explicit --author is what the rows record
     _report(session, out, render)
     return session
 

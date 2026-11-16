@@ -18,6 +18,8 @@ VERSION = 1
 AT_FORMAT = "%Y-%m-%d %H:%M:%S"
 #: Header key of files written with the attribute-link follow-on rules in force.
 FOLLOW_ONS = "follow_ons"
+#: Header key of the serial the session's next operation gets (``Session.next_serial``).
+NEXT_SERIAL = "next_serial"
 
 
 def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
@@ -28,10 +30,12 @@ def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
         "author": session.author,
         # Absent from files recorded before linked associations followed their attribute: they replay without it.
         **({FOLLOW_ONS: 1} if session.follow_ons else {}),
+        NEXT_SERIAL: session.next_serial,
         **(extra or {}),
         "ops": [
             {
                 "op": op.name,
+                "serial": op.serial,
                 "at": timestamp(op.at),
                 "args": dict(op.args),
                 "created": list(op.created),
@@ -69,12 +73,28 @@ def _data(path: str | Path) -> dict:
     return data
 
 
+def next_serial(path: str | Path) -> int:
+    """The serial the session saved in the change file gives its next operation: past every serial in the file."""
+    data, ops = _data(path), load(path)
+    stored = data.get(NEXT_SERIAL)
+    return max([stored if isinstance(stored, int) else 1, *(op.serial + 1 for op in ops)])
+
+
 def _read(path: str | Path) -> tuple[str | None, list[LoggedOp]]:
+    """The file's author and operations; an operation without a serial (a file written before they existed) gets
+    the next one after those before it."""
     data = _data(path)
-    ops = []
+    ops: list[LoggedOp] = []
+    last = 0
     for index, entry in enumerate(data.get("ops") or [], 1):
         try:
             at = entry["at"]
+            serial = entry.get("serial")
+            if serial is None:
+                serial = last + 1
+            elif not isinstance(serial, int) or isinstance(serial, bool) or serial < 1:
+                raise ValueError(f"serial {serial!r} is not a positive integer")
+            last = max(last, serial)
             ops.append(
                 LoggedOp(
                     entry["op"],
@@ -83,6 +103,7 @@ def _read(path: str | Path) -> tuple[str | None, list[LoggedOp]]:
                     list(entry.get("created") or []),
                     entry.get("actor"),
                     entry.get("author"),
+                    serial,
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:
@@ -106,15 +127,26 @@ def _call(op: LoggedOp) -> tuple[dict, list[str]]:
     return args, queue
 
 
-def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: str | None = None) -> list[OpResult]:
+def replay(
+    session: Session,
+    source: str | Path | Iterable[LoggedOp],
+    author: str | None = None,
+    *,
+    author_wins: bool = False,
+    keep_serials: bool = False,
+) -> list[OpResult]:
     """Run each logged operation on ``session`` with the clock fixed to its time and its GUIDs reproduced.
 
     Rows record who made the change, so an operation's own logged author, else ``author``, else the change file's
-    author, stands in for the session's while it replays; an operation that ran as someone other than the session's
-    author is logged with that author, so a later replay (a resume, a revert) keeps it. A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the
-    session then runs without them from here on (it saves without the flag too), so the file replays as recorded.
-    A flagged file turns them back on in a session that runs without them. Either switch needs a session with no
-    operations yet. Operation lists carry no flag: set ``session.follow_ons`` first.
+    author, stands in for the session's while it replays (``author_wins``: ``author``, when given, before the
+    operation's own); an operation that ran as someone other than the session's author is logged with that author,
+    so a later replay (a resume, a revert) keeps it. ``keep_serials``: the operations are the session's own log
+    (a resume, a revert) and keep their serials; otherwise the session numbers them as new ones.
+
+    A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the session then
+    runs without them from here on (it saves without the flag too), so the file replays as recorded. A flagged
+    file turns them back on in a session that runs without them. Either switch needs a session with no operations
+    yet. Operation lists carry no flag: set ``session.follow_ons`` first.
     """
     load_all()
     if isinstance(source, (str, Path)) and session.follow_ons and not has_follow_ons(source):
@@ -137,10 +169,14 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
     for index, op in enumerate(ops, 1):
         clock, own_author = session.clock, session.author
         session.clock = lambda at=op.at: at
-        session.author = op.author or author or own_author
+        if author_wins and author:
+            session.author = author
+        else:
+            session.author = op.author or author or own_author
         try:
             args, queue = _call(op)
             session.queue_guids(queue)
+            session.queue_serial(op.serial if keep_serials and op.serial else None)
             results.append(session.run(op.name, actor=op.actor, **args))
             if session.author != own_author:
                 session.log[-1].author = session.author
@@ -150,4 +186,7 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
         finally:
             session.clock, session.author = clock, own_author
             session.queue_guids([])
+            session.queue_serial(None)
+    if keep_serials and isinstance(source, (str, Path)):
+        session.next_serial = max(session.next_serial, next_serial(source))
     return results

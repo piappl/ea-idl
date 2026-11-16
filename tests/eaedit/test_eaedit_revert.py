@@ -173,6 +173,35 @@ def test_workspace_revert_saves_working_file(path, tmp_path):
     workspace.discard()
 
 
+def test_revert_keeps_the_serials_of_later_ops(path):
+    session = _open(path)
+    for notes in ("a", "b", "c"):
+        session.update_element(el=STORE, notes=notes)
+    session.revert(0)
+    assert [op.serial for op in session.log] == [2, 3]
+    session.update_element(el=STORE, notes="d")
+    assert session.log[-1].serial == 4
+
+
+def test_workspace_resume_keeps_serials_and_counter(path, tmp_path):
+    workspace = Workspace(Config(model=path, out_dir=tmp_path / "out"))
+    workspace.open_session()
+    for notes in ("a", "b", "c"):
+        workspace.run("update_element", {"el": STORE, "notes": notes}, actor="ui")
+    workspace.undo()
+    workspace.close()
+    workspace.open_session(resume=True)
+    session = workspace.session
+    assert [op.serial for op in session.log] == [1, 2]
+    workspace.run("update_element", {"el": STORE, "notes": "d"}, actor="ui")
+    assert session.log[-1].serial == 4
+    workspace.refocus([], "off")
+    assert [op.serial for op in workspace.session.log] == [1, 2, 4]
+    workspace.run("update_element", {"el": STORE, "notes": "e"}, actor="ui")
+    assert workspace.session.log[-1].serial == 5
+    workspace.discard()
+
+
 def test_revert_a_bug_in_a_later_op_restores_and_reraises(path, monkeypatch):
     session = _open(path)
     session.update_element(el=STORE, notes="a")

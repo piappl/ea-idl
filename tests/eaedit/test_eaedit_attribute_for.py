@@ -49,6 +49,18 @@ def test_attribute_for_uses_the_role_and_the_multiplicity(nafv4_path, qea_copy):
     assert (record.values["attr_lowerbound"], record.values["attr_upperbound"]) == ("0", "*")
 
 
+def test_attribute_for_named_otherwise_renames_the_role_with_a_warning(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    conn = session.connect(STORE, IDENTIFIER, type="Association", target_role="keys").guid
+    result = session.add_attribute_for(conn, name="ids")
+    assert _get(session, conn).values["attr_destrole"] == "ids"
+    [warning] = [w for w in result.warnings if w.code == "role-renamed"]
+    assert "'keys'" in warning.message and "'ids'" in warning.message and warning.target == conn
+    # no role, or the same one: nothing to warn about
+    other = session.connect(STORE, IDENTIFIER, type="Association").guid
+    assert not [w for w in session.add_attribute_for(other, name="more").warnings if w.code == "role-renamed"]
+
+
 def test_attribute_for_refuses_a_taken_name(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
     conn = session.connect(STORE, IDENTIFIER, type="Association").guid

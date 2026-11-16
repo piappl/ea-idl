@@ -281,6 +281,8 @@ class Workspace:
         # A working file written before linked associations followed their attributes keeps its old behaviour.
         session.follow_ons = changefile.has_follow_ons(self.working_file)
         kept, failure = _replay(session, ops)
+        # past every serial the saved session handed out (an undone operation's too): none is ever given again
+        session.next_serial = max(session.next_serial, changefile.next_serial(self.working_file))
         if failure is None:
             return OpenResult(f"resumed {kept} of {len(ops)}", kept, len(ops))
         # run() rolled the failing operation back; the session keeps the prefix, the full log is kept aside
@@ -399,7 +401,7 @@ def _replay(session: Session, ops: list) -> tuple[int, tuple[str, Exception] | N
     error (None when all did)."""
     for index, op in enumerate(ops):
         try:
-            changefile.replay(session, [op])
+            changefile.replay(session, [op], keep_serials=True)
         except Exception as exc:
             return index, (_call(op), exc)
     return len(ops), None

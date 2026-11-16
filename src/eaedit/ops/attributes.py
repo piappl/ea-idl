@@ -218,7 +218,8 @@ def _card_bounds(card: str | None) -> tuple[str, str]:
 def add_attribute_for(session, conn: str, name: str | None = None, guid: str | None = None) -> str:
     """The attribute an Association stands for, created on its source: named ``name``, else the target role, else
     the target's name in lowerCamel; typed by the target; bounded by the target multiplicity. The target role is
-    set to the attribute's name, so the two are linked (see ``linked_association``). One op, one undo.
+    set to the attribute's name, so the two are linked (see ``linked_association``); a role it had of another name
+    is renamed so (warning ``role-renamed``). One op, one undo.
 
     Refused when the source already has the linked attribute or an attribute of that name."""
     record = session.working.resolve(session.find(conn, kinds=("connector",)))
@@ -250,6 +251,13 @@ def add_attribute_for(session, conn: str, name: str | None = None, guid: str | N
     created = add_attribute(
         session, guid_of(source), name=name, type=guid_of(target), lower=lower, upper=upper, guid=guid
     )
-    if values.get("attr_destrole") != name:
+    role = values.get("attr_destrole")
+    if role != name:
+        if role:
+            session.warn(
+                "role-renamed",
+                f"the association's target role {role!r} is renamed to {name!r}, the attribute's name",
+                guid_of(record),
+            )
         update_connector(session, guid_of(record), target_role=name)
     return created

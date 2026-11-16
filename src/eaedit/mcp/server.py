@@ -576,7 +576,10 @@ def build_server(models: Models | Workspace) -> MCPServer:
             if isinstance(exc, EaeditError):
                 raise
             raise _Reply(f"error: {op}: {words(_line(exc), model)}; parameters: {_signature(op)}") from None
-        lines = [f"ok {result.guid}" if result.guid else "ok"]
+        # a batch returns one result per operation (None for one that returns nothing)
+        returned = result.guid if isinstance(result.guid, list) else [result.guid]
+        shown = " ".join(str(g) for g in returned if g)
+        lines = [f"ok {shown}" if shown else "ok"]
         lines += [f"warning {words(str(w), model)}" for w in result.warnings]
         if workspace.stale():
             lines.append(STALE)

@@ -318,7 +318,8 @@ def place(
     session, diagram: str, element: str, rect: Sequence[int] | None = None, at: Sequence[int] | None = None
 ) -> str:
     """Show ``element`` on ``diagram`` at ``rect``; ``at`` (left, top) instead takes the default size for its kind;
-    neither: eaedit's free spot (a free slot inside its owner's shape, else right of the diagram's objects)."""
+    neither: eaedit's free spot (a free slot inside its owner's shape, else right of the diagram's objects), logged
+    as ``rect`` so a replay puts it there on any base."""
     if rect is not None and at is not None:
         raise InvalidOperationError("pass rect or at, not both")
     record = _diagram(session, diagram)
@@ -328,6 +329,7 @@ def place(
     objects = diagram_objects(session, this)
     kind = _style_kind(target, record.values.get("attr_diagram_type"))
     owner = _owner_object(session, this, target)
+    free = rect is None and at is None
     if at is not None:
         rect = _rect_at(at, target.values.get("attr_object_type"))
     slot = _free_slot(session, this, from_ea(owner.values)) if rect is None and owner is not None else None
@@ -342,6 +344,8 @@ def place(
             "already-on-diagram", f"{target.values.get('attr_name')!r} is already on the diagram", guid_of(target)
         )
     wanted = _keep_in_owner(session, this, target, wanted)
+    if free:
+        session.resolved("rect", list(wanted))
     # Lower Sequence is in front: a new object gets 1, one that contains others goes behind them all.
     sequence = 1
     if any(_inside(from_ea(o.values), wanted) for o in objects):
@@ -397,9 +401,9 @@ def create_and_place(
     """An element created in ``package`` and placed on ``diagram`` as one operation: one log entry, one undo.
 
     ``stereotypes`` are applied in order (the first one as ``create_element`` takes it, so it can decide the type);
-    ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot). ``name`` None: ``New<label><n>``, ``label``
-    (else ``type``) with its letters and digits only, ``n`` the first number no element of the package uses.
-    Returns the element's GUID."""
+    ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot, logged as ``rect``). ``name`` None:
+    ``New<label><n>``, ``label`` (else ``type``) with its letters and digits only, ``n`` the first number no element
+    of the package uses (logged as ``name``). Returns the element's GUID."""
     if rect is not None and at is not None:
         raise InvalidOperationError("pass rect or at, not both")
     _diagram(session, diagram)  # refused before anything is created
