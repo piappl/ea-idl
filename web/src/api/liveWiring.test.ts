@@ -180,6 +180,8 @@ describe("attachUndoKey", () => {
       { tagName: "TEXTAREA" },
       { tagName: "SELECT" },
       { tagName: "DIV", isContentEditable: true },
+      // the text editor (Monaco) types into its own element: it keeps its own undo
+      { tagName: "DIV", closest: (sel: string) => (sel === ".monaco-editor" ? {} : null) },
     ]) {
       const e = key({}, el);
       target.dispatchEvent(e);

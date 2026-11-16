@@ -1,0 +1,84 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { PlanPanel, type PlanPanelProps } from "./PlanPanel";
+import type { PlanItem } from "./planner";
+
+const item = (kind: PlanItem["kind"], summary: string, flip: string | null = null): PlanItem => ({
+  kind,
+  target: "{T}",
+  summary,
+  ops: [],
+  line: 3,
+  flip,
+});
+
+const props = (extra: Partial<PlanPanelProps> = {}): PlanPanelProps => ({
+  shown: { items: [], conflicts: [], errors: [], warnings: [], stale: false },
+  flips: [],
+  onFlip: () => {},
+  onApply: () => {},
+  onReload: () => {},
+  busy: false,
+  summary: null,
+  notice: null,
+  failure: null,
+  ...extra,
+});
+
+const html = (p: PlanPanelProps) => renderToStaticMarkup(<PlanPanel {...p} />);
+
+describe("PlanPanel", () => {
+  it("lists items coloured by kind, with a flip on a rename", () => {
+    const out = html(
+      props({
+        shown: {
+          items: [
+            item("create", "+ Store.extra: long"),
+            item("rename", "~ Store.one → Store.uno", "{A}"),
+            item("delete", "− Store.gone"),
+          ],
+          conflicts: [],
+          errors: [],
+          warnings: [],
+          stale: false,
+        },
+      }),
+    );
+    expect(out).toContain('<div class="pi add">+ Store.extra: long</div>');
+    expect(out).toMatch(
+      /class="pi chg">~ Store.one → Store.uno<button[^>]*>as delete \+ add<\/button>/,
+    );
+    expect(out).toContain('<div class="pi del">− Store.gone</div>');
+    expect(out).toContain("Changes from text");
+    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+  });
+
+  it("shows errors and conflicts, greys a stale plan and disables Apply", () => {
+    const out = html(
+      props({
+        shown: {
+          items: [item("create", "+ Store.extra: long")],
+          conflicts: [item("conflict", "! Store changed in the model since the text was loaded")],
+          errors: [{ line: 4, col: 5, end_line: 4, end_col: 9, message: "invalid syntax" }],
+          warnings: [],
+          stale: true,
+        },
+      }),
+    );
+    expect(out).toContain('<div class="pi err">✕ line 4: invalid syntax</div>');
+    expect(out).toContain("changed in the model since you opened the text");
+    expect(out).toContain('class="plan stale"');
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+  });
+
+  it("says when there is nothing to change, and shows the summary and notices", () => {
+    const out = html(
+      props({ summary: "Applied 1 change(s).", notice: "model changed; Reload to see it" }),
+    );
+    expect(out).toContain("No changes.");
+    expect(out).toContain("Applied 1 change(s).");
+    expect(out).toContain("model changed; Reload to see it");
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+    expect(out).toContain("<kbd>Ctrl+Enter</kbd>");
+  });
+});

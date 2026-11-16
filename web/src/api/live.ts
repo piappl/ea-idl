@@ -40,6 +40,8 @@ export function keysFor(
     ["changes", model],
     // the type options and stereotypes follow the model's elements
     ["catalogue", model],
+    // package and diagram texts (a text tab keeps a dirty editor; see TextPanel)
+    ["text", model],
     ...items,
   ];
 }
@@ -114,12 +116,18 @@ export function useLiveEvents(model: string | null) {
   useEffect(() => (model === null ? undefined : connectLive(model, qc)), [model, qc]);
 }
 
-/** Text fields keep their own Ctrl+Z. */
+/** Text fields, and the text editor (Monaco: its input element varies by browser), keep their own Ctrl+Z. */
 const typing = (t: unknown) => {
-  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
+  const el = t as {
+    tagName?: string;
+    isContentEditable?: boolean;
+    closest?: (selector: string) => unknown;
+  } | null;
   return (
     !!el &&
-    (el.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? ""))
+    (el.isContentEditable === true ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? "") ||
+      !!el.closest?.(".monaco-editor"))
   );
 };
 

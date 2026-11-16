@@ -486,6 +486,7 @@ class TextApplyOutcome(BaseModel):
 
 
 class TextRefusal(Refusal):
-    """Why a text was not applied: its errors, with a one-line summary in ``detail``."""
+    """Why a text was not applied: its errors, with a one-line summary in ``detail``; a refusal for another reason
+    (an op outside the session's focus, say) carries no ``errors``."""
 
-    errors: list[TextErrorOut] = []
+    errors: list[TextErrorOut] | None = None

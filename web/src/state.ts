@@ -1,5 +1,16 @@
 import { create } from "zustand";
 
+export type TextScope = "package" | "diagram";
+
+/** A text tab's key: its scope and the package's or diagram's GUID. */
+export const textKey = (scope: TextScope, guid: string) => `${scope}:${guid}`;
+
+/** The scope and GUID of a `textKey`. */
+export function parseTextKey(key: string): { scope: TextScope; guid: string } {
+  const i = key.indexOf(":");
+  return { scope: key.slice(0, i) as TextScope, guid: key.slice(i + 1) };
+}
+
 /**
  * What the properties pane shows. A line picked on a diagram also carries that diagram and,
  * when several connectors of one type join the same pair, the pair key (see `pairKey`);
@@ -22,6 +33,10 @@ type Ui = {
   selection: Selection | null;
   openDiagrams: string[];
   activeDiagram: string | null;
+  /** Open text tabs, as `textKey`s (`package:{guid}`, `diagram:{guid}`). */
+  openTexts: string[];
+  /** The text tab shown over the active diagram; null when a diagram (or the home tab) is shown. */
+  activeText: string | null;
   /** The model changed on disk under the session (a `stale` event); cleared on the next non-stale event. */
   stale: boolean;
   /** A transient status-bar message. */
@@ -33,6 +48,9 @@ type Ui = {
   openDiagram: (guid: string) => void;
   closeDiagram: (guid: string) => void;
   activateDiagram: (guid: string | null) => void;
+  openText: (scope: TextScope, guid: string) => void;
+  closeText: (key: string) => void;
+  activateText: (key: string) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
@@ -40,6 +58,8 @@ export const useUi = create<Ui>((set) => ({
   selection: null,
   openDiagrams: [],
   activeDiagram: null,
+  openTexts: [],
+  activeText: null,
   stale: false,
   notice: null,
   setStale: (stale) => set({ stale }),
@@ -48,13 +68,22 @@ export const useUi = create<Ui>((set) => ({
     set((s) =>
       s.model === model
         ? s
-        : { model, selection: null, openDiagrams: [], activeDiagram: null, stale: false },
+        : {
+            model,
+            selection: null,
+            openDiagrams: [],
+            activeDiagram: null,
+            openTexts: [],
+            activeText: null,
+            stale: false,
+          },
     ),
   select: (selection) => set({ selection }),
   openDiagram: (guid) =>
     set((s) => ({
       openDiagrams: s.openDiagrams.includes(guid) ? s.openDiagrams : [...s.openDiagrams, guid],
       activeDiagram: guid,
+      activeText: null,
     })),
   closeDiagram: (guid) =>
     set((s) => {
@@ -67,5 +96,19 @@ export const useUi = create<Ui>((set) => ({
           : s.activeDiagram;
       return { openDiagrams, activeDiagram };
     }),
-  activateDiagram: (activeDiagram) => set({ activeDiagram }),
+  activateDiagram: (activeDiagram) => set({ activeDiagram, activeText: null }),
+  openText: (scope, guid) =>
+    set((s) => {
+      const key = textKey(scope, guid);
+      return {
+        openTexts: s.openTexts.includes(key) ? s.openTexts : [...s.openTexts, key],
+        activeText: key,
+      };
+    }),
+  closeText: (key) =>
+    set((s) => ({
+      openTexts: s.openTexts.filter((k) => k !== key),
+      activeText: s.activeText === key ? null : s.activeText,
+    })),
+  activateText: (activeText) => set({ activeText }),
 }));

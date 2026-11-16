@@ -2,11 +2,14 @@ import {
   type DockviewApi,
   DockviewReact,
   type DockviewReadyEvent,
+  type IDockviewHeaderActionsProps,
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
+import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { getItem } from "./api/client";
 import { useLiveEvents, useUndoKey } from "./api/live";
 import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
@@ -14,7 +17,7 @@ import { Properties } from "./panels/Properties";
 import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
 import { Tree } from "./panels/Tree";
-import { useUi } from "./state";
+import { parseTextKey, type TextScope, useUi } from "./state";
 
 // The canvas (React Flow) loads with the first diagram opened, keeping it out of the initial chunk.
 const DiagramPanel = lazy(() =>
@@ -31,8 +34,54 @@ function LazyDiagram(props: IDockviewPanelProps<{ guid: string }>) {
   );
 }
 
+// The text views (with Monaco, the editor) load with the first text opened: a chunk of their own.
+const TextPanel = lazy(() => import("./text/TextPanel").then((m) => ({ default: m.TextPanel })));
+
+/** A text tab: titled "<name> · text" once the package's or diagram's name is known. */
+function LazyText({ api, params }: IDockviewPanelProps<{ scope: TextScope; guid: string }>) {
+  const model = useUi((s) => s.model);
+  const { data } = useQuery({
+    queryKey: ["item", model, params.guid],
+    queryFn: ({ signal }) => getItem(model as string, params.guid, signal),
+    enabled: model !== null,
+  });
+  useEffect(() => {
+    if (data?.name) api.setTitle(`${data.name} · text`);
+  }, [api, data?.name]);
+  if (model === null) return null;
+  return (
+    <PanelBoundary>
+      <Suspense fallback={<div className="panel pad muted">Loading the editor...</div>}>
+        <TextPanel scope={params.scope} guid={params.guid} />
+      </Suspense>
+    </PanelBoundary>
+  );
+}
+
 const HOME = "home";
 const diagramPanelId = (guid: string) => `diagram:${guid}`;
+const TEXT = "text:";
+const textPanelId = (key: string) => `${TEXT}${key}`;
+
+/** The centre group's header action: the shown diagram's text. */
+function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
+  const openText = useUi((s) => s.openText);
+  const id = activePanel?.id;
+  if (!id?.startsWith("diagram:")) return null;
+  const guid = id.slice("diagram:".length);
+  return (
+    <div className="dock-actions">
+      <button
+        type="button"
+        className="small"
+        title="Edit this diagram as text"
+        onClick={() => openText("diagram", guid)}
+      >
+        Diagram text
+      </button>
+    </div>
+  );
+}
 
 function Home() {
   return (
@@ -62,6 +111,7 @@ const components = {
   ),
   home: Home,
   diagram: LazyDiagram,
+  text: LazyText,
 };
 
 /**
@@ -69,7 +119,13 @@ const components = {
  * "Diagrams" home panel always stays, so the centre group never disappears and
  * new diagram tabs always have a reference inside it.
  */
-function sync(api: DockviewApi, open: string[], active: string | null) {
+function sync(
+  api: DockviewApi,
+  open: string[],
+  active: string | null,
+  texts: string[],
+  activeText: string | null,
+) {
   const home = api.getPanel(HOME);
   for (const guid of open) {
     if (api.getPanel(diagramPanelId(guid))) continue;
@@ -81,25 +137,45 @@ function sync(api: DockviewApi, open: string[], active: string | null) {
       position: home ? { referencePanel: home, direction: "within" } : undefined,
     });
   }
+  for (const key of texts) {
+    if (api.getPanel(textPanelId(key))) continue;
+    api.addPanel({
+      id: textPanelId(key),
+      component: "text",
+      title: "text",
+      params: parseTextKey(key),
+      position: home ? { referencePanel: home, direction: "within" } : undefined,
+    });
+  }
   for (const panel of [...api.panels]) {
     if (panel.id.startsWith("diagram:") && !open.includes(panel.id.slice("diagram:".length))) {
       api.removePanel(panel);
     }
+    if (panel.id.startsWith(TEXT) && !texts.includes(panel.id.slice(TEXT.length))) {
+      api.removePanel(panel);
+    }
   }
-  (active ? api.getPanel(diagramPanelId(active)) : home)?.api.setActive();
+  const shown = activeText
+    ? api.getPanel(textPanelId(activeText))
+    : active
+      ? api.getPanel(diagramPanelId(active))
+      : home;
+  shown?.api.setActive();
 }
 
 export function App() {
   const apiRef = useRef<DockviewApi | null>(null);
   const openDiagrams = useUi((s) => s.openDiagrams);
   const activeDiagram = useUi((s) => s.activeDiagram);
+  const openTexts = useUi((s) => s.openTexts);
+  const activeText = useUi((s) => s.activeText);
   const model = useUi((s) => s.model);
   useLiveEvents(model);
   useUndoKey(model);
 
   useEffect(() => {
-    if (apiRef.current) sync(apiRef.current, openDiagrams, activeDiagram);
-  }, [openDiagrams, activeDiagram]);
+    if (apiRef.current) sync(apiRef.current, openDiagrams, activeDiagram, openTexts, activeText);
+  }, [openDiagrams, activeDiagram, openTexts, activeText]);
 
   const onReady = (event: DockviewReadyEvent) => {
     const api = event.api;
@@ -123,16 +199,19 @@ export function App() {
     api.getPanel("properties")?.api.setSize({ width: 420 });
     api.onDidRemovePanel((p) => {
       if (p.id.startsWith("diagram:")) useUi.getState().closeDiagram(p.id.slice("diagram:".length));
+      if (p.id.startsWith(TEXT)) useUi.getState().closeText(p.id.slice(TEXT.length));
     });
     api.onDidActivePanelChange(({ panel, origin }) => {
       // the user showing the home tab means no diagram is shown; api changes come from sync
       if (panel?.id === HOME && origin === "user") useUi.getState().activateDiagram(null);
       else if (panel?.id.startsWith("diagram:")) {
         useUi.getState().activateDiagram(panel.id.slice("diagram:".length));
+      } else if (panel?.id.startsWith(TEXT)) {
+        useUi.getState().activateText(panel.id.slice(TEXT.length));
       }
     });
-    const { openDiagrams: open, activeDiagram: active } = useUi.getState();
-    sync(api, open, active);
+    const ui = useUi.getState();
+    sync(api, ui.openDiagrams, ui.activeDiagram, ui.openTexts, ui.activeText);
   };
 
   return (
@@ -142,6 +221,7 @@ export function App() {
         className="dock dockview-theme-eaedit"
         components={components}
         tabComponents={tabComponents}
+        rightHeaderActionsComponent={CentreActions}
         onReady={onReady}
       />
       <StatusBar />

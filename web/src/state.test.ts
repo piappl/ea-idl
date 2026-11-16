@@ -2,7 +2,14 @@ import { beforeEach, expect, test } from "vitest";
 import { useUi } from "./state";
 
 beforeEach(() => {
-  useUi.setState({ model: null, selection: null, openDiagrams: [], activeDiagram: null });
+  useUi.setState({
+    model: null,
+    selection: null,
+    openDiagrams: [],
+    activeDiagram: null,
+    openTexts: [],
+    activeText: null,
+  });
 });
 
 test("openDiagram of an open guid only activates it", () => {
@@ -40,4 +47,27 @@ test("setModel resets selection and diagrams", () => {
   expect(s.model).toBe("m2");
   expect(s.selection).toBeNull();
   expect(s.openDiagrams).toEqual([]);
+});
+
+test("openText opens a text tab once and shows it; a diagram shown after it takes over", () => {
+  const ui = useUi.getState();
+  ui.openDiagram("d");
+  ui.openText("package", "p");
+  ui.openText("package", "p");
+  let s = useUi.getState();
+  expect(s.openTexts).toEqual(["package:p"]);
+  expect(s.activeText).toBe("package:p");
+  s.activateDiagram("d");
+  expect(useUi.getState().activeText).toBeNull();
+  s.activateText("package:p");
+  expect(useUi.getState().activeText).toBe("package:p");
+  s.openDiagram("e");
+  expect(useUi.getState().activeText).toBeNull();
+  s.openText("diagram", "d");
+  s.closeText("diagram:d");
+  s = useUi.getState();
+  expect(s.openTexts).toEqual(["package:p"]);
+  expect(s.activeText).toBeNull();
+  s.setModel("other");
+  expect(useUi.getState().openTexts).toEqual([]);
 });

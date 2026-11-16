@@ -1075,18 +1075,16 @@ export interface components {
         };
         /**
          * TextRefusal
-         * @description Why a text was not applied: its errors, with a one-line summary in ``detail``.
+         * @description Why a text was not applied: its errors, with a one-line summary in ``detail``; a refusal for another reason
+         *     (an op outside the session's focus, say) carries no ``errors``.
          */
         TextRefusal: {
             /** Depends On */
             depends_on?: number | null;
             /** Detail */
             detail: string;
-            /**
-             * Errors
-             * @default []
-             */
-            errors: components["schemas"]["TextErrorOut"][];
+            /** Errors */
+            errors?: components["schemas"]["TextErrorOut"][] | null;
             /**
              * Outside
              * @default []

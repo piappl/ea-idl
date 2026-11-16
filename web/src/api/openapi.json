@@ -1966,7 +1966,7 @@
         "type": "object"
       },
       "TextRefusal": {
-        "description": "Why a text was not applied: its errors, with a one-line summary in ``detail``.",
+        "description": "Why a text was not applied: its errors, with a one-line summary in ``detail``; a refusal for another reason\n(an op outside the session's focus, say) carries no ``errors``.",
         "properties": {
           "depends_on": {
             "anyOf": [
@@ -1984,12 +1984,18 @@
             "type": "string"
           },
           "errors": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/TextErrorOut"
-            },
-            "title": "Errors",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TextErrorOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
           },
           "outside": {
             "default": [],

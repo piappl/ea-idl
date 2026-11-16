@@ -1,0 +1,148 @@
+import { CHEAT_FOOTER, CHEAT_ROWS, CHEAT_TITLE } from "./cheatsheet";
+import { flipAction, itemClass, type PlanItem, type Shown } from "./planner";
+
+export type PlanPanelProps = {
+  shown: Shown;
+  flips: string[];
+  onFlip: (id: string) => void;
+  onApply: () => void;
+  onReload: () => void;
+  /** An apply or reload is running. */
+  busy: boolean;
+  /** The line after the last apply. */
+  summary: string | null;
+  /** The model changed under an edited text. */
+  notice: string | null;
+  /** Why the last apply or load failed. */
+  failure: string | null;
+};
+
+function Item({
+  item,
+  flips,
+  onFlip,
+}: {
+  item: PlanItem;
+  flips: string[];
+  onFlip: (id: string) => void;
+}) {
+  const flip = flipAction(item, flips);
+  return (
+    <div className={`pi ${itemClass(item)}`}>
+      {item.summary}
+      {flip && (
+        <button
+          type="button"
+          className="small flip"
+          title="Plan this differently"
+          onClick={() => onFlip(flip.id)}
+        >
+          {flip.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** "Changes from text": what Apply would do, the text's errors, the conflicts it would refuse, and the notation. */
+export function PlanPanel({
+  shown,
+  flips,
+  onFlip,
+  onApply,
+  onReload,
+  busy,
+  summary,
+  notice,
+  failure,
+}: PlanPanelProps) {
+  const canApply = !busy && shown.errors.length === 0 && shown.items.length > 0;
+  return (
+    <div className="txtside">
+      <div className="h4">
+        Changes from text <span className="spacer" />
+        <button
+          type="button"
+          className="small"
+          title="Throw away edits, reload from the model"
+          disabled={busy}
+          onClick={onReload}
+        >
+          Reload
+        </button>
+        <button
+          type="button"
+          className="primary"
+          title="Apply (Ctrl+Enter)"
+          disabled={!canApply}
+          onClick={onApply}
+        >
+          Apply
+        </button>
+      </div>
+      <div className="scroll">
+        {notice && (
+          <div className="pi notice" role="status">
+            {notice}
+          </div>
+        )}
+        {failure && (
+          <div className="pi err" role="alert">
+            {failure}
+          </div>
+        )}
+        {summary && <div className="pi add summary">{summary}</div>}
+        {shown.errors.map((e) => (
+          <div key={`${e.line}:${e.col}:${e.message}`} className="pi err">
+            ✕ line {e.line}: {e.message}
+          </div>
+        ))}
+        {shown.conflicts.length > 0 && (
+          <div className="conflicts">
+            <div className="pi err">
+              Not applied – changed in the model since you opened the text:
+            </div>
+            {shown.conflicts.map((c) => (
+              <div key={`${c.target}:${c.summary}`} className="pi err">
+                {c.summary}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className={shown.stale ? "plan stale" : "plan"}>
+          {shown.items.length === 0 && shown.conflicts.length === 0 ? (
+            <div className="muted">No changes. Type to add classes, attributes or notes.</div>
+          ) : (
+            shown.items.map((item) => (
+              <Item
+                key={`${item.kind}:${item.target}:${item.summary}`}
+                item={item}
+                flips={flips}
+                onFlip={onFlip}
+              />
+            ))
+          )}
+        </div>
+        {shown.warnings.map((w) => (
+          <div key={`${w.line}:${w.col}:${w.message}`} className="pi chg">
+            ⚠ line {w.line}: {w.message}
+          </div>
+        ))}
+        <div className="cheat">
+          <b>{CHEAT_TITLE}</b>
+          <table>
+            <tbody>
+              {CHEAT_ROWS.map(([text, meaning]) => (
+                <tr key={text}>
+                  <td className="cx">{text}</td>
+                  <td className="cm">{meaning}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {CHEAT_FOOTER} <kbd>Ctrl+Enter</kbd> applies.
+        </div>
+      </div>
+    </div>
+  );
+}

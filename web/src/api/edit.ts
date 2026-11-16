@@ -108,6 +108,46 @@ export const runOp = (
   ask: Ask = confirmAsk,
 ): Promise<OpOutcome> => widening(model, defaultFocus, ask, () => post(model, op, args));
 
+export type TextScope = "package" | "diagram";
+export type TextView = components["schemas"]["TextView"];
+export type TextPlanRequest = components["schemas"]["TextPlanRequest"];
+export type TextPlan = components["schemas"]["PlanResultOut"];
+export type TextApplyOutcome = components["schemas"]["TextApplyOutcome"];
+export type TextError = components["schemas"]["TextErrorOut"];
+
+const textPath = (model: string, scope: TextScope, guid: string) =>
+  `${m(model)}/text/${scope}/${encodeURIComponent(guid)}`;
+
+/** A package or diagram as text, with the fingerprints (`base`) to send back with the edited text. */
+export const getText = (model: string, scope: TextScope, guid: string, signal?: AbortSignal) =>
+  api<TextView>(textPath(model, scope, guid), signal);
+
+/** What an edited text would change (its errors, conflicts and warnings); nothing runs. */
+export const planText = (model: string, scope: TextScope, guid: string, body: TextPlanRequest) =>
+  send<TextPlan>("POST", `${textPath(model, scope, guid)}/plan`, body);
+
+/**
+ * Apply an edited text as one change, in a session opened when there is none (focus `defaultFocus`) and with the
+ * focus widened on a yes, as for `runOp`. A text with errors is an ApiError whose `body.errors` lists them.
+ */
+export const applyText = (
+  model: string,
+  scope: TextScope,
+  guid: string,
+  body: TextPlanRequest,
+  defaultFocus: string | string[],
+  ask: Ask = confirmAsk,
+): Promise<TextApplyOutcome> =>
+  widening(model, defaultFocus, ask, () =>
+    send<TextApplyOutcome>("POST", `${textPath(model, scope, guid)}/apply`, body),
+  );
+
+/** The text errors a refused apply carries (none for any other refusal). */
+export function refusalErrors(e: unknown): TextError[] {
+  const errors = e instanceof ApiError ? (e.body as { errors?: unknown } | null)?.errors : null;
+  return Array.isArray(errors) ? (errors as TextError[]) : [];
+}
+
 /** A preview, and `cancel` to call when the op will not be run after all. */
 export type Previewed = OpPreview & { cancel: () => Promise<void> };
 

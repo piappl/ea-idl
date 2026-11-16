@@ -138,7 +138,8 @@ def test_diagram_text_plan_and_apply(client, model_copy):
     edited = {**same, "text": f"{head}class {rest.replace(':', ':' + chr(10) + '    extra_note: string', 1)}"}
     r = client.post(f"{API}/text/diagram/{guid}/apply", json=edited)
     assert r.status_code == 200, r.text
-    assert r.json()["applied"] >= 1
+    # the new first attribute, and the attribute order it shifts
+    assert r.json()["applied"] == 2, r.json()
     assert [c["op"] for c in client.get(f"{API}/changes").json()] == ["batch"]
     assert client.post(f"{API}/ops/undo").status_code == 200
     # an unchanged text applies nothing
@@ -224,4 +225,5 @@ def test_apply_outside_focus_is_refused_with_outside(client, data, model_copy):
     body = r.json()
     assert body["detail"].endswith(WIDEN_HINT)
     assert body["outside"]
+    assert "errors" not in body  # only a text with errors carries them
     assert client.get(f"{API}/session").json()["pending"] == 0
