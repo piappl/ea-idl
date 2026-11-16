@@ -182,6 +182,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/items/{guid}/idl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Item Idl
+         * @description The IDL of element (or attribute) ``guid`` as the session has it (the model file with no session open),
+         *     from the first eaidl config. ``text`` is empty for an item with no IDL of its own.
+         */
+        get: operations["item_idl_api_models__model__items__guid__idl_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/ops": {
         parameters: {
             query?: never;
@@ -291,6 +312,26 @@ export interface paths {
          *     With no session open both sides are the model file, without marks.
          */
         get: operations["review_diagram_api_models__model__review_diagrams__guid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/review/idl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Idl
+         * @description The IDL diff of the session's changes per eaidl config (empty with no session open).
+         */
+        get: operations["review_idl_api_models__model__review_idl_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -823,6 +864,44 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IdlDiffOut */
+        IdlDiffOut: {
+            /** Config */
+            config: string;
+            /** Error */
+            error?: string | null;
+            /**
+             * Unified
+             * @default
+             */
+            unified: string;
+        };
+        /**
+         * IdlItem
+         * @description The IDL of one element or attribute. ``available`` is false when the workspace has no eaidl config; ``error``
+         *     is eaidl's message when it failed; ``text`` is empty for an item with no IDL of its own.
+         */
+        IdlItem: {
+            /** Available */
+            available: boolean;
+            /** Error */
+            error?: string | null;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** IdlReview */
+        IdlReview: {
+            /** Available */
+            available: boolean;
+            /**
+             * Diffs
+             * @default []
+             */
+            diffs: components["schemas"]["IdlDiffOut"][];
         };
         /**
          * IssueOut
@@ -1728,6 +1807,45 @@ export interface operations {
             };
         };
     };
+    item_idl_api_models__model__items__guid__idl_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdlItem"];
+                };
+            };
+            /** @description no such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_op_api_models__model__ops_post: {
         parameters: {
             query?: never;
@@ -1988,6 +2106,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_idl_api_models__model__review_idl_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdlReview"];
+                };
             };
             /** @description Validation Error */
             422: {

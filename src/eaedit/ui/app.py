@@ -163,6 +163,7 @@ def create_app(models: Models, token: str) -> FastAPI:
     from eaedit.ui.api import router  # api imports with_session from this module
     from eaedit.ui.catalogue import router as catalogue_router
     from eaedit.ui.edit import router as edit_router
+    from eaedit.ui.idlview import router as idl_router
     from eaedit.ui.review import router as review_router
     from eaedit.ui.textview import router as text_router
     from eaedit.ui.view import router as view_router
@@ -173,5 +174,6 @@ def create_app(models: Models, token: str) -> FastAPI:
     app.include_router(view_router)
     app.include_router(text_router)
     app.include_router(review_router)
+    app.include_router(idl_router)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

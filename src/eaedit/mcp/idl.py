@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 import shutil
 import tempfile
+import textwrap
 import warnings
 from importlib.resources import as_file, files
 from dataclasses import dataclass, field
@@ -208,3 +210,75 @@ def idl_diff(session, config: Configuration | Path) -> IdlDiff:
         )
     )
     return result
+
+
+_DECLARATION = re.compile(
+    r"^(?P<indent>\s*)(?:(?:struct|enum|union|interface|exception|bitmask|bitset)\s+(?P<name>\w+)|typedef\b.*?(?P<alias>\w+)\s*(?:\[[^\]]*\]\s*)*;)"
+)
+_MODULE = re.compile(r"^(\s*)module\s+(\w+)")
+_MEMBER = re.compile(r"(\w+)\s*(?:\[[^\]]*\]\s*)*[;,]?\s*$")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _with_notes(lines: list[str], at: int) -> int:
+    """The first line of the annotations and comments directly above line ``at`` that sit at its indent."""
+    start, depth = at, _indent(lines[at])
+    while start > 0:
+        above = lines[start - 1]
+        if _indent(above) == depth and above.lstrip().startswith(("@", "//", "/*", "*")):
+            start -= 1
+        else:
+            break
+    return start
+
+
+def element_idl(text: str, name: str, modules: list[str], attribute: str | None = None) -> str | None:
+    """The part of generated IDL ``text`` that declares ``name`` (with its annotations) in the module chain
+    ``modules`` (outermost first; a chain that agrees at its inner end is enough, as eaidl may leave out roots);
+    with ``attribute``, only that member's line. None when ``text`` has no such declaration."""
+    lines = text.splitlines()
+    stack: list[tuple[int, str]] = []
+    best: tuple[int, int, int] | None = None  # (agreement, -line, end) of the best declaration so far
+    for at, line in enumerate(lines):
+        if not line.strip():
+            continue
+        while stack and stack[-1][0] >= _indent(line):
+            stack.pop()
+        module = _MODULE.match(line)
+        if module:
+            stack.append((len(module.group(1)), module.group(2)))
+            continue
+        found = _DECLARATION.match(line)
+        if not found or (found.group("name") or found.group("alias")) != name:
+            continue
+        chain = [m for _, m in stack]
+        agree = 0
+        while agree < min(len(chain), len(modules)) and chain[-1 - agree] == modules[-1 - agree]:
+            agree += 1
+        if agree < min(len(chain), len(modules)):
+            continue  # an inner module differs: another declaration of that name
+        end = at
+        if "{" in line and not line.rstrip().endswith(";"):
+            end = next(
+                (
+                    n
+                    for n in range(at + 1, len(lines))
+                    if _indent(lines[n]) == _indent(line) and lines[n].lstrip().startswith("}")
+                ),
+                len(lines) - 1,
+            )
+        if best is None or agree > best[0]:
+            best = (agree, at, end)
+    if best is None:
+        return None
+    _, at, end = best
+    if attribute is None:
+        return textwrap.dedent("\n".join(lines[_with_notes(lines, at) : end + 1])) + "\n"
+    for n in range(at + 1, end):
+        member = _MEMBER.search(lines[n])
+        if lines[n].strip() and member and member.group(1) == attribute and not lines[n].lstrip().startswith("@"):
+            return textwrap.dedent("\n".join(lines[_with_notes(lines, n) : n + 1])) + "\n"
+    return None
