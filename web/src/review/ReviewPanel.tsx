@@ -27,8 +27,8 @@ export function glyph(op: string): { g: string; cls: "add" | "del" | "chg" } {
 }
 
 /** Revert one change as the review lists it: its serial and the review's session go along (a stale list is a 409). */
-export const revertChange = (model: string, change: Change, sessionId: string | null | undefined) =>
-  revert(model, { index: change.index, serial: change.serial, session_id: sessionId ?? "" });
+export const revertChange = (model: string, change: Change, sessionId: string) =>
+  revert(model, { index: change.index, serial: change.serial, session_id: sessionId });
 
 const time = (at: string) =>
   new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -54,6 +54,8 @@ export function ChangeList({
   onSelect: (group: Group, change: Change) => void;
   onRevert: (change: Change) => void;
 }) {
+  // a revert names the change by its session: none, nothing to revert
+  const canRevert = author && !!review.session_id;
   if (review.pending === 0) {
     return (
       <>
@@ -67,13 +69,9 @@ export function ChangeList({
       <h2>{review.pending} pending change(s)</h2>
       <p className="muted rv-intro">
         Grouped by element, in the order they ran. Pick a change to see the diagrams it affects.
-        {author && " Revert undoes one change as if it had never run."}
+        {canRevert && " Revert undoes one change as if it had never run."}
       </p>
-      {review.groups.length === 0 && (
-        <p className="muted">
-          Nothing left to review: the changes add items and delete them again.
-        </p>
-      )}
+      {review.groups.length === 0 && <p className="muted">No item to show for these changes.</p>}
       {review.groups.map((g) => (
         <div key={g.guid || g.name} className="rv-group">
           <div className="rv-grp" data-guid={g.guid}>
@@ -96,7 +94,7 @@ export function ChangeList({
                     {c.actor ?? "?"} · {time(c.at)}
                   </span>
                 </button>
-                {author && (
+                {canRevert && (
                   <button type="button" className="small" onClick={() => onRevert(c)}>
                     Revert
                   </button>
@@ -197,6 +195,7 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
   const onRevert = async (c: Change) => {
     setErrors(({ [c.serial]: _, ...rest }) => rest);
     try {
+      if (!review.session_id) return;
       await revertChange(model, c, review.session_id);
     } catch (e) {
       setErrors((x) => ({ ...x, [c.serial]: messageOf(e) }));

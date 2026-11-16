@@ -166,15 +166,75 @@ def _apply(copy: Path, changes) -> None:
         backend.close()
 
 
+class Prepared:
+    """What generating a session's IDL needs, taken from the session at one moment: a copy of its model file and its
+    staged changes. Taking it is quick (the caller may hold a lock for it); generating from it is slow and needs
+    nothing of the session, so another thread may change the session meanwhile. ``close`` removes the copy."""
+
+    def __init__(self, session) -> None:
+        self.name = Path(session.path).stem
+        self._directory = tempfile.TemporaryDirectory(prefix="eaedit-idl-")
+        try:
+            self.model = _copy_model(Path(session.path), self._directory.name)
+            self.changes = session.changes()
+        except BaseException:
+            self._directory.cleanup()
+            raise
+
+    def close(self) -> None:
+        self._directory.cleanup()
+
+    def __enter__(self) -> Prepared:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+
+def prepared_text(prepared: Prepared, config: Configuration) -> str:
+    """The IDL of the prepared working state (the model with the staged changes). Raises what eaidl raises."""
+    with tempfile.TemporaryDirectory(prefix="eaedit-idl-") as directory:
+        copy = _copy_model(prepared.model, directory)
+        _apply(copy, prepared.changes)
+        return _generate(config, copy)
+
+
+def prepared_diff(prepared: Prepared, config: Configuration | Path, after: str | None = None) -> IdlDiff:
+    """The IDL diff of the prepared changes (``after``: the working state's IDL when already generated). Never raises:
+    every failure comes back as ``error``; ``outside_roots`` is left empty."""
+    result = IdlDiff(prepared.name)
+    try:
+        if isinstance(config, Path):
+            config = load_config(config)
+        with tempfile.TemporaryDirectory(prefix="eaedit-idl-") as before_dir:
+            before = _generate(config, _copy_model(prepared.model, before_dir))
+        if after is None:
+            after = prepared_text(prepared, config)
+    except Exception as error:  # eaidl raises whatever it likes on a model it cannot generate from
+        result.error = f"{type(error).__name__}: {error_text(error)}"
+        return result
+    result.diff = _unified(prepared.name, before, after)
+    return result
+
+
+def _unified(name: str, before: str, after: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            f"before/{name}.idl",
+            f"after/{name}.idl",
+        )
+    )
+
+
 def idl_text(session, config: Configuration) -> str:
     """The IDL eaidl generates for ``config`` from the session's working state (the model with its staged changes).
 
     Raises what eaidl raises. The model file is only copied, never opened by eaidl.
     """
-    with tempfile.TemporaryDirectory(prefix="eaedit-idl-") as directory:
-        copy = _copy_model(session.path, directory)
-        _apply(copy, session.changes())
-        return _generate(config, copy)
+    with Prepared(session) as prepared:
+        return prepared_text(prepared, config)
 
 
 def idl_diff(session, config: Configuration | Path, after: str | None = None) -> IdlDiff:
@@ -203,14 +263,7 @@ def idl_diff(session, config: Configuration | Path, after: str | None = None) ->
     except Exception as error:  # eaidl raises whatever it likes on a model it cannot generate from
         result.error = f"{type(error).__name__}: {error_text(error)}"
         return result
-    result.diff = "".join(
-        difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            f"before/{name}.idl",
-            f"after/{name}.idl",
-        )
-    )
+    result.diff = _unified(name, before, after)
     return result
 
 

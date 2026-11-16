@@ -12,33 +12,35 @@ export function useIdlLayer() {
 }
 
 /**
- * A ref for an element and whether it has been on screen: IDL generation takes a second or two, so it is asked
- * for only once its block can be seen (and kept asking for while mounted).
+ * A ref for an element and whether it is on screen now: IDL generation takes a second or two, so it is asked for
+ * (and asked again after a change) only while its block can be seen.
  */
 export function useVisible<T extends Element>(): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null);
-  const [seen, setSeen] = useState(false);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    if (seen || !el) return;
+    if (!el) return;
     if (typeof IntersectionObserver === "undefined") {
-      setSeen(true);
+      setVisible(true);
       return;
     }
     const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) setSeen(true);
+      const last = entries[entries.length - 1];
+      if (last) setVisible(last.isIntersecting);
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [seen]);
-  return [ref, seen];
+  }, []);
+  return [ref, visible];
 }
 
 /** The "Generated IDL" block of an element or attribute, from the model's eaidl config; nothing without one. */
 export function GeneratedIdl({ guid }: { guid: string }) {
   const layer = useIdlLayer();
   if (!layer) return null;
-  return <IdlBlock guid={guid} />;
+  // keyed by item: a new item starts unseen, with its own visibility
+  return <IdlBlock key={guid} guid={guid} />;
 }
 
 function IdlBlock({ guid }: { guid: string }) {

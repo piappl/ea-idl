@@ -55,7 +55,7 @@ function IdlDiffSection() {
   const model = useUi((s) => s.model);
   const [ref, visible] = useVisible<HTMLElement>();
   const { data, error } = useQuery({
-    queryKey: ["review", model, "idl"],
+    queryKey: ["idl", model, "review"],
     queryFn: ({ signal }) => getReviewIdl(model as string, signal),
     enabled: model !== null && visible,
   });

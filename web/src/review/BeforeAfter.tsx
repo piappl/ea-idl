@@ -215,8 +215,9 @@ export function BeforeAfter({ diagram, change }: { diagram: string; change: numb
   }
   const canvas = (s: Side, d: ReviewDiagram) => (
     <SideCanvas
-      // a new mode is a new layout: fit again
-      key={`${s}-${mode}`}
+      // another diagram, change or mode is a new canvas, fitted again (React Flow fits only when it starts);
+      // a refetch of the same one keeps where the user panned
+      key={`${diagram}|${change}|${s}|${mode}`}
       view={d.view}
       marks={d.marks}
       side={s}

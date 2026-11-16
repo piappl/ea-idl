@@ -5,6 +5,18 @@ const API = "/api/models/nafv4";
 const STORE = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}";
 const IDENT_DIAGRAM = "{7306E1C6-9918-4bfd-8CED-195E4F5AE8DC}";
 const IDENTIFIER = "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}";
+const HEADER_DIAGRAM = "{AB1BB5D2-0D2E-4131-8218-18084E0FE5E1}";
+
+type Obj = { element: string | null; rect: number[] };
+
+/** The stored rect of `element` on `diagram`, or the first placed element's when `element` is null. */
+async function placed(request: APIRequestContext, diagram: string, element: string | null) {
+  const view = await (
+    await request.get(`${API}/diagrams/${encodeURIComponent(diagram)}?token=${TOKEN}`)
+  ).json();
+  const o = (view.objects as Obj[]).find((x) => (element ? x.element === element : !!x.element));
+  return o as { element: string; rect: number[] };
+}
 
 const row = (page: Page, name: string, kind = "package") =>
   page
@@ -107,7 +119,13 @@ test("before/after shows the moved shape", async ({ page, request }) => {
   const moved = [was[0] + 100, was[1], was[2] + 100, was[3]];
   await op(request, "set_bounds", { diagram: IDENT_DIAGRAM, element: IDENTIFIER, rect: moved });
 
+  const serial = (await (await request.get(`${API}/changes?token=${TOKEN}`)).json())[0].serial;
+
   await page.goto(`/?token=${TOKEN}`);
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/review/diagrams/")) asked.push(r.url());
+  });
   await openReview(page);
   const change = review(page).locator(".rv-op").first();
   await expect(change.locator(".k")).toHaveText("↔");
@@ -131,6 +149,54 @@ test("before/after shows the moved shape", async ({ page, request }) => {
     "style",
     /opacity: 0\.3/,
   );
+  // both sides were asked for with only this change's marks
+  expect(asked.some((u) => u.includes("side=before") && u.includes(`change=${serial}`))).toBe(true);
+  expect(asked.some((u) => u.includes("side=after") && u.includes(`change=${serial}`))).toBe(true);
+
+  // Open shows the diagram with the change's element ringed
+  await review(page).locator(".rv-dia").getByRole("button", { name: "Open" }).click();
+  await expect(
+    page.locator(`.dg-canvas .react-flow__node.rv-ring[data-id="${IDENTIFIER}"]`),
+  ).toHaveCount(1);
+});
+
+test("going back to a change shows its diagram fitted again", async ({ page, request }) => {
+  const a = await placed(request, IDENT_DIAGRAM, IDENTIFIER);
+  await op(request, "set_bounds", {
+    diagram: IDENT_DIAGRAM,
+    element: IDENTIFIER,
+    rect: [a.rect[0] + 100, a.rect[1], a.rect[2] + 100, a.rect[3]],
+  });
+  // the other change far away on another diagram, so its fit would leave the first shape off the pane
+  const b = await placed(request, HEADER_DIAGRAM, null);
+  const far = 1200;
+  await op(request, "set_bounds", {
+    diagram: HEADER_DIAGRAM,
+    element: b.element,
+    rect: [b.rect[0] + far, b.rect[1] + far, b.rect[2] + far, b.rect[3] + far],
+  });
+  await page.goto(`/?token=${TOKEN}`);
+  await openReview(page);
+  const pick = (n: number) => review(page).locator(".rv-op").nth(n).locator(".rv-pick").click();
+  const canvas = review(page).locator('.rv-canvas[data-side="before"]');
+  const inside = async (guid: string) => {
+    const node = canvas.locator(`.react-flow__node[data-id="${guid}"]`);
+    await expect(node).toBeVisible();
+    const [box, pane] = [await node.boundingBox(), await canvas.boundingBox()];
+    if (!box || !pane) return false;
+    return (
+      box.x >= pane.x - 1 &&
+      box.y >= pane.y - 1 &&
+      box.x + box.width <= pane.x + pane.width + 1 &&
+      box.y + box.height <= pane.y + pane.height + 1
+    );
+  };
+  await pick(0);
+  await expect.poll(() => inside(IDENTIFIER)).toBe(true);
+  await pick(1);
+  await expect.poll(() => inside(b.element)).toBe(true);
+  await pick(0);
+  await expect.poll(() => inside(IDENTIFIER)).toBe(true);
 });
 
 test("the IDL diff shows the added attribute", async ({ page, request }) => {

@@ -84,6 +84,10 @@ describe("ChangeList", () => {
   it("offers Revert only to the author, and shows a refusal under its change", () => {
     expect(list().match(/>Revert</g)).toHaveLength(4);
     expect(list({ author: false })).not.toContain(">Revert<");
+    // no session to name the change by: nothing to revert
+    expect(
+      list({ review: { ...review([group("{S}", "S", [change(1, "x")])]), session_id: null } }),
+    ).not.toContain(">Revert<");
     const out = list({ errors: { 3: "change 4 depends on it" } });
     expect(out).toContain('role="alert"');
     expect(out).toContain("change 4 depends on it");

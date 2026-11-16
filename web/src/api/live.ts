@@ -42,11 +42,30 @@ export function keysFor(
     ["catalogue", model],
     // package and diagram texts (a text tab keeps a dirty editor; see TextPanel)
     ["text", model],
-    // the review screen (changes, before/after diagrams, IDL diff) and the generated IDL of items
+    // the review screen (changes, before/after diagrams); the generated IDL goes by `idlRefresher`
     ["review", model],
-    ["idl", model],
     ...items,
   ];
+}
+
+/** Quiet time after the last change before generated IDL is asked for again (generating takes a second or two). */
+export const IDL_QUIET_MS = 800;
+
+/**
+ * A change made the model's generated IDL (`["idl", model, ...]`: items' blocks and the review's diff) stale: it is
+ * marked stale at once, and refetched once the changes stop for `IDL_QUIET_MS`, and then only where it is on
+ * screen (a block off screen is disabled, and refetches when it shows). Returns the poke to call per change.
+ */
+export function idlRefresher(qc: QueryClient, model: string): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const queryKey = ["idl", model];
+  return () => {
+    qc.invalidateQueries({ queryKey, refetchType: "none" });
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      void qc.refetchQueries({ queryKey, type: "active", stale: true });
+    }, IDL_QUIET_MS);
+  };
 }
 
 /** Every query of a model, for a (re)connect: events are not replayed, so anything may have been missed. */
@@ -75,13 +94,17 @@ export function connectLive(model: string, qc: QueryClient): () => void {
   let attempt = 0;
   let closed = false;
   let opened = false;
+  const idl = idlRefresher(qc, model);
 
   const connect = () => {
     const s = new EventSource(`/api/models/${encodeURIComponent(model)}/events`);
     source = s;
     s.onopen = () => {
       attempt = 0;
-      if (opened) invalidate(qc, allKeys(model));
+      if (opened) {
+        invalidate(qc, allKeys(model));
+        idl();
+      }
       opened = true;
     };
     s.addEventListener("change", (msg) => {
@@ -90,12 +113,15 @@ export function connectLive(model: string, qc: QueryClient): () => void {
         event = JSON.parse((msg as MessageEvent).data) as LiveEvent;
       } catch {
         invalidate(qc, allKeys(model));
+        idl();
         return;
       }
       const { setStale } = useUi.getState();
       if (event.type === "stale") setStale(true);
       else if (SETTLES_STALE.has(event.type)) setStale(false);
       invalidate(qc, keysFor({ ...event, model }));
+      // a view-settings change leaves the IDL as it is
+      if (event.type !== "view") idl();
     });
     s.onerror = () => {
       s.close();

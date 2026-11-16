@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./client";
 import { previewOp, revert, runOp } from "./edit";
-import { backoffMs, keysFor } from "./live";
+import { backoffMs, IDL_QUIET_MS, idlRefresher, keysFor } from "./live";
 
 type Call = { method: string; url: string; body?: unknown };
 
@@ -35,7 +35,6 @@ describe("keysFor", () => {
       ["catalogue", "m"],
       ["text", "m"],
       ["review", "m"],
-      ["idl", "m"],
       ["item", "m", "{A}"],
       ["item", "m", "{B}"],
     ]);
@@ -67,6 +66,35 @@ describe("revert", () => {
     await revert("m", { index: 3, serial: 7, session_id: "ab12" });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/models/m/ops/3/revert"]);
     expect(calls[0].body).toEqual({ serial: 7, session_id: "ab12" });
+  });
+});
+
+describe("idlRefresher", () => {
+  it("marks IDL stale at once but refetches it (on screen only) once, after the ops stop", () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const qc = {
+        invalidateQueries: (f: { queryKey: unknown; refetchType?: string }) =>
+          calls.push(`invalidate ${JSON.stringify(f.queryKey)} ${f.refetchType}`),
+        refetchQueries: (f: { queryKey: unknown; type?: string; stale?: boolean }) =>
+          calls.push(`refetch ${JSON.stringify(f.queryKey)} ${f.type} ${f.stale}`),
+      };
+      const poke = idlRefresher(qc as never, "m");
+      poke();
+      vi.advanceTimersByTime(IDL_QUIET_MS - 100);
+      poke();
+      vi.advanceTimersByTime(IDL_QUIET_MS - 100);
+      poke();
+      expect(calls.filter((c) => c.startsWith("refetch"))).toEqual([]);
+      expect(calls).toEqual(Array(3).fill('invalidate ["idl","m"] none'));
+      vi.advanceTimersByTime(IDL_QUIET_MS);
+      expect(calls.filter((c) => c.startsWith("refetch"))).toEqual([
+        'refetch ["idl","m"] active true',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

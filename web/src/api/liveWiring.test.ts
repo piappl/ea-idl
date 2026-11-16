@@ -84,7 +84,8 @@ describe("connectLive", () => {
     vi.advanceTimersByTime(500);
     expect(FakeSource.all).toHaveLength(2);
     last().onopen?.();
-    expect(spy).toHaveBeenCalledTimes(allKeys("m").length);
+    // every key, and the generated IDL marked stale (refetched later, see idlRefresher)
+    expect(spy).toHaveBeenCalledTimes(allKeys("m").length + 1);
   });
 
   it("an error before the first open still makes the next open a reconnect", () => {

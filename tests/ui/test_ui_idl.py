@@ -187,3 +187,57 @@ def test_after_side_generated_once(idl_client, monkeypatch):
     assert idl_client.get(f"{API}/items/{STORE}/idl").json()["error"] is None
     assert idl_client.get(f"{API}/review/idl").json()["diffs"][0]["error"] is None
     assert len(calls) == 2  # after (shared) + before; not three
+
+
+def test_generation_does_not_hold_the_lock(model_copy, monkeypatch):
+    """A write goes through while IDL is being generated; the result of the older version is not kept."""
+    import json
+    import threading
+    import urllib.request
+
+    from ui_server import serve
+
+    from eaedit.mcp import idl as gen
+
+    models = Models()
+    models.add(Config(model=model_copy, idl_configs=[CONFIG]), name="nafv4", default=True)
+    app = create_app(models, "t")
+    started, release = threading.Event(), threading.Event()
+    real = gen._generate
+    calls = []
+
+    def slow(*a, **k):
+        calls.append(1)
+        started.set()
+        assert release.wait(20), "never released"
+        return real(*a, **k)
+
+    monkeypatch.setattr(gen, "_generate", slow)
+
+    def call(base, method, path, body=None):
+        req = urllib.request.Request(
+            f"{base}{API}{path}?token=t",
+            method=method,
+            headers={"X-Eaedit": "1", "content-type": "application/json"},
+            data=json.dumps(body).encode() if body is not None else None,
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+
+    with serve(app) as base:
+        call(base, "POST", "/session", {"focus": [], "policy": "connected"})
+        got = {}
+        reader = threading.Thread(target=lambda: got.setdefault("idl", call(base, "GET", f"/items/{STORE}/idl")))
+        reader.start()
+        assert started.wait(15)
+        # the generation is waiting: a write must not be
+        op = call(
+            base, "POST", "/ops", {"op": "add_attribute", "args": {"el": STORE, "name": "zazolc", "type": "long"}}
+        )
+        assert op["index"] == 0
+        release.set()
+        reader.join(30)
+        assert "struct Store" in got["idl"]["text"] and "zazolc" not in got["idl"]["text"]
+        # generated for the old version: not kept, the next ask generates the new one
+        assert "zazolc" in call(base, "GET", f"/items/{STORE}/idl")["text"]
+        assert len(calls) == 2
