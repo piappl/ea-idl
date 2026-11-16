@@ -466,8 +466,6 @@ class _Planner:
                 self.update(what)
             else:
                 self.create(what)
-        for item, pair in self.renames:
-            self.note_followed(item, pair)
         for pair in pairs:
             if pair.renamed:
                 self.retype_by_name(pair)
@@ -479,6 +477,9 @@ class _Planner:
                 [_op("delete_element", el=item.guid)],
                 d.line,
             )
+        # last: what the rename follows into depends on everything else the plan deletes or retypes
+        for item, pair in self.renames:
+            self.note_followed(item, pair)
         return self.result
 
     def notes(self, model: TextModel) -> None:

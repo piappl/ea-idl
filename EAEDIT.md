@@ -164,9 +164,10 @@ Notes:
   deleted too. The follow-on happens inside the same logged operation, so the log gains no operations. Change files
   are versioned for this by a follow-on level in the header (`Session.follow_ons`, `changefile.follow_on_level`):
   `changefile.save` writes `follow_ons: 2` in every new file. Level 1 files were recorded with these link follow-ons
-  but before the element-rename follow-on above (one exception: files written by the development branch between the
-  rename follow-on and the level change were recorded WITH the rename follow-on yet say level 1, so replayed at level 1
-  they do not follow the rename; that code was never released, so only such branch-built files are affected); a file without the key (level 0) was recorded before either,
+  but before the element-rename follow-on above (one exception: files written by the development branch between
+  the rename follow-on and the level change were recorded WITH the rename follow-on yet say level 1, so replayed at
+  level 1 they do not follow the rename; that code was never released, so only such branch-built files are
+  affected); a file without the key (level 0) was recorded before either,
   possibly with a manual `delete_connector`, `update_connector` or `reconnect` after the attribute operation. Each
   replays with exactly the rules of its level, so as recorded: at level 0 `delete_attribute` leaves the Association
   as with `keep_association=True` and `update_attribute` touches no connector; at levels 0 and 1 renaming an element
@@ -644,7 +645,7 @@ package's or diagram's GUID; the token and `X-Eaedit` rules are those of the [Br
 | Route | Does |
 |---|---|
 | `GET` | `{text, base, scope, target, kind_words}`: the text and its fingerprints, from the session's working copy when one is open, and the kind words a class header may name in this model (none without the stereotypes they stand for; the browser's cheat sheet lists them). |
-| `POST .../plan` | Body `{text, base, flips}` (`base` left out: nothing is checked for conflicts, every difference from the model is planned); answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items, each also with `model_text`, the model's current text of the refused item or null when it is gone, `user_text`, the item as the text has it, and `user_start_line`/`user_end_line`, the lines it spans in the text) and the warnings. Runs nothing. |
+| `POST .../plan` | Body `{text, base, flips}` (`base` left out: nothing is checked for conflicts, every difference from the model is planned); answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items, each also with `model_text` (in a plan; the apply's conflicts do not carry the texts), the model's current text of the refused item or null when it is gone, `user_text`, the item as the text has it, and `user_start_line`/`user_end_line`, the lines it spans in the text) and the warnings. Runs nothing. |
 | `POST .../apply` | Same body; plans again under the lock and runs every item without a conflict as ONE `batch` operation (actor `ui`: one undo, one revert). Needs a session (409 `no session`; the browser opens one on the package). |
 
 The apply answers `{applied, conflicts, outcome, created, text, model_text, base}`: `applied` the plan items that

@@ -325,6 +325,19 @@ def test_rename_follow_on_does_not_count_attributes_the_plan_deletes_or_retypes(
     assert rename.summary == "~ rename FlexibleName → Flex"
 
 
+def test_rename_follow_on_does_not_count_attributes_of_a_class_the_plan_deletes(s):
+    flex = guid_of(element(s, f"{CORE_DATA}::FlexibleName"))
+    s.run("add_attribute", el=guid_of(element(s, f"{CORE_DATA}::Store")), name="flexy", type=flex)
+    s.run("delete_attribute", attr=guid_of(attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")))
+    text = text_of(s, "package", CORE_DATA).replace("class FlexibleName(Struct):", "class Flex(Struct):")
+    assert "~ rename FlexibleName → Flex — also sets" in summaries(planned(s, "package", CORE_DATA, text))[0]
+    head, _, rest = text.partition("class Store(Struct):")
+    block, _, tail = rest.partition("\n\n")
+    result = planned(s, "package", CORE_DATA, f"{head}del Store\n\n{tail}")
+    assert "~ rename FlexibleName → Flex" in summaries(result)
+    assert not any("also sets" in x for x in summaries(result))
+
+
 def test_rename_and_retype_to_the_new_name_in_one_text(s):
     old = text_of(s, "package", CORE_DATA)
     new = old.replace("class FlexibleName(Struct):", "class Flex(Struct):").replace(
