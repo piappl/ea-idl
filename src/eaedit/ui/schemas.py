@@ -141,7 +141,7 @@ class Compartment(BaseModel):
     rows: list[Row] = []
 
 
-EndKind = Literal["none", "arrow", "triangle", "diamond", "filled-diamond"]
+EndKind = Literal["none", "arrow", "filled-arrow", "triangle", "diamond", "filled-diamond"]
 
 
 class End(BaseModel):
@@ -212,6 +212,8 @@ class DiagramLine(BaseModel):
     #: What the server renderer draws at the source and target end (arrowhead, triangle, diamond).
     source_end: End = End()
     target_end: End = End()
+    #: The SVG dash array the server renderer draws the line with (``"5,3"``); None for a solid line.
+    dash: str | None = None
 
 
 class DiagramView(BaseModel):
@@ -227,6 +229,9 @@ class DiagramView(BaseModel):
     objects: list[DiagramObject]
     lines: list[DiagramLine]
     editable: bool
+    #: Something the user should know about how the diagram is shown (its view settings file is unreadable, so the
+    #: defaults apply); None normally.
+    notice: str | None = None
 
 
 class SessionInfo(BaseModel):
@@ -283,8 +288,12 @@ class OpOutcome(BaseModel):
     #: Position of the operation in the session's log (0-based).
     index: int
     #: The operation's result: the item it created or changed. For an undo, the undone operation's subject: the
-    #: first item it created, else the item its target argument names (the log keeps no result GUID).
+    #: first item it created, else the item its target argument names (the log keeps no result GUID). None for a
+    #: ``batch`` (see ``guids``).
     guid: str | None
+    #: What the operation returned: ``[guid]``, or a ``batch``'s, one per operation in order (those returning
+    #: nothing left out). Empty for an undo.
+    guids: list[str] = []
     warnings: list[str]
     #: GUIDs of the model items the operation touched, and of the elements listing them (an attribute's element, a
     #: connector's ends).
@@ -303,11 +312,11 @@ class Refusal(BaseModel):
 
 
 class RevertRequest(BaseModel):
-    """The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this
-    one (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another."""
+    """The change to revert as the caller lists it (``GET changes``), by its serial: if the change at that index is
+    no longer this one (another tab undid or reverted one before it), the revert is refused (409) instead of taking
+    back another. A serial is never given to another change of the session, not across a resume either."""
 
-    op: str
-    at: datetime
+    serial: int
 
 
 class OpPreview(BaseModel):
@@ -327,6 +336,8 @@ class CommitOutcome(BaseModel):
 
 class ChangeEntry(BaseModel):
     index: int
+    #: Names the change for good (``POST ops/{index}/revert`` takes it); never reused in the session.
+    serial: int
     op: str
     summary: str
     actor: str | None

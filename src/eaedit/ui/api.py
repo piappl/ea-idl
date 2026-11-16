@@ -8,7 +8,7 @@ from eaedit.diagrams.render import render_working
 from eaedit.ui import read
 from eaedit.ui.app import with_session
 from eaedit.ui.schemas import Details, DiagramEntry, DiagramView, TreeNode
-from eaedit.ui.view import view_settings
+from eaedit.ui.view import Unreadable, view_settings
 
 router = APIRouter(prefix="/api/models/{model}")
 
@@ -35,11 +35,16 @@ def diagrams(request: Request, model: str) -> list[DiagramEntry]:
 
 @router.get("/diagrams/{guid}", response_model=DiagramView)
 def diagram(request: Request, guid: str, model: str) -> DiagramView:
-    """The diagram as the canvas draws it, with its view settings applied (notes on shapes)."""
+    """The diagram as the canvas draws it, with its view settings applied (notes on shapes). An unreadable view
+    settings file does not hide the diagram: it is drawn with the default settings and ``notice`` says why."""
 
     def run(session) -> DiagramView:
-        notes = view_settings(request, model, session, guid).notes_on_shapes
-        return read.diagram(session, guid, notes_on_shapes=notes)
+        try:
+            notes, notice = view_settings(request, model, session, guid).notes_on_shapes, None
+        except Unreadable as exc:
+            notes, notice = False, f"view settings ignored: {exc}"
+        view = read.diagram(session, guid, notes_on_shapes=notes)
+        return view.model_copy(update={"notice": notice}) if notice else view
 
     return with_session(request, model, run)
 

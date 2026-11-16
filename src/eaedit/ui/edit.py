@@ -274,17 +274,7 @@ def _checked(session, body: OpRequest) -> dict:
 
 
 #: The tables of the model items the browser shows, by GUID.
-_ITEM_TABLES = ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram")
-
-
-def _items(session) -> dict[tuple, str]:
-    """``(table, key) -> GUID`` of every model item in the session's working copy."""
-    return {
-        (table, record.key): guid
-        for table in _ITEM_TABLES
-        for record in session.working.records(table)
-        if (guid := guid_of(record))
-    }
+_ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
 
 
 def _refused(session, exc: EaeditError) -> Refused:
@@ -292,6 +282,12 @@ def _refused(session, exc: EaeditError) -> Refused:
     if isinstance(exc, ScopeError) and session.scope.focus:
         return Refused(str(exc) + WIDEN_HINT, exc.outside)
     return Refused(str(exc))
+
+
+def _guids(result) -> list[str]:
+    """What the operation returned: its GUID, or a ``batch``'s, one per operation (None ones left out)."""
+    returned = result.guid if isinstance(result.guid, list) else [result.guid]
+    return [guid for guid in returned if isinstance(guid, str)]
 
 
 REFUSED = {400: {"model": Refusal, "description": "eaedit refused the op"}}
@@ -309,11 +305,12 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
             raise _refused(session, exc) from None
         logged = session.log[-1]
-        touched = changes.merge([*changes.with_neighbours(session, [result.guid, *logged.created]), *named])
+        touched = changes.merge([*changes.with_neighbours(session, [*_guids(result), *logged.created]), *named])
         _emit(request, model, "op", touched)
         return OpOutcome(
             index=len(session.log) - 1,
-            guid=result.guid,
+            guid=result.guid if isinstance(result.guid, str) else None,
+            guids=_guids(result),
             warnings=[str(w) for w in result.warnings],
             touched=touched,
         )
@@ -330,12 +327,12 @@ def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
         session = _session(workspace)
         args = _checked(session, body)
         named = changes.with_neighbours(session, changes.arg_guids(session, args))
-        before = _items(session)
 
         def observe(s, result) -> tuple[list[str], list[str]]:
-            touched = changes.with_neighbours(s, [result.guid, *s.log[-1].created])
-            after = _items(s)
-            return touched, changes.merge(guid for item, guid in before.items() if item not in after)
+            touched = changes.with_neighbours(s, [*_guids(result), *s.log[-1].created])
+            # what it deleted, from its own journal: no walk over the model
+            gone = [guid_of(record) for record in s.last_deleted() if record.table in _ITEM_TABLES]
+            return touched, changes.merge(gone)
 
         try:
             result, (touched, deletes) = workspace.preview(body.op, args, actor=ACTOR, observe=observe)
@@ -378,7 +375,7 @@ def undo_op(request: Request, model: str) -> OpOutcome:
 )
 def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> SessionInfo:
     """Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The
-    body names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another
+    body names the change as listed (its ``serial``): a change list gone stale is a 409, not the revert of another
     change. A later change that depends on it refuses the revert (a 400 naming that change, its index in
     ``depends_on``) and nothing changes."""
 
@@ -387,9 +384,8 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
         if not 0 <= index < len(session.log):
             raise HTTPException(404, detail=f"no change {index} (the session has {len(session.log)})")
         op = session.log[index]
-        if (op.name, op.at) != (body.op, body.at):
-            at = op.at.isoformat()
-            raise HTTPException(409, detail=f"change {index} is now {op.name} at {at}; reload first")
+        if op.serial != body.serial:
+            raise HTTPException(409, detail=f"change {index} is now another one ({op.name} #{op.serial}); reload first")
         # before (a created item still stands) and after (a deleted one stands again) the revert
         before = changes.with_neighbours(session, [*op.created, *changes.arg_guids(session, op.args)])
         try:
@@ -414,6 +410,7 @@ def list_changes(request: Request, model: str) -> list[ChangeEntry]:
         return [
             ChangeEntry(
                 index=index,
+                serial=op.serial,
                 op=op.name,
                 summary=changes.summary(session, op),
                 actor=op.actor,

@@ -9,11 +9,61 @@ import {
   dragShown,
   dragStart,
   hideOps,
+  MIN_SIZE,
   movedRect,
   newName,
   pressLag,
+  resizeCancel,
+  resizedRect,
+  resizeEnd,
+  resizeMove,
+  resizeShown,
+  resizeStart,
   snap,
 } from "./edit";
+
+describe("resizedRect", () => {
+  const stored = [100, 50, 220, 174] as const;
+  test("an edge handle moves its one edge, snapped to 4 px; the opposite edge stays", () => {
+    expect(resizedRect(stored, "e", 41, 99)).toEqual([100, 50, 260, 174]);
+    expect(resizedRect(stored, "s", 99, 13)).toEqual([100, 50, 220, 188]);
+    expect(resizedRect(stored, "w", -9, 0)).toEqual([92, 50, 220, 174]);
+    expect(resizedRect(stored, "n", 0, -7)).toEqual([100, 44, 220, 174]);
+  });
+  test("a corner handle moves both its edges", () => {
+    expect(resizedRect(stored, "se", 21, 21)).toEqual([100, 50, 240, 196]);
+    expect(resizedRect(stored, "nw", -21, -21)).toEqual([80, 28, 220, 174]);
+    expect(resizedRect(stored, "ne", 10, -10)).toEqual([100, 40, 232, 174]);
+    expect(resizedRect(stored, "sw", -10, 10)).toEqual([92, 50, 220, 184]);
+  });
+  test("never smaller than the minimum, never left of or above 0", () => {
+    expect(resizedRect(stored, "e", -500, 0)).toEqual([100, 50, 100 + MIN_SIZE, 174]);
+    expect(resizedRect(stored, "nw", 500, 500)).toEqual([220 - MIN_SIZE, 174 - MIN_SIZE, 220, 174]);
+    expect(resizedRect(stored, "nw", -500, -500)).toEqual([0, 0, 220, 174]);
+  });
+  test("less than half a grid step leaves an off-grid edge where it is", () => {
+    expect(resizedRect([13, 7, 101, 99], "se", 1, -1)).toEqual([13, 7, 101, 99]);
+    expect(resizedRect([13, 7, 101, 99], "se", 3, 2)).toEqual([13, 7, 104, 100]);
+  });
+});
+
+describe("resize", () => {
+  const rect = [100, 50, 220, 174] as const;
+  const start = resizeStart("{A}", rect, "se", { x: 220, y: 174 });
+  test("release sends the resized STORED rect", () => {
+    const r = resizeMove(start, { x: 260, y: 200 });
+    expect(resizeShown(r)).toEqual([100, 50, 260, 200]);
+    expect(resizeEnd(r)).toEqual([100, 50, 260, 200]);
+  });
+  test("Esc puts it back: shown as stored, release sends nothing, later moves are ignored", () => {
+    const r = resizeMove(resizeCancel(resizeMove(start, { x: 300, y: 300 })), { x: 400, y: 400 });
+    expect(resizeShown(r)).toEqual(rect);
+    expect(resizeEnd(r)).toBeNull();
+  });
+  test("a click on a handle (no move) sends nothing", () => {
+    expect(resizeEnd(resizeMove(start, { x: 221, y: 173 }))).toBeNull();
+  });
+});
 
 describe("movedRect", () => {
   test("moves the stored rect by the delta, snapped to 4 px, size kept", () => {
@@ -105,13 +155,20 @@ describe("hideOps", () => {
     ).toEqual([{ op: "remove_from_diagram", args: { diagram: "{D}", element: "T2222222" } }]);
   });
 
-  test("a connector is hidden; a bundle hides each of its connectors", () => {
+  test("a connector is hidden; a bundle hides each of its connectors in one batch", () => {
     expect(hideOps({ guid: "{C}", kind: "connector", diagram: "{D}" }, view)).toEqual([
       { op: "hide_connector", args: { diagram: "{D}", connector: "{C}" } },
     ]);
     expect(hideOps({ guid: "b:{C1},{C2}", kind: "bundle", diagram: "{D}" }, view)).toEqual([
-      { op: "hide_connector", args: { diagram: "{D}", connector: "{C1}" } },
-      { op: "hide_connector", args: { diagram: "{D}", connector: "{C2}" } },
+      {
+        op: "batch",
+        args: {
+          ops: [
+            { op: "hide_connector", args: { diagram: "{D}", connector: "{C1}" } },
+            { op: "hide_connector", args: { diagram: "{D}", connector: "{C2}" } },
+          ],
+        },
+      },
     ]);
   });
 

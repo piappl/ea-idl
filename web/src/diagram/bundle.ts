@@ -19,6 +19,8 @@ export type DrawnLine = {
   /** What the server SVG writes at the line's middle (name above, «stereotype» below); none on a bundle. */
   midTop: string | null;
   midBottom: string | null;
+  /** The SVG dash array the server draws the line with (a bundle: its one type's); null for solid. */
+  dash: string | null;
 };
 
 export type Ends = { source: EndKind; target: EndKind };
@@ -57,6 +59,7 @@ const single = (l: DiagramLine): DrawnLine => ({
   ends: endsFrom(l, l.source),
   midTop: l.mid_top ?? null,
   midBottom: l.mid_bottom ?? null,
+  dash: l.dash ?? null,
 });
 
 /**
@@ -91,6 +94,7 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       ends: ends.size === 1 ? endsFrom(group[0], source) : PLAIN,
       midTop: null,
       midBottom: null,
+      dash: group[0].dash ?? null,
     });
   }
   return drawn;

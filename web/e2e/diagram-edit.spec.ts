@@ -175,6 +175,87 @@ test("a shape dragged far up and left stops at 0, 0", async ({ page, request }) 
   expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([0, 0, 90, 70]);
 });
 
+/** Press the selected shape's `handle`, move by (dx, dy) model px, then `finish`. */
+async function resizeBy(
+  page: Page,
+  shape: Locator,
+  handle: string,
+  dx: number,
+  dy: number,
+  finish = true,
+) {
+  const grip = shape.locator(`[data-handle="${handle}"]`);
+  await expect(grip).toBeVisible();
+  const box = await grip.boundingBox();
+  if (!box) throw new Error("handle not visible");
+  const k = await zoom(page);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++) await page.mouse.move(x + (dx * k * i) / 5, y + (dy * k * i) / 5);
+  if (finish) await page.mouse.up();
+}
+
+test("resize by a corner: one set_bounds with the snapped stored rect", async ({
+  page,
+  request,
+}) => {
+  await openDiagram(page);
+  const shape = node(page, IDENTIFIER);
+  await shape.locator(".dg-head").click();
+  await resizeBy(page, shape, "se", 40, 23);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  // the right and bottom edges moved and snapped to the 4 px grid; the left and top stay
+  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([286, 387, 416, 480]);
+  await expect(shape.locator(".dg-node")).toHaveAttribute("data-rect", "286,387,416,480");
+  const changes = await (await request.get(`${API}/changes?token=${TOKEN}`)).json();
+  expect(changes.map((c: { op: string }) => c.op)).toEqual(["set_bounds"]);
+});
+
+test("resize by an edge, and never below the minimum size", async ({ page, request }) => {
+  await openDiagram(page);
+  const shape = node(page, IDENTIFIER);
+  await shape.locator(".dg-head").click();
+  await resizeBy(page, shape, "w", 300, 0);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  // the left edge stops 20 px short of the right one
+  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([356, 387, 376, 457]);
+});
+
+test("Esc during a resize puts the shape back and sends nothing", async ({ page, request }) => {
+  await openDiagram(page);
+  const shape = node(page, IDENTIFIER);
+  await shape.locator(".dg-head").click();
+  const before = (await shape.boundingBox())?.width ?? 0;
+  await resizeBy(page, shape, "se", 60, 60, false);
+  // drawn at the new size while the handle is held
+  await expect
+    .poll(async () => (await shape.boundingBox())?.width ?? 0)
+    .toBeGreaterThan(before + 20);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await shape.boundingBox())?.width ?? 0).toBeCloseTo(before, 0);
+  await page.mouse.move(10, 10);
+  await page.mouse.up();
+  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([286, 387, 376, 457]);
+  const changes = await (await request.get(`${API}/changes?token=${TOKEN}`)).json();
+  expect(changes).toEqual([]);
+});
+
+test("resizing a grown class widens its STORED rect, not the height it is drawn with", async ({
+  page,
+  request,
+}) => {
+  await openDiagram(page, "L7");
+  const [l, t, r, b] = (await stored(request, L7, DATA_MESSAGE)) as number[];
+  const shape = node(page, DATA_MESSAGE);
+  await shape.locator(".dg-head").click();
+  await resizeBy(page, shape, "e", 40, 0);
+  await expect(pending(page)).toHaveText("● 1 pending");
+  const after = (await stored(request, L7, DATA_MESSAGE)) as number[];
+  expect(after).toEqual([l, t, Math.round((r + 40) / 4) * 4, b]);
+});
+
 test("rename in place: Enter commits, Esc cancels", async ({ page }) => {
   await openDiagram(page);
   const name = node(page, IDENT_OR_NAME).locator(".dg-name");

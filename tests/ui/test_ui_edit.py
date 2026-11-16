@@ -648,6 +648,27 @@ def test_op_preview_reports_the_follow_on_and_changes_nothing(client, model_copy
     assert after["type"] == item["type"] and after["refs"]["association"] == association
 
 
+def test_batch_is_one_change_and_one_undo(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    steps = [
+        {"op": "update_element", "args": {"el": store, "notes": "a"}},
+        {"op": "create_element", "args": {"package": DATA, "name": "Fresh"}},
+    ]
+    r = client.post(f"{API}/ops", json={"op": "batch", "args": {"ops": steps}})
+    assert r.status_code == 200, r.text
+    outcome = r.json()
+    assert outcome["guid"] is None and outcome["guids"][0] == store and len(outcome["guids"]) == 2
+    fresh = outcome["guids"][1]
+    assert store in outcome["touched"] and fresh in outcome["touched"]
+    [entry] = client.get(f"{API}/changes").json()
+    assert entry["op"] == "batch" and entry["summary"] == "batch: update_element, create_element"
+    assert store in entry["touched"] and fresh in entry["touched"]
+    assert client.post(f"{API}/ops/undo").status_code == 200
+    assert client.get(f"{API}/session").json()["pending"] == 0
+    assert client.get(f"{API}/items/{fresh}").status_code == 404
+
+
 def test_op_preview_deletes(client, model_copy):
     store = _guid(model_copy, STORE)
     _open(client, policy="connected")
@@ -751,20 +772,46 @@ def test_revert_refused_names_the_dependent_change(client, model_copy, monkeypat
 def test_revert_unknown_index_404(client, model_copy):
     _open(client)
     _rename(client, _guid(model_copy, STORE), "Shop")
-    r = client.post(f"{API}/ops/1/revert", json={"op": "update_element", "at": "2026-01-01T00:00:00"})
+    r = client.post(f"{API}/ops/1/revert", json={"serial": 1})
     assert r.status_code == 404
     assert "no change 1" in r.json()["detail"]
 
 
 def test_revert_without_session_409(client):
-    r = client.post(f"{API}/ops/0/revert", json={"op": "update_element", "at": "2026-01-01T00:00:00"})
+    r = client.post(f"{API}/ops/0/revert", json={"serial": 1})
     assert r.status_code == 409
 
 
 def _revert(client, index):
     """Revert change ``index`` as the browser does: naming the change it lists there."""
     entry = client.get(f"{API}/changes").json()[index]
-    return client.post(f"{API}/ops/{index}/revert", json={"op": entry["op"], "at": entry["at"]})
+    return client.post(f"{API}/ops/{index}/revert", json={"serial": entry["serial"]})
+
+
+def test_revert_of_a_stale_twin_is_409(client, model_copy, monkeypatch):
+    """Two changes with the same name and (whole-second) time: the serial still tells them apart, across a resume."""
+    from datetime import datetime
+
+    store = _guid(model_copy, STORE)
+    _open(client)
+    workspace = _workspace(client.app)
+    monkeypatch.setattr(workspace.session, "clock", lambda: datetime(2026, 1, 2, 3, 4, 5))
+    for notes in ("a", "b"):
+        assert client.post(
+            f"{API}/ops", json={"op": "update_element", "args": {"el": store, "notes": notes}}
+        ).is_success
+    listed = client.get(f"{API}/changes").json()
+    assert (listed[0]["op"], listed[0]["at"]) == (listed[1]["op"], listed[1]["at"])
+    assert listed[0]["serial"] != listed[1]["serial"]
+    assert _revert(client, 0).status_code == 200  # another tab took back change 0; change 1 is now change 0
+    workspace.close()
+    _open(client, resume=True)
+    working = workspace.working_file.read_text()
+    r = client.post(f"{API}/ops/0/revert", json={"serial": listed[0]["serial"]})
+    assert r.status_code == 409
+    assert "reload first" in r.json()["detail"]
+    assert workspace.working_file.read_text() == working
+    assert client.get(f"{API}/session").json()["pending"] == 1
 
 
 def test_revert_of_a_change_that_moved_is_409(client, model_copy, monkeypatch):
@@ -778,10 +825,10 @@ def test_revert_of_a_change_that_moved_is_409(client, model_copy, monkeypatch):
     working = _workspace(client.app).working_file.read_text()
     events = []
     monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
-    r = client.post(f"{API}/ops/1/revert", json={"op": listed[1]["op"], "at": listed[1]["at"]})
+    r = client.post(f"{API}/ops/1/revert", json={"serial": listed[1]["serial"]})
     assert r.status_code == 409
     now = client.get(f"{API}/changes").json()[1]
-    assert r.json()["detail"] == f"change 1 is now update_element at {now['at']}; reload first"
+    assert r.json()["detail"] == f"change 1 is now another one (update_element #{now['serial']}); reload first"
     assert events == [] and _workspace(client.app).working_file.read_text() == working
     assert client.get(f"{API}/session").json()["pending"] == 2
     # a body is required

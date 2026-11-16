@@ -30,16 +30,13 @@ export const discard = (model: string, expectedPending?: number) =>
   discardSession(model, expectedPending);
 
 /**
- * Revert a change as `getChanges` listed it, whoever made it, as if it had never run. Its `op` and `at` go along,
- * so a list gone stale (another tab undid an earlier change) is a 409 instead of reverting another change. The
- * server answers 400 naming the later change that depends on it (`depends_on`; nothing changes then), 404 for no
- * such change.
+ * Revert a change as `getChanges` listed it, whoever made it, as if it had never run. Its `serial` (never given to
+ * another change) goes along, so a list gone stale (another tab undid an earlier change) is a 409 instead of
+ * reverting another change. The server answers 400 naming the later change that depends on it (`depends_on`;
+ * nothing changes then), 404 for no such change.
  */
-export const revert = (model: string, change: Pick<ChangeEntry, "index" | "op" | "at">) =>
-  send<SessionInfo>("POST", `${m(model)}/ops/${change.index}/revert`, {
-    op: change.op,
-    at: change.at,
-  });
+export const revert = (model: string, change: Pick<ChangeEntry, "index" | "serial">) =>
+  send<SessionInfo>("POST", `${m(model)}/ops/${change.index}/revert`, { serial: change.serial });
 
 /** Undo the user's own last edit; the server answers 409 when the last change is not theirs. */
 export const undo = (model: string) => send<OpOutcome>("POST", `${m(model)}/ops/undo`);
@@ -112,7 +109,7 @@ export type Previewed = OpPreview & { cancel: () => Promise<void> };
  * What one op would do (its warnings, and what it would delete: a linked association, say): the server runs it and
  * undoes it at once, logging and announcing nothing. A session is opened first when none is, and the focus widened
  * on a yes, as for `runOp`; `cancel` discards a session opened for the preview (checked against 0 changes, so
- * nothing else is lost).
+ * nothing else is lost), and so does a preview that fails.
  */
 export async function previewOp(
   model: string,
@@ -122,21 +119,26 @@ export async function previewOp(
   ask: Ask = confirmAsk,
 ): Promise<Previewed> {
   let opened = false;
-  const preview = await widening(
-    model,
-    defaultFocus,
-    ask,
-    () => send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
-    () => {
-      opened = true;
-    },
-  );
-  return {
-    ...preview,
-    cancel: async () => {
-      if (opened) await discardSession(model, 0);
-    },
+  const discardOpened = async () => {
+    if (opened) await discardSession(model, 0);
   };
+  let preview: OpPreview;
+  try {
+    preview = await widening(
+      model,
+      defaultFocus,
+      ask,
+      () => send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
+      () => {
+        opened = true;
+      },
+    );
+  } catch (e) {
+    // a refused preview leaves no empty session of its own behind (checked against 0 changes)
+    await discardOpened().catch(() => {});
+    throw e;
+  }
+  return { ...preview, cancel: discardOpened };
 }
 
 /** `call`, opening a session first when there is none (`onOpen` is told when this call opened it). */

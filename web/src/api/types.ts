@@ -81,7 +81,8 @@ export interface paths {
         };
         /**
          * Diagram
-         * @description The diagram as the canvas draws it, with its view settings applied (notes on shapes).
+         * @description The diagram as the canvas draws it, with its view settings applied (notes on shapes). An unreadable view
+         *     settings file does not hide the diagram: it is drawn with the default settings and ``notice`` says why.
          */
         get: operations["diagram_api_models__model__diagrams__guid__get"];
         put?: never;
@@ -248,7 +249,7 @@ export interface paths {
         /**
          * Revert Op
          * @description Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The
-         *     body names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another
+         *     body names the change as listed (its ``serial``): a change list gone stale is a 409, not the revert of another
          *     change. A later change that depends on it refuses the revert (a 400 naming that change, its index in
          *     ``depends_on``) and nothing changes.
          */
@@ -398,6 +399,8 @@ export interface components {
             index: number;
             /** Op */
             op: string;
+            /** Serial */
+            serial: number;
             /** Summary */
             summary: string;
             /** Touched */
@@ -553,6 +556,8 @@ export interface components {
         DiagramLine: {
             /** Connector */
             connector: string;
+            /** Dash */
+            dash?: string | null;
             /** Direction */
             direction?: string | null;
             /** Mid Bottom */
@@ -655,6 +660,8 @@ export interface components {
             name: string | null;
             /** Notes */
             notes: string | null;
+            /** Notice */
+            notice?: string | null;
             /** Objects */
             objects: components["schemas"]["DiagramObject"][];
             /** Package */
@@ -695,7 +702,7 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            kind: "none" | "arrow" | "triangle" | "diamond" | "filled-diamond";
+            kind: "none" | "arrow" | "filled-arrow" | "triangle" | "diamond" | "filled-diamond";
         };
         /** Event */
         Event: {
@@ -777,6 +784,11 @@ export interface components {
         OpOutcome: {
             /** Guid */
             guid: string | null;
+            /**
+             * Guids
+             * @default []
+             */
+            guids: string[];
             /** Index */
             index: number;
             /** Touched */
@@ -839,17 +851,13 @@ export interface components {
         };
         /**
          * RevertRequest
-         * @description The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this
-         *     one (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another.
+         * @description The change to revert as the caller lists it (``GET changes``), by its serial: if the change at that index is
+         *     no longer this one (another tab undid or reverted one before it), the revert is refused (409) instead of taking
+         *     back another. A serial is never given to another change of the session, not across a resume either.
          */
         RevertRequest: {
-            /**
-             * At
-             * Format: date-time
-             */
-            at: string;
-            /** Op */
-            op: string;
+            /** Serial */
+            serial: number;
         };
         /**
          * Row

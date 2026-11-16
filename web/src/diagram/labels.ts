@@ -18,11 +18,3 @@ export const stereotypeLabel = (names: string[]) =>
  * column like the server SVG, and the rest.
  */
 export const splitSign = (text: string): [string, string] => [text.slice(0, 1), text.slice(2)];
-
-const DASHED = new Set(["Usage", "Dependency", "Abstraction", "Realisation", "Realization"]);
-
-/** The SVG dash array the server renderer draws a connector of this type with; null for solid. */
-export function lineDash(type: string): string | null {
-  if (type === "NoteLink") return "4 3";
-  return DASHED.has(type) ? "5 3" : null;
-}

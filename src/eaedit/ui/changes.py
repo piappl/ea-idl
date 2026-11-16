@@ -196,10 +196,26 @@ def with_neighbours(session, guids: Iterable[str | None]) -> list[str]:
     return merge([*items, *extra])
 
 
+def _steps(value: Any) -> list[dict[str, Any]] | None:
+    """The inner operations' arguments when ``value`` is a ``batch``'s ``ops``; None for any other value."""
+    if not isinstance(value, list) or not value:
+        return None
+    if not all(isinstance(step, dict) and isinstance(step.get("args"), dict) for step in value):
+        return None
+    return [step["args"] for step in value]
+
+
 def arg_items(session, args: dict[str, Any]) -> dict[str, Record]:
-    """The arguments that name model items, by argument name."""
-    found = {}
+    """The arguments that name model items, by argument name (a ``batch``: its operations' arguments, the first
+    one naming an item under a name winning)."""
+    found: dict[str, Record] = {}
     for key, value in args.items():
+        steps = _steps(value)
+        if steps is not None:
+            for step in steps:
+                for inner, record in arg_items(session, step).items():
+                    found.setdefault(inner, record)
+            continue
         record = _resolve(session, value)
         if record is not None:
             found[key] = record
@@ -207,8 +223,16 @@ def arg_items(session, args: dict[str, Any]) -> dict[str, Record]:
 
 
 def arg_guids(session, args: dict[str, Any]) -> list[str]:
-    """GUIDs of the items an operation's arguments name."""
-    return merge(guid_of(r) for r in arg_items(session, args).values())
+    """GUIDs of the items an operation's arguments name (a ``batch``: every operation's)."""
+    guids: list[str | None] = []
+    for key, value in args.items():
+        steps = _steps(value)
+        if steps is not None:
+            guids += [guid for step in steps for guid in arg_guids(session, step)]
+        else:
+            record = _resolve(session, value)
+            guids.append(guid_of(record) if record is not None else None)
+    return merge(guids)
 
 
 def _display(session, record: Record) -> str:
@@ -244,7 +268,14 @@ def subject_guid(session, op: LoggedOp) -> str | None:
 
 
 def summary(session, op: LoggedOp) -> str:
-    """``op target: field, field``: the operation, its subject's display name (as it is now) and the fields set."""
+    """``op target: field, field``: the operation, its subject's display name (as it is now) and the fields set; a
+    ``batch``: ``batch: hide_connector ×3, place``, its operations by name."""
+    steps = _steps(op.args.get("ops")) if op.name == "batch" else None
+    if steps is not None:
+        counts: dict[str, int] = {}
+        for step in op.args["ops"]:
+            counts[step["op"]] = counts.get(step["op"], 0) + 1
+        return "batch: " + ", ".join(name if n == 1 else f"{name} ×{n}" for name, n in counts.items())
     subject_key, subject = _subject(session, op)
     fields = [k for k in op.args if k != subject_key and k != "guid" and not _is_guid(op.args[k])]
     text = op.name

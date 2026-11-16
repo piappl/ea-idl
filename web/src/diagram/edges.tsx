@@ -1,6 +1,6 @@
 import { BaseEdge, type Edge, type EdgeProps } from "@xyflow/react";
 import type { DrawnLine } from "./bundle";
-import { type EndKind, lineDash } from "./labels";
+import type { EndKind } from "./labels";
 
 export type Rect = readonly [number, number, number, number];
 
@@ -75,8 +75,8 @@ export const markerId = (kind: Drawn, side: Side, selected: boolean) =>
   `ea-${kind}-${side}${selected ? "-sel" : ""}`;
 
 /**
- * The server SVG's markers, tip on the line's end: an open arrow (16x11), a hollow triangle
- * (16x14), a hollow or filled diamond (16x12). The start variants are turned round.
+ * The server SVG's markers, tip on the line's end: an open arrow (16x11), a filled arrow (16x12, a
+ * control flow's), a hollow triangle (16x14), a hollow or filled diamond (16x12). The start variants are turned round.
  */
 const SHAPES: Record<
   Drawn,
@@ -89,6 +89,14 @@ const SHAPES: Record<
     cls: "dg-marker-open",
     el: "polyline",
     points: "0,0 15,5.5 0,11",
+  },
+  "filled-arrow": {
+    w: 16,
+    h: 12,
+    tip: 16,
+    cls: "dg-marker-filled",
+    el: "polygon",
+    points: "0,0 16,6 0,12",
   },
   triangle: { w: 16, h: 14, tip: 15, cls: "dg-marker-gen", el: "polygon", points: "0,0 15,7 0,14" },
   diamond: {
@@ -156,7 +164,7 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
   if (!data) return null;
   const { line, a, b, bend } = data;
   const g = geometry(a, b, bend, source === target);
-  const dash = lineDash(line.type);
+  const dash = line.dash;
   const kind =
     line.type === "NoteLink" ? "note" : line.ends.target === "triangle" ? "gen" : "plain";
   const pick = !!selected;

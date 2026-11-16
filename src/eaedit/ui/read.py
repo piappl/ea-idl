@@ -13,6 +13,7 @@ from eaedit.diagrams.render import (
     CompartmentText,
     colorref_css,
     connector_ends,
+    line_dash,
     hides_attributes,
     label_slots,
     node_compartments,
@@ -786,6 +787,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
                 mid_bottom=mid_bottom,
                 source_end=End(kind=source_end),
                 target_end=End(kind=target_end),
+                dash=line_dash(ref.type or ""),
             )
         )
     kind = record.values.get("attr_diagram_type") or ""

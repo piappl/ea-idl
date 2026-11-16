@@ -16,6 +16,7 @@ from eaedit.diagrams.render import (
     colorref_css,
     hides_attributes,
     connector_ends,
+    line_dash,
     node_compartments,
     shows_inherited,
     label_slots,
@@ -583,6 +584,7 @@ def diagram(session, guid: str) -> DiagramView:
                 mid_bottom=mid_bottom,
                 source_end=End(kind=source_end),
                 target_end=End(kind=target_end),
+                dash=line_dash(ref.type or ""),
             )
         )
     kind = record.values.get("attr_diagram_type") or ""

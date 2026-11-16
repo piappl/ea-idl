@@ -61,9 +61,9 @@ describe("keysFor", () => {
 describe("revert", () => {
   it("posts to the change's revert route, naming the change as listed", async () => {
     const calls = mockFetch([[200, { open: true }]]);
-    await revert("m", { index: 3, op: "update_element", at: "2026-11-16T10:00:00" });
+    await revert("m", { index: 3, serial: 7 });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/models/m/ops/3/revert"]);
-    expect(calls[0].body).toEqual({ op: "update_element", at: "2026-11-16T10:00:00" });
+    expect(calls[0].body).toEqual({ serial: 7 });
   });
 });
 
@@ -251,6 +251,25 @@ describe("previewOp", () => {
     const err = await previewOp("m", "x", {}, "{P}", async () => false).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.outside).toEqual(["{T}"]);
+  });
+  it("a refused preview discards the session it opened, then the refusal surfaces", async () => {
+    const calls = mockFetch([
+      [409, { detail: "no session" }],
+      [200, { open: true }],
+      [400, { detail: "eaedit refused" }],
+      [200, { open: false }],
+    ]);
+    const err = await previewOp("m", "x", {}, "{P}").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toContain("eaedit refused");
+    expect(`${calls[3].method} ${calls[3].url}`).toBe(
+      "DELETE /api/models/m/session?expected_pending=0",
+    );
+  });
+  it("a refused preview in an open session leaves it alone", async () => {
+    const calls = mockFetch([[400, { detail: "eaedit refused" }]]);
+    await previewOp("m", "x", {}, "{P}").catch(() => {});
+    expect(calls).toHaveLength(1);
   });
   it("cancelling a preview in an open session leaves it alone", async () => {
     const calls = mockFetch([[200, preview]]);

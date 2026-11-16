@@ -73,6 +73,72 @@ export function pressLag(pressed: XY | null, start: XY | null, zoom: number): XY
   return { x: (start.x - pressed.x) / zoom, y: (start.y - pressed.y) / zoom };
 }
 
+/** The smallest shape a resize leaves (model px each way). */
+export const MIN_SIZE = 20;
+
+/** A resize handle: an edge (n, e, s, w) or a corner (ne, se, sw, nw) of the selected shape. */
+export type HandleDir = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
+
+export const HANDLES: readonly HandleDir[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+/**
+ * The stored rect with the edges `handle` holds moved by (dx, dy): each moved edge snapped to the grid (less
+ * than half a step: not moved), the
+ * left and top never negative, the shape never smaller than MIN_SIZE (the opposite edge stays put). Always from
+ * the STORED rect, never from the height the canvas draws a class with (`drawn_height`).
+ */
+export function resizedRect(
+  rect: Rect,
+  handle: HandleDir,
+  dx: number,
+  dy: number,
+): [number, number, number, number] {
+  let [l, t, r, b] = rect;
+  // less than half a grid step is no move: a click on a handle leaves an off-grid edge where it is
+  const to = (v: number, d: number) => (Math.abs(d) < GRID / 2 ? v : snap(v + d));
+  if (handle.includes("w")) l = Math.max(0, Math.min(to(l, dx), r - MIN_SIZE));
+  if (handle.includes("e")) r = Math.max(to(r, dx), l + MIN_SIZE);
+  if (handle.includes("n")) t = Math.max(0, Math.min(to(t, dy), b - MIN_SIZE));
+  if (handle.includes("s")) b = Math.max(to(b, dy), t + MIN_SIZE);
+  return [l, t, r, b];
+}
+
+/** One shape being resized by a handle: its stored rect, and where the pointer pressed and is now (model px). */
+export type Resize = {
+  node: string;
+  rect: Rect;
+  handle: HandleDir;
+  origin: XY;
+  at: XY;
+  cancelled: boolean;
+};
+
+export const resizeStart = (node: string, rect: Rect, handle: HandleDir, origin: XY): Resize => ({
+  node,
+  rect,
+  handle,
+  origin,
+  at: origin,
+  cancelled: false,
+});
+
+/** The pointer is at `at`; ignored once cancelled. */
+export const resizeMove = (r: Resize, at: XY): Resize => (r.cancelled ? r : { ...r, at });
+
+/** Esc during the resize: the shape goes back; releasing it sends nothing. */
+export const resizeCancel = (r: Resize): Resize => ({ ...r, at: r.origin, cancelled: true });
+
+/** Where the canvas draws the shape now: the rect the release would send, or the stored one. */
+export const resizeShown = (r: Resize): Rect =>
+  r.cancelled ? r.rect : resizedRect(r.rect, r.handle, r.at.x - r.origin.x, r.at.y - r.origin.y);
+
+/** The rect to send with `set_bounds` on release; null for a cancelled resize or one that changed nothing. */
+export function resizeEnd(r: Resize): [number, number, number, number] | null {
+  if (r.cancelled) return null;
+  const next = resizedRect(r.rect, r.handle, r.at.x - r.origin.x, r.at.y - r.origin.y);
+  return next.every((v, i) => v === r.rect[i]) ? null : next;
+}
+
 /** The name an in-place rename sends: null for empty (after trimming) or unchanged. */
 export function newName(typed: string, current: string | null): string | null {
   const name = typed.trim();
@@ -84,7 +150,7 @@ export type PlannedOp = { op: string; args: Record<string, unknown> };
 /**
  * What Del does to the pick on diagram `view`: an element (or diagram note) leaves the diagram
  * (`remove_from_diagram`; eaedit deletes a note shown nowhere else), a connector is hidden (`hide_connector`),
- * a bundle hides each of its connectors. Nothing is ever deleted from the model here. Empty for anything else.
+ * a bundle hides each of its connectors in one `batch` (one change). Nothing is ever deleted from the model here. Empty for anything else.
  */
 export function hideOps(
   sel: Selection | null,
@@ -102,10 +168,12 @@ export function hideOps(
     return [{ op: "hide_connector", args: { diagram, connector: sel.guid } }];
   }
   if (sel.kind === "bundle") {
-    return (bundleConnectors(sel.guid) ?? []).map((connector) => ({
+    const hides = (bundleConnectors(sel.guid) ?? []).map((connector) => ({
       op: "hide_connector",
       args: { diagram, connector },
     }));
+    // one eaedit `batch`: one change, one undo, one revert for the whole bundle
+    return hides.length > 1 ? [{ op: "batch", args: { ops: hides } }] : hides;
   }
   return [];
 }

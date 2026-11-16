@@ -172,6 +172,10 @@
             "title": "Op",
             "type": "string"
           },
+          "serial": {
+            "title": "Serial",
+            "type": "integer"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -186,6 +190,7 @@
         },
         "required": [
           "index",
+          "serial",
           "op",
           "summary",
           "actor",
@@ -618,6 +623,17 @@
             "title": "Connector",
             "type": "string"
           },
+          "dash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dash"
+          },
           "direction": {
             "anyOf": [
               {
@@ -976,6 +992,17 @@
             ],
             "title": "Notes"
           },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "objects": {
             "items": {
               "$ref": "#/components/schemas/DiagramObject"
@@ -1055,6 +1082,7 @@
             "enum": [
               "none",
               "arrow",
+              "filled-arrow",
               "triangle",
               "diamond",
               "filled-diamond"
@@ -1300,6 +1328,14 @@
             ],
             "title": "Guid"
           },
+          "guids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Guids",
+            "type": "array"
+          },
           "index": {
             "title": "Index",
             "type": "integer"
@@ -1457,21 +1493,15 @@
         "type": "object"
       },
       "RevertRequest": {
-        "description": "The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this\none (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another.",
+        "description": "The change to revert as the caller lists it (``GET changes``), by its serial: if the change at that index is\nno longer this one (another tab undid or reverted one before it), the revert is refused (409) instead of taking\nback another. A serial is never given to another change of the session, not across a resume either.",
         "properties": {
-          "at": {
-            "format": "date-time",
-            "title": "At",
-            "type": "string"
-          },
-          "op": {
-            "title": "Op",
-            "type": "string"
+          "serial": {
+            "title": "Serial",
+            "type": "integer"
           }
         },
         "required": [
-          "op",
-          "at"
+          "serial"
         ],
         "title": "RevertRequest",
         "type": "object"
@@ -2177,7 +2207,7 @@
     },
     "/api/models/{model}/diagrams/{guid}": {
       "get": {
-        "description": "The diagram as the canvas draws it, with its view settings applied (notes on shapes).",
+        "description": "The diagram as the canvas draws it, with its view settings applied (notes on shapes). An unreadable view\nsettings file does not hide the diagram: it is drawn with the default settings and ``notice`` says why.",
         "operationId": "diagram_api_models__model__diagrams__guid__get",
         "parameters": [
           {
@@ -2680,7 +2710,7 @@
     },
     "/api/models/{model}/ops/{index}/revert": {
       "post": {
-        "description": "Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The\nbody names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another\nchange. A later change that depends on it refuses the revert (a 400 naming that change, its index in\n``depends_on``) and nothing changes.",
+        "description": "Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The\nbody names the change as listed (its ``serial``): a change list gone stale is a 409, not the revert of another\nchange. A later change that depends on it refuses the revert (a 400 naming that change, its index in\n``depends_on``) and nothing changes.",
         "operationId": "revert_op_api_models__model__ops__index__revert_post",
         "parameters": [
           {

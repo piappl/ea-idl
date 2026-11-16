@@ -29,6 +29,7 @@ from eaidl.native_diagram_extractor import (
 from eaidl.native_diagram_svg import (  # the renderer's own node types: eaedit reaches eaidl only through here
     NativeDiagramAttribute,
     NativeDiagramNode,
+    connector_dash,
     connector_end_markers,
     ea_compartment_texts,
     ea_drawn_node,
@@ -202,9 +203,12 @@ def node_compartments(
     )
 
 
-#: The connector end the canvas draws for each of the renderer's markers.
+#: The connector end the canvas draws for each of the renderer's markers. The information-flow (and object-flow)
+#: and state-flow heads are open arrows like ``arrow-open``: the same chevron, only in another colour (and a state
+#: flow's a size smaller), which the canvas does not tell apart; the control-flow head is a filled triangle.
 _END_KINDS = {
     "arrow-generalization": "triangle",
+    "arrow-control": "filled-arrow",
     "diamond-open-start": "diamond",
     "diamond-open-end": "diamond",
     "diamond-filled-start": "filled-diamond",
@@ -213,8 +217,8 @@ _END_KINDS = {
 
 
 def end_kind(marker: str | None) -> str:
-    """The canvas end kind (``none``, ``arrow``, ``triangle``, ``diamond``, ``filled-diamond``) for one of the
-    renderer's marker ids; every other marker is an open arrow."""
+    """The canvas end kind (``none``, ``arrow``, ``filled-arrow``, ``triangle``, ``diamond``, ``filled-diamond``)
+    for one of the renderer's marker ids; every other marker is an open arrow."""
     if marker is None:
         return "none"
     return _END_KINDS.get(marker, "arrow")
@@ -241,6 +245,12 @@ def connector_ends(
         True,
     )
     return end_kind(start), end_kind(end)
+
+
+def line_dash(connector_type: str) -> str | None:
+    """The SVG dash array the renderer (``render_style``: EA detail nodes) draws a connector of this type with, as
+    ``"5,3"``; None for a solid line."""
+    return connector_dash(connector_type or "Association", True)
 
 
 def _aggregate(value: int | str | None) -> int:

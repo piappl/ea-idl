@@ -1423,6 +1423,21 @@ button.chip.focus {
   font-size: 11px;
 }
 
+/* why the diagram is drawn as it is (its view settings file could not be read, say) */
+.dg-notice {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  right: 14px;
+  max-width: 360px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--warn);
+  font-size: 12px;
+}
+
 .dg-hint {
   position: absolute;
   z-index: 5;
@@ -1468,6 +1483,63 @@ button.chip.focus {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   cursor: crosshair;
   user-select: none;
+}
+
+/* resize handles on a selected shape's corners and edges (the east one above the → handle) */
+.dg-resize {
+  --dg-resize-size: 8px;
+  position: absolute;
+  z-index: 1;
+  width: var(--dg-resize-size);
+  height: var(--dg-resize-size);
+  margin: calc(var(--dg-resize-size) / -2);
+  box-sizing: border-box;
+  border: 1px solid var(--panel);
+  background: var(--accent);
+  transform: scale(var(--dg-resize-scale, 1));
+  user-select: none;
+  touch-action: none;
+}
+
+.dg-resize-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.dg-resize-n {
+  top: 0;
+  left: 50%;
+  cursor: ns-resize;
+}
+.dg-resize-ne {
+  top: 0;
+  left: 100%;
+  cursor: nesw-resize;
+}
+.dg-resize-e {
+  top: 25%;
+  left: 100%;
+  cursor: ew-resize;
+}
+.dg-resize-se {
+  top: 100%;
+  left: 100%;
+  cursor: nwse-resize;
+}
+.dg-resize-s {
+  top: 100%;
+  left: 50%;
+  cursor: ns-resize;
+}
+.dg-resize-sw {
+  top: 100%;
+  left: 0;
+  cursor: nesw-resize;
+}
+.dg-resize-w {
+  top: 50%;
+  left: 0;
+  cursor: ew-resize;
 }
 
 .dg-handle svg {

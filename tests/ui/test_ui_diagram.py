@@ -256,6 +256,9 @@ _MARKER_ENDS = {
     "arrow-open": "arrow",
     "arrow-open-start": "arrow",
     "arrow-generalization": "triangle",
+    "arrow-control": "filled-arrow",
+    "arrow-information": "arrow",
+    "arrow-state": "arrow",
     "diamond-open-start": "diamond",
     "diamond-open-end": "diamond",
     "diamond-filled-start": "filled-diamond",
@@ -320,6 +323,8 @@ def _assert_parity(s, guid):
             m = re.search(rf'marker-{side}="url\(#([^)]+)\)"', path)
             ends.append(_MARKER_ENDS[m.group(1)] if m else "none")
         assert [line.source_end.kind, line.target_end.kind] == ends, (line.connector, line.type)
+        dash = re.search(r'stroke-dasharray="([^"]+)"', path)
+        assert line.dash == (dash.group(1) if dash else None), (line.connector, line.type)
     return v, checked
 
 
@@ -466,6 +471,10 @@ def test_parent_name_when_general_class_is_not_placed(s):
         ({"attr_connector_type": "Dependency"}, ("none", "arrow")),
         ({"attr_connector_type": "Realisation"}, ("none", "triangle")),
         ({"attr_connector_type": "NoteLink"}, ("none", "none")),
+        ({"attr_connector_type": "ControlFlow"}, ("none", "filled-arrow")),
+        ({"attr_connector_type": "InformationFlow"}, ("none", "arrow")),
+        ({"attr_connector_type": "ObjectFlow"}, ("none", "arrow")),
+        ({"attr_connector_type": "StateFlow"}, ("none", "arrow")),
     ],
 )
 def test_connector_ends(s, monkeypatch, values, ends):
@@ -476,6 +485,29 @@ def test_connector_ends(s, monkeypatch, values, ends):
     v, _ = _assert_parity(s, guid)
     changed = next(x for x in v.lines if x.connector == line.connector)
     assert (changed.source_end.kind, changed.target_end.kind) == ends
+
+
+@pytest.mark.parametrize(
+    ("type_", "dash"),
+    [
+        ("Association", None),
+        ("Generalization", None),
+        ("Dependency", "5,3"),
+        ("Usage", "5,3"),
+        ("Abstraction", "5,3"),
+        ("Realisation", "5,3"),
+        ("InformationFlow", "6,3"),
+        ("ControlFlow", None),
+        ("NoteLink", "4,3"),
+    ],
+)
+def test_line_dash_is_the_renderers(s, monkeypatch, type_, dash):
+    """Each line carries the dash array the server SVG draws it with (``_assert_parity`` checks it against the SVG)."""
+    guid = _g(s, IDENT)
+    line = next(line for line in diagram(s, guid).lines if line.type == "Association")
+    _replace(s, monkeypatch, s.working.get("t_connector", line.connector), attr_connector_type=type_)
+    v, _ = _assert_parity(s, guid)
+    assert next(x for x in v.lines if x.connector == line.connector).dash == dash
 
 
 def test_note_fill_matches_renderer(s):

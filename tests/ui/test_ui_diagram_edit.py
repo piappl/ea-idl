@@ -197,6 +197,38 @@ def test_view_settings_unreadable_file_is_refused_not_overwritten(tmp_path):
     assert c.get(f"{API}/diagrams/{guid}/view").status_code == 400
     assert c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True}).status_code == 400
     assert side.read_text() == "diagrams: [unterminated\n"
+    # the diagram itself is still drawn, with the default settings and a notice saying why
+    r = c.get(f"{API}/diagrams/{guid}")
+    assert r.status_code == 200, r.text
+    assert r.json()["notice"].startswith("view settings ignored: nafv4.eaedit-view.yaml cannot be read")
+    assert r.json()["objects"]
+
+
+def test_view_settings_new_file_mode_leaves_umask_alone(tmp_path):
+    """The process umask is never set while serving (it is process-wide: another thread could create a file
+    under the wrong one); a new side file gets 0o666 minus the umask read once."""
+    import os
+
+    from eaedit.ui.view import _NEW_FILE_MODE
+
+    c, model = _client(tmp_path)
+    guid = _guid(model, IDENT)
+    calls = []
+    real = os.umask
+
+    def spy(mask):
+        calls.append(mask)
+        return real(mask)
+
+    os.umask = spy
+    try:
+        r = c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True})
+    finally:
+        os.umask = real
+    assert r.status_code == 200, r.text
+    assert calls == []
+    side = model.with_name("nafv4.eaedit-view.yaml")
+    assert side.stat().st_mode & 0o777 == _NEW_FILE_MODE
 
 
 def test_view_settings_unknown_diagram_is_404(tmp_path):

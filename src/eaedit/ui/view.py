@@ -275,29 +275,50 @@ def side_file(model_path: Path) -> Path:
     return model_path.with_name(model_path.stem + SIDE_SUFFIX)
 
 
+class Unreadable(Exception):
+    """The side file cannot be read: a 400 for its routes, which never overwrite it blind."""
+
+
 def _read(path: Path) -> dict:
-    """The whole side file; a missing one is empty. An unreadable one is a 400: it is never overwritten blind."""
+    """The whole side file; a missing one is empty. An unreadable one raises ``Unreadable``."""
     if not path.is_file():
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise HTTPException(400, detail=f"{path.name} cannot be read: {exc}") from None
+        raise Unreadable(f"{path.name} cannot be read: {exc}") from None
     if data is None:
         return {}
     if not isinstance(data, dict) or not isinstance(data.get("diagrams", {}), dict):
-        raise HTTPException(400, detail=f"{path.name} is not a view settings file (expected a diagrams mapping)")
+        raise Unreadable(f"{path.name} is not a view settings file (expected a diagrams mapping)")
     return data
 
 
+def _read_or_400(path: Path) -> dict:
+    try:
+        return _read(path)
+    except Unreadable as exc:
+        raise HTTPException(400, detail=str(exc)) from None
+
+
+def _umask() -> int:
+    """The process umask, read once (setting it is the only way to read it, and it is process-wide: not a thing
+    to do per request while other threads create files)."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
+#: Permissions of a new side file: the usual 0o666 minus the umask the process started with.
+_NEW_FILE_MODE = 0o666 & ~_umask()
+
+
 def _mode(path: Path) -> int:
-    """The file's own permissions, else the usual 0o666 minus the umask (``mkstemp`` makes files private)."""
+    """The file's own permissions, else those of a new file (``mkstemp`` makes files private)."""
     try:
         return stat.S_IMODE(path.stat().st_mode)
     except OSError:
-        mask = os.umask(0)
-        os.umask(mask)
-        return 0o666 & ~mask
+        return _NEW_FILE_MODE
 
 
 def _write(path: Path, data: dict) -> None:
@@ -326,7 +347,8 @@ def _settings(entry: Any) -> DiagramViewSettings:
 
 
 def view_settings(request: Request, model: str, session, guid: str) -> DiagramViewSettings:
-    """The diagram's settings from the side file (defaults when it has none); called under the app lock."""
+    """The diagram's settings from the side file (defaults when it has none); called under the app lock. An
+    unreadable side file raises ``Unreadable``."""
     key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))  # a 404 for anything else
     path = side_file(request.app.state.models.get(model).config.model)
     return _settings(_read(path).get("diagrams", {}).get(key))
@@ -334,7 +356,13 @@ def view_settings(request: Request, model: str, session, guid: str) -> DiagramVi
 
 @router.get("/diagrams/{guid}/view", response_model=DiagramViewSettings)
 def get_view(request: Request, model: str, guid: str) -> DiagramViewSettings:
-    return with_session(request, model, lambda session: view_settings(request, model, session, guid))
+    def run(session) -> DiagramViewSettings:
+        try:
+            return view_settings(request, model, session, guid)
+        except Unreadable as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+
+    return with_session(request, model, run)
 
 
 @router.put("/diagrams/{guid}/view", response_model=DiagramViewSettings)
@@ -344,7 +372,7 @@ def put_view(request: Request, model: str, guid: str, body: DiagramViewSettings)
     def run(session) -> DiagramViewSettings:
         key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))
         path = side_file(request.app.state.models.get(model).config.model)
-        data = _read(path)
+        data = _read_or_400(path)
         diagrams = data.setdefault("diagrams", {})
         entry = diagrams.get(key)
         entry = dict(entry) if isinstance(entry, dict) else {}

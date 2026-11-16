@@ -32,6 +32,11 @@ revert is refused with a `DependsOnError` (an `InvalidOperationError`) reading `
 keeps its working copy, log and warnings (its `version` still moves on). The log shrinks by one: a revert is not
 logged as an operation of its own.
 
+Every logged operation has a `serial` (`LoggedOp.serial`), a number its session never gives another operation: not
+after an undo or a revert (the operations replayed by a revert keep theirs), and not across a resume (the change file
+stores each operation's serial and the session's `next_serial`). It names a change for good where a log index does
+not: the browser's revert names the change by it.
+
 ```bash
 uv run eaedit preview model.qea changes.yaml -c profile.xml --focus Model::Demo   # model is not written
 uv run eaedit apply   model.qea changes.yaml -c profile.xml --focus Model::Demo   # replay and commit
@@ -90,6 +95,7 @@ raises `AmbiguousNameError` listing the candidate GUIDs.
 | Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `replace_stereotype`, `set_tag`, `delete_tag` |
 | Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute`, `add_attribute_for` |
 | Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector` |
+| Several as one | `batch` |
 | Queries (not logged) | `get`, `list`, `tree`, `search`, `find_connectors` |
 
 Notes:
@@ -106,12 +112,20 @@ Notes:
   rest as `add_stereotype`; `rect=None` puts it in `place`'s free spot, `at=[left, top]` instead of `rect` takes the
   default size for the kind. Without `name`, eaedit names it `New<label><n>` (`label`, else `type`, letters and
   digits only; `n` the first number no element of the package uses: only the package's elements count, not its
-  diagrams or sub-packages). The chosen name is logged as the `name` argument, so replay gives the same name on any
-  base. Returns the element's GUID.
+  diagrams or sub-packages). The chosen name is logged as the `name` argument, and the free spot (no `rect`, no `at`)
+  as the `rect` argument, so replay gives the same name and place on any base (`place` and `add_note` log their free
+  spot the same way). Returns the element's GUID.
 - `add_attribute_for(conn, name=None)` creates the attribute an Association stands for, on its source: named `name`,
   else the target role, else the target's name in lowerCamel; typed by the target; bounded by the target
-  multiplicity. The target role is set to the name, so the attribute and the association are linked. One log entry,
-  one undo; refused for a non-Association, when the link already exists, or when the name is taken.
+  multiplicity. The target role is set to the name, so the attribute and the association are linked; a target role
+  of another name is renamed so, with a `role-renamed` warning. One log entry, one undo; refused for a
+  non-Association, when the link already exists, or when the name is taken.
+- `batch(ops)` runs several operations as one: `ops` is a list of `{op: <name>, args: {...}}` (as a change file
+  logs an operation), run in order, each as it runs on its own (its GUIDs minted in order, so a replay mints the
+  same; its follow-ons and warnings). It is one log entry, one undo and one revert; if any operation fails, none of
+  them stays. What an inner operation decides itself (a default name, a free spot) is logged in its own `args`.
+  Unknown operations, arguments that do not fit an operation, and a `batch` inside a batch are refused before
+  anything runs. Returns what each operation returned, in order (`OpResult.guid` is that list).
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
@@ -389,13 +403,19 @@ save(s, "changes.yaml")
 replay(Session.open("other.qea"), "changes.yaml")
 ```
 
-The file is YAML (`eaedit: 1`, `author`, then `ops` with `op`, `at`, `args`, `created`, and `actor` when the
-operation was run by a named client such as the browser UI, `ui`; replay carries it over; and `author` when the
-operation ran as someone other than the session's author, which replay then prefers). Each operation stores the
+The file is YAML (`eaedit: 1`, `author`, `next_serial`, then `ops` with `op`, `serial`, `at`, `args`, `created`,
+and `actor` when the operation was run by a named client such as the browser UI, `ui`; replay carries it over; and
+`author` when the operation ran as someone other than the session's author, which replay then prefers). An operation
+without a `serial` (a file written before serials) gets the next one after those before it when the file is read. A
+replay numbers the operations as new ones of the session it replays into; `replay(..., keep_serials=True)` (a
+resume of the session's own log) keeps them and moves the session's counter past the file's `next_serial`. Each operation stores the
 timestamp it ran at and the GUIDs it created, so replaying onto the same starting model gives identical rows.
 Arguments are logged as plain values (tuples and sets as lists, paths as text, enums by value); an operation called
 with anything else is refused before it runs. Replay
-records the change file's author unless you pass `author=` (`--author` on the command line). A replay failure names the operation number. See
+records each operation's own author, else the change file's, unless you pass `author=` with `author_wins=True`: the
+command line's `--author` does that, so an explicit `--author` is what every row records, per-operation authors
+included (without `author_wins`, `author=` only stands in for the change file's). A replay failure names the
+operation number. See
 [docs/examples/eaedit-example.yaml](./docs/examples/eaedit-example.yaml).
 
 ## Safety
@@ -528,11 +548,13 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   refused with a message and nothing is taken back.
 - **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index`
   0-based, as `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the
-  session info and pushes a `revert` event. The body names the change as listed (`{"op": ..., "at": ...}`): when the
-  change at that index is another one by now (another tab undid an earlier change), it is a 409 and nothing changes.
+  session info and pushes a `revert` event. The body names the change by the `serial` `GET changes` lists for it
+  (`{"serial": 7}`): when the change at that index is another one by now (another tab undid or reverted an earlier
+  change, even one with the same name and time), it is a 409 and nothing changes.
   A later change that depends on it refuses the revert with a 400 whose message names that change counting from 1
   and whose `depends_on` is its 0-based index; nothing changes. An index the session does not have is a 404.
-  `GET /api/models/{model}/changes` lists the session's changes (index, op, summary, actor, time, what they touch).
+  `GET /api/models/{model}/changes` lists the session's changes (index, serial, op, summary, actor, time, what they
+  touch). A `batch` is one change, summarised by its operations (`batch: hide_connector ×3`).
 - **Live updates.** The server pushes an event for every operation, undo, revert, session open, commit and discard,
   so other tabs show changes without a reload. Items that are new or changed in the session are labelled green or
   amber. An agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the
@@ -561,9 +583,13 @@ On a canvas diagram every edit is one operation of the session, with the opening
 Ctrl/Cmd+Z undoes it.
 
 - **Move.** Dragging a shape runs `set_bounds` on release (positions snap to a grid; Esc during the drag puts the
-  shape back). **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
+  shape back). **Resize.** A selected shape has handles on its corners and edges (the right edge's above the arrow
+  handle); dragging one runs one `set_bounds` on release with the shape's stored rectangle resized (the moved edges
+  snap to the grid, never below 20 x 20 px, the left and top never negative; a class EA draws taller than stored keeps
+  its stored height unless the handle moves it), and Esc during the drag puts it back. **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
 - **Hide or delete.** Del, Backspace or "Hide from diagram" in the context menu removes the shape from the diagram
-  only (`remove_from_diagram`; a connector: `hide_connector`; a bundle of connectors hides each); the element stays
+  only (`remove_from_diagram`; a connector: `hide_connector`; a bundle of connectors hides each in one `batch`, so
+  one undo brings them all back); the element stays
   in the model and on other diagrams. A note belongs to its diagram, so for a note the same keys delete it (a note
   shown nowhere else goes with its last shape). "Delete from model..." in the context menu is the only way to delete
   an element or connector (`delete_element`, `delete_connector`), after a confirmation, and removes it from every
@@ -589,7 +615,8 @@ Ctrl/Cmd+Z undoes it.
   and shows notes only on shapes set to show them). They are saved per diagram, by GUID, in
   `<model stem>.eaedit-view.yaml` next to the model (`GET`/`PUT /api/models/{model}/diagrams/{guid}/view`), written
   atomically, never into the `.qea`, and kept across commits. Unknown keys and other diagrams' entries are kept; a
-  file that cannot be read is a 400 and is not overwritten. A change pushes a `view` event.
+  file that cannot be read is a 400 for these routes and is not overwritten, while the diagram itself is still drawn,
+  with the default settings and a `notice` (`DiagramView.notice`) saying why. A change pushes a `view` event.
 - **Scope.** A diagram edit the session's focus refuses (an element dropped from another package, say) asks whether
   to widen the focus to the named packages, and on yes widens it and runs the operation once more.
 

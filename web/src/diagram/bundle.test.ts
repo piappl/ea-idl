@@ -46,6 +46,7 @@ test("same-type lines between one pair bundle into one with a count label", () =
     ends: { source: "none", target: "arrow" },
     midTop: null,
     midBottom: null,
+    dash: null,
   });
   expect(drawn[1]).toMatchObject({ type: "Generalization", connectors: ["{g1}"] });
 });
@@ -130,4 +131,11 @@ test("a single line keeps the server's middle labels; a bundle has none", () => 
   expect(bundleLines([union], new Set())[0]).toMatchObject({ midTop: "n", midBottom: "«union»" });
   const twice = bundleLines([union, { ...union, connector: "{v}" }], new Set())[0];
   expect(twice).toMatchObject({ midTop: null, midBottom: null });
+});
+
+test("the server's dash goes with a single line and with a bundle", () => {
+  const flow = { ...line("{f}", "InformationFlow", "{A}", "{B}"), dash: "6,3" };
+  expect(bundleLines([flow], new Set())[0].dash).toBe("6,3");
+  expect(bundleLines([flow, { ...flow, connector: "{g}" }], new Set())[0].dash).toBe("6,3");
+  expect(bundleLines([line("{a}", "Association", "{A}", "{B}")], new Set())[0].dash).toBeNull();
 });

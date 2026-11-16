@@ -46,10 +46,17 @@ import {
   dragMove,
   dragShown,
   dragStart,
+  type HandleDir,
   hideOps,
   newName,
   type PlannedOp,
   pressLag,
+  type Resize,
+  resizeCancel,
+  resizeEnd,
+  resizeMove,
+  resizeShown,
+  resizeStart,
 } from "./edit";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
 import { Hint, Toolbox } from "./Toolbox";
@@ -69,6 +76,8 @@ function build(
   separate: string[],
   selection: Selection | null,
   moved: Record<string, XY>,
+  /** Shapes being resized, or resized and waiting for the server's answer: the rect to draw them at. */
+  sized: Record<string, Rect>,
   editable: boolean,
   /** The element picked as a connector tool's source (drawn with a dashed outline). */
   source: string | null,
@@ -76,13 +85,15 @@ function build(
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
-    const [l, t, r, b] = obj.rect;
-    // EA grows a class box to show all its rows (lines meet the grown box); data-rect keeps the stored one
-    const height = Math.max(b - t, obj.drawn_height);
     let id = obj.element ?? `dangling:${i}`;
     if (rects.has(id)) id = `${id}#${i}`; // an element placed twice: lines go to the first
+    const [l, t, r, b] = sized[id] ?? obj.rect;
+    // EA grows a class box to show all its rows (lines meet the grown box); data-rect keeps the stored one.
+    // A box being resized is drawn at its new size, still no shorter than EA draws its rows.
+    const grown = obj.drawn_height > obj.rect[3] - obj.rect[1] ? obj.drawn_height : 0;
+    const height = Math.max(b - t, sized[id] ? grown : obj.drawn_height);
     // where a drag has the shape now, or where a finished move put it until the server's answer is in
-    const at = moved[id] ?? { x: l, y: t };
+    const at = sized[id] ? { x: l, y: t } : (moved[id] ?? { x: l, y: t });
     rects.set(id, [at.x, at.y, at.x + (r - l), at.y + height]);
     return {
       id,
@@ -201,6 +212,18 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     () => (drag ? { ...placed, [drag.node]: dragShown(drag) } : placed),
     [placed, drag],
   );
+  // the resize in progress (a ref too, as for the drag), and shapes resized until the server's answer is in
+  const resizeRef = useRef<Resize | null>(null);
+  const [resize, setResizeState] = useState<Resize | null>(null);
+  const setResize = useCallback((r: Resize | null) => {
+    resizeRef.current = r;
+    setResizeState(r);
+  }, []);
+  const [resized, setResized] = useState<Record<string, Rect>>({});
+  const sized = useMemo(
+    () => (resize ? { ...resized, [resize.node]: resizeShown(resize) } : resized),
+    [resized, resize],
+  );
   // the toolbox tool in use, and a connector being drawn from a shape's → handle
   const [tool, setTool] = useState<ToolState>(IDLE);
   const [link, setLinkState] = useState<Link | null>(null);
@@ -219,8 +242,8 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const fit = { padding: editable ? FIT_EDITABLE : 0.05, maxZoom: 1 };
   const source = tool.step === "source" ? tool.source.element : null;
   const { nodes, edges, perPair } = useMemo(
-    () => build(view, settings.separate, selection, moved, editable, source),
-    [view, settings, selection, moved, editable, source],
+    () => build(view, settings.separate, selection, moved, sized, editable, source),
+    [view, settings, selection, moved, sized, editable, source],
   );
   const objOf = useCallback(
     (id: string) => nodes.find((n) => n.id === id)?.data.obj ?? null,
@@ -414,6 +437,71 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     });
   };
 
+  /** A handle pressed on a selected shape: resize it from its STORED rect (where it is drawn now). */
+  const startResize = (node: string, handle: HandleDir, e: ReactPointerEvent) => {
+    const obj = objOf(node);
+    if (!obj?.element) return;
+    const [l, t, r, b] = resized[node] ?? obj.rect;
+    const origin = resized[node] ? { x: l, y: t } : (placed[node] ?? { x: l, y: t });
+    const rect = [origin.x, origin.y, origin.x + (r - l), origin.y + (b - t)] as const;
+    setResize(resizeStart(node, rect, handle, toDiagram(e.clientX, e.clientY)));
+  };
+  const startResizeRef = useRef(startResize);
+  startResizeRef.current = startResize;
+
+  const onResizeStop = async (r: Resize) => {
+    const rect = resizeEnd(r);
+    const obj = objOf(r.node);
+    if (!rect || !obj?.element) return;
+    const id = r.node;
+    setResized((p) => ({ ...p, [id]: rect }));
+    const ok = await runAll([
+      {
+        op: "set_bounds",
+        args: { diagram: view.guid, element: obj.duid ?? obj.element, rect },
+      },
+    ]);
+    if (ok) await refresh();
+    // the server's rect wins now (unless the shape was resized again meanwhile)
+    setResized((p) => {
+      if (p[id] !== rect) return p;
+      const { [id]: _, ...rest } = p;
+      return rest;
+    });
+  };
+  const onResizeStopRef = useRef(onResizeStop);
+  onResizeStopRef.current = onResizeStop;
+
+  // a handle being dragged: the shape follows the pointer; Esc puts it back; the release sends one set_bounds
+  const resizing = resize !== null;
+  useEffect(() => {
+    if (!resizing) return;
+    const move = (e: PointerEvent) => {
+      const r = resizeRef.current;
+      const p = flow.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      if (r && p) setResize(resizeMove(r, p));
+    };
+    const up = () => {
+      const r = resizeRef.current;
+      setResize(null);
+      if (r) void onResizeStopRef.current(r);
+    };
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || !resizeRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setResize(resizeCancel(resizeRef.current));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [resizing, setResize]);
+
   const hide = async (sel: Selection | null) => {
     const ops = hideOps(sel, view);
     if (ops.length === 0) return;
@@ -439,6 +527,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
             pickAttribute: (attribute) => select({ guid: attribute, kind: "attribute" }),
             toolInUse: tool.step !== "idle",
             startLink: (node, e) => startLinkRef.current(node, e),
+            startResize: (node, handle, e) => startResizeRef.current(node, handle, e),
             showRelated: (node) => {
               const obj = objOf(node);
               if (obj?.element) {
@@ -644,6 +733,11 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           </div>
         )}
         {editable && <Hint state={tool} packageName={lastSegment(view.package)} />}
+        {view.notice && (
+          <div className="dg-notice" role="status">
+            {view.notice}
+          </div>
+        )}
         {link && (
           <svg className="dg-link-line" aria-hidden="true">
             <line x1={link.x0} y1={link.y0} x2={link.x} y2={link.y} />

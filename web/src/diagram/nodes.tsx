@@ -1,5 +1,6 @@
 import { Handle, type Node, type NodeProps, Position, useStore } from "@xyflow/react";
 import {
+  type CSSProperties,
   createContext,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -7,6 +8,7 @@ import {
   useRef,
 } from "react";
 import { useUi } from "../state";
+import { HANDLES, type HandleDir } from "./edit";
 import { type Compartment, type DiagramObject, splitSign, stereotypeLabel } from "./labels";
 import { plainNote } from "./note";
 
@@ -27,6 +29,8 @@ export type CanvasEdit = {
   toolInUse: boolean;
   /** The connect handle of a node was pressed. */
   startLink: (node: string, e: ReactPointerEvent) => void;
+  /** A resize handle of a node was pressed. */
+  startResize: (node: string, handle: HandleDir, e: ReactPointerEvent) => void;
   /** The "+N" badge of a node was clicked. */
   showRelated: (node: string) => void;
 };
@@ -126,6 +130,34 @@ function LinkHandle({ node, selected }: { node: string; selected: boolean }) {
   );
 }
 
+/** Resize handles on the corners and edges of a selected shape; a drag on one resizes it (Esc cancels). */
+function ResizeHandles({ node, selected }: { node: string; selected: boolean }) {
+  const edit = useContext(CanvasEditContext);
+  // the same size on screen at any zoom (never smaller than drawn at 100 %)
+  const zoom = useStore((s) => s.transform[2]);
+  if (!edit || !selected || edit.toolInUse || edit.renaming === node) return null;
+  const scale = zoom < 1 ? 1 / zoom : 1;
+  return (
+    <>
+      {HANDLES.map((h) => (
+        <span
+          key={h}
+          className={`dg-resize dg-resize-${h} nodrag nopan`}
+          style={{ "--dg-resize-scale": scale } as CSSProperties}
+          data-handle={h}
+          role="img"
+          aria-label={`Resize ${h}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            edit.startResize(node, h, e);
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
 /** One compartment as the server SVG draws it: its heading, then its rows. */
 function CompartmentView({ c }: { c: Compartment }) {
   const edit = useContext(CanvasEditContext);
@@ -214,6 +246,7 @@ export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
         </div>
       )}
       <Badge node={id} count={obj.off_diagram} />
+      <ResizeHandles node={id} selected={selected} />
       <LinkHandle node={id} selected={selected} />
     </div>
   );
@@ -250,6 +283,7 @@ export function NoteNode({ id, data, selected }: NodeProps<ObjectNode>) {
         ))}
       </div>
       <Badge node={id} count={obj.off_diagram} />
+      <ResizeHandles node={id} selected={selected} />
       <LinkHandle node={id} selected={selected} />
     </div>
   );

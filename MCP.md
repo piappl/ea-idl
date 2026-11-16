@@ -120,6 +120,9 @@ Session:
   `create_and_place` (`diagram`, `package`, `name`, `type`, `stereotypes`, `rect` or `at`, `label`) to create an element and place it on a diagram in one operation (one undo); without `name` eaedit
   names it `New<label><n>` (first number unused among the package's elements) and logs that name. `add_note`
   (`diagram`, `text`, `rect` or `at`) adds a note to a diagram. See [EAEDIT.md](./EAEDIT.md#operations).
+- Several edits as one: `edit(op="batch", args={"ops": [{"op": ..., "args": {...}}, ...]})` runs them in order as
+  one operation (one undo, one revert; if one fails, none stays) and replies `ok` with each one's result. A batch
+  cannot hold another batch. See [EAEDIT.md](./EAEDIT.md#operations).
 - `undo`: take back the last edit. `discard`: drop the session.
 - `preview`: what would change per package, warnings and new integrity issues; optionally changed diagrams as text
   (each diagram's first page; its `… N more` line names the `diagram(id=..., page=2)` call for the rest) and the IDL
