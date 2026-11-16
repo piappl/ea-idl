@@ -94,7 +94,7 @@ raises `AmbiguousNameError` listing the candidate GUIDs.
 | Elements | `create_element`, `update_element`, `move_element`, `delete_element` |
 | Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `replace_stereotype`, `set_tag`, `delete_tag` |
 | Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute`, `add_attribute_for` |
-| Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector` |
+| Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector`, `link_feature_end` |
 | Several as one | `batch` |
 | Queries (not logged) | `get`, `list`, `tree`, `search`, `find_connectors` |
 
@@ -176,6 +176,29 @@ Notes:
   already has operations is refused, since one file cannot hold both behaviours. `keep_association=True` is the opt-out for
   `delete_attribute` only; renaming, retyping and changing the multiplicity have none.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
+- Connector kinds. The kinds below are verified against EA-made data. Dependency, Realisation, Usage,
+  InformationFlow, Instantiation, Nesting, Connector, Trace, ControlFlow, ObjectFlow, Assembly, Delegate and
+  StateFlow write what EA writes and no longer warn `unverified-kind`.
+  - Trace is stored as an Abstraction carrying the stereotype `StandardProfileL2::Trace` (there is no `Trace`
+    Connector_Type) and is drawn `«trace»`. A connector stereotype with no row for its own base type reuses the
+    same-named stereotype row of another connector base, as EA does, and then warns `wrong-base-type`.
+  - Transition is an alias for StateFlow. Change files that recorded `Transition` replay as StateFlow.
+  - Extend and Include are refused ("not verified: Extend/Include connect use cases; not supported yet"); nothing
+    is written.
+  - Aggregation and Composition write Connector_Type `Aggregation` with SubType `Weak` or `Strong` and
+    `DestIsAggregate` 1 or 2. Their defaults are not checked against EA-made data, so they warn
+    `unverified-default`.
+  - ControlFlow, ObjectFlow, Assembly, Delegate and StateFlow between two classes warn `unusual-ends`; there is no
+    warning when one end is an Action.
+- `link_feature_end(connector, end, attribute=None)` ties an Association end to one of the attributes of the
+  element at that end (`connect` takes `source_attribute=` and `target_attribute=` too). It writes
+  `LFSP=<attribute guid>R;` (source end) or `LFEP=<attribute guid>L;` (target end) in the connector's StyleEx,
+  replacing that end's earlier key and keeping the others; `attribute=None` removes it. The ends stay the classes. It
+  refuses a connector that is not an Association and an attribute the end's element does not own. The layout of the
+  key comes from a single sample, so it warns `unverified-default`. The browser has no control for it: attribute
+  ends stay off in the UI until a sample made in EA's GUI is checked. `delete_attribute` removes the keys that
+  name the attribute. `reconnect` drops the feature link of an end it moves to another element (the other end's
+  link stays), and so does retyping a linked attribute.
 - Text views (`eaedit.text`: render, parse, `plan`) plan an edited package or diagram text as these operations.
   One deliberate difference from EA: a stereotype the plan applies (a new class's kind and implied stereotypes, an
   added stereotype) brings its tags with catalogue defaults, as above; the plan then unsets every such tag the text
@@ -697,6 +720,22 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   `changes.comments.yaml` beside the change file, which `apply_changes` and `eaedit apply` ignore; the package
   banner shows the package name.
 - A model opened read-only refuses view settings (`PUT .../view`) as it refuses any write; it used to write the side file. Comments are the exception: a read-only model and a review-only session take them, because they never go into the model. A comments side file that cannot be written is a 409 naming the file.
+- **MCP over HTTP.** `eaedit serve` also hosts an MCP server at `/mcp` (streamable HTTP; needs the `ui` extra,
+  which includes the `mcp` package), so an agent and the browser work on the same session of a model.
+  - Auth is `Authorization: Bearer <author token>` only. A cookie or `?token=` gets 401 (with
+    `WWW-Authenticate: Bearer`), and the reviewer token gets 403 `read-only review link`. `/mcp` needs no `X-Eaedit`
+    header and sets no cookie.
+  - A Host or Origin header must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (Origin: `http` only),
+    or the request is refused.
+  - `--no-mcp` turns it off, and `/mcp` then answers 404. A `--review` server has no `/mcp` either. The CLI prints
+    the MCP URL under the others unless one of these applies.
+  - The UI and the agents share one session per model, under one lock. Each agent operation records the actor
+    `mcp:<clientInfo.name>`, which the review screen shows. The browser shows an "agent <name> edited N item(s)"
+    chip that opens the review screen, and the model list refreshes when an agent opens a model.
+  - While an author browser has the model open, the agent's commit, discard, `close_model` with a session open and
+    resume that would rebase a stale session are refused with "awaiting review in the UI": the person in the
+    browser decides. Reviewer browsers do not count.
+  - stdio `eaedit-mcp` is unchanged and does not share the browser's session. See [MCP.md](./MCP.md#over-http).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
@@ -726,8 +765,8 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   it; clicking it widens the session to the whole model, keeping its pending changes and policy: the scope is fixed
   when a session opens, so widening re-opens the session and replays its changes (a wider scope allows whatever
   the narrower one did). An edit the focus refuses says so under the field, with a pointer to the focus chip.
-  The session is the server's own: a separate MCP agent or CLI process runs its own session over the same working
-  file (see below), not the browser's.
+  The session is the server's own, shared with agents connected to `/mcp` (see MCP over HTTP above): a separate
+  stdio MCP agent or CLI process runs its own session over the same working file (see below), not the browser's.
 - **Pending, commit, discard.** The top bar counts pending changes. Commit asks with the count, then writes the
   model; Discard asks with the count, then drops the session. Both are checked against the server: if operations
   arrived since the page last looked it is refused until you have seen the new count. A commit is refused when the

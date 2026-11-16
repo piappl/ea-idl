@@ -4,7 +4,7 @@ An [MCP](https://modelcontextprotocol.io) server that lets an agent explore and 
 model through [eaedit](./EAEDIT.md). It is generic: it knows no modelling conventions and no workflow. Those belong in
 the agent's own instructions (see [docs/examples/AGENTS.example.md](./docs/examples/AGENTS.example.md)).
 
-The server speaks stdio. It can have several model files open at once (see Models below), each with its own
+The server speaks stdio (it is also served over HTTP by `eaedit serve`, see Over HTTP below). It can have several model files open at once (see Models below), each with its own
 catalogues, eaidl configs and at most one editing session. The agent sees
 qualified names (`Model::Package::Element`, `Element.attribute`) and GUIDs only. Lists are paged: a reply ends with
 `… N more (page=K)`, and the agent calls again with that page.
@@ -52,6 +52,31 @@ changes. Paths in it are placeholders.
 These options describe the startup model; without `MODEL`, all but `--author` and `--timezone` are refused (they
 apply to every model opened). An option given on the command line wins over its environment variable. In the environment, list values are separated
 by the OS path separator (`:` on Linux), except `EAEDIT_MCP_FOCUS`, which uses `;`.
+
+## Over HTTP
+
+`eaedit serve` ([EAEDIT.md](./EAEDIT.md#browser-ui)) hosts the same tools at `/mcp` over streamable HTTP, on the
+browser's session: what an agent stages shows live in the UI, and the other way round. Start it and read the MCP
+line it prints:
+
+```bash
+uv run eaedit serve model.qea       # MCP (streamable HTTP): http://127.0.0.1:8765/mcp  (Authorization: Bearer <token>)
+```
+
+Connect Claude Code with the author token (`EAEDIT_UI_TOKEN` fixes it):
+
+```bash
+claude mcp add --transport http eaedit http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+```
+
+- Only the author's bearer token works: a cookie or `?token=` gives 401, the reviewer token 403. The Host and Origin
+  must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (http origins only). `--no-mcp` removes `/mcp`, and a
+  review-only server has none.
+- Ops are logged with the actor `mcp:<clientInfo.name>`.
+- While an author browser has the model open, `commit`, `discard`, `close_model` with a session open and
+  `open_session(resume=true)` on a stale session (a rebase) answer `error: awaiting review in the UI`. Ask the person
+  to commit or discard in the browser.
+- The stdio server above is a separate process with its own session; it does not share the browser's.
 
 ## XMI exports
 
