@@ -670,23 +670,33 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do). Every write
   (any method but GET) must also carry the header `X-Eaedit: 1`, which a page on another site cannot send: a guard
   against cross-site requests. The browser sends it; a script calling the API must too.
-- A second URL, the **review link**, is printed under the first: it carries a reviewer token (random, or
-  `EAEDIT_UI_REVIEW_TOKEN`) that gives read-only access. A reviewer browses the model, opens diagrams and text views,
-  and sees the review screen (changes, before/after, IDL diff), but the page offers no edit (no toolbox, no Commit or
-  Discard, read-only properties and text) and the server refuses every write with 403 `read-only review link`.
-  `GET /api/me` answers `{"role": "author"}` or `{"role": "reviewer"}`. A browser holds one role at a time: the link
-  it opened last. With the default `--host` the link is only reachable from this machine; serve on a non-loopback
-  host to share it.
+- A second URL, the **review link**, is printed under the first, as `review link (read-only): http://<host>:<port>/?token=...`.
+  It carries a reviewer token (random, or `EAEDIT_UI_REVIEW_TOKEN`; it must differ from the author token) that gives
+  read-only access. A reviewer browses the model, opens diagrams and text views, and sees the review screen, but the
+  page offers no edit (no toolbox, no Commit or Discard, read-only properties and text) and the server refuses every
+  write with 403 `read-only review link`, whatever the body: ops, session, commit, discard, revert, text apply and
+  view settings. Comments are the one write a reviewer may make. The author cookie name carrying the reviewer token
+  does not make an author: each cookie is checked against its own role's token. `GET /api/me` answers
+  `{"role": "author"}` or `{"role": "reviewer"}`. A browser holds one role at a time: opening a link replaces the
+  cookie of the other role, so the link opened last wins. The CLI adds a hint under the link: with a loopback
+  `--host` it is only reachable from this machine (serve with `--host 0.0.0.0`, and `--url-host` to name the machine,
+  to share it); otherwise it says other machines that can reach this one can open it.
 - **Comments**: author and reviewer alike can comment on a change or on an element from the review screen
-  (`GET`/`POST /api/models/{model}/comments`, the only write a reviewer may make). There are no logins: the browser
-  asks for a display name once and keeps it. Comments never go into the model: they are kept in
-  `<model stem>.eaedit-comments.yaml` next to the model (next to the change package in a review-only session).
+  (`GET`/`POST /api/models/{model}/comments`). There are no logins: the browser asks for a display name once and
+  keeps it (in its local storage; if that is blocked it asks on every comment). A name is 1 to 100 characters and a
+  text 1 to 20000; control and bidi characters are removed, and a name is one line. A file holds 2000 comments, then
+  POST answers 409. Comments never go into the model: they are kept in `<model stem>.eaedit-comments.yaml` next to
+  the model (`<change file stem>.comments.yaml` next to the change file in a review-only session). A comment on a
+  change is tied to the change's serial and the session id, so it stays with that session's change.
 - `eaedit serve --review changes.yaml model.qea` reviews a change package (its `changes.yaml`, or the package
   directory) against your copy of the model: the package is replayed into a review-only session, the review screen
-  shows its operations, and everyone holding the printed URL is a reviewer. Nothing can be edited, committed or
-  discarded, and neither the model nor `working.yaml` is written. A package that no longer applies cleanly is
-  replayed up to the failing operation, which the review screen names; the operations before it are reviewed.
-  Comments go to `changes.comments.yaml` beside the change file, which `apply_changes` and `eaedit apply` ignore.
+  shows its operations, and everyone holding the printed URL is a reviewer (no separate review link). Nothing can be
+  edited, committed or discarded, and neither the model nor `working.yaml` is written. A package that no longer
+  applies cleanly is replayed up to the failing operation: a banner on the review screen names it ("op N ... failed:
+  reason; K later operation(s) not replayed") and the operations before it are reviewed. Comments go to
+  `changes.comments.yaml` beside the change file, which `apply_changes` and `eaedit apply` ignore; the package
+  banner shows the package name.
+- A model opened read-only refuses view settings (`PUT .../view`) as it refuses any write; it used to write the side file.
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,
@@ -841,6 +851,30 @@ diagram's, each in a tab of its own (`<name> · text`).
   no longer a conflict.
 - A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. So does
   reloading or closing the page (the browser's own "leave site?" prompt); leaving anyway discards the edits.
+
+### Review
+
+The top bar's **Review...** button opens the review screen, a tab "Δ Review N" (N pending changes). It reads the
+session the author is editing and refreshes with every change.
+
+- **Change list**, grouped by element: each group shows the element's name, icon and whether the session made it
+  new, modified or deleted (a deleted element keeps its original name). Each change shows what it did, who and when,
+  and its comment count. **Revert** (author only) takes that one change back; if a later change depends on it, the server
+  refuses and names that change. It sends the change's serial and the session id, so a serial of another session is refused.
+- Picking a change rings its element on the open diagrams and lists the diagrams it touches (from the change's own
+  journal, not a scan): click one to see it in **Before / After**, or Open it. Before is the session's own start, not
+  the file on disk. Side by side, or overlay (after over before, with an opacity slider); both sides pan and zoom
+  together. The server marks added (green), changed (amber) and removed (red) shapes and lines; with a change picked
+  only that change's items are marked. A diagram missing on one side says so. Diagrams drawn only as server SVG
+  (sequence diagrams, diagrams with other element kinds) have no before/after: a note says so.
+- **Generated IDL** (with `--idl-config`): the properties of an element or attribute show the IDL eaidl generates for
+  it, and the review shows an IDL diff per config, before and after the session. The server caches each result per
+  session version and generates outside the app lock, so editing and reading go on while it runs; concurrent asks
+  for the same result share one run. An eaidl error is shown as text in place of the IDL, and the rest of the
+  review keeps working.
+- **Issues and warnings**: the integrity issues and catalogue warnings the commit would report, and packages the
+  changes reach outside the focus.
+- **Commit** and **Discard** (author only) are in the footer, with the same guards as the top bar.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.
