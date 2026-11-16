@@ -1383,6 +1383,17 @@
       "Refusal": {
         "description": "Why eaedit refused an op (a 400).",
         "properties": {
+          "depends_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -1443,6 +1454,26 @@
           "rejected"
         ],
         "title": "ResumePreview",
+        "type": "object"
+      },
+      "RevertRequest": {
+        "description": "The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this\none (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "at"
+        ],
+        "title": "RevertRequest",
         "type": "object"
       },
       "Row": {
@@ -2649,7 +2680,7 @@
     },
     "/api/models/{model}/ops/{index}/revert": {
       "post": {
-        "description": "Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A\nlater change that depends on it refuses the revert (a 400 naming that change) and nothing changes.",
+        "description": "Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The\nbody names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another\nchange. A later change that depends on it refuses the revert (a 400 naming that change, its index in\n``depends_on``) and nothing changes.",
         "operationId": "revert_op_api_models__model__ops__index__revert_post",
         "parameters": [
           {
@@ -2671,6 +2702,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2696,7 +2737,7 @@
             "description": "no change at that index"
           },
           "409": {
-            "description": "no session"
+            "description": "no session, or the change at that index is not the one named"
           },
           "422": {
             "content": {

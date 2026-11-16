@@ -247,8 +247,10 @@ export interface paths {
         put?: never;
         /**
          * Revert Op
-         * @description Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A
-         *     later change that depends on it refuses the revert (a 400 naming that change) and nothing changes.
+         * @description Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The
+         *     body names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another
+         *     change. A later change that depends on it refuses the revert (a 400 naming that change, its index in
+         *     ``depends_on``) and nothing changes.
          */
         post: operations["revert_op_api_models__model__ops__index__revert_post"];
         delete?: never;
@@ -811,6 +813,8 @@ export interface components {
          * @description Why eaedit refused an op (a 400).
          */
         Refusal: {
+            /** Depends On */
+            depends_on?: number | null;
             /** Detail */
             detail: string;
             /**
@@ -832,6 +836,20 @@ export interface components {
             rejected: string | null;
             /** Total */
             total: number;
+        };
+        /**
+         * RevertRequest
+         * @description The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this
+         *     one (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another.
+         */
+        RevertRequest: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Op */
+            op: string;
         };
         /**
          * Row
@@ -1507,7 +1525,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1534,7 +1556,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description no session */
+            /** @description no session, or the change at that index is not the one named */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -17,7 +17,7 @@ from sse_starlette import EventSourceResponse
 
 from eacore.embedded import is_guid
 from eacore.records import Ref
-from eaedit.errors import EaeditError, ScopeError
+from eaedit.errors import DependsOnError, EaeditError, ScopeError
 from eaedit.mcp.workspace import STALE, Workspace
 from eaedit.ops import OPERATIONS, query
 from eaedit.resolve import guid_of
@@ -34,6 +34,7 @@ from eaedit.ui.schemas import (
     OpRequest,
     Refusal,
     ResumePreview,
+    RevertRequest,
     SessionInfo,
     SessionOpen,
 )
@@ -369,21 +370,32 @@ def undo_op(request: Request, model: str) -> OpOutcome:
 @router.post(
     "/ops/{index}/revert",
     response_model=SessionInfo,
-    responses={404: {"description": "no change at that index"}, 409: {"description": "no session"}, **REFUSED},
+    responses={
+        404: {"description": "no change at that index"},
+        409: {"description": "no session, or the change at that index is not the one named"},
+        **REFUSED,
+    },
 )
-def revert_op(request: Request, model: str, index: int) -> SessionInfo:
-    """Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. A
-    later change that depends on it refuses the revert (a 400 naming that change) and nothing changes."""
+def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> SessionInfo:
+    """Take back change ``index`` (as ``GET changes`` numbers them), whoever made it, as if it had never run. The
+    body names the change as listed (``op``, ``at``): a change list gone stale is a 409, not the revert of another
+    change. A later change that depends on it refuses the revert (a 400 naming that change, its index in
+    ``depends_on``) and nothing changes."""
 
     def run(workspace: Workspace) -> SessionInfo:
         session = _session(workspace)
         if not 0 <= index < len(session.log):
             raise HTTPException(404, detail=f"no change {index} (the session has {len(session.log)})")
         op = session.log[index]
+        if (op.name, op.at) != (body.op, body.at):
+            at = op.at.isoformat()
+            raise HTTPException(409, detail=f"change {index} is now {op.name} at {at}; reload first")
         # before (a created item still stands) and after (a deleted one stands again) the revert
         before = changes.with_neighbours(session, [*op.created, *changes.arg_guids(session, op.args)])
         try:
             workspace.revert(index)
+        except DependsOnError as exc:
+            raise Refused(str(exc), depends_on=exc.depends_on) from None
         except EaeditError as exc:
             raise _refused(session, exc) from None
         after = changes.with_neighbours(session, changes.arg_guids(session, op.args))

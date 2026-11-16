@@ -3,6 +3,7 @@
 from eaedit.errors import (
     AmbiguousNameError,
     CommitRefusedError,
+    DependsOnError,
     EaeditError,
     EditWarning,
     InvalidOperationError,
@@ -14,6 +15,7 @@ from eaedit.session import LoggedOp, OpResult, Preview, Session
 __all__ = [
     "AmbiguousNameError",
     "CommitRefusedError",
+    "DependsOnError",
     "EaeditError",
     "EditWarning",
     "InvalidOperationError",

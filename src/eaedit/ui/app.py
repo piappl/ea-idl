@@ -51,11 +51,13 @@ def _valid(given: str | None, token: str) -> bool:
 
 
 class Refused(HTTPException):
-    """A 400 for an op eaedit refused; ``outside`` (package GUIDs a wider focus would need) goes with the message."""
+    """A 400 for an op eaedit refused; ``outside`` (package GUIDs a wider focus would need) and, for a revert,
+    ``depends_on`` (the index of the change that needs the reverted one) go with the message."""
 
-    def __init__(self, detail: str, outside: list[str] | None = None) -> None:
+    def __init__(self, detail: str, outside: list[str] | None = None, depends_on: int | None = None) -> None:
         super().__init__(400, detail=detail)
         self.outside = outside or []
+        self.depends_on = depends_on
 
 
 T = TypeVar("T")
@@ -139,7 +141,10 @@ def create_app(models: Models, token: str) -> FastAPI:
 
     @app.exception_handler(Refused)
     async def refused(request: Request, exc: Refused) -> JSONResponse:
-        return JSONResponse({"detail": exc.detail, "outside": exc.outside}, status_code=exc.status_code)
+        body = {"detail": exc.detail, "outside": exc.outside}
+        if exc.depends_on is not None:
+            body["depends_on"] = exc.depends_on
+        return JSONResponse(body, status_code=exc.status_code)
 
     @app.exception_handler(EaeditError)
     async def eaedit_error(request: Request, exc: EaeditError) -> JSONResponse:

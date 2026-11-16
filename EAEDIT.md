@@ -23,10 +23,14 @@ s.commit()                  # one transaction; nothing is written before this
 
 Operations return an `OpResult` (`guid`, `warnings`). `s.undo()` reverts the last operation. `s.revert(i)` takes
 back logged operation `i` (0-based, any operation, whoever ran it) as if it had never run: the operations after it
-are taken back and replayed with their logged times, GUIDs, arguments and actors, under the session's focus and
-policy. When a later operation no longer applies (it renames the element the reverted one created, say), the revert
-is refused with `change <n> (<op>) depends on it: <reason>` (`n` counted from 1) and the session is left exactly as
-it was. The log shrinks by one: a revert is not logged as an operation of its own.
+are taken back and replayed with their logged times, GUIDs, arguments, actors and authors, under the session's
+focus and policy. Rows record their author: an operation replayed as someone other than the session's author (a
+change package applied with its own author) is logged with that author, which every later replay (a revert, a
+resume) keeps. When a later operation no longer applies (it renames the element the reverted one created, say), the
+revert is refused with a `DependsOnError` (an `InvalidOperationError`) reading `change <n> (<op>) depends on it:
+<reason>`, where the message counts from 1 and `depends_on` holds the same change's 0-based log index; the session
+keeps its working copy, log and warnings (its `version` still moves on). The log shrinks by one: a revert is not
+logged as an operation of its own.
 
 ```bash
 uv run eaedit preview model.qea changes.yaml -c profile.xml --focus Model::Demo   # model is not written
@@ -386,7 +390,8 @@ replay(Session.open("other.qea"), "changes.yaml")
 ```
 
 The file is YAML (`eaedit: 1`, `author`, then `ops` with `op`, `at`, `args`, `created`, and `actor` when the
-operation was run by a named client such as the browser UI, `ui`; replay carries it over). Each operation stores the
+operation was run by a named client such as the browser UI, `ui`; replay carries it over; and `author` when the
+operation ran as someone other than the session's author, which replay then prefers). Each operation stores the
 timestamp it ran at and the GUIDs it created, so replaying onto the same starting model gives identical rows.
 Arguments are logged as plain values (tuples and sets as lists, paths as text, enums by value); an operation called
 with anything else is refused before it runs. Replay
@@ -521,15 +526,18 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
   refused with a message and nothing is taken back.
-- **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index` as
-  `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the session info and
-  pushes a `revert` event. A later change that depends on it refuses the revert with a 400 naming that change, and
-  nothing changes; an index the session does not have is a 404. (The change list that offers it comes later.)
-- **Live updates.** The server pushes an event for every operation, undo, revert, session open, commit and discard, so other
-  tabs show changes without a reload. Items that are new or changed in the session are labelled green or amber. An
-  agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the same
-  working file: its operations are not pushed to the browser (nor the browser's to it), and both sessions write the
-  working file, so edit a model from one of them at a time.
+- **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index`
+  0-based, as `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the
+  session info and pushes a `revert` event. The body names the change as listed (`{"op": ..., "at": ...}`): when the
+  change at that index is another one by now (another tab undid an earlier change), it is a 409 and nothing changes.
+  A later change that depends on it refuses the revert with a 400 whose message names that change counting from 1
+  and whose `depends_on` is its 0-based index; nothing changes. An index the session does not have is a 404. (The
+  change list that offers it comes later.)
+- **Live updates.** The server pushes an event for every operation, undo, revert, session open, commit and discard,
+  so other tabs show changes without a reload. Items that are new or changed in the session are labelled green or
+  amber. An agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the
+  same working file: its operations are not pushed to the browser (nor the browser's to it), and both sessions write
+  the working file, so edit a model from one of them at a time.
 - **Attribute grid.** An owner's attributes are a grid: name, type, multiplicity, link, notes. Enter commits a cell
   and moves down, and Enter on the last row adds a row; Esc reverts a cell, and in the name of a new row that is
   still empty it removes the row (one operation). Pasting rows copied from a spreadsheet adds one attribute per

@@ -714,7 +714,7 @@ def test_revert_any_change(client, model_copy, monkeypatch):
     _workspace(client.app).run("update_element", {"el": store, "notes": "by an agent"}, actor="mcp:x")
     events = []
     monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
-    r = client.post(f"{API}/ops/0/revert")
+    r = _revert(client, 0)
     assert r.status_code == 200, r.text
     info = r.json()
     assert info["open"] and info["pending"] == 1 and info["undoable"] is False
@@ -725,7 +725,7 @@ def test_revert_any_change(client, model_copy, monkeypatch):
     saved = yaml.safe_load(_workspace(client.app).working_file.read_text())
     assert [op["actor"] for op in saved["ops"]] == ["mcp:x"]
     # the agent's change too
-    assert client.post(f"{API}/ops/0/revert").status_code == 200
+    assert _revert(client, 0).status_code == 200
     assert client.get(f"{API}/session").json()["pending"] == 0
 
 
@@ -738,9 +738,10 @@ def test_revert_refused_names_the_dependent_change(client, model_copy, monkeypat
     working = _workspace(client.app).working_file.read_text()
     events = []
     monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
-    r = client.post(f"{API}/ops/0/revert")
+    r = _revert(client, 0)
     assert r.status_code == 400
     assert r.json()["detail"].startswith("change 2 (update_element) depends on it: ")
+    assert r.json()["depends_on"] == 1
     assert events == []
     assert _workspace(client.app).working_file.read_text() == working
     assert client.get(f"{API}/session").json()["pending"] == 2
@@ -750,10 +751,38 @@ def test_revert_refused_names_the_dependent_change(client, model_copy, monkeypat
 def test_revert_unknown_index_404(client, model_copy):
     _open(client)
     _rename(client, _guid(model_copy, STORE), "Shop")
-    r = client.post(f"{API}/ops/1/revert")
+    r = client.post(f"{API}/ops/1/revert", json={"op": "update_element", "at": "2026-01-01T00:00:00"})
     assert r.status_code == 404
     assert "no change 1" in r.json()["detail"]
 
 
 def test_revert_without_session_409(client):
-    assert client.post(f"{API}/ops/0/revert").status_code == 409
+    r = client.post(f"{API}/ops/0/revert", json={"op": "update_element", "at": "2026-01-01T00:00:00"})
+    assert r.status_code == 409
+
+
+def _revert(client, index):
+    """Revert change ``index`` as the browser does: naming the change it lists there."""
+    entry = client.get(f"{API}/changes").json()[index]
+    return client.post(f"{API}/ops/{index}/revert", json={"op": entry["op"], "at": entry["at"]})
+
+
+def test_revert_of_a_change_that_moved_is_409(client, model_copy, monkeypatch):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    _rename(client, store, "Shed")
+    listed = client.get(f"{API}/changes").json()
+    client.post(f"{API}/ops/undo")  # another tab undid change 1 meanwhile; this one still lists it
+    _workspace(client.app).run("update_element", {"el": store, "notes": "agent"}, actor="mcp:x")
+    working = _workspace(client.app).working_file.read_text()
+    events = []
+    monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
+    r = client.post(f"{API}/ops/1/revert", json={"op": listed[1]["op"], "at": listed[1]["at"]})
+    assert r.status_code == 409
+    now = client.get(f"{API}/changes").json()[1]
+    assert r.json()["detail"] == f"change 1 is now update_element at {now['at']}; reload first"
+    assert events == [] and _workspace(client.app).working_file.read_text() == working
+    assert client.get(f"{API}/session").json()["pending"] == 2
+    # a body is required
+    assert client.post(f"{API}/ops/0/revert").status_code == 422

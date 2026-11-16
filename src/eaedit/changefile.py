@@ -36,6 +36,7 @@ def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
                 "args": dict(op.args),
                 "created": list(op.created),
                 **({"actor": op.actor} if op.actor else {}),
+                **({"author": op.author} if op.author else {}),
             }
             for op in session.log
         ],
@@ -81,6 +82,7 @@ def _read(path: str | Path) -> tuple[str | None, list[LoggedOp]]:
                     at if isinstance(at, datetime) else datetime.strptime(str(at), AT_FORMAT),
                     list(entry.get("created") or []),
                     entry.get("actor"),
+                    entry.get("author"),
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:
@@ -107,8 +109,9 @@ def _call(op: LoggedOp) -> tuple[dict, list[str]]:
 def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: str | None = None) -> list[OpResult]:
     """Run each logged operation on ``session`` with the clock fixed to its time and its GUIDs reproduced.
 
-    Rows record who made the change, so ``author``, else the change file's author, stands in for the session's
-    while it replays. A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the
+    Rows record who made the change, so an operation's own logged author, else ``author``, else the change file's
+    author, stands in for the session's while it replays; an operation that ran as someone other than the session's
+    author is logged with that author, so a later replay (a resume, a revert) keeps it. A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the
     session then runs without them from here on (it saves without the flag too), so the file replays as recorded.
     A flagged file turns them back on in a session that runs without them. Either switch needs a session with no
     operations yet. Operation lists carry no flag: set ``session.follow_ons`` first.
@@ -134,11 +137,13 @@ def replay(session: Session, source: str | Path | Iterable[LoggedOp], author: st
     for index, op in enumerate(ops, 1):
         clock, own_author = session.clock, session.author
         session.clock = lambda at=op.at: at
-        session.author = author or own_author
+        session.author = op.author or author or own_author
         try:
             args, queue = _call(op)
             session.queue_guids(queue)
             results.append(session.run(op.name, actor=op.actor, **args))
+            if session.author != own_author:
+                session.log[-1].author = session.author
         except Exception as exc:  # any failure, so the CLI's one-line error names the operation
             exc.add_note(f"in operation {index} ({op.name}) of the change file")
             raise

@@ -59,10 +59,11 @@ describe("keysFor", () => {
 });
 
 describe("revert", () => {
-  it("posts to the change's revert route", async () => {
+  it("posts to the change's revert route, naming the change as listed", async () => {
     const calls = mockFetch([[200, { open: true }]]);
-    await revert("m", 3);
+    await revert("m", { index: 3, op: "update_element", at: "2026-11-16T10:00:00" });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/models/m/ops/3/revert"]);
+    expect(calls[0].body).toEqual({ op: "update_element", at: "2026-11-16T10:00:00" });
   });
 });
 

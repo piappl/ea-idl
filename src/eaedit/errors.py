@@ -36,6 +36,17 @@ class InvalidOperationError(EaeditError, ValueError):
     pass
 
 
+class DependsOnError(InvalidOperationError):
+    """A revert refused because a later logged operation no longer applies without the reverted one.
+
+    ``depends_on``: that operation's index in the log (0-based, as ``Session.log`` and the UI's change list number
+    them); the message counts from 1 (``change <depends_on + 1> (<op>) depends on it: <reason>``)."""
+
+    def __init__(self, message: str, depends_on: int) -> None:
+        super().__init__(message)
+        self.depends_on = depends_on
+
+
 class CommitRefusedError(EaeditError):
     def __init__(self, issues: list) -> None:
         self.issues = issues

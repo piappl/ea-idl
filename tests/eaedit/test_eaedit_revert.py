@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from eacore.report import to_json
-from eaedit import InvalidOperationError, NotFoundError, Session
-from eaedit.changefile import load, replay
+from eaedit import DependsOnError, InvalidOperationError, NotFoundError, Session
+from eaedit.changefile import load, replay, save
 from eaedit.mcp.workspace import Config, Workspace
 from eaedit.resolve import find, guid_of
 
@@ -35,7 +35,7 @@ def _name(session, guid):
 
 
 def _state(session):
-    return (to_json(session.changes()), list(session.log), session.version, list(session.warnings))
+    return (to_json(session.changes()), list(session.log), list(session.warnings))
 
 
 @pytest.fixture
@@ -68,12 +68,16 @@ def test_revert_create_a_later_rename_needs_is_refused(path):
     guid = session.create_element(package=DATA, name="Fresh", type="Class").guid
     session.update_element(el=STORE, notes="unrelated")
     session.update_element(el=guid, name="Renamed")
-    working, before = session.working, _state(session)
-    with pytest.raises(InvalidOperationError, match=r"change 3 \(update_element\) depends on it: ") as exc:
+    working, before, version = session.working, _state(session), session.version
+    with pytest.raises(DependsOnError, match=r"change 3 \(update_element\) depends on it: ") as exc:
         session.revert(0)
+    assert isinstance(exc.value, InvalidOperationError)
+    assert exc.value.depends_on == 2  # 0-based, as the log and the API number changes
+    assert isinstance(exc.value.__cause__, NotFoundError)  # the dependent change's own error, chained
     assert guid in str(exc.value)
     assert session.working is working
     assert _state(session) == before
+    assert session.version > version  # never goes back: caches keyed on it stay sound
     assert _name(session, guid) == "Renamed"
     # the session still runs and undoes as before
     session.undo()
@@ -167,3 +171,51 @@ def test_workspace_revert_saves_working_file(path, tmp_path):
     saved = load(workspace.working_file)
     assert [(op.args, op.actor) for op in saved] == [({"el": STORE, "name": "Shop"}, "mcp:x")]
     workspace.discard()
+
+
+def test_revert_a_bug_in_a_later_op_restores_and_reraises(path, monkeypatch):
+    session = _open(path)
+    session.update_element(el=STORE, notes="a")
+    session.update_element(el=MESSAGE, notes="b")
+    working, before = session.working, _state(session)
+    import eaedit.changefile
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(eaedit.changefile, "replay", broken)
+    with pytest.raises(RuntimeError, match="a bug"):
+        session.revert(0)
+    assert session.working is working and _state(session) == before
+
+
+def test_revert_keeps_the_author_of_a_replayed_op(path, tmp_path):
+    session = _open(path)
+    session.update_element(el=STORE, notes="mine")
+    probe = _open(path)
+    probe.create_element(package=DATA, name="Theirs", type="Class")
+    # as apply_changes replays a change package: with the package's author
+    replay(session, list(probe.log), author="someone else")
+    guid = session.log[1].args["guid"]
+    assert session.log[0].author is None and session.log[1].author == "someone else"
+    session.revert(0)
+    assert session.log[0].author == "someone else"
+    row = session.working.resolve(find(session.working, guid))
+    assert row.values["attr_author"] == "someone else"
+    # kept in the change file, and resume (replay) prefers it
+    save(session, tmp_path / "w.yaml")
+    assert [op.author for op in load(tmp_path / "w.yaml")] == ["someone else"]
+    again = _open(path)
+    replay(again, tmp_path / "w.yaml")
+    assert again.working.resolve(find(again.working, guid)).values["attr_author"] == "someone else"
+
+
+def test_revert_takes_the_warnings_of_the_reverted_op_only(path):
+    session = _open(path)
+    session.update_attribute(attr=f"{STORE}.one", name="uno")  # warns link-followed
+    session.update_element(el=STORE, notes="x")
+    session.update_attribute(attr=f"{STORE}.optional_one", name="maybe")  # warns link-followed
+    assert len(session.warnings) == 2
+    later = [str(w) for w in session.warnings[1:]]
+    session.revert(0)
+    assert [str(w) for w in session.warnings] == later

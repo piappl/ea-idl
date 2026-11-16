@@ -297,6 +297,17 @@ class Refusal(BaseModel):
     detail: str
     #: For an edit outside the session's focus: GUIDs of the packages a wider focus would need (else empty).
     outside: list[str] = []
+    #: For a refused revert: the index (0-based, as ``GET changes`` numbers them) of the later change that depends on
+    #: the reverted one; None otherwise.
+    depends_on: int | None = None
+
+
+class RevertRequest(BaseModel):
+    """The change to revert as the caller lists it (``GET changes``): if the change at that index is no longer this
+    one (another tab undid or reverted one before it), the revert is refused (409) instead of taking back another."""
+
+    op: str
+    at: datetime
 
 
 class OpPreview(BaseModel):

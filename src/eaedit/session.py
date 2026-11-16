@@ -23,7 +23,15 @@ from eacore.records import Key, Record, RecordSet, Ref
 from eacore.report import render_text
 from eaedit import defaults, resolve
 from eaedit.catalogue import load_catalogues
-from eaedit.errors import CommitRefusedError, EditWarning, InvalidOperationError, NotFoundError, ScopeError
+from eaedit.errors import (
+    CommitRefusedError,
+    DependsOnError,
+    EaeditError,
+    EditWarning,
+    InvalidOperationError,
+    NotFoundError,
+    ScopeError,
+)
 from eaedit.ops import OPERATIONS, load_all, query
 from eaedit.scope import Scope
 
@@ -51,6 +59,9 @@ class LoggedOp:
     created: list[str] = field(default_factory=list)
     #: Who ran it (``"ui"``, ``"mcp:<client>"``); ``None`` when not recorded.
     actor: str | None = None
+    #: The author its rows record, when replay ran it as someone other than the session's author (a change package
+    #: applied with its own author); ``None`` means the session's. Replay prefers it.
+    author: str | None = None
 
 
 @dataclass
@@ -439,8 +450,10 @@ class Session:
         The operations after it are taken back too (their journals) and replayed with their logged times, GUIDs,
         resolved arguments and actors under the session's scope and follow-on rules; the operations before it stay
         as they ran. If a later operation no longer applies (it named what the reverted one created, say), this
-        raises ``InvalidOperationError("change <n> (<op>) depends on it: ...")`` with ``n`` counted from 1, and the
-        session is exactly as before: the same working copy, log, warnings and version."""
+        raises ``DependsOnError("change <n> (<op>) depends on it: ...")`` (an ``InvalidOperationError``) with ``n``
+        counted from 1 and ``depends_on`` the failing operation's 0-based index, chained to its own error; the session
+        is as before: the same working copy, log and warnings, and ``version`` bumped (it never goes back). Anything
+        other than an eaedit error (a bug) restores the session the same way and propagates unchanged."""
         from eaedit.changefile import replay  # the change file layer builds on this module
 
         if self._running is not None:
@@ -460,10 +473,11 @@ class Session:
             for number, op in enumerate(later, index + 2):
                 replay(self, [op])
         except BaseException as exc:
-            self.working, self.log, self._done, self.warnings, self.version, self._last_rid = saved
-            if op is None or not isinstance(exc, Exception):
+            self.working, self.log, self._done, self.warnings, _, self._last_rid = saved
+            self.version += 1
+            if op is None or not isinstance(exc, EaeditError):
                 raise
-            raise InvalidOperationError(f"change {number} ({op.name}) depends on it: {exc}") from None
+            raise DependsOnError(f"change {number} ({op.name}) depends on it: {exc}", number - 1) from exc
         self.version += 1  # already past the saved one (rollbacks and replays count); one more for the revert
         return reverted
 
