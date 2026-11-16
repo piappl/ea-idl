@@ -125,7 +125,7 @@ Notes:
   same; its follow-ons and warnings). It is one log entry, one undo and one revert; if any operation fails, none of
   them stays. What an inner operation decides itself (a default name, a free spot) is logged in its own `args`.
   Unknown operations, arguments that do not fit an operation, and a `batch` inside a batch are refused before
-  anything runs. Returns what each operation returned, in order (`OpResult.guid` is that list).
+  anything runs. Returns what each operation returned, in order, as `OpResult.results` (`OpResult.guid` is `None` for a batch).
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
   `update_element` takes `name`, `alias`, `notes`, `status`, `version`, `phase`, `scope`, `complexity`,
   `abstract`, `author`, `keywords`, `multiplicity`, `leaf`, `root`, `active`, `gentype` and `genlinks` (EA's
@@ -495,6 +495,148 @@ Automated tests cannot prove EA accepts the result. Check once by hand:
 `eaedit-mcp` serves a model to an agent over MCP: exploration, focused sessions, previews, commit or a reviewable
 change package. See [MCP.md](./MCP.md).
 
+## Text notation
+
+A package or a diagram can be read and edited as text in a pydantic-style Python notation, 1:1 with the model. The
+names are the model's own (type names stay `string` and `long`, tag names stay `min_items`; nothing is translated to
+Python types). The text is parsed with Python's `ast`, so errors come with an exact line and column. The code is
+`eaedit.text` (`render`, `parse`, `plan`, `notation`, `names`, `profile`); the [text API](#text-api) and the
+[browser's text view](#text-views) sit on it, and it works the same from a script:
+
+```python
+from eaedit.text import batch_ops, build_package, fingerprints, format_text, parse, plan, profile_for
+
+built = build_package(session, "Model::core::data")   # a package (qualified name or GUID)
+text, base = format_text(built), fingerprints(built)
+parsed = parse(edited_text, profile_for(session))     # .model, .errors
+result = plan(session, "package", "Model::core::data", parsed.model, base)   # runs nothing
+session.batch(ops=batch_ops(result.items))            # the items without a conflict, as one operation
+```
+
+Two scopes:
+
+- **Package text:** everything the package owns (classes, attributes, notes, stereotypes, tags). Package notes are the
+  leading docstring. New classes are created in that package and placed on no diagram.
+- **Diagram text:** the elements the diagram shows, grouped by owning package under section markers
+  `# %% core.data` (the dotted package path below the model root, or from the root when two packages would share
+  one). Diagram notes are the leading docstring. A new class goes into its section's package and is placed on the
+  diagram. A class that exists in the section's package but is not on the diagram is an error ("drag it on, or
+  rename"). The first comment line (`# package core.data «DataModel» (DataElement implied)`,
+  `# diagram X in core.data`) is information only.
+
+### Notation
+
+| Text | Model |
+|---|---|
+| `"""..."""` at top | package notes (package text) / diagram notes (diagram text) |
+| `class X(Struct):` | class with a kind stereotype; the kind words come from the active profile (IDL: `Struct`, `Union`, `Enum`, `Map`) |
+| `class X(Base):` | generalization to `Base`; the kind is omitted when it is inherited from `Base` |
+| `class X:` | plain class (no kind), e.g. in models without IDL |
+| `class X(Enumeration):`, `class X(DataType):` | an element of that EA type, written as the first base |
+| `"""..."""` after a header | class notes |
+| `a: T` / `a: T \| None` / `a: list[T]` / `a: conlist(T, min_items=1, max_items=5)` | multiplicity 1 / 0..1 / 0..* / 1..5 |
+| `"""..."""` on the line after an attribute | attribute notes |
+| `a: T = 5` | attribute initial value |
+| `a: T = Field(k=v)` | attribute tagged values (`default=` for the initial value) |
+| `a: Annotated[T, stereotype("x")]` | attribute stereotypes (the multiplicity goes inside: `Annotated[list[T], stereotype("x")]`) |
+| `X = string` / `X = Annotated[string, Field(min_items=3)]` | typedef / typedef with tags (`stereotype("x")` goes in the `Annotated` too) |
+| `@stereotype("collapse")` | extra stereotypes on a class (short name when unambiguous, else the full `Profile::Name`) |
+| `@tags(k=v)` | class tagged values |
+| enum literal: bare `NAME`, or `NAME = 3` | literal / literal with value |
+| `del X` | delete class `X` from the model |
+| `# read-only: Activity Process «Foo»` | a stub line (below) |
+| `# %% core.data` | the start of a package's section in a diagram text |
+
+Values are the model's text: a number in its canonical form is written bare (`= 5`, `min_items=1`), so is a name
+(also dotted, e.g. an enum literal as initial value), anything else is a string, and an unset tag value is `None`. A
+tag whose name is not a Python name (or is `default`, on an attribute) goes in `**{"my tag": "v"}`.
+
+Types and bases come in three forms:
+
+- **Bare** (`Identifier`, `L7.Message`): a reference, resolved by the [name rules](#rules). A bare name that names no
+  element is type text the model does not define (`string`, `long`).
+- **Quoted with `::`** (`"Model::core msg::Message"`): a reference by EA qualified name, used where a dotted path
+  would need a part that is not a Python name.
+- **Any other quoted text** (`"unsigned long"`, `"Identifier"`): raw type text, linked to nothing, even where it
+  names an element. The renderer quotes type text that is not linked to a classifier whenever written bare it would
+  resolve to an element, so the forms never overlap.
+
+Words the notation uses itself (`Annotated`, `Field`, `conlist`, `list`, `stereotype`, `tags`, `None`, the element
+words and the profile's kind words) are never written bare as a name: an element called so is written dotted
+(`pkg.Field`) or by qualified name. An element whose own name is not a Python name (or one of whose attributes is
+not) is not declared by the text but listed as a stub.
+
+**Stubs.** Elements the notation does not cover (activities, parts, notes, any element type but Class, Enumeration
+and DataType, nested elements, child packages) are listed as comment lines
+`# read-only: <Type> <name> «stereotypes»`, so that the text is complete but cannot edit them. Leaving a stub line
+out changes nothing; a stub line the model does not have is an error.
+
+### Rules
+
+- **Implied stereotypes.** Stereotypes the profile implies are not written: inside a package with the stereotype
+  `NAFv4-Core::DataModel`, `NAFv4-Core::DataElement` is implied. A class's kind word stands for its kind stereotype
+  (IDL `Struct` = `IDL::idlStruct`). Parsing adds both back, so a new `class X(Struct):` in a NAF data package gets
+  `DataElement` and `idlStruct`. The kind words, the implied rules and the typedef and enum stereotypes are data in
+  the catalogue (a `text:` section of a catalogue entry with `kind_words`, `implied`, `typedef_stereotypes` and
+  `enum_stereotypes`), and the defaults eaedit ships are in `src/eaedit/catalogue/data/text.yaml`; a session's own
+  catalogues are merged over them. A kind word whose stereotype no loaded catalogue knows is dropped, so a model
+  without IDL reads `Struct` as an ordinary name.
+- **Round trip.** Rendering any package or diagram and parsing it back plans nothing; this is tested for every
+  package of `tests/data/nafv4.qea`. What the notation does not carry stays as it is while its text item is
+  unchanged: an enum literal's type, an attribute's classifier link (a changed type text is resolved again), a
+  typedef's `Parent=`/`Implements=` origin, the order of stereotypes and tags. Empty and unset notes and initial
+  values read the same.
+- **Attribute order** in the text is the attribute order in the model; reordering lines reorders the attributes.
+- **Name resolution.** A bare name means the element of that name in the text's own package (the section's), else
+  the one element of that name in the model. Where there are several, the text must use the dotted package path (the
+  shortest that names exactly one element, e.g. `L7.Message` against `core.message.Message`; the test model has
+  both). The renderer writes that form itself; the planner reports an unknown or ambiguous name as an error at its
+  position. Only classifiers are accepted as bases and as linked types. A type name no element has is kept as type
+  text, with a warning (a typo shows up that way).
+- **Missing classes are left alone.** A class the text leaves out stays in the model; only `del X` deletes one
+  (`del X` of a name the package does not hold, or one that is also declared, is an error). **Missing attributes
+  are deleted**, and so are missing enumeration literals.
+- **Rename pairing.** A rename in the text must not become delete + create (GUID, notes and connectors would be
+  lost). Of the classes and typedefs of a package that the text leaves out and the new ones it adds, a pair at the
+  same position (else the only one of each) is planned as a rename (`update_element(name=)`, with the follow-on
+  below). Within a class, a removed and an added attribute (or literal) at the same position are planned as a rename
+  of the attribute. The plan item carries a flip the user can turn on: a **class** pair then becomes add-only (the
+  new class is created and the old one stays, since only `del X` deletes a class; "as new class (old stays)"), an
+  **attribute** pair becomes delete + add ("as delete + add"). When a class is renamed, the attributes typed by its
+  old name as text only (no classifier) are offered as one more item, `retype`, on by default; flipping it leaves
+  them as they are. Attributes typed by classifier follow by eaedit's own rename follow-on (see
+  [Operations](#operations)).
+- **Stereotype default tags.** A tag that one of the element's stereotypes defines and that is empty is not written
+  in the text (EA adds those itself). Removing a tag a stereotype defines leaves it unset on the element (`set_tag`
+  with no value) instead of deleting it; any other removed tag is deleted.
+- **Conflicts.** The text carries the model state it was loaded from (`base`: a fingerprint per item, from
+  `fingerprints`). A text item equal to its loaded version is not planned, whatever the model did since. An item
+  changed in the text whose model item also changed since (or was deleted or renamed since; the notes too) is a
+  conflict: it is planned as nothing and listed. A rename in the text of a class changed in the model since is one
+  too. Apply runs everything that is not in conflict as one operation and refuses the rest. The text to go on with
+  shows the model as it is now, except that each refused item stays as the user wrote it, with its old base, so it
+  is refused again until it is edited against the new model.
+- **Errors stop everything.** A text with any error (syntax, an unknown or ambiguous name, a stub the model does not
+  have, a changed element type, ...) plans nothing, since a partly read text would delete the attributes it lost.
+
+### Text API
+
+The routes are under `/api/models/{model}/text/{scope}/{guid}` (`scope` is `package` or `diagram`, `guid` the
+package's or diagram's GUID; the token and `X-Eaedit` rules are those of the [Browser UI](#browser-ui)).
+
+| Route | Does |
+|---|---|
+| `GET` | `{text, base, scope, target}`: the text and its fingerprints, from the session's working copy when one is open. |
+| `POST .../plan` | Body `{text, base, flips}`; answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items) and the warnings. Runs nothing. |
+| `POST .../apply` | Same body; plans again under the lock and runs every item without a conflict as ONE `batch` operation (actor `ui`: one undo, one revert). Needs a session (409 `no session`; the browser opens one on the package). |
+
+The apply answers `{applied, conflicts, outcome, created, text, model_text, base}`: `applied` the plan items that
+ran, `outcome` the batch's (as `POST ops`; `null` when nothing was left to run), `created` the classes and typedefs
+created, `model_text` the model's text after the apply, `text` the same with each refused item as the request had it,
+and `base` to edit on (a refused item keeps the base the request had). A text with errors is a 400 whose body has a
+`detail` summary and `errors`; an operation eaedit refuses (a focus refusal, say) is a 400 as for `POST ops`, with no
+`errors`.
+
 ## Browser UI
 
 `eaedit serve` opens a model in the browser: a lazy model tree, a properties panel, diagram views and editing of the
@@ -560,9 +702,11 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   refused with a message and nothing is taken back.
 - **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index`
   0-based, as `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the
-  session info and pushes a `revert` event. The body names the change by the `serial` `GET changes` lists for it
-  (`{"serial": 7}`): when the change at that index is another one by now (another tab undid or reverted an earlier
-  change, even one with the same name and time), it is a 409 and nothing changes.
+  session info and pushes a `revert` event. The body names the change by the `serial` and the `session_id` `GET changes` lists for it
+  (`{"serial": 7, "session_id": "..."}`): a session id names a session until a commit or discard ends it (the next
+  one numbers its serials from 1 again, and is another id), so a list from an earlier session cannot revert in a later
+  one. When the session is another one, or the change at that index is another one by now (another tab undid or
+  reverted an earlier change, even one with the same name and time), it is a 409 and nothing changes.
   A later change that depends on it refuses the revert with a 400 whose message names that change counting from 1
   and whose `depends_on` is its 0-based index; nothing changes. An index the session does not have is a 404.
   `GET /api/models/{model}/changes` lists the session's changes (index, serial, op, summary, actor, time, what they
@@ -631,6 +775,32 @@ Ctrl/Cmd+Z undoes it.
   with the default settings and a `notice` (`DiagramView.notice`) saying why. A change pushes a `view` event.
 - **Scope.** A diagram edit the session's focus refuses (an element dropped from another package, say) asks whether
   to widen the focus to the named packages, and on yes widens it and runs the operation once more.
+
+### Text views
+
+A package or a diagram can be edited as text in the [notation](#text-notation) above. "Open package text" in a
+package's properties opens its text, and "Diagram text" in the header of a canvas diagram's group opens the shown
+diagram's, each in a tab of its own (`<name> · text`).
+
+- The text is in a Monaco editor (Python highlighting) bundled with the app: nothing is loaded from the network, so
+  it works offline. It loads with the first text opened, as a chunk of its own.
+- Beside the editor, "Changes from text" shows what Apply would do, planned by the server a moment after each edit
+  (`POST .../plan`): the planned items (added, changed and deleted marked differently), the errors (also as markers
+  in the editor, at their position), warnings and conflicts, and a cheat sheet of the notation. Nothing is synced
+  live: the text is applied only on **Apply** or **Ctrl/Cmd+Enter** (in the editor or the panel), as one change of
+  the session (one undo). Apply is disabled while there is an error or nothing to apply. The session opens on the
+  package (for a diagram text, the diagram's package), and the focus widens on a yes, as for any edit. The result
+  line says what was applied and, for new classes, that they were placed on the diagram (diagram text) or can be
+  dragged from the tree onto one (package text).
+- A rename pair shows a button for its flip ("as new class (old stays)", "as delete + add", "as rename", "turn
+  off"/"turn on"): it plans the text the other way.
+- **Reload** throws the edits away and loads the model's text. A text without edits follows the model: a change by
+  another actor, an undo or a reconnect reloads it. Over an edited text the panel only says "model changed; Reload
+  to see it"; the edits stay, and Apply reports what changed under them as conflicts.
+- Conflicts are not applied, and the editor keeps the user's text for them (the rest shows the model as it is now);
+  the panel says how many items were not applied and that Reload shows the model's version.
+- A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. Reloading
+  the page discards the edits.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.

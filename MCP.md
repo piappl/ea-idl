@@ -121,8 +121,13 @@ Session:
   names it `New<label><n>` (first number unused among the package's elements) and logs that name. `add_note`
   (`diagram`, `text`, `rect` or `at`) adds a note to a diagram. See [EAEDIT.md](./EAEDIT.md#operations).
 - Several edits as one: `edit(op="batch", args={"ops": [{"op": ..., "args": {...}}, ...]})` runs them in order as
-  one operation (one undo, one revert; if one fails, none stays) and replies `ok` with each one's result. A batch
-  cannot hold another batch. See [EAEDIT.md](./EAEDIT.md#operations).
+  one operation (one undo, one revert; if one fails, none stays) and replies `ok` with each one's result (the GUIDs
+  the operations returned, in order: `OpResult.results`, which is set only for a batch). A batch cannot hold
+  another batch. See [EAEDIT.md](./EAEDIT.md#operations).
+- `update_element` also takes `genlinks` (EA's `Parent=X;` / `Implements=X;` text, the aliased type of an IDL
+  typedef). Renaming an element with it (`name=`) sets the type text of every attribute typed by it (its classifier)
+  to the new name inside the same operation, with a `type-followed` warning in the reply; attributes typed by name
+  only are left as they are.
 - `undo`: take back the last edit. `discard`: drop the session.
 - `preview`: what would change per package, warnings and new integrity issues; optionally changed diagrams as text
   (each diagram's first page; its `… N more` line names the `diagram(id=..., page=2)` call for the rest) and the IDL
@@ -150,6 +155,10 @@ its own last edit. The `undo` tool takes back the last
 operation whoever ran it; only the UI's undo is limited to its own. The UI can also revert any one change,
 an agent's included (`Workspace.revert`, [EAEDIT.md](./EAEDIT.md#browser-ui)): the working file is rewritten without
 it.
+
+Each session has an id (`Session.session_id`, saved in the working file's header and kept by a resume, a refocus and a
+revert; a commit or discard ends it). A change is named by its serial together with it, since a new session numbers
+its serials from 1 again; the UI's revert sends both, and refuses a serial from another session.
 
 Nothing is written to the model except by `commit` and by the commit that follows `apply_changes`.
 
