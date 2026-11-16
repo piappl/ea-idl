@@ -3,14 +3,24 @@ import type { Selection } from "../../state";
 import {
   cardText,
   Field,
+  FieldError,
   NotesBox,
   StereotypeChips,
   sameCard,
   Tags,
   TextField,
+  useAction,
   useOp,
 } from "../fields";
-import { DeleteFromModel, focusOf, ItemLink, lastName, SeparateToggle, text } from "./shared";
+import {
+  DeleteFromModel,
+  focusOf,
+  ItemLink,
+  lastName,
+  type Run,
+  SeparateToggle,
+  text,
+} from "./shared";
 
 /** A connector end's multiplicity: the attribute parser and messages; sent as EA's card text. */
 function CardField({
@@ -36,6 +46,27 @@ function CardField({
         return "error" in c ? Promise.reject(new Error(c.error)) : save(c.card);
       }}
     />
+  );
+}
+
+/**
+ * "Create attribute": the attribute this association stands for, on its source (eaedit `add_attribute_for`: named
+ * after the target role, else the target in lowerCamel; typed by the target; the role set to its name). One op.
+ */
+function CreateAttribute({ conn, run }: { conn: string; run: Run }) {
+  const action = useAction();
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="link"
+        onClick={() => void action.run(() => run("add_attribute_for", { conn }))}
+      >
+        Create attribute
+      </button>
+      <FieldError error={action.error} />
+    </>
   );
 }
 
@@ -101,7 +132,10 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
             </ItemLink>
           </span>
         ) : (
-          <span className="muted">no matching attribute</span>
+          <span>
+            <span className="muted">no matching attribute</span>
+            {d.type === "Association" && <CreateAttribute conn={d.guid} run={run} />}
+          </span>
         )}
       </Field>
       <Field label="Stereotypes">

@@ -183,6 +183,16 @@ def _free_rect(session, diagram: Ref, kind: str | None) -> Rect:
     return left, top, left + width, top + height
 
 
+def _rect_at(at: Sequence[int], kind: str | None) -> Rect:
+    """A rectangle of the default size for ``kind`` with its top left at point ``at``."""
+    try:
+        left, top = (int(v) for v in at)
+    except (TypeError, ValueError):
+        raise InvalidOperationError(f"a point is (left, top), not {at!r}") from None
+    width, height = _SIZES.get(kind, _SIZE)
+    return check_rect((left, top, left + width, top + height))
+
+
 def _free_slot(session, diagram: Ref, outer: Rect) -> Rect | None:
     """A Part-sized spot inside ``outer`` clear of every object, left to right then wrapping; None if full."""
     width, height = _SIZES["Part"]
@@ -304,7 +314,13 @@ def _show_links(session, diagram: Ref, element: Ref) -> None:
 
 
 @operation("place")
-def place(session, diagram: str, element: str, rect: Sequence[int] | None = None) -> str:
+def place(
+    session, diagram: str, element: str, rect: Sequence[int] | None = None, at: Sequence[int] | None = None
+) -> str:
+    """Show ``element`` on ``diagram`` at ``rect``; ``at`` (left, top) instead takes the default size for its kind;
+    neither: eaedit's free spot (a free slot inside its owner's shape, else right of the diagram's objects)."""
+    if rect is not None and at is not None:
+        raise InvalidOperationError("pass rect or at, not both")
     record = _diagram(session, diagram)
     this = Ref("t_diagram", record.key)
     target = _element(session, element)
@@ -312,6 +328,8 @@ def place(session, diagram: str, element: str, rect: Sequence[int] | None = None
     objects = diagram_objects(session, this)
     kind = _style_kind(target, record.values.get("attr_diagram_type"))
     owner = _owner_object(session, this, target)
+    if at is not None:
+        rect = _rect_at(at, target.values.get("attr_object_type"))
     slot = _free_slot(session, this, from_ea(owner.values)) if rect is None and owner is not None else None
     if slot is not None:
         wanted = slot
@@ -357,17 +375,20 @@ def create_and_place(
     stereotypes: Sequence[str] = (),
     rect: Sequence[int] | None = None,
     guid: str | None = None,
+    at: Sequence[int] | None = None,
 ) -> str:
     """An element created in ``package`` and placed on ``diagram`` as one operation: one log entry, one undo.
 
     ``stereotypes`` are applied in order (the first one as ``create_element`` takes it, so it can decide the type);
-    ``rect`` None places it in eaedit's free spot, as ``place`` does. Returns the element's GUID."""
+    ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot). Returns the element's GUID."""
+    if rect is not None and at is not None:
+        raise InvalidOperationError("pass rect or at, not both")
     _diagram(session, diagram)  # refused before anything is created
     first = stereotypes[0] if stereotypes else None
     element = create_element(session, package=package, name=name, stereotype=first, type=type, guid=guid)
     for extra in stereotypes[1:]:
         add_stereotype(session, element, extra)
-    place(session, diagram, element, rect=rect)
+    place(session, diagram, element, rect=rect, at=at)
     return element
 
 

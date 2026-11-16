@@ -3,8 +3,10 @@ import { Controls, ReactFlow, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { IDockviewPanelProps } from "dockview-react";
 import {
+  type DragEvent,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -16,11 +18,26 @@ import {
   diagramSvgPath,
   errorMessage,
   getDiagram,
+  getToolbox,
+  getTree,
   loadError,
+  type Tool,
 } from "../api/client";
 import { Confirm, flash, messageOf, useOp } from "../panels/fields";
 import { type Selection, useUi } from "../state";
 import { bundleConnectors, bundleLines, pairKey } from "./bundle";
+import {
+  cancelTool,
+  clickWithTool,
+  createOp,
+  ELEMENT_DRAG,
+  type Hit,
+  handleOp,
+  IDLE,
+  pickTool,
+  placeAt,
+  type ToolState,
+} from "./connect";
 import { edgeTypes, type LineEdge, Markers, type Rect } from "./edges";
 import {
   type Drag,
@@ -36,6 +53,7 @@ import {
   pressLag,
 } from "./edit";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
+import { Hint, Toolbox } from "./Toolbox";
 import { useViewSettings } from "./viewSettings";
 
 const BEND = 22; // px between connectors of one pair drawn separately...
@@ -53,6 +71,8 @@ function build(
   selection: Selection | null,
   moved: Record<string, XY>,
   editable: boolean,
+  /** The element picked as a connector tool's source (drawn with a dashed outline). */
+  source: string | null,
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
   const rects = new Map<string, Rect>();
@@ -76,6 +96,7 @@ function build(
       data: { obj },
       selected: obj.element !== null && selection?.guid === obj.element,
       draggable: editable && obj.element !== null,
+      className: source !== null && obj.element === source ? "dg-source" : undefined,
       connectable: false,
     };
   });
@@ -115,6 +136,11 @@ function build(
   return { nodes, edges, perPair };
 }
 
+const lastSegment = (q: string) => q.split("::").pop() ?? q;
+
+/** Fit-view padding on an editable diagram: the toolbox (150 px at 10 px from the left) keeps its strip. */
+const FIT_EDITABLE = { top: "5%", right: "5%", bottom: "5%", left: "170px" } as const;
+
 /** Text fields keep their own keys (Del, Backspace, Esc). */
 const typing = (t: EventTarget | null) => {
   const el = t as { tagName?: string; isContentEditable?: boolean } | null;
@@ -133,6 +159,9 @@ type Menu = {
   /** A diagram note: "Hide" deletes it unless another diagram shows it. */
   note: boolean;
 };
+
+/** A connector being drawn from a → handle: its source, and the line's ends in canvas px. */
+type Link = { source: Hit; x0: number; y0: number; x: number; y: number };
 
 function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const select = useUi((s) => s.select);
@@ -173,9 +202,26 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     () => (drag ? { ...placed, [drag.node]: dragShown(drag) } : placed),
     [placed, drag],
   );
+  // the toolbox tool in use, and a connector being drawn from a shape's → handle
+  const [tool, setTool] = useState<ToolState>(IDLE);
+  const [link, setLinkState] = useState<Link | null>(null);
+  const linkRef = useRef<Link | null>(null);
+  const setLink = useCallback((l: Link | null) => {
+    linkRef.current = l;
+    setLinkState(l);
+  }, []);
+  const toolbox = useQuery({
+    queryKey: ["toolbox", model, view.guid],
+    queryFn: ({ signal }) => getToolbox(model, view.guid, signal),
+    enabled: editable,
+  });
+
+  // an editable diagram leaves room on the left for the toolbox
+  const fit = { padding: editable ? FIT_EDITABLE : 0.05, maxZoom: 1 };
+  const source = tool.step === "source" ? tool.source.element : null;
   const { nodes, edges, perPair } = useMemo(
-    () => build(view, settings.separate, selection, moved, editable),
-    [view, settings, selection, moved, editable],
+    () => build(view, settings.separate, selection, moved, editable, source),
+    [view, settings, selection, moved, editable, source],
   );
   const objOf = useCallback(
     (id: string) => nodes.find((n) => n.id === id)?.data.obj ?? null,
@@ -200,6 +246,146 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     },
     [run],
   );
+
+  /** Run one op; its result's GUID, or null when refused (the reason goes to the status bar). */
+  const runOne = useCallback(
+    async (o: PlannedOp) => {
+      try {
+        return (await run(o.op, o.args)).guid ?? null;
+      } catch (e) {
+        flash(messageOf(e));
+        return null;
+      }
+    },
+    [run],
+  );
+
+  /** The shape a node shows, for a tool or the handle: null for a dangling object. */
+  const hitOf = useCallback(
+    (id: string | null | undefined): Hit | null => {
+      const obj = id ? objOf(id) : null;
+      return obj?.element ? { element: obj.element, note: obj.kind === "Note" } : null;
+    },
+    [objOf],
+  );
+
+  /** A diagram point from a screen point. */
+  const toDiagram = (x: number, y: number): XY =>
+    flow.current?.screenToFlowPosition({ x, y }) ?? { x: 0, y: 0 };
+
+  /** An element or note tool used at `at`: create it there, select it, and put the user in its name or text. */
+  const create = async (t: Tool, at: XY) => {
+    const pkg = typeof t.args.package === "string" ? t.args.package : null;
+    let names = new Set<string>();
+    if (pkg) {
+      try {
+        // the package's names as they are now (not a cached tree that may lag an edit in another tab)
+        const kids = await qc.fetchQuery({
+          queryKey: ["tree", model, pkg],
+          queryFn: ({ signal }) => getTree(model, pkg, signal),
+          staleTime: 0,
+        });
+        names = new Set(kids.map((k) => k.name ?? ""));
+      } catch (e) {
+        flash(messageOf(e));
+        return;
+      }
+    }
+    const guid = await runOne(createOp(t, at, names));
+    if (!guid) return;
+    await refresh();
+    select({
+      guid,
+      kind: "element",
+      diagram: view.guid,
+      focus: t.kind === "note" ? "text" : "name",
+    });
+  };
+
+  /** Create one connector (or note link); the new connector is selected. */
+  const connect = async (o: PlannedOp) => {
+    const guid = await runOne(o);
+    if (!guid) return;
+    await refresh();
+    select({ guid, kind: "connector", diagram: view.guid });
+  };
+
+  /** A click on the canvas (`node`: the shape clicked, if any) while a tool is in use. */
+  const clickTool = (node: string | null, e: ReactMouseEvent) => {
+    const r = clickWithTool(tool, hitOf(node), toDiagram(e.clientX, e.clientY));
+    setTool(r.state);
+    if (r.action?.kind === "create") void create(r.action.tool, r.action.at);
+    else if (r.action?.kind === "connect") void connect(r.action.op);
+  };
+
+  // Esc puts the tool down or drops the connector being drawn
+  const busy = tool.step !== "idle" || link !== null;
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setTool(cancelTool());
+      setLink(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, setLink]);
+
+  // the → handle being dragged: a dashed line follows the pointer; the release over a shape connects
+  const linking = link !== null;
+  useEffect(() => {
+    if (!linking) return;
+    const move = (e: PointerEvent) => {
+      const l = linkRef.current;
+      const box = wrap.current?.getBoundingClientRect();
+      if (l && box) setLink({ ...l, x: e.clientX - box.left, y: e.clientY - box.top });
+    };
+    const up = (e: PointerEvent) => {
+      const l = linkRef.current;
+      setLink(null);
+      if (!l) return;
+      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest(".react-flow__node");
+      const o = handleOp(l.source, hitOf(under?.getAttribute("data-id")), e.shiftKey);
+      if (o) void connect(o);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  });
+
+  const startLink = (node: string, e: ReactPointerEvent) => {
+    const hit = hitOf(node);
+    const box = wrap.current?.getBoundingClientRect();
+    if (!hit || !box) return;
+    const h = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x0 = h.left + h.width / 2 - box.left;
+    const y0 = h.top + h.height / 2 - box.top;
+    setLink({ source: hit, x0, y0, x: x0, y: y0 });
+  };
+  // the shapes get a stable callback (the canvas edit context is memoised); it calls this render's startLink
+  const startLinkRef = useRef(startLink);
+  startLinkRef.current = startLink;
+
+  /** An element dragged from the tree: placed where it is dropped, or selected when the diagram shows it. */
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const guid = e.dataTransfer.getData(ELEMENT_DRAG);
+    if (!guid || !editable) return;
+    e.preventDefault();
+    const shown = view.objects.find((o) => o.element === guid);
+    if (shown) {
+      select({ guid, kind: "element", diagram: view.guid, placement: shown.duid ?? undefined });
+      return;
+    }
+    const at = placeAt(toDiagram(e.clientX, e.clientY));
+    void (async () => {
+      if (!(await runOne({ op: "place", args: { diagram: view.guid, element: guid, at } }))) return;
+      await refresh();
+      select({ guid, kind: "element", diagram: view.guid });
+    })();
+  };
 
   // Esc while dragging puts the shape back; the rest of that drag (and its release) does nothing
   const dragging = drag !== null;
@@ -262,8 +448,22 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
               }
             },
             pickAttribute: (attribute) => select({ guid: attribute, kind: "attribute" }),
+            toolInUse: tool.step !== "idle",
+            startLink: (node, e) => startLinkRef.current(node, e),
+            showRelated: (node) => {
+              const obj = objOf(node);
+              if (obj?.element) {
+                select({
+                  guid: obj.element,
+                  kind: "element",
+                  diagram: view.guid,
+                  placement: obj.duid ?? undefined,
+                  focus: "related",
+                });
+              }
+            },
           },
-    [editable, renaming, objOf, runAll, select],
+    [editable, renaming, objOf, runAll, select, tool.step, view.guid],
   );
 
   const pickNode = (node: ObjectNode): Selection => {
@@ -339,6 +539,13 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
             setMenu(null);
           }
         }}
+        onDragOver={(e) => {
+          if (editable && e.dataTransfer.types.includes(ELEMENT_DRAG)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }
+        }}
+        onDrop={onDrop}
       >
         <Markers />
         <ReactFlow<ObjectNode, LineEdge>
@@ -346,7 +553,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          nodesDraggable={editable}
+          nodesDraggable={editable && tool.step === "idle"}
           nodesConnectable={false}
           nodesFocusable={false}
           edgesFocusable={false}
@@ -362,11 +569,21 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           minZoom={0.1}
           maxZoom={4}
           fitView
-          fitViewOptions={{ padding: 0.05, maxZoom: 1 }}
-          onPaneClick={() => select({ guid: view.guid, kind: "diagram" })}
-          onNodeClick={(_, node) => select(pickNode(node))}
+          fitViewOptions={fit}
+          onPaneClick={(e) =>
+            tool.step !== "idle" ? clickTool(null, e) : select({ guid: view.guid, kind: "diagram" })
+          }
+          onNodeClick={(e, node) =>
+            tool.step !== "idle" ? clickTool(node.id, e) : select(pickNode(node))
+          }
           onInit={(instance) => {
             flow.current = instance;
+            // the fitted view on whole screen pixels: shapes drawn crisp, and a drag by whole pixels moves a
+            // shape by exactly that much (a fractional offset would put it a pixel short)
+            void instance.fitView(fit).then(() => {
+              const v = instance.getViewport();
+              void instance.setViewport({ x: Math.round(v.x), y: Math.round(v.y), zoom: v.zoom });
+            });
           }}
           onNodeDragStart={(_, node) => {
             const obj = node.data.obj;
@@ -422,6 +639,27 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
         >
           <Controls showInteractive={false} />
         </ReactFlow>
+        {editable && toolbox.data && (
+          <Toolbox
+            toolbox={toolbox.data}
+            state={tool}
+            pick={(t) => {
+              setLink(null);
+              setTool((s) => pickTool(s, t));
+            }}
+          />
+        )}
+        {editable && toolbox.error && (
+          <div className="dg-toolbox dg-tool-warn" role="alert">
+            Toolbox: {messageOf(toolbox.error)}
+          </div>
+        )}
+        {editable && <Hint state={tool} packageName={lastSegment(view.package)} />}
+        {link && (
+          <svg className="dg-link-line" aria-hidden="true">
+            <line x1={link.x0} y1={link.y0} x2={link.x} y2={link.y} />
+          </svg>
+        )}
         {menu && (
           <div className="dg-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
             <button

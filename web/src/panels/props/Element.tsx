@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { type Details, getDiagram } from "../../api/client";
+import { type Details, type DiagramView, getDiagram } from "../../api/client";
 import { useUi } from "../../state";
 import {
   Field,
+  FieldError,
   NotesBox,
   Section,
   SelectField,
   StereotypeChips,
   Tags,
   TextField,
+  useAction,
   useOp,
 } from "../fields";
 import { KindIcon } from "../KindIcon";
@@ -51,7 +53,7 @@ function KindSelect({
   );
 }
 
-/** Elements joined to this one by connectors that the open diagram does not show (read-only for now). */
+/** Elements joined to this one by connectors that the open diagram does not show; "Show" places one there. */
 function RelatedOffDiagram({ d }: { d: Details }) {
   const model = useUi((s) => s.model);
   const diagram = useUi((s) => s.selection?.diagram ?? s.activeDiagram);
@@ -65,7 +67,7 @@ function RelatedOffDiagram({ d }: { d: Details }) {
   const rows = d.related.filter((r) => !shown.has(r.guid));
   if (rows.length === 0) return null;
   return (
-    <>
+    <div className="related-off">
       <Section title="Related, not on this diagram" />
       {rows.map((r) => (
         <div key={r.guid} className="rel">
@@ -76,8 +78,29 @@ function RelatedOffDiagram({ d }: { d: Details }) {
           <span className="muted">
             {r.connectors} connector{r.connectors > 1 ? "s" : ""} · {r.package}
           </span>
+          {view.editable && view.packages.length > 0 && (
+            <ShowOnDiagram view={view} element={r.guid} />
+          )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** "Show": the element placed on the diagram where eaedit finds room (one `place`, no rect). */
+function ShowOnDiagram({ view, element }: { view: DiagramView; element: string }) {
+  const run = useOp(view.packages);
+  const action = useAction();
+  return (
+    <>
+      <button
+        type="button"
+        className="rel-show"
+        onClick={() => void action.run(() => run("place", { diagram: view.guid, element }))}
+      >
+        Show
+      </button>
+      <FieldError error={action.error} />
     </>
   );
 }

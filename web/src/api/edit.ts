@@ -57,20 +57,20 @@ const packageNames = (model: string, guids: string[]) =>
 const focusList = (focus: string | string[]) => (typeof focus === "string" ? [focus] : focus);
 
 /**
- * Run one op. With no session open, open one (connected policy, focus = `defaultFocus`: the package(s) of the
- * edited item) and retry exactly once. Refused as outside the session's focus (the server names the packages):
- * `ask` whether to widen the focus to them; on yes, refocus (keeping the policy and the changes) and retry once.
- * Any other error, a declined widening, and a second refusal surface as ApiError.
+ * `call` in the session (opened first when there is none: connected policy, focus = `defaultFocus`, the package(s)
+ * of the edited item). Refused as outside the session's focus (the server names the packages): `ask` whether to
+ * widen the focus to them; on yes, refocus (keeping the policy and the changes) and call once more. Any other
+ * error, a declined widening, and a second refusal surface as ApiError.
  */
-export async function runOp(
+async function widening<T>(
   model: string,
-  op: string,
-  args: Record<string, unknown>,
   defaultFocus: string | string[],
-  ask: Ask = confirmAsk,
-): Promise<OpOutcome> {
+  ask: Ask,
+  call: () => Promise<T>,
+  onOpen?: () => void,
+): Promise<T> {
   try {
-    return await inSession(model, focusList(defaultFocus), () => post(model, op, args));
+    return await inSession(model, focusList(defaultFocus), call, onOpen);
   } catch (e) {
     if (!(e instanceof ApiError && e.outside.length > 0)) throw e;
     const names = await packageNames(model, e.outside);
@@ -80,28 +80,40 @@ export async function runOp(
     const session = await fetchSession(model);
     const focus = [...session.focus, ...e.outside.filter((g) => !session.focus.includes(g))];
     await refocusSession(model, focus, session.policy);
-    return post(model, op, args);
+    return call();
   }
 }
+
+/** Run one op: in a session opened when there is none, with the focus widened on a yes (see `widening`). */
+export const runOp = (
+  model: string,
+  op: string,
+  args: Record<string, unknown>,
+  defaultFocus: string | string[],
+  ask: Ask = confirmAsk,
+): Promise<OpOutcome> => widening(model, defaultFocus, ask, () => post(model, op, args));
 
 /** A preview, and `cancel` to call when the op will not be run after all. */
 export type Previewed = OpPreview & { cancel: () => Promise<void> };
 
 /**
  * What one op would do (its warnings, and what it would delete: a linked association, say): the server runs it and
- * undoes it at once, logging and announcing nothing. A session is opened first when none is, as for `runOp`;
- * `cancel` discards a session opened for the preview (checked against 0 changes, so nothing else is lost).
+ * undoes it at once, logging and announcing nothing. A session is opened first when none is, and the focus widened
+ * on a yes, as for `runOp`; `cancel` discards a session opened for the preview (checked against 0 changes, so
+ * nothing else is lost).
  */
 export async function previewOp(
   model: string,
   op: string,
   args: Record<string, unknown>,
   defaultFocus: string | string[],
+  ask: Ask = confirmAsk,
 ): Promise<Previewed> {
   let opened = false;
-  const preview = await inSession(
+  const preview = await widening(
     model,
-    focusList(defaultFocus),
+    defaultFocus,
+    ask,
     () => send<OpPreview>("POST", `${m(model)}/ops/preview`, { op, args }),
     () => {
       opened = true;

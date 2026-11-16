@@ -161,7 +161,9 @@ test("zoomed out, a drag still stores exactly the moved rect", async ({ page, re
   await out.click();
   const k = await zoom(page);
   expect(k).toBeLessThan(0.75);
-  await drag(page, node(page, IDENTIFIER), 40, 40);
+  // to 328, 428 exactly, 2 px from either neighbouring grid line: the pointer moves by whole screen pixels,
+  // up to half a pixel (= 1/k model px) off the fractional move asked for
+  await drag(page, node(page, IDENTIFIER), 42, 41);
   await expect(pending(page)).toHaveText("● 1 pending");
   expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([328, 428, 418, 498]);
 });

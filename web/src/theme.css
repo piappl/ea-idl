@@ -1339,3 +1339,167 @@ button.chip.focus {
   margin: 0;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
+
+/* the floating toolbox (top left) and the hint box (bottom right), as in the prototype */
+.dg-toolbox {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 150px;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.13);
+  font-size: 12px;
+}
+
+.dg-tt {
+  width: 100%;
+  padding: 3px 4px 1px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dg-tool {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dg-tool:hover {
+  background: var(--panel-alt);
+}
+
+.dg-tool.on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.dg-tlabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dg-tglyph {
+  width: 16px;
+  color: var(--accent);
+  font-weight: 700;
+  text-align: center;
+}
+
+.dg-unverified {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.dg-tool-warn {
+  padding: 3px 5px;
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.dg-hint {
+  position: absolute;
+  z-index: 5;
+  right: 14px;
+  bottom: 10px;
+  max-width: 300px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dg-hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--panel);
+  font-size: 11px;
+}
+
+.dg-accent {
+  color: var(--accent);
+}
+
+/* the → handle on a selected shape's right edge */
+.dg-handle {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: -9px;
+  width: 14px;
+  height: 14px;
+  margin-top: -9px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  cursor: crosshair;
+  user-select: none;
+}
+
+/* the line drawn from a handle to the pointer */
+.dg-link-line {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dg-link-line line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+/* a connector tool's source */
+.react-flow__node.dg-source .dg-node {
+  outline: 2.5px dashed var(--accent);
+  outline-offset: 1px;
+}
+
+button.dg-badge {
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.related-off .rel-show {
+  margin-left: auto;
+}

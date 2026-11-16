@@ -31,7 +31,17 @@ def _shown_on(session, element: Ref) -> list[Ref]:
 
 
 @operation("add_note")
-def add_note(session, diagram: str, text: str, rect: Sequence[int] | None = None, guid: str | None = None) -> str:
+def add_note(
+    session,
+    diagram: str,
+    text: str,
+    rect: Sequence[int] | None = None,
+    guid: str | None = None,
+    at: Sequence[int] | None = None,
+) -> str:
+    """A note with ``text`` on ``diagram``; ``rect`` and ``at`` as for ``place`` (neither: eaedit's free spot)."""
+    if rect is not None and at is not None:
+        raise InvalidOperationError("pass rect or at, not both")
     record = _diagram(session, diagram)
     ref = record.values.get("attr_package_id")
     package = session.working.resolve(ref) if isinstance(ref, Ref) else None
@@ -41,7 +51,7 @@ def add_note(session, diagram: str, text: str, rect: Sequence[int] | None = None
     note = create_element(session, package=guid_of(package), name="Note", type="Note", notes=text, guid=guid)
     stored = session.working.get("t_object", note)
     session.put(Record("t_object", stored.key, {**stored.values, "attr_name": None}, stored.rid))
-    place(session, guid_of(record), note, rect=rect)
+    place(session, guid_of(record), note, rect=rect, at=at)
     return note
 
 

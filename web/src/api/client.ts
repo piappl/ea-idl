@@ -10,6 +10,8 @@ export type SessionInfo = S["SessionInfo"];
 export type CommitOutcome = S["CommitOutcome"];
 export type ResumePreview = S["ResumePreview"];
 export type ViewSettings = S["DiagramViewSettings"];
+export type Toolbox = S["Toolbox"];
+export type Tool = S["Tool"];
 
 export class ApiError extends Error {
   constructor(
@@ -92,6 +94,10 @@ export const diagramSvgPath = (model: string, guid: string) =>
 
 export const getDiagram = (model: string, guid: string, signal?: AbortSignal) =>
   api<DiagramView>(`${m(model)}/diagrams/${encodeURIComponent(guid)}`, signal);
+
+/** What the canvas offers on the diagram: element, note and connector tools in sections, and reading problems. */
+export const getToolbox = (model: string, guid: string, signal?: AbortSignal) =>
+  api<Toolbox>(`${m(model)}/diagrams/${encodeURIComponent(guid)}/toolbox`, signal);
 
 const viewPath = (model: string, guid: string) =>
   `${m(model)}/diagrams/${encodeURIComponent(guid)}/view`;

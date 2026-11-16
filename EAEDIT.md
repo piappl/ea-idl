@@ -79,7 +79,7 @@ raises `AmbiguousNameError` listing the candidate GUIDs.
 | Packages | `create_package`, `update_package`, `move_package`, `delete_package(recursive=)` |
 | Elements | `create_element`, `update_element`, `move_element`, `delete_element` |
 | Stereotypes, tags | `add_stereotype`, `remove_stereotype`, `replace_stereotype`, `set_tag`, `delete_tag` |
-| Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute` |
+| Attributes | `add_attribute`, `update_attribute`, `move_attribute`, `delete_attribute`, `set_classifier`, `link_attribute`, `unlink_attribute`, `add_attribute_for` |
 | Connectors | `connect`, `update_connector`, `reconnect`, `delete_connector` |
 | Queries (not logged) | `get`, `list`, `tree`, `search`, `find_connectors` |
 
@@ -94,7 +94,12 @@ Notes:
 - `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None)` creates an element in `package`
   and places it on `diagram` as one operation (one log entry, one undo; if either half fails neither is kept). The
   first stereotype is applied as `create_element` takes it (so it can decide the type), the rest as
-  `add_stereotype`; `rect=None` puts it in `place`'s free spot. Returns the element's GUID.
+  `add_stereotype`; `rect=None` puts it in `place`'s free spot, `at=[left, top]` instead of `rect` takes the default
+  size for the kind. Returns the element's GUID.
+- `add_attribute_for(conn, name=None)` creates the attribute an Association stands for, on its source: named `name`,
+  else the target role, else the target's name in lowerCamel; typed by the target; bounded by the target
+  multiplicity. The target role is set to the name, so the attribute and the association are linked. One log entry,
+  one undo; refused for a non-Association, when the link already exists, or when the name is taken.
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
@@ -193,10 +198,10 @@ byte for byte.
 | Area | Operations |
 |------|------------|
 | Diagrams | `create_diagram(owner, name, type)`, `update_diagram`, `delete_diagram` |
-| Objects | `place(diagram, element, rect=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram` |
+| Objects | `place(diagram, element, rect=None, at=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram` |
 | Connectors | `show_connector`, `hide_connector` |
-| Creating on a diagram | `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None)` |
-| Notes | `add_note(diagram, text, rect=None)`, `set_note_text`, `link_note(note, target)` |
+| Creating on a diagram | `create_and_place(diagram, package, name, type=None, stereotypes=(), rect=None, at=None)` |
+| Notes | `add_note(diagram, text, rect=None, at=None)`, `set_note_text`, `link_note(note, target)` |
 | Sequence messages | `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
 | Layout | `layout(diagram, spec)`; `plan_layout(session, diagram, spec)` computes the same positions without staging |
 

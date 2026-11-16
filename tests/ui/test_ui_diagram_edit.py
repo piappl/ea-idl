@@ -399,3 +399,35 @@ def test_view_settings_refuse_a_bad_separate_list(tmp_path, separate):
     r = c.put(f"{API}/diagrams/{_guid(model, IDENT)}/view", json={"separate": separate, "notes_on_shapes": False})
     assert r.status_code in (400, 422)
     assert not model.with_name("nafv4.eaedit-view.yaml").exists()
+
+
+# --- a point instead of a rect: eaedit's default size for the kind ---
+
+
+def test_create_and_place_at_a_point_takes_the_default_size(s):
+    before = len(_objects(s, IDENT))
+    s.create_and_place(IDENT, DATA_PACKAGE, "P", type="Class", at=[400, 52])
+    assert tuple(_objects(s, IDENT)[before]) == (400, 52, 490, 122)  # a class is 90 x 70
+
+
+def test_add_note_at_a_point_takes_the_note_size(s):
+    before = len(_objects(s, IDENT))
+    s.add_note(IDENT, "", at=[10, 20])
+    assert tuple(_objects(s, IDENT)[before]) == (10, 20, 125, 75)  # a note is 115 x 55
+
+
+def test_place_at_a_point(s):
+    header = "Model::core::message::MessageHeader"
+    before = len(_objects(s, IDENT))
+    s.place(IDENT, header, at=[600, 8])
+    assert tuple(_objects(s, IDENT)[before]) == (600, 8, 690, 78)
+
+
+def test_place_refuses_a_rect_and_a_point_together(s):
+    with pytest.raises(Exception, match="rect or at"):
+        s.place(IDENT, "Model::core::message::MessageHeader", rect=[0, 0, 90, 70], at=[1, 1])
+
+
+def test_place_refuses_a_negative_point(s):
+    with pytest.raises(Exception):
+        s.place(IDENT, "Model::core::message::MessageHeader", at=[-4, 0])

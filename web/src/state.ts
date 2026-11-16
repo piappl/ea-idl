@@ -12,6 +12,9 @@ export type Selection = {
   pair?: string;
   /** The placement (DUID) picked on the diagram, for an element placed there more than once. */
   placement?: string;
+  /** Where the properties pane puts the user once it shows the item: the name field, the note text, or the
+   * "Related, not on this diagram" list. */
+  focus?: "name" | "text" | "related";
 };
 
 type Ui = {

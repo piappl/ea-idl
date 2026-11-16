@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, getDiagram, getTree, type TreeNode } from "../api/client";
+import { ELEMENT_DRAG } from "../diagram/connect";
 import { useUi } from "../state";
 import { KindIcon } from "./KindIcon";
 import { LinkMarker } from "./LinkMarker";
@@ -79,6 +80,14 @@ function Row({
           node.change === "new" ? " new" : node.change === "modified" ? " mod" : ""
         }`}
         style={{ paddingLeft: 4 + depth * 14 }}
+        // an element can be dragged onto an open diagram (see the canvas's drop)
+        draggable={node.kind === "element"}
+        onDragStart={(e) => {
+          if (node.kind !== "element") return;
+          e.dataTransfer.setData(ELEMENT_DRAG, node.guid);
+          e.dataTransfer.setData("text/plain", node.name ?? node.guid);
+          e.dataTransfer.effectAllowed = "copy";
+        }}
         onClick={() => select({ guid: node.guid, kind: node.kind })}
         onDoubleClick={() => node.kind === "diagram" && openDiagram(node.guid)}
         onKeyDown={(e) => {

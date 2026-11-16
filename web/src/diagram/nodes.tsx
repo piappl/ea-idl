@@ -1,5 +1,11 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { createContext, type KeyboardEvent, useContext, useRef } from "react";
+import {
+  createContext,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useContext,
+  useRef,
+} from "react";
 import { useUi } from "../state";
 import { type Compartment, type DiagramObject, splitSign, stereotypeLabel } from "./labels";
 import { plainNote } from "./note";
@@ -17,6 +23,12 @@ export type CanvasEdit = {
   endRename: (node: string, typed: string | null) => void;
   /** An attribute row was clicked. */
   pickAttribute: (attribute: string) => void;
+  /** A toolbox tool is in use: no connect handle then. */
+  toolInUse: boolean;
+  /** The connect handle of a node was pressed. */
+  startLink: (node: string, e: ReactPointerEvent) => void;
+  /** The "+N" badge of a node was clicked. */
+  showRelated: (node: string) => void;
 };
 
 export const CanvasEditContext = createContext<CanvasEdit | null>(null);
@@ -61,11 +73,50 @@ function Anchors() {
   );
 }
 
-function Badge({ count }: { count: number }) {
+/** "+N": connectors to elements not on the diagram; a click lists them in the properties pane. */
+function Badge({ node, count }: { node: string; count: number }) {
+  const edit = useContext(CanvasEditContext);
   if (count <= 0) return null;
+  const title = `${count} connector(s) to elements not on this diagram`;
+  if (!edit) {
+    return (
+      <span className="dg-badge" title={title}>
+        +{count}
+      </span>
+    );
+  }
   return (
-    <span className="dg-badge" title={`${count} connector(s) to elements not on this diagram`}>
+    <button
+      type="button"
+      className="dg-badge nodrag nopan"
+      title={`${title} – click to list`}
+      onClick={(e) => {
+        e.stopPropagation();
+        edit.showRelated(node);
+      }}
+    >
       +{count}
+    </button>
+  );
+}
+
+/** The → handle on the right edge of a selected shape: drag it onto another shape to connect. */
+function LinkHandle({ node, selected }: { node: string; selected: boolean }) {
+  const edit = useContext(CanvasEditContext);
+  if (!edit || !selected || edit.toolInUse) return null;
+  return (
+    <span
+      className="dg-handle nodrag nopan"
+      title="Drag to another element: association (Shift = generalization)"
+      role="img"
+      aria-label="Connect"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        edit.startLink(node, e);
+      }}
+    >
+      →
     </span>
   );
 }
@@ -157,12 +208,13 @@ export function ClassNode({ id, data, selected }: NodeProps<ObjectNode>) {
           ))}
         </div>
       )}
-      <Badge count={obj.off_diagram} />
+      <Badge node={id} count={obj.off_diagram} />
+      <LinkHandle node={id} selected={selected} />
     </div>
   );
 }
 
-export function NoteNode({ data, selected }: NodeProps<ObjectNode>) {
+export function NoteNode({ id, data, selected }: NodeProps<ObjectNode>) {
   const { obj } = data;
   const [l, t, r, b] = obj.rect;
   const w = r - l - 0.5;
@@ -192,7 +244,8 @@ export function NoteNode({ data, selected }: NodeProps<ObjectNode>) {
           <div key={i}>{line}</div>
         ))}
       </div>
-      <Badge count={obj.off_diagram} />
+      <Badge node={id} count={obj.off_diagram} />
+      <LinkHandle node={id} selected={selected} />
     </div>
   );
 }

@@ -201,3 +201,55 @@ def set_classifier(session, target: str, classifier: str | None) -> str:
     values = {**record.values, "attr_classifier": value, "attr_classifier_guid": classifier_guid}
     session.put(Record("t_object", record.key, values, record.rid))
     return guid_of(record)
+
+
+def _card_bounds(card: str | None) -> tuple[str, str]:
+    """Lower and upper bound of an EA connector-end multiplicity (``1``, ``0..1``, ``0..*``, ``*``); none: 1..1."""
+    card = (card or "").strip()
+    if not card:
+        return "1", "1"
+    if ".." in card:
+        lower, _, upper = card.partition("..")
+        return lower.strip() or "0", upper.strip() or "*"
+    return ("0", "*") if card == "*" else (card, card)
+
+
+@operation("add_attribute_for")
+def add_attribute_for(session, conn: str, name: str | None = None, guid: str | None = None) -> str:
+    """The attribute an Association stands for, created on its source: named ``name``, else the target role, else
+    the target's name in lowerCamel; typed by the target; bounded by the target multiplicity. The target role is
+    set to the attribute's name, so the two are linked (see ``linked_association``). One op, one undo.
+
+    Refused when the source already has the linked attribute or an attribute of that name."""
+    record = session.working.resolve(session.find(conn, kinds=("connector",)))
+    values = record.values
+    if values.get("attr_connector_type") != "Association":
+        raise InvalidOperationError(
+            f"only an Association stands for an attribute, not a {values.get('attr_connector_type')}"
+        )
+    source_ref, target_ref = values.get("attr_start_object_id"), values.get("attr_end_object_id")
+    source = session.working.resolve(source_ref) if isinstance(source_ref, Ref) else None
+    target = session.working.resolve(target_ref) if isinstance(target_ref, Ref) else None
+    if source is None or target is None:
+        raise InvalidOperationError("the association's source or target element is missing")
+    owned = [r for r in session.working.records("t_attribute") if r.values.get("attr_object_id") == source_ref]
+    for attribute in owned:
+        linked = linked_association(session, attribute)
+        if linked is not None and linked.key == record.key:
+            raise InvalidOperationError(
+                f"{source.values.get('attr_name')!r} already has the attribute {attribute.values.get('attr_name')!r}"
+                " for this association"
+            )
+    target_name = str(target.values.get("attr_name") or "")
+    name = name or values.get("attr_destrole") or (target_name[:1].lower() + target_name[1:])
+    if not name:
+        raise InvalidOperationError("the target has no name: pass name=")
+    if any(a.values.get("attr_name") == name for a in owned):
+        raise InvalidOperationError(f"{source.values.get('attr_name')!r} already has an attribute named {name!r}")
+    lower, upper = _card_bounds(values.get("attr_destcard"))
+    created = add_attribute(
+        session, guid_of(source), name=name, type=guid_of(target), lower=lower, upper=upper, guid=guid
+    )
+    if values.get("attr_destrole") != name:
+        update_connector(session, guid_of(record), target_role=name)
+    return created

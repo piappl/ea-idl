@@ -211,6 +211,35 @@ describe("previewOp", () => {
       "DELETE /api/models/m/session?expected_pending=0",
     );
   });
+  it("outside the focus: asks, widens the focus and previews again, as runOp does", async () => {
+    const calls = mockFetch([
+      [400, { detail: "outside the focus", outside: ["{T}"] }],
+      [200, { qualified_name: "Model::T" }],
+      [200, { open: true, focus: ["{P}"], policy: "package" }],
+      [200, { open: true }],
+      [200, preview],
+    ]);
+    const asked: string[] = [];
+    const p = await previewOp("m", "update_attribute", { attr: "{A}" }, "{P}", async (q) => {
+      asked.push(q);
+      return true;
+    });
+    expect(p.deletes).toEqual(["{C}"]);
+    expect(asked).toEqual([
+      "Model::T is outside this session's focus — widen to include it and retry?",
+    ]);
+    expect(calls[3].body).toEqual({ refocus: true, focus: ["{P}", "{T}"], policy: "package" });
+    expect(calls[4].url).toBe("/api/models/m/ops/preview");
+  });
+  it("outside the focus, declined: the preview's refusal surfaces", async () => {
+    mockFetch([
+      [400, { detail: "outside the focus", outside: ["{T}"] }],
+      [200, { qualified_name: "Model::T" }],
+    ]);
+    const err = await previewOp("m", "x", {}, "{P}", async () => false).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.outside).toEqual(["{T}"]);
+  });
   it("cancelling a preview in an open session leaves it alone", async () => {
     const calls = mockFetch([[200, preview]]);
     const p = await previewOp("m", "update_attribute", { attr: "{A}" }, "{P}");
