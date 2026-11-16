@@ -355,7 +355,7 @@ class ChangeEntry(BaseModel):
     touched: list[str]
 
 
-#: How a review group's item differs from the model file: inserted by the session, changed, or gone.
+#: How a review group's item differs from the model as the session started: inserted by the session, changed, or gone.
 ReviewChangeKind = Literal["new", "modified", "deleted"]
 
 
@@ -378,7 +378,7 @@ class ReviewGroup(BaseModel):
 
     guid: str
     kind: Literal["package", "element", "attribute", "connector", "diagram"]
-    #: As it is now; a deleted item's as in the model file.
+    #: As it is now; a deleted item's as it was before the session.
     name: str | None
     icon: Icon = "other"
     change: ReviewChangeKind
@@ -407,9 +407,9 @@ class Review(BaseModel):
 
 
 class ReviewMarks(BaseModel):
-    """What differs on a diagram between the model file and the session, by element (objects) and connector (lines)
-    GUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed
-    (shown only before)."""
+    """What differs on a diagram between the model as the session started and the session, by element (objects) and
+    connector (lines and sequence messages) GUID: added (shown only after), changed (shown on both, and its row,
+    attributes, tags, placement rows or link row differ), removed (shown only before)."""
 
     added: list[str] = []
     changed: list[str] = []

@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from eaedit import Session
 from eaedit.ui.index import index_for
 
 API = "/api/models/nafv4"
@@ -18,6 +19,10 @@ NAME = "{C80FCE8A-8284-4170-8861-36ECC06D8915}"
 D_FLEXIBLE = "{95DEF889-09FC-4a48-8F89-006A14B4402D}"
 D_IDENTIFIER = "{7306E1C6-9918-4bfd-8CED-195E4F5AE8DC}"
 D_SEQUENCES = "{DD644452-050E-43c4-8D79-745FE2138790}"
+D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a sequence diagram with three messages
+MSG_1 = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"
+MSG_2 = "{CC7B66A2-F6F1-4738-93D3-5AD79EFF2C39}"
+MSG_3 = "{D0DF914E-4850-404c-98F5-D518EDDF0EFF}"
 
 
 def _open(client, focus=("Model::core",), policy="package"):
@@ -203,16 +208,90 @@ def test_built_once_per_version(app, client, monkeypatch):
 
 
 def test_300_changes_load_fast(app, client):
+    """Creates, connects, updates and deletes, run on the session directly (no HTTP round trip per op, nothing
+    saved: the review reads the session in memory); only the review request is timed."""
     _open(client)
-    workspace = app.state.models.get("nafv4")
-    session = workspace.session
-    targets = [STORE, FLEX_NAME, FLEX_VALUES, IDENTIFIER, NAME]
-    for n in range(300):
-        session.run("update_element", actor="ui", el=targets[n % len(targets)], notes=f"note {n}")
-    workspace.save()
+    session = app.state.models.get("nafv4").session
+    for n in range(75):
+        made = session.run("create_element", actor="ui", package=DATA, name=f"Made{n}", type="Class").guid
+        session.run("connect", actor="ui", source=made, target=STORE, type="Association")
+        session.run("update_element", actor="ui", el=STORE if n % 2 else NAME, notes=f"note {n}")
+        if n % 3 == 0:
+            session.run("delete_element", actor="ui", el=made)  # created and deleted: its group is dropped
+        else:
+            session.run("update_element", actor="ui", el=made, notes=f"made {n}")
     start = time.perf_counter()
     review = _review(client)
     elapsed = time.perf_counter() - start
-    assert review["pending"] == 300 and len(review["groups"]) == len(targets)
-    assert sum(len(g["changes"]) for g in review["groups"]) == 300
+    assert review["pending"] == 300
+    assert {STORE, NAME} <= {g["guid"] for g in review["groups"]}
+    assert not any(g["name"] == "Made0" for g in review["groups"])
     assert elapsed < 1.0, elapsed
+
+
+def test_before_is_the_session_start_not_the_file_on_disk(client, model_copy):
+    _open(client)
+    view = _side(client, D_IDENTIFIER, "before")["view"]
+    left, top, right, bottom = _rect(view, IDENTIFIER)
+    _op(client, "set_bounds", diagram=D_IDENTIFIER, element=IDENTIFIER, rect=[left, top + 20, right, bottom + 20])
+    other = Session.open(model_copy, policy="off")
+    try:  # someone else commits a change to another element on the same diagram
+        other.run("update_element", el=NAME, notes="committed elsewhere")
+        other.commit()
+    finally:
+        other.backend.close()
+    before, after = _side(client, D_IDENTIFIER, "before"), _side(client, D_IDENTIFIER, "after")
+    assert after["marks"] == {"added": [], "changed": [IDENTIFIER], "removed": []}
+    assert next(o for o in before["view"]["objects"] if o["element"] == NAME)["notes"] != "committed elsewhere"
+
+
+def test_stacking_is_a_change(client):
+    _open(client)
+    z = next(o["z"] for o in _side(client, D_IDENTIFIER, "before")["view"]["objects"] if o["element"] == IDENTIFIER)
+    _op(client, "set_stacking", diagram=D_IDENTIFIER, element=IDENTIFIER, sequence=z + 7)
+    assert _side(client, D_IDENTIFIER, "after")["marks"] == {"added": [], "changed": [IDENTIFIER], "removed": []}
+
+
+def test_message_order_marks_the_messages(client):
+    _open(client, focus=(), policy="off")
+    _op(client, "set_message_order", diagram=D_P6, connectors=[MSG_3, MSG_2, MSG_1])
+    marks = _side(client, D_P6, "after")["marks"]
+    assert marks["added"] == [] and marks["removed"] == []
+    assert sorted(marks["changed"]) == sorted([MSG_1, MSG_3])
+    (change,) = _review(client)["groups"][0]["changes"]
+    assert change["diagrams"] == [D_P6]
+
+
+def test_created_and_deleted_item_has_no_group(client):
+    _open(client)
+    made = _op(client, "create_element", package=DATA, name="Ephemeral", type="Class")["guid"]
+    _op(client, "update_element", el=STORE, notes="kept")
+    _op(client, "delete_element", el=made)
+    review = _review(client)
+    assert review["pending"] == 3
+    assert [g["guid"] for g in review["groups"]] == [STORE]
+
+
+def test_review_after_undo(client):
+    _open(client)
+    _op(client, "update_element", el=STORE, notes="a")
+    _op(client, "update_element", el=FLEX_NAME, notes="b")
+    assert len(_review(client)["groups"]) == 2
+    assert client.post(f"{API}/ops/undo").status_code == 200
+    review = _review(client)
+    assert review["pending"] == 1 and [g["guid"] for g in review["groups"]] == [STORE]
+
+
+def test_review_after_revert(client):
+    _open(client)
+    _op(client, "update_element", el=STORE, notes="a")
+    _op(client, "update_element", el=FLEX_NAME, notes="b")
+    first, second = _review(client)["groups"]
+    serial = first["changes"][0]["serial"]
+    session_id = _review(client)["session_id"]
+    r = client.post(f"{API}/ops/0/revert", json={"serial": serial, "session_id": session_id})
+    assert r.status_code == 200, r.text
+    (group,) = _review(client)["groups"]
+    assert group["guid"] == FLEX_NAME and group["changes"][0]["index"] == 0
+    assert group["changes"][0]["serial"] == second["changes"][0]["serial"]
+    assert _side(client, D_SEQUENCES, "after")["marks"] == {"added": [], "changed": [], "removed": []}

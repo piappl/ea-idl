@@ -1929,7 +1929,7 @@
         "type": "object"
       },
       "ReviewMarks": {
-        "description": "What differs on a diagram between the model file and the session, by element (objects) and connector (lines)\nGUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed\n(shown only before).",
+        "description": "What differs on a diagram between the model as the session started and the session, by element (objects) and\nconnector (lines and sequence messages) GUID: added (shown only after), changed (shown on both, and its row,\nattributes, tags, placement rows or link row differ), removed (shown only before).",
         "properties": {
           "added": {
             "default": [],
@@ -3502,7 +3502,7 @@
     },
     "/api/models/{model}/review/diagrams/{guid}": {
       "get": {
-        "description": "Diagram ``guid`` as the model file has it (``before``) or as the session has it (``after``), with the marks\nof what differs between the two; ``change`` (a serial): only the marks of the items that change touched.",
+        "description": "Diagram ``guid`` as it was before the session (``before``) or as the session has it (``after``), with the\nmarks of what differs between the two; ``change`` (a serial): only the marks of the items that change touched.\nWith no session open both sides are the model file, without marks.",
         "operationId": "review_diagram_api_models__model__review_diagrams__guid__get",
         "parameters": [
           {

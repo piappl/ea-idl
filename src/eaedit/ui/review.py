@@ -1,11 +1,13 @@
 """The review screen's routes: the session's changes grouped by item with the diagrams each affects, integrity issues
-and warnings, and a diagram as the model file has it (before) and as the session has it (after) with change marks.
+and warnings, and a diagram as it was before the session (the session's own starting point, not the file on disk,
+which may have moved on) and as the session has it (after), with change marks.
 
 The review is built once per session version, from each operation's own journal (the rows it changed) and lookup
 tables over the placements: no per-change scan of the model."""
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -14,9 +16,12 @@ from fastapi import APIRouter, HTTPException, Request
 
 from eacore.records import Key, Record, Ref
 from eacore.tablemap import EA_TABLEMAP
-from eaedit.errors import EaeditError
+from eaedit.errors import NotFoundError
 from eaedit.mcp.workspace import Workspace
+from eaedit.ops.diagrams import shown_element
 from eaedit.resolve import guid_of
+from eaedit.scope import Scope
+from eaedit.session import Session
 from eaedit.ui import changes, read
 from eaedit.ui.edit import with_workspace
 from eaedit.ui.index import index_for
@@ -41,8 +46,32 @@ _KIND = {
     "t_connector": "connector",
     "t_diagram": "diagram",
 }
-#: The key under which the built review sits in the read index's ``derived``.
+#: The key under which the built review sits in the read index's ``derived``; a diagram's marks sit under
+#: ``(_MARKS, guid)``.
 _DERIVED = "review"
+_MARKS = "review-marks"
+
+#: ``session -> before session``: a read-only session (policy "off", never run on) over ``session.original``.
+_BEFORE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def before_of(session) -> Session:
+    """The session as it was before its first change: a read-only session over its ``original`` (sharing its backend
+    and catalogues), kept until ``original`` changes (a commit)."""
+    cached = _BEFORE.get(session)
+    if cached is not None and cached.original is session.original:
+        return cached
+    before = Session(
+        session.path,
+        session.backend,
+        session.original,
+        session.catalogues,
+        Scope([], "off"),
+        session.author,
+        session.clock,
+    )
+    _BEFORE[session] = before
+    return before
 
 
 class _Rows:
@@ -131,21 +160,21 @@ class _Built:
 class _Builder:
     def __init__(self, session) -> None:
         self.session = session
+        self.before = before_of(session)
         self.rows = _Rows(session)
-        index = index_for(session)
-        working: dict[Key, list[Key]] = {}
-        for diagram, rows in index.objects_by_diagram.items():
-            for row in rows:
-                element = row.values.get("attr_object_id")
-                if isinstance(element, Ref):
-                    working.setdefault(element.key, []).append(diagram.key)
-        #: Diagram keys showing an element (by key): as the session has them, and as the model file has them.
-        self.shown = (working, _placements(session.original.records("t_diagramobjects")))
+        #: Diagram keys showing an element (by key): as the session has them, and as they were before it.
+        self.shown = tuple(
+            _placements(row for rows in index_for(s).objects_by_diagram.values() for row in rows)
+            for s in (session, self.before)
+        )
 
     def _showing(self, element: Key) -> list[Key]:
         return [d for side in self.shown for d in side.get(element, [])]
 
     def _connector_diagrams(self, conn: Record) -> list[Key]:
+        if conn.values.get("attr_connector_type") == "Sequence":  # a message: drawn on its own diagram only
+            diagram = conn.values.get("attr_diagramid")
+            return [diagram.key] if isinstance(diagram, Ref) and diagram.table == "t_diagram" else []
         start, end = (conn.values.get(c) for c in ("attr_start_object_id", "attr_end_object_id"))
         if not isinstance(start, Ref) or not isinstance(end, Ref):
             return []
@@ -221,24 +250,25 @@ class _Builder:
                 return owner
         return record
 
-    def group(self, record: Record | None, name_of_op: str) -> ReviewGroup:
+    def group(self, record: Record | None, name_of_op: str) -> ReviewGroup | None:
+        """The group of item ``record``; None for an item the session created and deleted again (it never was in
+        the model, and is not now)."""
         if record is None:
             return ReviewGroup(guid="", kind="element", name=name_of_op, change="modified", changes=[])
-        s = self.session
         guid = guid_of(record) or ""
         ref = Ref(record.table, record.key)
-        now, was = s.working.resolve(ref), s.original.resolve(ref)
+        now, was = self.session.working.resolve(ref), self.session.original.resolve(ref)
+        if now is None and was is None:
+            return None
         change = "modified" if now is not None and was is not None else "new" if now is not None else "deleted"
-        shown = now if change != "deleted" else was or record
+        # a deleted item as it was before the session, in the session that still has it
+        shown, where = (now, self.session) if now is not None else (was, self.before)
         if record.table == "t_package":
             icon = "package"
         elif record.table == "t_diagram":
             icon = "diagram"
-        elif record.table == "t_object" and now is not None:
-            icon = read.icon_of(s, shown)
-        elif record.table == "t_object":  # gone from the working copy: its icon from the row as it was
-            stereotype = shown.values.get("attr_stereotype") or ""
-            icon = read.IDL_ICONS.get(stereotype) or read.TYPE_ICONS.get(shown.values.get("attr_object_type"), "other")
+        elif record.table == "t_object":
+            icon = read.icon_of(where, shown)
         else:
             icon = "other"
         return ReviewGroup(guid=guid, kind=_KIND[record.table], name=_name(shown), icon=icon, change=change, changes=[])
@@ -253,16 +283,18 @@ def _name(record: Record) -> str | None:
 
 def _build(session) -> _Built:
     builder = _Builder(session)
-    groups: dict[str, ReviewGroup] = {}
+    groups: dict[str, ReviewGroup | None] = {}
     built = _Built(review=Review(groups=[], issues=[], warnings=[], outside_focus=[], pending=len(session.log)))
     for index, op in enumerate(session.log):
         subject = builder.subject(index, op)
         guid = (guid_of(subject) if subject is not None else None) or ""
-        group = groups.get(guid)
-        if group is None:
-            group = groups[guid] = builder.group(subject, op.name)
+        if guid not in groups:
+            groups[guid] = builder.group(subject, op.name)
+        group = groups[guid]
         diagrams, touched = builder.change(index)
         built.touched[op.serial] = touched
+        if group is None:  # created and deleted again: nothing to review
+            continue
         group.changes.append(
             ReviewChange(
                 index=index,
@@ -287,7 +319,7 @@ def _build(session) -> _Built:
             )
         )
     built.review = Review(
-        groups=list(groups.values()),
+        groups=[group for group in groups.values() if group is not None],
         issues=issues,
         warnings=[str(w) for w in preview.warnings],
         outside_focus=list(preview.outside_focus),
@@ -317,11 +349,52 @@ def review(request: Request, model: str) -> Review:
     return with_workspace(request, model, run, write=False)
 
 
-def _view(session, guid: str) -> DiagramView | None:
+@dataclass
+class _Side:
+    """A diagram on one side of the review: its view, and per element and connector shown what its marks compare."""
+
+    view: DiagramView | None = None
+    #: Element GUID -> its placement rows on the diagram and the element's own state, in drawing order.
+    objects: dict[str, tuple] = field(default_factory=dict)
+    #: Connector GUID -> its row, tags and link row on the diagram: lines drawn, then sequence messages.
+    connectors: dict[str, tuple] = field(default_factory=dict)
+
+
+def _side(session, guid: str) -> _Side:
     try:
-        return read.diagram(session, guid)
-    except EaeditError:
-        return None  # not on this side
+        record = session.working.resolve(session.find(guid, kinds=("diagram",)))
+    except NotFoundError:
+        return _Side()  # not on this side
+    side = _Side(view=read.diagram(session, guid))
+    index = index_for(session)
+    this = Ref("t_diagram", record.key)
+    placements: dict[str, list[Record]] = {}
+    elements: dict[str, Record] = {}
+    for row in read.sorted_rows(index, record):
+        element = shown_element(session, row)
+        found = guid_of(element) if element is not None else None
+        if found:
+            placements.setdefault(found, []).append(row)
+            elements[found] = element
+    for found, rows in placements.items():
+        rows_state = [(str(r.key), r.values) for r in sorted(rows, key=lambda r: str(r.key))]
+        side.objects[found] = (rows_state, _element_state(session, found))
+    links = {link.values.get("attr_connectorid"): link for link in index.links_by_diagram.get(this, [])}
+    shown = [line.connector for line in side.view.lines]
+    messages = {
+        c.key: c
+        for element in elements.values()
+        for c in index.connectors_by_end.get(Ref(element.table, element.key), [])
+        if c.values.get("attr_connector_type") == "Sequence" and c.values.get("attr_diagramid") == this
+    }
+    shown += [guid_of(c) for c in sorted(messages.values(), key=lambda c: index.connector_order[c.key])]
+    for found in dict.fromkeys(g for g in shown if g):
+        conn = _preferred(session.working.by_guid(found), session.working.resolve)
+        if conn is None:
+            continue
+        link = links.get(Ref(conn.table, conn.key))
+        side.connectors[found] = (_connector_state(session, found), link.values if link is not None else None)
+    return side
 
 
 def _element_state(session, guid: str) -> tuple | None:
@@ -348,39 +421,28 @@ def _connector_state(session, guid: str) -> tuple | None:
     return record.values, [t.values for t in tags]
 
 
-def marks(before, after, old: DiagramView | None, new: DiagramView | None, only: set[str] | None = None) -> ReviewMarks:
-    """How diagram ``old`` (in ``before``) and ``new`` (in ``after``) differ, by element and connector GUID; ``only``:
-    just these GUIDs."""
-
-    def placed(view: DiagramView | None) -> dict[str, list]:
-        found: dict[str, list] = {}
-        for o in view.objects if view is not None else []:
-            if o.element:
-                found.setdefault(o.element, []).append(o.rect)
-        return found
-
-    def lines(view: DiagramView | None) -> list[str]:
-        return [line.connector for line in view.lines] if view is not None else []
-
+def _marks(old: _Side, new: _Side) -> ReviewMarks:
+    """How a diagram differs between its two sides, objects (by element GUID) first, then connectors."""
     result = ReviewMarks()
-    was, now = placed(old), placed(new)
-    for guid, rects in now.items():
-        if guid not in was:
-            result.added.append(guid)
-        elif sorted(rects) != sorted(was[guid]) or _element_state(before, guid) != _element_state(after, guid):
-            result.changed.append(guid)
-    result.removed += [guid for guid in was if guid not in now]
-    old_lines, new_lines = lines(old), lines(new)
-    for guid in new_lines:
-        if guid not in old_lines:
-            result.added.append(guid)
-        elif _connector_state(before, guid) != _connector_state(after, guid):
-            result.changed.append(guid)
-    result.removed += [guid for guid in old_lines if guid not in new_lines]
-    if only is not None:
-        for kind in (result.added, result.changed, result.removed):
-            kind[:] = [guid for guid in kind if guid in only]
+    for was, now in ((old.objects, new.objects), (old.connectors, new.connectors)):
+        for guid, state in now.items():
+            if guid not in was:
+                result.added.append(guid)
+            elif state != was[guid]:
+                result.changed.append(guid)
+        result.removed += [guid for guid in was if guid not in now]
     return result
+
+
+def _compared(before, after, guid: str) -> tuple[_Side, _Side, ReviewMarks]:
+    """Both sides of diagram ``guid`` and their marks, computed once per version of ``after``."""
+    derived = index_for(after).derived
+    key = f"{_MARKS}:{guid}"
+    found = derived.get(key)
+    if found is None:
+        old, new = _side(before, guid), _side(after, guid)
+        found = derived[key] = (old, new, _marks(old, new))
+    return found
 
 
 @router.get(
@@ -391,21 +453,24 @@ def marks(before, after, old: DiagramView | None, new: DiagramView | None, only:
 def review_diagram(
     request: Request, model: str, guid: str, side: Literal["before", "after"], change: int | None = None
 ) -> ReviewDiagram:
-    """Diagram ``guid`` as the model file has it (``before``) or as the session has it (``after``), with the marks
-    of what differs between the two; ``change`` (a serial): only the marks of the items that change touched."""
+    """Diagram ``guid`` as it was before the session (``before``) or as the session has it (``after``), with the
+    marks of what differs between the two; ``change`` (a serial): only the marks of the items that change touched.
+    With no session open both sides are the model file, without marks."""
 
     def run(workspace: Workspace) -> ReviewDiagram:
         session = workspace.session
-        before = workspace.snapshot()
-        after = session or before
+        after = session or workspace.snapshot()
+        before = before_of(session) if session is not None else after
         only = None
         if change is not None:
             only = built_for(session).touched.get(change) if session is not None else None
             if only is None:
                 raise HTTPException(404, detail=f"no change with serial {change}")
-        old, new = _view(before, guid), _view(after, guid)
-        if old is None and new is None:
+        old, new, marks = _compared(before, after, guid)
+        if old.view is None and new.view is None:
             raise HTTPException(404, detail=f"no diagram {guid}")
-        return ReviewDiagram(view=old if side == "before" else new, marks=marks(before, after, old, new, only))
+        if only is not None:
+            marks = ReviewMarks(**{k: [g for g in v if g in only] for k, v in marks.model_dump().items()})
+        return ReviewDiagram(view=old.view if side == "before" else new.view, marks=marks)
 
     return with_workspace(request, model, run, write=False)

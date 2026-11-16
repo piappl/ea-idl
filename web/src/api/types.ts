@@ -286,8 +286,9 @@ export interface paths {
         };
         /**
          * Review Diagram
-         * @description Diagram ``guid`` as the model file has it (``before``) or as the session has it (``after``), with the marks
-         *     of what differs between the two; ``change`` (a serial): only the marks of the items that change touched.
+         * @description Diagram ``guid`` as it was before the session (``before``) or as the session has it (``after``), with the
+         *     marks of what differs between the two; ``change`` (a serial): only the marks of the items that change touched.
+         *     With no session open both sides are the model file, without marks.
          */
         get: operations["review_diagram_api_models__model__review_diagrams__guid__get"];
         put?: never;
@@ -1090,9 +1091,9 @@ export interface components {
         };
         /**
          * ReviewMarks
-         * @description What differs on a diagram between the model file and the session, by element (objects) and connector (lines)
-         *     GUID: added (shown only after), changed (shown on both, its row, attributes, tags or placement differ), removed
-         *     (shown only before).
+         * @description What differs on a diagram between the model as the session started and the session, by element (objects) and
+         *     connector (lines and sequence messages) GUID: added (shown only after), changed (shown on both, and its row,
+         *     attributes, tags, placement rows or link row differ), removed (shown only before).
          */
         ReviewMarks: {
             /**
