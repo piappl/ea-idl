@@ -321,8 +321,9 @@ def _mode(path: Path) -> int:
         return _NEW_FILE_MODE
 
 
-def _write(path: Path, data: dict) -> None:
-    """Atomically: a temporary file in the same folder, then a rename over the target."""
+def write_yaml(path: Path, data: dict) -> None:
+    """Write ``data`` to ``path`` as YAML atomically: a temporary file in the same folder, then a rename over the
+    target (keeping its permissions)."""
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
         os.chmod(temp, _mode(path))
@@ -380,7 +381,7 @@ def put_view(request: Request, model: str, guid: str, body: DiagramViewSettings)
         entry["notes_on_shapes"] = body.notes_on_shapes
         diagrams[key] = entry
         try:
-            _write(path, data)
+            write_yaml(path, data)
         except OSError as exc:
             raise HTTPException(500, detail=f"{path.name} cannot be written: {exc}") from None
         request.app.state.events.emit(model, "view", [key], ACTOR)

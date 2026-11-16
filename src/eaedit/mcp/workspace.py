@@ -5,6 +5,10 @@ so it reloads whenever EA, git or a commit changes the file. The editing session
 ``<out_dir>/working.yaml`` after every operation, with its focus (package GUIDs) and policy, so a restart can resume
 it with ``open_session(resume=True)``. A resume that stops at a failing operation keeps the full log beside it in
 ``working.rejected.yaml`` (``working.rejected-<n>.yaml`` when that exists: no rejected log is overwritten).
+
+A review-only workspace (``open_review``) holds a change package replayed into a session that is never saved,
+committed, discarded or run on: every write is refused (``REVIEW_ONLY``), so neither the model file nor the working
+file is ever written.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from eaedit.resolve import guid_of
 from eaedit.session import LoggedOp, OpResult, Session
 
 WORKING_FILE = "working.yaml"
+#: A change package's change file (``export_changes`` writes it; a package directory is named by it).
+CHANGES_FILE = "changes.yaml"
 #: The full log of a resume that stopped at a failing operation (working.yaml then holds the replayed prefix).
 REJECTED_FILE = "working.rejected.yaml"
 #: The rejected log of a later partial resume, when ``REJECTED_FILE`` (and lower n) already exist.
@@ -36,6 +42,8 @@ _CALL_LIMIT = 300
 STALE = "the model changed on disk: open_session(resume=True) replays your edits onto it, or discard()"
 #: Why a read-only model refuses to edit.
 READ_ONLY = "the model is opened read-only; open it again without read_only to edit"
+#: Why a review-only session (a change package under review) refuses to edit.
+REVIEW_ONLY = "this is a review-only session of a change package: it is never edited, saved, committed or discarded"
 
 
 #: A file modified this recently (nanoseconds) when its stat was recorded may change again without moving its mtime
@@ -112,9 +120,22 @@ class ResumePreview:
     rejected: Path | None
 
 
+@dataclass
+class ReviewPackage:
+    """The change package a review-only workspace replayed: its change file, how many of its ``total`` operations
+    went in (``kept``), and ``failing``, ``"op <i> <call> failed: <reason>; ..."`` of the first that did not."""
+
+    changes: Path
+    kept: int
+    total: int
+    failing: str | None = None
+
+
 class Workspace:
     def __init__(self, config: Config) -> None:
         self.config = config
+        #: Set by ``open_review``: the workspace is review-only.
+        self.review: ReviewPackage | None = None
         self._snapshot: Session | None = None
         self._snapshot_hash: str | None = None
         self._snapshot_stat: tuple[tuple, int] | None = None
@@ -297,7 +318,51 @@ class Workspace:
         )
         return OpenResult(msg, kept, len(ops), rejected, failing)
 
+    def open_review(self, path: str | Path) -> OpenResult:
+        """Replay a change package (its directory, or a change file) into a session for review only, up to the
+        first operation that fails; the operations before it stay, to be reviewed. The operations keep their
+        serials and the session the package's id, so a change is named the same way every time the package is
+        opened. From here on the workspace refuses every write (``REVIEW_ONLY``): nothing is saved, so neither the
+        model file nor the working file is ever touched."""
+        if self._session is not None or self.review is not None:
+            raise EaeditError("a session is already open; a review-only session needs a workspace of its own")
+        path = Path(path)
+        source = path / CHANGES_FILE if path.is_dir() else path
+        if not source.is_file():
+            raise EaeditError(f"no change file at {source}")
+        try:
+            ops = changefile.load(source)
+            header = changefile.header(source)
+        except (yaml.YAMLError, InvalidOperationError) as exc:
+            reason = " ".join(str(exc).split())
+            raise EaeditError(f"{source} is not a change file ({reason})") from None
+        focus, policy = self._scope(None, None, False)
+        stat = _stat(self.config.model)
+        digest = file_hash(self.config.model)
+        session = self._open(focus, policy)
+        try:
+            session.follow_ons = changefile.follow_on_level(source)
+            # the package's own id, else one of its content: the same on every open (comments name changes by it)
+            session.session_id = changefile.session_id(source) or "package-" + file_hash(source)[:16]
+            kept, failure = _replay(session, ops, author=header.get("author"))
+            session.next_serial = max(session.next_serial, changefile.next_serial(source))
+        except BaseException:
+            session.backend.close()
+            raise
+        failing = None
+        if failure is not None:
+            failing = (
+                f"op {kept + 1} {failure[0]} failed: {failure[1]}; "
+                f"{len(ops) - kept - 1} later operation(s) not replayed"
+            )
+        self._session, self._session_hash, self._session_stat = session, digest, stat
+        self.review = ReviewPackage(source, kept, len(ops), failing)
+        message = f"replayed {kept} of {len(ops)}" + (f"; {failing}" if failing else "")
+        return OpenResult(message, kept, len(ops), None, failing)
+
     def require_writable(self) -> None:
+        if self.review is not None:
+            raise EaeditError(REVIEW_ONLY)
         if self.config.read_only:
             raise EaeditError(READ_ONLY)
 
@@ -398,12 +463,12 @@ class Workspace:
         return changes
 
 
-def _replay(session: Session, ops: list) -> tuple[int, tuple[str, Exception] | None]:
+def _replay(session: Session, ops: list, author: str | None = None) -> tuple[int, tuple[str, Exception] | None]:
     """Replay ``ops`` onto ``session`` up to the first that fails: how many went in, and the failing one's call and
-    error (None when all did)."""
+    error (None when all did). ``author``: who an operation without its own author is recorded as."""
     for index, op in enumerate(ops):
         try:
-            changefile.replay(session, [op], keep_serials=True)
+            changefile.replay(session, [op], author=author, keep_serials=True)
         except Exception as exc:
             return index, (_call(op), exc)
     return len(ops), None

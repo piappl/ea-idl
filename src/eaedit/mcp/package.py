@@ -17,9 +17,8 @@ from eaedit.errors import EaeditError
 from eaedit.mcp.idl import idl_diff
 from eaedit.mcp.report import change_report, diagram_file_stems
 from eaedit.mcp.words import agent_words
-from eaedit.mcp.workspace import REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
+from eaedit.mcp.workspace import CHANGES_FILE, REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
 
-CHANGES_FILE = "changes.yaml"
 REPORTS_DIR = "reports"
 #: The server's own files in the output directory: no change package may take their place.
 _RESERVED = {WORKING_FILE, REJECTED_FILE, REPORTS_DIR}

@@ -17,6 +17,8 @@ export type Review = S["Review"];
 export type ReviewDiagram = S["ReviewDiagram"];
 export type IdlItem = S["IdlItem"];
 export type IdlReview = S["IdlReview"];
+export type Comment = S["Comment"];
+export type CommentIn = S["CommentIn"];
 
 export class ApiError extends Error {
   constructor(
@@ -204,5 +206,13 @@ export const getReviewIdl = (model: string, signal?: AbortSignal) =>
 /** The generated IDL of an element or attribute (slow: the IDL is generated). */
 export const getItemIdl = (model: string, guid: string, signal?: AbortSignal) =>
   api<IdlItem>(`${m(model)}/items/${encodeURIComponent(guid)}/idl`, signal);
+
+/** Every comment of the model (or of the change package under review), oldest first. */
+export const getComments = (model: string, signal?: AbortSignal) =>
+  api<Comment[]>(`${m(model)}/comments`, signal);
+
+/** Comment on a change (`{serial, session_id}`) or an item (`{guid}`); `name` is the commenter's display name. */
+export const postComment = (model: string, body: CommentIn) =>
+  send<Comment>("POST", `${m(model)}/comments`, body);
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

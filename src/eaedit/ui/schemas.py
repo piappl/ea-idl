@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from eaedit.session import FOLLOW_ONS_LEVEL
 
@@ -404,6 +404,11 @@ class Review(BaseModel):
     outside_focus: list[str]
     pending: int
     session_id: str | None = None
+    #: A review-only session: the change file of the package under review (None for a live session).
+    package: str | None = None
+    #: A review-only session whose package did not replay in full: the first operation that failed, and why (the
+    #: operations before it are the ones reviewed).
+    failing: str | None = None
 
 
 class ReviewMarks(BaseModel):
@@ -422,7 +427,7 @@ class ReviewDiagram(BaseModel):
     marks: ReviewMarks
 
 
-EventType = Literal["op", "undo", "revert", "session", "commit", "discard", "stale", "view"]
+EventType = Literal["op", "undo", "revert", "session", "commit", "discard", "stale", "view", "comment"]
 
 
 class TagInfo(BaseModel):
@@ -609,3 +614,40 @@ class IdlDiffOut(BaseModel):
 class IdlReview(BaseModel):
     available: bool
     diffs: list[IdlDiffOut] = []
+
+
+#: A GUID as EA writes it: braces around 36 hex digits and dashes.
+Guid = Annotated[str, StringConstraints(pattern=r"^\{[0-9A-Fa-f-]{36}\}$")]
+
+
+class ChangeTarget(BaseModel):
+    """A comment's change: its serial and session, as the change list and the review name it."""
+
+    model_config = ConfigDict(extra="forbid")
+    serial: int
+    session_id: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class ItemTarget(BaseModel):
+    """A comment's element (or other item), by GUID."""
+
+    model_config = ConfigDict(extra="forbid")
+    guid: Guid
+
+
+class Comment(BaseModel):
+    """A comment on a change or an item. It never goes into the model: it is kept in a file of its own."""
+
+    id: str
+    target: ChangeTarget | ItemTarget
+    #: The display name the commenter gave (no logins: names are self-declared).
+    author: str
+    at: datetime
+    text: str
+
+
+class CommentIn(BaseModel):
+    target: ChangeTarget | ItemTarget
+    #: The commenter's display name, kept by the browser.
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]

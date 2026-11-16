@@ -2177,3 +2177,97 @@ button.dg-badge {
   stroke: var(--accent);
   stroke-width: 3;
 }
+
+/* ---- review: change package banner and comments ---- */
+.rv-pkg {
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-alt);
+  font-size: 12px;
+}
+
+.rv-failing {
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rv-cc {
+  color: var(--accent);
+}
+
+.cm-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cm-item {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.cm-head {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.cm-author {
+  font-weight: 600;
+}
+
+.cm-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cm-none {
+  margin-bottom: 6px;
+}
+
+.cm-input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  resize: vertical;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.cm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cm-actions button.small {
+  font: inherit;
+  font-size: 12px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.cm-actions button.small:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

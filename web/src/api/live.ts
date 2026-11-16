@@ -15,6 +15,8 @@ export function keysFor(
   event: Pick<LiveEvent, "model" | "touched"> & { type?: LiveEvent["type"] },
 ): QueryKey[] {
   const model = event.model;
+  // a comment changes nothing but the comments
+  if (event.type === "comment") return [["comments", model]];
   // a view-settings change touches only the diagrams it names, not the model
   if (event.type === "view") {
     // the server draws "notes on shapes" into the diagram, so its drawing goes too
@@ -72,6 +74,7 @@ export function idlRefresher(qc: QueryClient, model: string): () => void {
 export const allKeys = (model: string): QueryKey[] => [
   ...keysFor({ model, touched: [] }),
   ...keysFor({ model, touched: [], type: "view" }),
+  ...keysFor({ model, touched: [], type: "comment" }),
 ];
 
 /** Delay before reconnect attempt `attempt` (0-based): 500 ms doubling to a 10 s cap. */
@@ -120,8 +123,8 @@ export function connectLive(model: string, qc: QueryClient): () => void {
       if (event.type === "stale") setStale(true);
       else if (SETTLES_STALE.has(event.type)) setStale(false);
       invalidate(qc, keysFor({ ...event, model }));
-      // a view-settings change leaves the IDL as it is
-      if (event.type !== "view") idl();
+      // a view-settings change or a comment leaves the IDL as it is
+      if (event.type !== "view" && event.type !== "comment") idl();
     });
     s.onerror = () => {
       s.close();

@@ -58,6 +58,9 @@ describe("keysFor", () => {
   it("a revert invalidates like an op: the model's broad keys and the items it names", () => {
     expect(keysFor(ev("revert", ["{A}"]))).toEqual(keysFor(ev("op", ["{A}"])));
   });
+  it("a comment invalidates the comments only, not the model", () => {
+    expect(keysFor(ev("comment", ["{A}"]))).toEqual([["comments", "m"]]);
+  });
 });
 
 describe("revert", () => {

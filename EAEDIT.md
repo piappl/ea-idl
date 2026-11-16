@@ -677,6 +677,16 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   `GET /api/me` answers `{"role": "author"}` or `{"role": "reviewer"}`. A browser holds one role at a time: the link
   it opened last. With the default `--host` the link is only reachable from this machine; serve on a non-loopback
   host to share it.
+- **Comments**: author and reviewer alike can comment on a change or on an element from the review screen
+  (`GET`/`POST /api/models/{model}/comments`, the only write a reviewer may make). There are no logins: the browser
+  asks for a display name once and keeps it. Comments never go into the model: they are kept in
+  `<model stem>.eaedit-comments.yaml` next to the model (next to the change package in a review-only session).
+- `eaedit serve --review changes.yaml model.qea` reviews a change package (its `changes.yaml`, or the package
+  directory) against your copy of the model: the package is replayed into a review-only session, the review screen
+  shows its operations, and everyone holding the printed URL is a reviewer. Nothing can be edited, committed or
+  discarded, and neither the model nor `working.yaml` is written. A package that no longer applies cleanly is
+  replayed up to the failing operation, which the review screen names; the operations before it are reviewed.
+  Comments go to `changes.comments.yaml` beside the change file, which `apply_changes` and `eaedit apply` ignore.
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,

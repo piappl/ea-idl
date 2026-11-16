@@ -255,12 +255,22 @@ def mcp(args) -> None:
     help="Host name in the printed URL (default: --host, or localhost when that is 0.0.0.0 or ::).",
 )
 @click.option("--author", help="Record this author.")
-def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
+@click.option(
+    "--review",
+    "review",
+    type=click.Path(exists=True),
+    help="Review this change package (directory or change file) against MODEL, read-only: nothing is written.",
+)
+def serve(model, catalogues, idl_configs, host, port, url_host, author, review) -> None:
     """Serve MODEL to a browser UI; open the printed URL (it carries the access token).
 
     A second URL, the review link, gives read-only access: send it to a colleague who reviews the changes (serve
     on a non-loopback --host for it to be reachable from other machines). The tokens are random unless the
     environment variables EAEDIT_UI_TOKEN and EAEDIT_UI_REVIEW_TOKEN are set.
+
+    With --review, the change package is replayed onto MODEL in a review-only session: the URL is read-only for
+    everyone (comment, but no edit, commit or discard) and neither MODEL nor its working file is written.
+    Comments go next to the package's change file.
     """
     try:
         import uvicorn
@@ -286,6 +296,10 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
         ),
         default=True,
     )
+    if review:
+        with _errors():
+            opened = models.get(None).open_review(Path(review))
+        click.echo(f"review-only session of {models.get(None).review.changes}: {opened.message}")
     token = os.environ.get("EAEDIT_UI_TOKEN") or secrets.token_urlsafe(16)
     review_token = os.environ.get("EAEDIT_UI_REVIEW_TOKEN") or secrets.token_urlsafe(16)
     if review_token == token:
@@ -293,8 +307,9 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
     shown = url_host or ("localhost" if host in ("0.0.0.0", "::") else host)
     if ":" in shown and not shown.startswith("["):
         shown = f"[{shown}]"  # an IPv6 literal in a URL
-    click.echo(f"http://{shown}:{port}/?token={token}")
-    click.echo(f"review link (read-only): http://{shown}:{port}/?token={review_token}")
+    click.echo(f"http://{shown}:{port}/?token={token}" + (" (read-only)" if review else ""))
+    if not review:  # with --review the one link is read-only already
+        click.echo(f"review link (read-only): http://{shown}:{port}/?token={review_token}")
     if _loopback(host):
         click.echo("  only reachable from this machine; serve with --host 0.0.0.0 to share it")
     else:
@@ -304,7 +319,7 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
                 "  the link names localhost: add --url-host <name> (this machine's name or address) for one colleagues can open"
             )
     try:
-        app = create_app(models, token, review_token=review_token)
+        app = create_app(models, token, review_token=review_token, review_only=bool(review))
     except ValueError as exc:
         raise click.ClickException(f"EAEDIT_UI_REVIEW_TOKEN: {exc}") from None
     uvicorn.run(app, host=host, port=port, log_level="warning")

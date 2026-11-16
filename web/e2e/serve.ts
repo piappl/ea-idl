@@ -55,8 +55,15 @@ async function answers(base: string): Promise<boolean> {
 /** The eaidl config of the test model: the canvas toolbox offers its IDL kinds. */
 const IDL_CONFIG = join(ROOT, "tests", "data", "config.yaml");
 
-/** `eaedit serve model` (with the test model's IDL config) on `port`, once it answers. */
-export async function serve(model: string, port: number): Promise<ChildProcess> {
+/**
+ * `eaedit serve model` (with the test model's IDL config) on `port`, once it answers; `extra` arguments go along
+ * (`["--review", changes]` for a review-only session of a change package).
+ */
+export async function serve(
+  model: string,
+  port: number,
+  extra: string[] = [],
+): Promise<ChildProcess> {
   const base = `http://127.0.0.1:${port}`;
   if (await answers(base)) {
     throw new Error(`port ${port} is busy: stop whatever serves it and run the tests again`);
@@ -70,6 +77,7 @@ export async function serve(model: string, port: number): Promise<ChildProcess> 
     IDL_CONFIG,
     "--port",
     String(port),
+    ...extra,
   ];
   const server = spawn("uv", args, {
     cwd: ROOT,

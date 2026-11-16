@@ -72,6 +72,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Comments
+         * @description Every comment of the model (or of the change package under review), oldest first.
+         */
+        get: operations["list_comments_api_models__model__comments_get"];
+        put?: never;
+        /**
+         * Post Comment
+         * @description Add a comment; the author is the name the browser gives (no logins).
+         */
+        post: operations["post_comment_api_models__model__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/diagrams": {
         parameters: {
             query?: never;
@@ -563,6 +587,44 @@ export interface components {
             /** Touched */
             touched: string[];
         };
+        /**
+         * ChangeTarget
+         * @description A comment's change: its serial and session, as the change list and the review name it.
+         */
+        ChangeTarget: {
+            /** Serial */
+            serial: number;
+            /** Session Id */
+            session_id: string;
+        };
+        /**
+         * Comment
+         * @description A comment on a change or an item. It never goes into the model: it is kept in a file of its own.
+         */
+        Comment: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Author */
+            author: string;
+            /** Id */
+            id: string;
+            /** Target */
+            target: components["schemas"]["ChangeTarget"] | components["schemas"]["ItemTarget"];
+            /** Text */
+            text: string;
+        };
+        /** CommentIn */
+        CommentIn: {
+            /** Name */
+            name: string;
+            /** Target */
+            target: components["schemas"]["ChangeTarget"] | components["schemas"]["ItemTarget"];
+            /** Text */
+            text: string;
+        };
         /** CommitOutcome */
         CommitOutcome: {
             /** Changed */
@@ -875,7 +937,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "op" | "undo" | "revert" | "session" | "commit" | "discard" | "stale" | "view";
+            type: "op" | "undo" | "revert" | "session" | "commit" | "discard" | "stale" | "view" | "comment";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -959,6 +1021,14 @@ export interface components {
             name: string | null;
             /** Package */
             package?: string | null;
+        };
+        /**
+         * ItemTarget
+         * @description A comment's element (or other item), by GUID.
+         */
+        ItemTarget: {
+            /** Guid */
+            guid: string;
         };
         /** KindOption */
         KindOption: {
@@ -1127,12 +1197,16 @@ export interface components {
         };
         /** Review */
         Review: {
+            /** Failing */
+            failing?: string | null;
             /** Groups */
             groups: components["schemas"]["ReviewGroup"][];
             /** Issues */
             issues: components["schemas"]["IssueOut"][];
             /** Outside Focus */
             outside_focus: string[];
+            /** Package */
+            package?: string | null;
             /** Pending */
             pending: number;
             /** Session Id */
@@ -1585,6 +1659,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChangeEntry"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_comments_api_models__model__comments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_comment_api_models__model__comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description the comments file is unreadable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -9,6 +9,7 @@ import { ItemLink } from "../panels/props/shared";
 import { useSessionActions } from "../panels/TopBar";
 import { useUi } from "../state";
 import { BeforeAfter } from "./BeforeAfter";
+import { Comments, countsBySerial, useComments } from "./Comments";
 import { IdlDiff } from "./IdlDiff";
 
 export type { Review };
@@ -42,6 +43,7 @@ export function ChangeList({
   author,
   selected,
   errors,
+  comments = {},
   onSelect,
   onRevert,
 }: {
@@ -51,6 +53,8 @@ export function ChangeList({
   selected: number | null;
   /** A refused revert's message, by the change's serial. */
   errors: Record<number, string>;
+  /** How many comments each change has, by serial. */
+  comments?: Record<number, number>;
   onSelect: (group: Group, change: Change) => void;
   onRevert: (change: Change) => void;
 }) {
@@ -92,6 +96,12 @@ export function ChangeList({
                   <span className="rv-sum">{c.summary}</span>
                   <span className="d">
                     {c.actor ?? "?"} · {time(c.at)}
+                    {comments[c.serial] ? (
+                      <span className="rv-cc" title="Comments on this change">
+                        {" "}
+                        · {comments[c.serial]} comment{comments[c.serial] === 1 ? "" : "s"}
+                      </span>
+                    ) : null}
                   </span>
                 </button>
                 {canRevert && (
@@ -109,6 +119,25 @@ export function ChangeList({
           })}
         </div>
       ))}
+    </>
+  );
+}
+
+/** A review-only session's package, and the operation that did not replay (the ones before it are reviewed). */
+export function PackageBanner({ review }: { review: Review }) {
+  if (!review.package) return null;
+  const name = review.package.split(/[\\/]/).slice(-2).join("/");
+  return (
+    <>
+      <div className="rv-pkg" title={review.package}>
+        Change package <b>{name}</b>: review only, nothing is applied
+      </div>
+      {review.failing && (
+        <div className="rv-failing" role="alert">
+          Not every change in the package applies to this model: {review.failing}. The changes
+          before it are shown.
+        </div>
+      )}
     </>
   );
 }
@@ -167,6 +196,7 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
   const [picked, setPicked] = useState<number | null>(null);
   const [diagram, setDiagram] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<number, string>>({});
+  const { data: comments } = useComments();
 
   useEffect(() => api.setTitle(`Δ Review ${review?.pending ?? ""}`.trim()), [api, review?.pending]);
   // the ring goes with the review tab
@@ -209,11 +239,13 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
     <div className="panel review">
       <div className="rv-body">
         <div className="rv-list">
+          <PackageBanner review={review} />
           <ChangeList
             review={review}
             author={author}
             selected={picked}
             errors={errors}
+            comments={countsBySerial(comments ?? [], review.session_id ?? null)}
             onSelect={select}
             onRevert={(c) => void onRevert(c)}
           />
@@ -251,6 +283,20 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
                 Pick a change to see the diagrams it affects, before and after.
               </p>
             )
+          )}
+          {current && review.session_id && (
+            <Comments
+              key={`c:${current.c.serial}`}
+              title="Comments on this change"
+              target={{ serial: current.c.serial, session_id: review.session_id }}
+            />
+          )}
+          {current?.g.guid && (
+            <Comments
+              key={`g:${current.g.guid}`}
+              title={`Comments on ${current.g.name ?? "this item"}`}
+              target={{ guid: current.g.guid }}
+            />
           )}
           {current && diagram && (
             <section className="rv-section">

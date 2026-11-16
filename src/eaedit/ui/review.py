@@ -344,7 +344,12 @@ def review(request: Request, model: str) -> Review:
         session = workspace.session
         if session is None:
             return Review(groups=[], issues=[], warnings=[], outside_focus=[], pending=0)
-        return built_for(session).review
+        package = workspace.review
+        if package is None:
+            return built_for(session).review
+        return built_for(session).review.model_copy(
+            update={"package": str(package.changes), "failing": package.failing}
+        )
 
     return with_workspace(request, model, run, write=False)
 

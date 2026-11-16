@@ -179,9 +179,10 @@ A name that exists is refused unless `overwrite=true`, and so are the names of t
 `commit` also saves its report as `<out>/reports/<timestamp>.md`.
 
 `apply_changes(path)` takes the package directory (relative paths are under the output directory) or a change file.
-It is all or nothing: if one operation fails, no session is left open and the error names the operation. New rows
-carry the change file's author, as with `eaedit apply`. The package can be applied to a newer copy of the model; then
-`preview` and `commit`. Outside the server,
+It reads only `changes.yaml`: comments a reviewer left in `changes.comments.yaml` (`eaedit serve --review`, see
+EAEDIT.md) are ignored and never reach the model. It is all or nothing: if one operation fails, no session is left
+open and the error names the operation. New rows carry the change file's author, as with `eaedit apply`. The package
+can be applied to a newer copy of the model; then `preview` and `commit`. Outside the server,
 `eaedit apply MODEL.qea changes.yaml` does the same.
 
 ## When the model changes underneath

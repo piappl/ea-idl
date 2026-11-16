@@ -65,6 +65,8 @@ def test_no_session_is_an_empty_review(client):
         "outside_focus": [],
         "pending": 0,
         "session_id": None,
+        "package": None,
+        "failing": None,
     }
     before, after = _side(client, D_SEQUENCES, "before"), _side(client, D_SEQUENCES, "after")
     assert before == after

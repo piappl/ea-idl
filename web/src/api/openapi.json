@@ -205,6 +205,104 @@
         "title": "ChangeEntry",
         "type": "object"
       },
+      "ChangeTarget": {
+        "additionalProperties": false,
+        "description": "A comment's change: its serial and session, as the change list and the review name it.",
+        "properties": {
+          "serial": {
+            "title": "Serial",
+            "type": "integer"
+          },
+          "session_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "serial",
+          "session_id"
+        ],
+        "title": "ChangeTarget",
+        "type": "object"
+      },
+      "Comment": {
+        "description": "A comment on a change or an item. It never goes into the model: it is kept in a file of its own.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeTarget"
+              },
+              {
+                "$ref": "#/components/schemas/ItemTarget"
+              }
+            ],
+            "title": "Target"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "author",
+          "at",
+          "text"
+        ],
+        "title": "Comment",
+        "type": "object"
+      },
+      "CommentIn": {
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeTarget"
+              },
+              {
+                "$ref": "#/components/schemas/ItemTarget"
+              }
+            ],
+            "title": "Target"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "name",
+          "text"
+        ],
+        "title": "CommentIn",
+        "type": "object"
+      },
       "CommitOutcome": {
         "properties": {
           "changed": {
@@ -1136,7 +1234,8 @@
               "commit",
               "discard",
               "stale",
-              "view"
+              "view",
+              "comment"
             ],
             "title": "Type",
             "type": "string"
@@ -1352,6 +1451,22 @@
           "name"
         ],
         "title": "ItemRef",
+        "type": "object"
+      },
+      "ItemTarget": {
+        "additionalProperties": false,
+        "description": "A comment's element (or other item), by GUID.",
+        "properties": {
+          "guid": {
+            "pattern": "^\\{[0-9A-Fa-f-]{36}\\}$",
+            "title": "Guid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guid"
+        ],
+        "title": "ItemTarget",
         "type": "object"
       },
       "KindOption": {
@@ -1827,6 +1942,17 @@
       },
       "Review": {
         "properties": {
+          "failing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failing"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/ReviewGroup"
@@ -1847,6 +1973,17 @@
             },
             "title": "Outside Focus",
             "type": "array"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
           },
           "pending": {
             "title": "Pending",
@@ -2964,6 +3101,101 @@
           }
         },
         "summary": "List Changes"
+      }
+    },
+    "/api/models/{model}/comments": {
+      "get": {
+        "description": "Every comment of the model (or of the change package under review), oldest first.",
+        "operationId": "list_comments_api_models__model__comments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Comment"
+                  },
+                  "title": "Response List Comments Api Models  Model  Comments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Comments"
+      },
+      "post": {
+        "description": "Add a comment; the author is the name the browser gives (no logins).",
+        "operationId": "post_comment_api_models__model__comments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "the comments file is unreadable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Comment"
       }
     },
     "/api/models/{model}/diagrams": {

@@ -5,7 +5,8 @@ servers on one host do not overwrite each other's), which every ``/api`` call mu
 GET, HEAD and OPTIONS) must also carry the header ``X-Eaedit: 1``. There are two tokens, one per role: the author's
 and the read-only reviewer's (the review link). A cookie counts only when its value is its role's token. A reviewer's
 write is refused (403) unless its route's endpoint is marked ``reviewer_writable``; a browser holds one role at a
-time, the link it opened last. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
+time, the link it opened last. A review-only server (``review_only``: a change package under review) makes every
+token a reviewer's. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
 thread-safe. ``app.state.events`` carries change events to every open browser; a task started with the app looks
 at each model file every ``app.state.stale_interval`` seconds and tells the browsers when it changed on disk.
 """
@@ -141,8 +142,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             await watcher
 
 
-def create_app(models: Models, token: str, review_token: str | None = None) -> FastAPI:
-    """The app for ``models``; ``token`` is the author's, ``review_token`` the reviewer's (random when not given)."""
+def create_app(models: Models, token: str, review_token: str | None = None, review_only: bool = False) -> FastAPI:
+    """The app for ``models``; ``token`` is the author's, ``review_token`` the reviewer's (random when not given).
+    ``review_only``: both tokens are the reviewer's (a review-only session of a change package has no author)."""
     review_token = review_token or secrets.token_urlsafe(16)
     if review_token == token:
         raise ValueError("the review token must differ from the author token")
@@ -162,6 +164,7 @@ def create_app(models: Models, token: str, review_token: str | None = None) -> F
     app.state.watcher = StaleWatcher(app)
     app.state.stale_interval = STALE_INTERVAL
     app.state.review_token = review_token
+    app.state.review_only = review_only
     cookie = app.state.cookie = cookie_name(token)
     review_cookie = app.state.review_cookie = cookie_name(review_token)
     # each role's cookie and token; a cookie is that role's only when its value is that role's token
@@ -180,7 +183,7 @@ def create_app(models: Models, token: str, review_token: str | None = None) -> F
         if api and request.method not in SAFE_METHODS and request.headers.get(WRITE_HEADER) != "1":
             # A page on another site cannot send a custom header without a CORS preflight, which is never granted.
             return JSONResponse({"detail": f"missing {WRITE_HEADER} header"}, status_code=403)
-        request.state.role = role
+        request.state.role = REVIEWER if review_only and role is not None else role
         response = await call_next(request)
         if via_query:
             # the link opened last decides the browser's role: its cookie set, the other role's dropped
@@ -224,6 +227,7 @@ def create_app(models: Models, token: str, review_token: str | None = None) -> F
 
     from eaedit.ui.api import router  # api imports with_session from this module
     from eaedit.ui.catalogue import router as catalogue_router
+    from eaedit.ui.comments import router as comments_router
     from eaedit.ui.edit import router as edit_router
     from eaedit.ui.idlview import router as idl_router
     from eaedit.ui.review import router as review_router
@@ -237,5 +241,6 @@ def create_app(models: Models, token: str, review_token: str | None = None) -> F
     app.include_router(text_router)
     app.include_router(review_router)
     app.include_router(idl_router)
+    app.include_router(comments_router)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

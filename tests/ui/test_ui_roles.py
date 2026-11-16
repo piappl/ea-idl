@@ -18,7 +18,7 @@ from eaedit.ui.app import SAFE_METHODS, cookie_name, create_app, reviewer_writab
 READ_ONLY = {"detail": "read-only review link"}
 
 #: Write routes a reviewer may call, as (method, path). Comments (a later addition) are the only ones meant to be here.
-REVIEWER_WRITES: set[tuple[str, str]] = set()
+REVIEWER_WRITES: set[tuple[str, str]] = {("POST", "/api/models/{model}/comments")}
 
 
 @pytest.fixture
