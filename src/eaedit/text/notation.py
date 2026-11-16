@@ -34,6 +34,7 @@ from __future__ import annotations
 import ast
 import keyword
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Union
 
@@ -72,6 +73,8 @@ class StubItem:
     text: str
     element_guid: str | None = None
     line: int = 0
+    #: 1-based column (UTF-16 units) where the parser found the line; not part of the item's value.
+    col: int = field(default=1, compare=False, repr=False)
 
 
 @dataclass
@@ -146,8 +149,14 @@ _INT = re.compile(r"-?(0|[1-9][0-9]*)")
 
 
 def is_name(text: str | None) -> bool:
-    """A Python identifier that is not a keyword (``match``/``type`` are soft keywords: allowed)."""
-    return bool(text) and text.isidentifier() and not keyword.iskeyword(text)
+    """A Python identifier that is not a keyword (``match``/``type`` are soft keywords: allowed), and that Python
+    reads back unchanged: it normalises identifiers to NFKC, so ``ﬁle`` would be read as ``file``."""
+    return (
+        bool(text)
+        and text.isidentifier()
+        and not keyword.iskeyword(text)
+        and unicodedata.normalize("NFKC", text) == text
+    )
 
 
 def is_dotted_name(text: str | None) -> bool:
@@ -197,15 +206,26 @@ def value_source(text: str | None, bare_names: bool = True) -> str:
     return py_str(text)
 
 
-def value_text(node: ast.expr, source: str) -> str | None:
-    """Model text of a value expression (inverse of ``value_source``); ValueError for any other expression."""
+def _segment(source: str | list[str], node: ast.expr) -> str | None:
+    """The source of ``node``; with ``source`` as lines, a one-line node is sliced from its line alone."""
+    if isinstance(source, str):
+        return ast.get_source_segment(source, node)
+    if node.lineno != node.end_lineno:
+        return ast.get_source_segment("\n".join(source), node)
+    return source[node.lineno - 1].encode("utf-8")[node.col_offset : node.end_col_offset].decode("utf-8")
+
+
+def value_text(node: ast.expr, source: str | list[str]) -> str | None:
+    """Model text of a value expression (inverse of ``value_source``); ValueError for any other expression.
+
+    ``source`` is the parsed text, or its lines (``text.split("\\n")``), which spares splitting it per value."""
     if isinstance(node, ast.Constant):
         if node.value is None:
             return None
         if isinstance(node.value, str):
             return node.value
         if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-            return ast.get_source_segment(source, node)
+            return _segment(source, node)
     if (
         isinstance(node, ast.UnaryOp)
         and isinstance(node.op, ast.USub)
@@ -213,7 +233,7 @@ def value_text(node: ast.expr, source: str) -> str | None:
         and isinstance(node.operand.value, (int, float))
         and not isinstance(node.operand.value, bool)
     ):
-        return ast.get_source_segment(source, node)
+        return _segment(source, node)
     dotted = dotted_name(node)
     if dotted is not None:
         return dotted
