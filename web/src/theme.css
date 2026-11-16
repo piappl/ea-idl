@@ -1793,3 +1793,387 @@ button.dg-badge {
   flex: 1;
   min-height: 0;
 }
+
+/* ---- generated IDL (properties) and the review screen ---- */
+.idl {
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  white-space: pre;
+  overflow: auto;
+}
+
+.idl .add {
+  color: var(--ok);
+}
+
+.idl .del {
+  color: var(--danger);
+}
+
+.idl .hunk,
+.idl .file {
+  color: var(--muted);
+}
+
+.idl-error {
+  white-space: pre-wrap;
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.idl-config {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.review {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rv-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(320px, 3fr);
+}
+
+.rv-list,
+.rv-detail {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px;
+}
+
+.rv-list {
+  border-right: 1px solid var(--border);
+}
+
+.review h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.review h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.rv-intro {
+  margin-top: 0;
+}
+
+.rv-section {
+  margin-bottom: 16px;
+}
+
+.rv-grp {
+  margin: 14px 0 6px;
+  font-weight: 600;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chip.rv-new {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.chip.rv-deleted {
+  color: var(--danger);
+}
+
+.rv-op {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 4px 8px;
+  align-items: start;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  margin-bottom: 6px;
+}
+
+.rv-op.selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.rv-op .k {
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-weight: 700;
+  text-align: center;
+}
+
+.k.add {
+  color: var(--ok);
+}
+
+.k.del {
+  color: var(--danger);
+}
+
+.k.chg {
+  color: var(--warn);
+}
+
+.rv-pick {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rv-pick:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.rv-op .d {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rv-op button.small,
+.rv-dia button.small,
+.rv-ba-tools button,
+.rv-foot button {
+  font: inherit;
+  font-size: 12px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.rv-foot button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.rv-op .rv-error {
+  grid-column: 2 / -1;
+}
+
+.rv-issue {
+  margin: 4px 0;
+}
+
+.rv-issue.warn {
+  color: var(--warn);
+}
+
+.chip.rv-sev-error {
+  color: var(--danger);
+}
+
+.rv-diagrams {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rv-dia {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+.rv-dia .rv-pick {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.rv-dia.on {
+  background: var(--accent-bg);
+}
+
+.rv-ba-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.rv-ba-tools .seg {
+  display: inline-flex;
+}
+
+.rv-ba-tools .seg button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.rv-opacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.rv-legend {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.rv-key {
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 2px solid transparent;
+}
+
+.rv-key.rv-added {
+  border-color: var(--ok);
+}
+
+.rv-key.rv-changed {
+  border-color: var(--warn);
+}
+
+.rv-key.rv-removed {
+  border-color: var(--danger);
+}
+
+.rv-ba {
+  height: 360px;
+}
+
+.rv-ba.side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rv-ba.overlay {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.rv-pane {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.rv-pane-label {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  z-index: 6;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.rv-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.rv-layer.rv-before {
+  pointer-events: none;
+}
+
+.rv-canvas {
+  height: 100%;
+}
+
+.rv-layer.rv-after .rv-canvas,
+.rv-layer.rv-after .react-flow {
+  background: transparent;
+}
+
+.rv-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
+.rv-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-alt);
+}
+
+.rv-foot .spacer {
+  flex: 1;
+}
+
+.rv-foot button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* change marks on the review's canvases, and the picked change's ring on the open diagrams */
+.react-flow__node.rv-added > .dg-node {
+  outline: 3px solid var(--ok);
+  outline-offset: 2px;
+}
+
+.react-flow__node.rv-changed > .dg-node {
+  outline: 3px solid var(--warn);
+  outline-offset: 2px;
+}
+
+.react-flow__node.rv-removed > .dg-node {
+  outline: 3px solid var(--danger);
+  outline-offset: 2px;
+}
+
+.react-flow__node.rv-ring > .dg-node {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--accent-bg);
+}
+
+.dg-canvas .react-flow__edge.rv-added .react-flow__edge-path {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+}
+
+.dg-canvas .react-flow__edge.rv-changed .react-flow__edge-path {
+  stroke: var(--warn);
+  stroke-width: 2.5;
+}
+
+.dg-canvas .react-flow__edge.rv-removed .react-flow__edge-path {
+  stroke: var(--danger);
+  stroke-width: 2.5;
+}
+
+.dg-canvas .react-flow__edge.rv-ring .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 3;
+}

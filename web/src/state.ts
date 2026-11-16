@@ -43,6 +43,14 @@ type Ui = {
   stale: boolean;
   /** A transient status-bar message. */
   notice: string | null;
+  /** Whether this viewer may change the model: revert, commit and discard on the review screen. Always true for
+   * now; a read-only reviewer turns it off. */
+  author: boolean;
+  /** The review tab is open, and whether it is the one shown in the centre. */
+  reviewOpen: boolean;
+  reviewActive: boolean;
+  /** GUIDs of the items the change picked on the review screen is about: ringed on the open diagrams. */
+  reviewRing: string[];
   setStale: (stale: boolean) => void;
   setNotice: (notice: string | null) => void;
   setModel: (model: string) => void;
@@ -54,6 +62,10 @@ type Ui = {
   closeText: (key: string) => void;
   activateText: (key: string) => void;
   setTextEdited: (key: string, edited: boolean) => void;
+  openReview: () => void;
+  closeReview: () => void;
+  activateReview: () => void;
+  setReviewRing: (guids: string[]) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
@@ -66,6 +78,10 @@ export const useUi = create<Ui>((set) => ({
   editedTexts: [],
   stale: false,
   notice: null,
+  author: true,
+  reviewOpen: false,
+  reviewActive: false,
+  reviewRing: [],
   setStale: (stale) => set({ stale }),
   setNotice: (notice) => set({ notice }),
   setModel: (model) =>
@@ -81,6 +97,7 @@ export const useUi = create<Ui>((set) => ({
             activeText: null,
             editedTexts: [],
             stale: false,
+            reviewRing: [],
           },
     ),
   select: (selection) => set({ selection }),
@@ -89,6 +106,7 @@ export const useUi = create<Ui>((set) => ({
       openDiagrams: s.openDiagrams.includes(guid) ? s.openDiagrams : [...s.openDiagrams, guid],
       activeDiagram: guid,
       activeText: null,
+      reviewActive: false,
     })),
   closeDiagram: (guid) =>
     set((s) => {
@@ -101,13 +119,14 @@ export const useUi = create<Ui>((set) => ({
           : s.activeDiagram;
       return { openDiagrams, activeDiagram };
     }),
-  activateDiagram: (activeDiagram) => set({ activeDiagram, activeText: null }),
+  activateDiagram: (activeDiagram) => set({ activeDiagram, activeText: null, reviewActive: false }),
   openText: (scope, guid) =>
     set((s) => {
       const key = textKey(scope, guid);
       return {
         openTexts: s.openTexts.includes(key) ? s.openTexts : [...s.openTexts, key],
         activeText: key,
+        reviewActive: false,
       };
     }),
   closeText: (key) =>
@@ -116,7 +135,7 @@ export const useUi = create<Ui>((set) => ({
       activeText: s.activeText === key ? null : s.activeText,
       editedTexts: s.editedTexts.filter((k) => k !== key),
     })),
-  activateText: (activeText) => set({ activeText }),
+  activateText: (activeText) => set({ activeText, reviewActive: false }),
   setTextEdited: (key, edited) =>
     set((s) => {
       if (s.editedTexts.includes(key) === edited) return s;
@@ -124,4 +143,8 @@ export const useUi = create<Ui>((set) => ({
         editedTexts: edited ? [...s.editedTexts, key] : s.editedTexts.filter((k) => k !== key),
       };
     }),
+  openReview: () => set({ reviewOpen: true, reviewActive: true }),
+  closeReview: () => set({ reviewOpen: false, reviewActive: false, reviewRing: [] }),
+  activateReview: () => set({ reviewActive: true }),
+  setReviewRing: (reviewRing) => set({ reviewRing }),
 }));

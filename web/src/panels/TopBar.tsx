@@ -17,11 +17,14 @@ const LAYER_TIPS: Record<string, string> = {
   IDL: "An eaidl config is attached: IDL views and shorthands enabled",
 };
 
-export function TopBar() {
+/**
+ * Commit and Discard of the open session, each confirmed with the change count shown (the server refuses when the
+ * count moved since): the top bar's and the review screen's.
+ */
+export function useSessionActions() {
   const model = useUi((s) => s.model);
-  const setModel = useUi((s) => s.setModel);
   const queryClient = useQueryClient();
-  const { data, error } = useQuery({
+  const { data } = useQuery({
     queryKey: ["models"],
     queryFn: ({ signal }) => getModels(signal),
   });
@@ -30,24 +33,12 @@ export function TopBar() {
     queryFn: ({ signal }) => getSession(model as string, signal),
     enabled: model !== null,
   });
-  const focusGuid = session?.open ? session.focus[0] : undefined;
-  const { data: focusItem } = useQuery({
-    queryKey: ["item", model, focusGuid],
-    queryFn: ({ signal }) => getItem(model as string, focusGuid as string, signal),
-    enabled: model !== null && focusGuid !== undefined,
-  });
-
-  useEffect(() => {
-    if (data && data.length > 0 && !data.some((m) => m.name === model)) {
-      setModel((data.find((m) => m.default) ?? data[0]).name);
-    }
-  }, [data, model, setModel]);
-
-  const current = data?.find((m) => m.name === model);
-  const file = current?.path.split(/[\\/]/).pop() ?? "";
+  const file =
+    data
+      ?.find((m) => m.name === model)
+      ?.path.split(/[\\/]/)
+      .pop() ?? "";
   const pending = session?.pending ?? 0;
-  // changes saved by a session that is not open (the server restarted): resume or discard them
-  const saved = session && !session.open ? session.saved : 0;
   const refresh = () => queryClient.invalidateQueries();
   const fail = (e: unknown) => window.alert(errorMessage(e));
 
@@ -72,6 +63,40 @@ export function TopBar() {
     }
     refresh();
   };
+  return { pending, commit, discard, refresh, fail };
+}
+
+export function TopBar() {
+  const model = useUi((s) => s.model);
+  const setModel = useUi((s) => s.setModel);
+  const { data, error } = useQuery({
+    queryKey: ["models"],
+    queryFn: ({ signal }) => getModels(signal),
+  });
+  const { data: session } = useQuery({
+    queryKey: ["session", model],
+    queryFn: ({ signal }) => getSession(model as string, signal),
+    enabled: model !== null,
+  });
+  const focusGuid = session?.open ? session.focus[0] : undefined;
+  const { data: focusItem } = useQuery({
+    queryKey: ["item", model, focusGuid],
+    queryFn: ({ signal }) => getItem(model as string, focusGuid as string, signal),
+    enabled: model !== null && focusGuid !== undefined,
+  });
+
+  useEffect(() => {
+    if (data && data.length > 0 && !data.some((m) => m.name === model)) {
+      setModel((data.find((m) => m.default) ?? data[0]).name);
+    }
+  }, [data, model, setModel]);
+
+  const current = data?.find((m) => m.name === model);
+  const file = current?.path.split(/[\\/]/).pop() ?? "";
+  const { pending, commit, discard, refresh, fail } = useSessionActions();
+  const openReview = useUi((s) => s.openReview);
+  // changes saved by a session that is not open (the server restarted): resume or discard them
+  const saved = session && !session.open ? session.saved : 0;
   // A session's scope is fixed when it opens, so widening re-opens it, replaying its changes (see widenFocus).
   const widen = async () => {
     if (model === null) return;
@@ -187,6 +212,9 @@ export function TopBar() {
           </button>
         </>
       )}
+      <button type="button" onClick={openReview} title="Review the pending changes">
+        Review…
+      </button>
       <button type="button" onClick={discard} disabled={pending === 0}>
         Discard
       </button>

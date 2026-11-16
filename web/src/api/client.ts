@@ -12,6 +12,10 @@ export type ResumePreview = S["ResumePreview"];
 export type ViewSettings = S["DiagramViewSettings"];
 export type Toolbox = S["Toolbox"];
 export type Tool = S["Tool"];
+export type Review = S["Review"];
+export type ReviewDiagram = S["ReviewDiagram"];
+export type IdlItem = S["IdlItem"];
+export type IdlReview = S["IdlReview"];
 
 export class ApiError extends Error {
   constructor(
@@ -154,5 +158,31 @@ export const discardSession = (model: string, expectedPending?: number) =>
 /** `expectedPending`: the change count the user confirmed; the server refuses (409) when it differs. */
 export const commitSession = (model: string, expectedPending?: number) =>
   send<CommitOutcome>("POST", `${m(model)}/session/commit${expecting(expectedPending)}`);
+
+/** The session's changes grouped by item, with the diagrams each affects, integrity issues and warnings. */
+export const getReview = (model: string, signal?: AbortSignal) =>
+  api<Review>(`${m(model)}/review`, signal);
+
+/** Diagram `guid` as the session started (`before`) or as it has it now (`after`), with change marks; `change`
+ * (a serial): only the marks of what that change touched. */
+export const getReviewDiagram = (
+  model: string,
+  guid: string,
+  side: "before" | "after",
+  change: number | null,
+  signal?: AbortSignal,
+) =>
+  api<ReviewDiagram>(
+    `${m(model)}/review/diagrams/${encodeURIComponent(guid)}?side=${side}${change === null ? "" : `&change=${change}`}`,
+    signal,
+  );
+
+/** The IDL diff of the session's changes, per eaidl config (slow: the IDL is generated). */
+export const getReviewIdl = (model: string, signal?: AbortSignal) =>
+  api<IdlReview>(`${m(model)}/review/idl`, signal);
+
+/** The generated IDL of an element or attribute (slow: the IDL is generated). */
+export const getItemIdl = (model: string, guid: string, signal?: AbortSignal) =>
+  api<IdlItem>(`${m(model)}/items/${encodeURIComponent(guid)}/idl`, signal);
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

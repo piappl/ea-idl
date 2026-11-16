@@ -42,6 +42,9 @@ export function keysFor(
     ["catalogue", model],
     // package and diagram texts (a text tab keeps a dirty editor; see TextPanel)
     ["text", model],
+    // the review screen (changes, before/after diagrams, IDL diff) and the generated IDL of items
+    ["review", model],
+    ["idl", model],
     ...items,
   ];
 }

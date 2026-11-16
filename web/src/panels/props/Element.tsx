@@ -15,6 +15,7 @@ import {
 } from "../fields";
 import { KindIcon } from "../KindIcon";
 import { AttributeGrid } from "./AttributeGrid";
+import { GeneratedIdl } from "./Idl";
 import { Connectors, DeleteFromModel, focusOf, ItemLink, text } from "./shared";
 
 /** The one op a kind choice sends: a replace when the element has a kind, else an add; null for no change. */
@@ -139,6 +140,7 @@ export function Element({ d }: { d: Details }) {
       <AttributeGrid d={d} run={run} />
       <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
       <RelatedOffDiagram d={d} />
+      <GeneratedIdl guid={d.guid} />
       <Section title="Used by" />
       <div>
         {d.used_by.length === 0 ? (

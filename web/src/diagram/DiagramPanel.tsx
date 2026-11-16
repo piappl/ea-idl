@@ -71,7 +71,8 @@ type XY = { x: number; y: number };
 const MENU_W = 200;
 const MENU_H = 72;
 
-function build(
+/** The nodes and edges React Flow draws for `view`. Also the review's read-only before/after canvases. */
+export function build(
   view: DiagramView,
   separate: string[],
   selection: Selection | null,
@@ -81,6 +82,8 @@ function build(
   editable: boolean,
   /** The element picked as a connector tool's source (drawn with a dashed outline). */
   source: string | null,
+  /** An extra CSS class per element or connector GUID: the review's change marks and ring. */
+  marks: Record<string, string> = {},
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
   const rects = new Map<string, Rect>();
@@ -106,7 +109,13 @@ function build(
       data: { obj },
       selected: obj.element !== null && selection?.guid === obj.element,
       draggable: editable && obj.element !== null,
-      className: source !== null && obj.element === source ? "dg-source" : undefined,
+      className:
+        [
+          source !== null && obj.element === source ? "dg-source" : "",
+          (obj.element && marks[obj.element]) || "",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined,
       connectable: false,
     };
   });
@@ -141,6 +150,7 @@ function build(
       data: { line, a, b, bend },
       selected: picked,
       zIndex: 0,
+      className: line.connectors.map((c) => marks[c]).find(Boolean),
     });
   }
   return { nodes, edges, perPair };
@@ -176,6 +186,7 @@ type Link = { source: Hit; x0: number; y0: number; x: number; y: number };
 function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const select = useUi((s) => s.select);
   const selection = useUi((s) => s.selection);
+  const ring = useUi((s) => s.reviewRing);
   const qc = useQueryClient();
   const { settings } = useViewSettings(view.guid);
   // a session opened by an edit here is focused on the diagram's package and those of the elements on it;
@@ -241,9 +252,11 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   // an editable diagram leaves room on the left for the toolbox
   const fit = { padding: editable ? FIT_EDITABLE : 0.05, maxZoom: 1 };
   const source = tool.step === "source" ? tool.source.element : null;
+  // the items of the change picked on the review screen, ringed
+  const ringed = useMemo(() => Object.fromEntries(ring.map((g) => [g, "rv-ring"])), [ring]);
   const { nodes, edges, perPair } = useMemo(
-    () => build(view, settings.separate, selection, moved, sized, editable, source),
-    [view, settings, selection, moved, sized, editable, source],
+    () => build(view, settings.separate, selection, moved, sized, editable, source, ringed),
+    [view, settings, selection, moved, sized, editable, source, ringed],
   );
   const objOf = useCallback(
     (id: string) => nodes.find((n) => n.id === id)?.data.obj ?? null,

@@ -53,7 +53,23 @@ function LazyText({ api, params }: IDockviewPanelProps<{ scope: TextScope; guid:
   );
 }
 
+// The review (with its before/after canvases) loads when first opened: a chunk of its own.
+const ReviewPanel = lazy(() =>
+  import("./review/ReviewPanel").then((m) => ({ default: m.ReviewPanel })),
+);
+
+function LazyReview(props: IDockviewPanelProps) {
+  return (
+    <PanelBoundary>
+      <Suspense fallback={<div className="panel pad muted">Loading...</div>}>
+        <ReviewPanel {...props} />
+      </Suspense>
+    </PanelBoundary>
+  );
+}
+
 const HOME = "home";
+const REVIEW = "review";
 const diagramPanelId = (guid: string) => `diagram:${guid}`;
 const TEXT = "text:";
 const textPanelId = (key: string) => `${TEXT}${key}`;
@@ -150,6 +166,7 @@ const components = {
   home: Home,
   diagram: LazyDiagram,
   text: LazyText,
+  review: LazyReview,
 };
 
 /**
@@ -163,8 +180,17 @@ function sync(
   active: string | null,
   texts: string[],
   activeText: string | null,
+  review: { open: boolean; active: boolean },
 ) {
   const home = api.getPanel(HOME);
+  if (review.open && !api.getPanel(REVIEW)) {
+    api.addPanel({
+      id: REVIEW,
+      component: "review",
+      title: "Δ Review",
+      position: home ? { referencePanel: home, direction: "within" } : undefined,
+    });
+  }
   for (const guid of open) {
     if (api.getPanel(diagramPanelId(guid))) continue;
     api.addPanel({
@@ -193,12 +219,15 @@ function sync(
     if (panel.id.startsWith(TEXT) && !texts.includes(panel.id.slice(TEXT.length))) {
       api.removePanel(panel);
     }
+    if (panel.id === REVIEW && !review.open) api.removePanel(panel);
   }
-  const shown = activeText
-    ? api.getPanel(textPanelId(activeText))
-    : active
-      ? api.getPanel(diagramPanelId(active))
-      : home;
+  const shown = review.active
+    ? api.getPanel(REVIEW)
+    : activeText
+      ? api.getPanel(textPanelId(activeText))
+      : active
+        ? api.getPanel(diagramPanelId(active))
+        : home;
   shown?.api.setActive();
 }
 
@@ -208,6 +237,8 @@ export function App() {
   const activeDiagram = useUi((s) => s.activeDiagram);
   const openTexts = useUi((s) => s.openTexts);
   const activeText = useUi((s) => s.activeText);
+  const reviewOpen = useUi((s) => s.reviewOpen);
+  const reviewActive = useUi((s) => s.reviewActive);
   const model = useUi((s) => s.model);
   useLiveEvents(model);
   useUndoKey(model);
@@ -215,8 +246,13 @@ export function App() {
   useEffect(() => guardUnload(() => useUi.getState().editedTexts.length > 0), []);
 
   useEffect(() => {
-    if (apiRef.current) sync(apiRef.current, openDiagrams, activeDiagram, openTexts, activeText);
-  }, [openDiagrams, activeDiagram, openTexts, activeText]);
+    if (apiRef.current) {
+      sync(apiRef.current, openDiagrams, activeDiagram, openTexts, activeText, {
+        open: reviewOpen,
+        active: reviewActive,
+      });
+    }
+  }, [openDiagrams, activeDiagram, openTexts, activeText, reviewOpen, reviewActive]);
 
   const onReady = (event: DockviewReadyEvent) => {
     const api = event.api;
@@ -241,6 +277,7 @@ export function App() {
     api.onDidRemovePanel((p) => {
       if (p.id.startsWith("diagram:")) useUi.getState().closeDiagram(p.id.slice("diagram:".length));
       if (p.id.startsWith(TEXT)) useUi.getState().closeText(p.id.slice(TEXT.length));
+      if (p.id === REVIEW) useUi.getState().closeReview();
     });
     api.onDidActivePanelChange(({ panel, origin }) => {
       // the user showing the home tab means no diagram is shown; api changes come from sync
@@ -249,10 +286,15 @@ export function App() {
         useUi.getState().activateDiagram(panel.id.slice("diagram:".length));
       } else if (panel?.id.startsWith(TEXT)) {
         useUi.getState().activateText(panel.id.slice(TEXT.length));
+      } else if (panel?.id === REVIEW) {
+        useUi.getState().activateReview();
       }
     });
     const ui = useUi.getState();
-    sync(api, ui.openDiagrams, ui.activeDiagram, ui.openTexts, ui.activeText);
+    sync(api, ui.openDiagrams, ui.activeDiagram, ui.openTexts, ui.activeText, {
+      open: ui.reviewOpen,
+      active: ui.reviewActive,
+    });
   };
 
   return (

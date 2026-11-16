@@ -18,6 +18,7 @@ import {
 } from "../fields";
 import { KindIcon } from "../KindIcon";
 import { LinkMarker } from "../LinkMarker";
+import { GeneratedIdl } from "./Idl";
 import { focusOf, ItemLink, lastName, text } from "./shared";
 
 export const TYPES_LIST = "ea-type-options";
@@ -190,6 +191,7 @@ export function Attribute({ d }: { d: Details }) {
         <StereotypeChips target={d.guid} names={d.stereotypes} metaclass="Attribute" run={run} />
       </Field>
       <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
+      <GeneratedIdl guid={d.guid} />
       <div className="actions">
         <button type="button" onClick={() => setConfirming(true)}>
           Delete {literal ? "literal" : "attribute"}
