@@ -1,0 +1,117 @@
+"""Text views: a package or diagram as text, the plan of an edited text, and its application as one change."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Request
+
+from eaedit.errors import EaeditError
+from eaedit.mcp.workspace import Workspace
+from eaedit.text import (
+    PlanItem,
+    PlanResult,
+    TextError,
+    batch_ops,
+    build_diagram,
+    build_package,
+    fingerprints,
+    format_text,
+    parse,
+    plan,
+    profile_for,
+)
+from eaedit.ui import changes
+from eaedit.ui.app import Refused, with_session
+from eaedit.ui.edit import ACTOR, REFUSED, _emit, _guids, _refused, _session, with_workspace
+from eaedit.ui.schemas import (
+    OpOutcome,
+    PlanItemOut,
+    PlanResultOut,
+    TextApplyOutcome,
+    TextErrorOut,
+    TextPlanRequest,
+    TextView,
+)
+
+router = APIRouter(prefix="/api/models/{model}/text/{scope}/{guid}")
+
+Scope = Literal["package", "diagram"]
+
+
+def _error(e: TextError) -> TextErrorOut:
+    return TextErrorOut(line=e.line, col=e.col, end_line=e.end_line, end_col=e.end_col, message=e.message)
+
+
+def _item(i: PlanItem) -> PlanItemOut:
+    return PlanItemOut(kind=i.kind, target=i.target, summary=i.summary, ops=i.ops, line=i.line, flip=i.flip)
+
+
+def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> PlanResult:
+    """The plan of ``body.text`` over ``session``; a text that does not parse is a result carrying only its errors."""
+    parsed = parse(body.text, profile_for(session))
+    if parsed.model is None or parsed.errors:
+        return PlanResult(errors=list(parsed.errors))
+    return plan(session, scope, guid, parsed.model, body.base, set(body.flips))
+
+
+def _result(result: PlanResult) -> PlanResultOut:
+    return PlanResultOut(
+        items=[_item(i) for i in result.items],
+        errors=[_error(e) for e in result.errors],
+        conflicts=[_item(i) for i in result.conflicts],
+        warnings=[_error(e) for e in result.warnings],
+    )
+
+
+@router.get("", response_model=TextView)
+def get_text(request: Request, model: str, scope: Scope, guid: str) -> TextView:
+    def run(session) -> TextView:
+        built = build_package(session, guid) if scope == "package" else build_diagram(session, guid)
+        return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
+
+    return with_session(request, model, run)
+
+
+@router.post("/plan", response_model=PlanResultOut)
+def plan_text(request: Request, model: str, scope: Scope, guid: str, body: TextPlanRequest) -> PlanResultOut:
+    """What the edited text would change; nothing is run."""
+    return with_session(request, model, lambda session: _result(_plan(session, scope, guid, body)))
+
+
+@router.post(
+    "/apply",
+    response_model=TextApplyOutcome,
+    responses={409: {"description": "no session"}, **REFUSED},
+)
+def apply_text(request: Request, model: str, scope: Scope, guid: str, body: TextPlanRequest) -> TextApplyOutcome:
+    """Plan the text again under the lock and run every item without a conflict as ONE ``batch``. Errors in the
+    text are a 400 and nothing runs; an op eaedit refuses is a 400 as for ``POST ops``."""
+
+    def run(workspace: Workspace) -> TextApplyOutcome:
+        session = _session(workspace)
+        result = _plan(session, scope, guid, body)
+        if result.errors:
+            detail = "; ".join(f"line {e.line}: {e.message}" for e in result.errors)
+            raise Refused(f"the text has errors: {detail}")
+        conflicts = [_item(i) for i in result.conflicts]
+        ops = batch_ops(result.items)
+        if not ops:
+            return TextApplyOutcome(applied=0, conflicts=conflicts, outcome=None)
+        try:
+            ran = workspace.run("batch", {"ops": ops}, actor=ACTOR)
+        except EaeditError as exc:
+            raise _refused(session, exc) from None
+        logged = session.log[-1]
+        touched = changes.merge(changes.with_neighbours(session, [*_guids(ran), *logged.created]))
+        _emit(request, model, "op", touched)
+        outcome = OpOutcome(
+            index=len(session.log) - 1,
+            guid=ran.guid,
+            guids=_guids(ran),
+            warnings=[str(w) for w in ran.warnings],
+            touched=touched,
+        )
+        return TextApplyOutcome(applied=len(result.items), conflicts=conflicts, outcome=outcome)
+
+    return with_workspace(request, model, run)

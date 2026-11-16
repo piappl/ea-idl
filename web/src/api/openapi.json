@@ -1421,6 +1421,117 @@
         "title": "OpRequest",
         "type": "object"
       },
+      "PlanItemOut": {
+        "description": "One change a text would make.",
+        "properties": {
+          "flip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flip"
+          },
+          "kind": {
+            "enum": [
+              "create",
+              "update",
+              "delete",
+              "rename",
+              "place",
+              "conflict"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Ops",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "summary",
+          "ops",
+          "line"
+        ],
+        "title": "PlanItemOut",
+        "type": "object"
+      },
+      "PlanResultOut": {
+        "properties": {
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/TextErrorOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/TextErrorOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "errors",
+          "conflicts",
+          "warnings"
+        ],
+        "title": "PlanResultOut",
+        "type": "object"
+      },
       "Refusal": {
         "description": "Why eaedit refused an op (a 400).",
         "properties": {
@@ -1757,6 +1868,136 @@
           "default"
         ],
         "title": "TagInfo",
+        "type": "object"
+      },
+      "TextApplyOutcome": {
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "integer"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "applied",
+          "conflicts",
+          "outcome"
+        ],
+        "title": "TextApplyOutcome",
+        "type": "object"
+      },
+      "TextErrorOut": {
+        "description": "A problem in a text: 1-based line and column span, and what is wrong.",
+        "properties": {
+          "col": {
+            "title": "Col",
+            "type": "integer"
+          },
+          "end_col": {
+            "title": "End Col",
+            "type": "integer"
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "col",
+          "end_line",
+          "end_col",
+          "message"
+        ],
+        "title": "TextErrorOut",
+        "type": "object"
+      },
+      "TextPlanRequest": {
+        "properties": {
+          "base": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Base",
+            "type": "object"
+          },
+          "flips": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Flips",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "TextPlanRequest",
+        "type": "object"
+      },
+      "TextView": {
+        "properties": {
+          "base": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Base",
+            "type": "object"
+          },
+          "scope": {
+            "enum": [
+              "package",
+              "diagram"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "base",
+          "scope",
+          "target"
+        ],
+        "title": "TextView",
         "type": "object"
       },
       "Tool": {
@@ -3045,6 +3286,224 @@
           }
         },
         "summary": "Resume Preview"
+      }
+    },
+    "/api/models/{model}/text/{scope}/{guid}": {
+      "get": {
+        "operationId": "get_text_api_models__model__text__scope___guid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "package",
+                "diagram"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Text"
+      }
+    },
+    "/api/models/{model}/text/{scope}/{guid}/apply": {
+      "post": {
+        "description": "Plan the text again under the lock and run every item without a conflict as ONE ``batch``. Errors in the\ntext are a 400 and nothing runs; an op eaedit refuses is a 400 as for ``POST ops``.",
+        "operationId": "apply_text_api_models__model__text__scope___guid__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "package",
+                "diagram"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextApplyOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "eaedit refused the op"
+          },
+          "409": {
+            "description": "no session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Text"
+      }
+    },
+    "/api/models/{model}/text/{scope}/{guid}/plan": {
+      "post": {
+        "description": "What the edited text would change; nothing is run.",
+        "operationId": "plan_text_api_models__model__text__scope___guid__plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "package",
+                "diagram"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guid",
+            "required": true,
+            "schema": {
+              "title": "Guid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Text"
       }
     },
     "/api/models/{model}/tree": {

@@ -330,6 +330,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{model}/text/{scope}/{guid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Text */
+        get: operations["get_text_api_models__model__text__scope___guid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/text/{scope}/{guid}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Text
+         * @description Plan the text again under the lock and run every item without a conflict as ONE ``batch``. Errors in the
+         *     text are a 400 and nothing runs; an op eaedit refuses is a 400 as for ``POST ops``.
+         */
+        post: operations["apply_text_api_models__model__text__scope___guid__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{model}/text/{scope}/{guid}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Text
+         * @description What the edited text would change; nothing is run.
+         */
+        post: operations["plan_text_api_models__model__text__scope___guid__plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{model}/tree": {
         parameters: {
             query?: never;
@@ -823,6 +881,40 @@ export interface components {
             op: string;
         };
         /**
+         * PlanItemOut
+         * @description One change a text would make.
+         */
+        PlanItemOut: {
+            /** Flip */
+            flip?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "create" | "update" | "delete" | "rename" | "place" | "conflict";
+            /** Line */
+            line: number | null;
+            /** Ops */
+            ops: {
+                [key: string]: unknown;
+            }[];
+            /** Summary */
+            summary: string;
+            /** Target */
+            target: string | null;
+        };
+        /** PlanResultOut */
+        PlanResultOut: {
+            /** Conflicts */
+            conflicts: components["schemas"]["PlanItemOut"][];
+            /** Errors */
+            errors: components["schemas"]["TextErrorOut"][];
+            /** Items */
+            items: components["schemas"]["PlanItemOut"][];
+            /** Warnings */
+            warnings: components["schemas"]["TextErrorOut"][];
+        };
+        /**
          * Refusal
          * @description Why eaedit refused an op (a 400).
          */
@@ -939,6 +1031,63 @@ export interface components {
             name: string;
             /** Type */
             type: string | null;
+        };
+        /** TextApplyOutcome */
+        TextApplyOutcome: {
+            /** Applied */
+            applied: number;
+            /** Conflicts */
+            conflicts: components["schemas"]["PlanItemOut"][];
+            outcome: components["schemas"]["OpOutcome"] | null;
+        };
+        /**
+         * TextErrorOut
+         * @description A problem in a text: 1-based line and column span, and what is wrong.
+         */
+        TextErrorOut: {
+            /** Col */
+            col: number;
+            /** End Col */
+            end_col: number;
+            /** End Line */
+            end_line: number;
+            /** Line */
+            line: number;
+            /** Message */
+            message: string;
+        };
+        /** TextPlanRequest */
+        TextPlanRequest: {
+            /**
+             * Base
+             * @default {}
+             */
+            base: {
+                [key: string]: string;
+            };
+            /**
+             * Flips
+             * @default []
+             */
+            flips: string[];
+            /** Text */
+            text: string;
+        };
+        /** TextView */
+        TextView: {
+            /** Base */
+            base: {
+                [key: string]: string;
+            };
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "package" | "diagram";
+            /** Target */
+            target: string;
+            /** Text */
+            text: string;
         };
         /**
          * Tool
@@ -1752,6 +1901,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResumePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_text_api_models__model__text__scope___guid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                scope: "package" | "diagram";
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TextView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_text_api_models__model__text__scope___guid__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                scope: "package" | "diagram";
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TextPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TextApplyOutcome"];
+                };
+            };
+            /** @description eaedit refused the op */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refusal"];
+                };
+            };
+            /** @description no session */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_text_api_models__model__text__scope___guid__plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model: string;
+                scope: "package" | "diagram";
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TextPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResultOut"];
                 };
             };
             /** @description Validation Error */

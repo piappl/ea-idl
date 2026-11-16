@@ -428,3 +428,57 @@ class Event(BaseModel):
     model: str
     touched: list[str]
     actor: str | None
+
+
+class TextErrorOut(BaseModel):
+    """A problem in a text: 1-based line and column span, and what is wrong."""
+
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    message: str
+
+
+class PlanItemOut(BaseModel):
+    """One change a text would make."""
+
+    kind: Literal["create", "update", "delete", "rename", "place", "conflict"]
+    #: GUID of what it changes (for a create, the GUID it will have); None for the package or diagram itself.
+    target: str | None
+    summary: str
+    #: ``{op, args}`` operations, in the order they run.
+    ops: list[dict[str, Any]]
+    line: int | None
+    #: Id of a rename pairing; send it back in ``flips`` to plan the pair as delete + add.
+    flip: str | None = None
+
+
+class PlanResultOut(BaseModel):
+    items: list[PlanItemOut]
+    #: Apply only when there are none.
+    errors: list[TextErrorOut]
+    conflicts: list[PlanItemOut]
+    warnings: list[TextErrorOut]
+
+
+class TextView(BaseModel):
+    text: str
+    #: Fingerprints of what the text shows; send them back with the edited text.
+    base: dict[str, str]
+    scope: Literal["package", "diagram"]
+    target: str
+
+
+class TextPlanRequest(BaseModel):
+    text: str
+    base: dict[str, str] = {}
+    flips: list[str] = []
+
+
+class TextApplyOutcome(BaseModel):
+    #: Plan items applied (one ``batch`` operation in all).
+    applied: int
+    conflicts: list[PlanItemOut]
+    #: The batch's outcome; None when nothing was left to apply.
+    outcome: OpOutcome | None
