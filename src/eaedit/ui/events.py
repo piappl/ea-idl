@@ -29,6 +29,8 @@ STALE_INTERVAL = 2.0
 class _Subscriber:
     loop: asyncio.AbstractEventLoop
     queue: asyncio.Queue
+    #: The role the stream was opened with (``author``, ``reviewer``), None when not told.
+    role: str | None = None
 
 
 class _Overflow(Exception):
@@ -59,10 +61,16 @@ class EventBus:
         with self._lock:
             return len(self._subscribers.get(model, ()))
 
-    def subscribe(self, model: str) -> Subscription:
+    def author_subscribers(self, model: str) -> int:
+        """Subscribers of ``model`` that subscribed as the author: the browsers that can commit or discard."""
+        with self._lock:
+            return sum(1 for sub in self._subscribers.get(model, ()) if sub.role == "author")
+
+    def subscribe(self, model: str, role: str | None = None) -> Subscription:
         """``model``'s events from this call on: registered before it returns (call it on the event loop that
-        consumes it), so nothing published after it is missed; iterate it, and ``close`` it when done."""
-        sub = _Subscriber(asyncio.get_running_loop(), asyncio.Queue(QUEUE_LIMIT + 1))
+        consumes it), so nothing published after it is missed; iterate it, and ``close`` it when done. ``role``: the
+        subscriber's (``author_subscribers`` counts the author's)."""
+        sub = _Subscriber(asyncio.get_running_loop(), asyncio.Queue(QUEUE_LIMIT + 1), role)
         with self._lock:
             self._subscribers.setdefault(model, set()).add(sub)
         return Subscription(self, model, sub)

@@ -9,6 +9,11 @@ time, the link it opened last. A review-only server (``review_only``: a change p
 token a reviewer's. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
 thread-safe. ``app.state.events`` carries change events to every open browser; a task started with the app looks
 at each model file every ``app.state.stale_interval`` seconds and tells the browsers when it changed on disk.
+
+Unless ``mcp`` is off or the server is review-only, the MCP server is served at ``/mcp`` over streamable HTTP on the
+same registry, lock and events (``eaedit.ui.mcp_http``). There only ``Authorization: Bearer <author token>`` counts:
+not the cookie (a browser sends it cross-site) nor ``?token=``; the reviewer's token is refused (403). No
+``X-Eaedit`` header is needed there: the bearer header is one a cross-site page cannot send either.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ import contextlib
 import hashlib
 import secrets
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
 from typing import Literal, TypeVar
 
@@ -135,16 +140,34 @@ def _layers(workspace) -> list[str]:
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     watcher = asyncio.create_task(app.state.watcher.run())
     try:
-        yield
+        async with contextlib.AsyncExitStack() as stack:
+            if app.state.mcp is not None:
+                await stack.enter_async_context(app.state.mcp.lifespan())
+            yield
     finally:
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
 
 
-def create_app(models: Models, token: str, review_token: str | None = None, review_only: bool = False) -> FastAPI:
+def _bearer(request: Request) -> str | None:
+    """The token of an ``Authorization: Bearer <token>`` header, if the request has one."""
+    scheme, _, given = request.headers.get("authorization", "").partition(" ")
+    return given.strip() or None if scheme.lower() == "bearer" else None
+
+
+def create_app(
+    models: Models,
+    token: str,
+    review_token: str | None = None,
+    review_only: bool = False,
+    mcp: bool = True,
+    hosts: Iterable[str | None] = (),
+) -> FastAPI:
     """The app for ``models``; ``token`` is the author's, ``review_token`` the reviewer's (random when not given).
-    ``review_only``: both tokens are the reviewer's (a review-only session of a change package has no author)."""
+    ``review_only``: both tokens are the reviewer's (a review-only session of a change package has no author).
+    ``mcp``: serve the MCP server at ``/mcp`` (never in a review-only app); ``hosts``: the names the server is
+    reached by besides localhost and 127.0.0.1, which the MCP endpoint's Host check allows."""
     review_token = review_token or secrets.token_urlsafe(16)
     if review_token == token:
         raise ValueError("the review token must differ from the author token")
@@ -165,6 +188,7 @@ def create_app(models: Models, token: str, review_token: str | None = None, revi
     app.state.stale_interval = STALE_INTERVAL
     app.state.review_token = review_token
     app.state.review_only = review_only
+    app.state.mcp = None
     cookie = app.state.cookie = cookie_name(token)
     review_cookie = app.state.review_cookie = cookie_name(review_token)
     # each role's cookie and token; a cookie is that role's only when its value is that role's token
@@ -172,6 +196,16 @@ def create_app(models: Models, token: str, review_token: str | None = None, revi
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
+        if is_mcp_path(request.url.path):
+            if app.state.mcp is None:
+                return JSONResponse({"detail": "MCP is not served here"}, status_code=404)
+            # only the bearer header: no cookie (sent cross-site), no query token, no reviewer
+            given = _bearer(request)
+            if _valid(given, review_token):
+                return JSONResponse({"detail": READ_ONLY}, status_code=403)
+            if not _valid(given, token):
+                return JSONResponse({"detail": "missing or wrong bearer token"}, status_code=401)
+            return await call_next(request)
         given = request.query_params.get("token")
         via_query = next((role for role, (_, t) in roles.items() if _valid(given, t)), None)
         role = via_query or next(
@@ -242,5 +276,14 @@ def create_app(models: Models, token: str, review_token: str | None = None, revi
     app.include_router(review_router)
     app.include_router(idl_router)
     app.include_router(comments_router)
+    if mcp and not review_only:
+        from eaedit.ui.mcp_http import mount_mcp
+
+        mount_mcp(app, models, hosts)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app
+
+
+def is_mcp_path(path: str) -> bool:
+    """Whether ``path`` is the MCP endpoint's (``/mcp`` or under it)."""
+    return path == "/mcp" or path.startswith("/mcp/")

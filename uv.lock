@@ -339,6 +339,7 @@ mcp = [
 ]
 ui = [
     { name = "fastapi" },
+    { name = "mcp" },
     { name = "sse-starlette" },
     { name = "uvicorn" },
 ]
@@ -362,6 +363,7 @@ requires-dist = [
     { name = "markdown", specifier = ">=3.10" },
     { name = "markdownify", specifier = ">=1.2.2" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2,<3" },
+    { name = "mcp", marker = "extra == 'ui'", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2.10.3" },
     { name = "pyenchant", marker = "extra == 'enchant'", specifier = ">=3.3.0" },
     { name = "pyspellchecker", specifier = ">=0.8.0" },

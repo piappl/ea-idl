@@ -1,0 +1,305 @@
+"""MCP over streamable HTTP at ``/mcp`` on the UI's server: one registry, one lock, one event bus, bearer-only access.
+
+Real uvicorn server in a background thread, the SDK's streamable-HTTP client."""
+
+import asyncio
+import contextlib
+import json
+import queue
+import socket
+import threading
+import time
+
+import httpx
+import pytest
+
+pytest.importorskip("mcp")
+
+import httpx2  # noqa: E402
+from click.testing import CliRunner  # noqa: E402
+from mcp.client import Client  # noqa: E402
+from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+from mcp_types import Implementation  # noqa: E402
+from ui_server import serve  # noqa: E402
+
+from eaedit import Session  # noqa: E402
+from eaedit.cli import cli  # noqa: E402
+from eaedit.mcp.models import Models  # noqa: E402
+from eaedit.mcp.server import STALE  # noqa: E402
+from eaedit.mcp.workspace import Config  # noqa: E402
+from eaedit.resolve import guid_of  # noqa: E402
+from eaedit.ui.app import create_app  # noqa: E402
+
+API = "/api/models/nafv4"
+CORE = "Model::core"
+STORE = "Model::core::data::Store"
+AUTHOR, REVIEWER = "t", "r"
+INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}},
+}
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+@pytest.fixture
+def mcp_app(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    return create_app(models, AUTHOR, review_token=REVIEWER)
+
+
+def _guid(model_copy, name):
+    s = Session.open(model_copy, focus=[], policy="off")
+    try:
+        return guid_of(s.working.resolve(s.find(name, kinds=("element",))))
+    finally:
+        s.backend.close()
+
+
+class Listener:
+    """The ``change`` events of one SSE stream (opened with ``token``), read into a queue in a background thread."""
+
+    def __init__(self, base: str, token: str = AUTHOR) -> None:
+        self.events: queue.Queue = queue.Queue()
+        host, port = base.removeprefix("http://").split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=30)
+        request = f"GET {API}/events?token={token} HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n"
+        self.sock.sendall(request.encode())
+        self.stream = self.sock.makefile("rb")
+        self.status = int(self.stream.readline().split()[1])
+        while self.stream.readline() not in (b"\r\n", b""):
+            pass
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        kind = None
+        with contextlib.suppress(OSError), self.stream as stream:
+            for raw in stream:
+                line = raw.decode().rstrip("\r\n")
+                if line.startswith("event:"):
+                    kind = line.split(":", 1)[1].strip()
+                elif line.startswith("data:") and kind == "change":
+                    self.events.put(json.loads(line.split(":", 1)[1]))
+                elif not line:
+                    kind = None
+
+    def next(self, timeout: float = 10) -> dict:
+        return self.events.get(timeout=timeout)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
+        self.sock.close()
+        self.thread.join(10)
+
+
+def _ui(base: str, token: str = AUTHOR) -> httpx.Client:
+    return httpx.Client(base_url=base, params={"token": token}, headers={"X-Eaedit": "1"}, timeout=30)
+
+
+def _agent(base: str, calls, token: str = AUTHOR, name: str = "test-agent"):
+    """Call the MCP tools in order over streamable HTTP; (is_error, text) per call."""
+
+    async def go():
+        http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        transport = streamable_http_client(f"{base}/mcp", http_client=http)
+        out = []
+        async with http, Client(transport, client_info=Implementation(name=name, version="1")) as session:
+            for tool, args in calls:
+                result = await session.call_tool(tool, args)
+                out.append((result.is_error, "\n".join(c.text for c in result.content)))
+        return out
+
+    return asyncio.run(go())
+
+
+def _wait_subscribers(app, count: int, role: str | None = None) -> None:
+    deadline = time.monotonic() + 10
+    events = app.state.events
+    while (events.author_subscribers("nafv4") if role == "author" else events.subscribers("nafv4")) != count:
+        assert time.monotonic() < deadline, "subscriber count never settled"
+        time.sleep(0.02)
+
+
+def _rename(guid: str, name: str) -> tuple[str, dict]:
+    return ("edit", {"op": "update_element", "args": {"el": guid, "name": name}})
+
+
+def test_agent_edit_reaches_ui(mcp_app, model_copy):
+    store = _guid(model_copy, STORE)
+    with serve(mcp_app) as base:
+        listener = Listener(base)
+        try:
+            results = _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")])
+            assert not any(err for err, _ in results), results
+            assert listener.next()["type"] == "session"
+            event = listener.next()
+            assert event["type"] == "op"
+            assert event["actor"] == "mcp:test-agent"
+            assert store in event["touched"]
+        finally:
+            listener.close()
+        with _ui(base) as ui:
+            review = ui.get(f"{API}/review").json()
+        actors = [c["actor"] for g in review["groups"] for c in g["changes"]]
+        assert "mcp:test-agent" in actors
+
+
+def test_note_neighbours_are_added(mcp_app, model_copy):
+    """An attribute's change also names its element, as the UI's own events do."""
+    with serve(mcp_app) as base:
+        with _ui(base) as ui:
+            assert ui.post(f"{API}/session", json={"focus": [CORE]}).status_code == 200
+            store = _guid(model_copy, STORE)
+            attr = ui.get(f"{API}/items/{store}").json()["attributes"][0]["guid"]
+        listener = Listener(base)
+        try:
+            results = _agent(base, [("edit", {"op": "update_attribute", "args": {"attr": attr, "name": "renamed"}})])
+            assert not any(err for err, _ in results), results
+            event = listener.next()
+            assert event["type"] == "op"
+            assert attr in event["touched"] and store in event["touched"]
+        finally:
+            listener.close()
+
+
+def test_ui_edit_reaches_agent(mcp_app, model_copy):
+    store = _guid(model_copy, STORE)
+    with serve(mcp_app) as base:
+        with _ui(base) as ui:
+            assert ui.post(f"{API}/session", json={"focus": [CORE]}).status_code == 200
+            r = ui.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "name": "Warehouse"}})
+            assert r.status_code == 200, r.text
+        [(err, text)] = _agent(base, [("preview", {})])
+        assert not err, text
+        assert "Warehouse" in text
+        assert STALE not in text
+
+
+def test_commit_refused_while_author_ui_attached(mcp_app, model_copy):
+    store = _guid(model_copy, STORE)
+    with serve(mcp_app) as base:
+        before = model_copy.read_bytes()
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")]))
+        listener = Listener(base)
+        try:
+            _wait_subscribers(mcp_app, 1, "author")
+            [(err, text)] = _agent(base, [("commit", {})])
+            assert err and "awaiting review in the UI" in text
+            assert model_copy.read_bytes() == before
+            assert mcp_app.state.models.get("nafv4").session is not None
+        finally:
+            listener.close()
+        _wait_subscribers(mcp_app, 0)
+        [(err, text)] = _agent(base, [("commit", {})])
+        assert not err, text
+        assert mcp_app.state.models.get("nafv4").session is None
+
+        # a reviewer's stream does not hold the agent back
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Shed")]))
+        reviewer = Listener(base, token=REVIEWER)
+        try:
+            _wait_subscribers(mcp_app, 1)
+            assert mcp_app.state.events.author_subscribers("nafv4") == 0
+            [(err, text)] = _agent(base, [("commit", {})])
+            assert not err, text
+        finally:
+            reviewer.close()
+
+
+def test_mcp_auth(mcp_app):
+    with serve(mcp_app) as base:
+        url = f"{base}/mcp"
+        with httpx.Client(timeout=30) as http:
+            assert http.post(url, json=INIT, headers=MCP_HEADERS).status_code == 401
+            r = http.post(url, json=INIT, headers={**MCP_HEADERS, "Authorization": f"Bearer {REVIEWER}"})
+            assert r.status_code == 403
+            assert r.json() == {"detail": "read-only review link"}
+            wrong = http.post(url, json=INIT, headers={**MCP_HEADERS, "Authorization": "Bearer nope"})
+            assert wrong.status_code == 401
+            basic = http.post(url, json=INIT, headers={**MCP_HEADERS, "Authorization": f"Basic {AUTHOR}"})
+            assert basic.status_code == 401
+            cookie = {"Cookie": f"{mcp_app.state.cookie}={AUTHOR}"}
+            assert http.post(url, json=INIT, headers={**MCP_HEADERS, **cookie}).status_code == 401
+            assert http.post(url, params={"token": AUTHOR}, json=INIT, headers=MCP_HEADERS).status_code == 401
+            assert http.post(f"{url}/x", json=INIT, headers=MCP_HEADERS).status_code == 401
+        # the bearer token alone, without the X-Eaedit header, is enough
+        [(err, text)] = _agent(base, [("models", {})])
+        assert not err, text
+
+
+def test_mcp_host_check(model_copy):
+    """DNS-rebinding protection: a Host the server is not reached by is refused, the given ones are allowed."""
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    app = create_app(models, AUTHOR, review_token=REVIEWER, hosts=["eaedit.example"])
+    with serve(app) as base:
+        port = base.rsplit(":", 1)[1]
+        auth = {**MCP_HEADERS, "Authorization": f"Bearer {AUTHOR}"}
+        with httpx.Client(timeout=30) as http:
+            evil = http.post(f"{base}/mcp", json=INIT, headers={**auth, "Host": f"evil.example:{port}"})
+            assert evil.status_code == 421
+            for host in ("eaedit.example", "localhost", "127.0.0.1"):
+                r = http.post(f"{base}/mcp", json=INIT, headers={**auth, "Host": f"{host}:{port}"})
+                assert r.status_code == 200, (host, r.status_code, r.text)
+
+
+def test_long_tool_does_not_block_loop(mcp_app, monkeypatch):
+    import eaedit.mcp.server as server_module
+
+    real = server_module._preview_text
+    entered = threading.Event()
+
+    def slow(*args, **kwargs):
+        entered.set()
+        time.sleep(2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(server_module, "_preview_text", slow)
+    with serve(mcp_app) as base:
+        agent = threading.Thread(target=_agent, args=(base, [("preview", {})]), daemon=True)
+        agent.start()
+        try:
+            assert entered.wait(10)
+            with _ui(base) as ui:
+                start = time.monotonic()
+                assert ui.get("/api/me").json() == {"role": "author"}
+                assert time.monotonic() - start < 0.5
+                # /api/models takes the lock the tool holds: it waits for the tool, then answers
+                start = time.monotonic()
+                assert ui.get("/api/models").status_code == 200
+                assert time.monotonic() - start > 0.5
+        finally:
+            agent.join(30)
+
+
+def test_review_only_has_no_mcp(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    app = create_app(models, AUTHOR, review_token=REVIEWER, review_only=True)
+    with serve(app) as base, httpx.Client(timeout=30) as http:
+        r = http.post(f"{base}/mcp", json=INIT, headers={**MCP_HEADERS, "Authorization": f"Bearer {AUTHOR}"})
+        assert r.status_code == 404
+
+
+def test_no_mcp_has_no_mount(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    app = create_app(models, AUTHOR, review_token=REVIEWER, mcp=False)
+    assert not any(getattr(r, "path", None) == "/mcp" for r in app.routes)
+
+
+def test_serve_prints_mcp_url(monkeypatch, tmp_path):
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
+    monkeypatch.setenv("EAEDIT_UI_TOKEN", "tok")
+    model = tmp_path / "m.qea"
+    model.write_bytes(b"")
+    r = CliRunner().invoke(cli, ["serve", str(model), "--port", "8765"])
+    assert r.exit_code == 0, r.output
+    assert "MCP (streamable HTTP): http://127.0.0.1:8765/mcp  (Authorization: Bearer tok)" in r.output
+    r = CliRunner().invoke(cli, ["serve", str(model), "--port", "8765", "--no-mcp"])
+    assert r.exit_code == 0, r.output
+    assert "/mcp" not in r.output and "Authorization: Bearer" not in r.output

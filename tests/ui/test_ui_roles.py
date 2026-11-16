@@ -48,16 +48,23 @@ def _routes(app):
 
 
 def _unguarded(app) -> list:
-    """Entries of the app the author guard (an app dependency) may not reach: anything but an API route, and the one
-    static mount at the root (whose StaticFiles answers GET and HEAD only)."""
+    """Entries of the app the author guard (an app dependency) may not reach: anything but an API route, the one
+    static mount at the root (whose StaticFiles answers GET and HEAD only) and the one MCP mount at ``/mcp`` (its own
+    bearer check in the gate; ``tests/ui/test_ui_mcp_http.py`` proves it)."""
+    from eaedit.ui.mcp_http import McpApp
+
     odd = []
     mounts = 0
+    mcp_mounts = 0
     for entry in iter_route_contexts(app.routes):
         route = entry.original_route
         if isinstance(route, APIRoute):
             continue
         if type(route) is Mount and route.path == "" and isinstance(route.app, StaticFiles) and mounts == 0:
             mounts += 1
+            continue
+        if isinstance(route, Mount) and route.path == "/mcp" and isinstance(route.app, McpApp) and mcp_mounts == 0:
+            mcp_mounts += 1
             continue
         odd.append(route)
     return odd

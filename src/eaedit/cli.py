@@ -261,7 +261,8 @@ def mcp(args) -> None:
     type=click.Path(exists=True),
     help="Review this change package (directory or change file) against MODEL, read-only: nothing is written.",
 )
-def serve(model, catalogues, idl_configs, host, port, url_host, author, review) -> None:
+@click.option("--no-mcp", is_flag=True, help="Do not serve the MCP endpoint (/mcp) for agents.")
+def serve(model, catalogues, idl_configs, host, port, url_host, author, review, no_mcp) -> None:
     """Serve MODEL to a browser UI; open the printed URL (it carries the access token).
 
     A second URL, the review link, gives read-only access: send it to a colleague who reviews the changes (serve
@@ -271,6 +272,10 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review) 
     With --review, the change package is replayed onto MODEL in a review-only session: the URL is read-only for
     everyone (comment, but no edit, commit or discard) and neither MODEL nor its working file is written.
     Comments go next to the package's change file.
+
+    Agents connect to the same session at the printed MCP URL (streamable HTTP), sending the author token as
+    "Authorization: Bearer <token>": their edits show in the browser as they make them, and while a browser with
+    the author link watches the model, committing or discarding is left to it. Not with --review or --no-mcp.
     """
     try:
         import uvicorn
@@ -280,6 +285,16 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review) 
         if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette", "sse_starlette"):
             raise
         raise click.ClickException("the UI needs the ui extra: pip install 'eaidl[ui]'") from None
+    mcp = not no_mcp and not review
+    if mcp:
+        try:
+            import mcp.server  # noqa: F401
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").split(".")[0] != "mcp":
+                raise
+            raise click.ClickException(
+                "the MCP endpoint needs the ui extra: pip install 'eaidl[ui]' (or serve with --no-mcp)"
+            ) from None
     import os
     import secrets
 
@@ -310,6 +325,8 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review) 
     click.echo(f"http://{shown}:{port}/?token={token}" + (" (read-only)" if review else ""))
     if not review:  # with --review the one link is read-only already
         click.echo(f"review link (read-only): http://{shown}:{port}/?token={review_token}")
+    if mcp:
+        click.echo(f"MCP (streamable HTTP): http://{shown}:{port}/mcp  (Authorization: Bearer {token})")
     if _loopback(host):
         click.echo("  only reachable from this machine; serve with --host 0.0.0.0 to share it")
     else:
@@ -319,7 +336,9 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review) 
                 "  the link names localhost: add --url-host <name> (this machine's name or address) for one colleagues can open"
             )
     try:
-        app = create_app(models, token, review_token=review_token, review_only=bool(review))
+        app = create_app(
+            models, token, review_token=review_token, review_only=bool(review), mcp=mcp, hosts=[host, url_host]
+        )
     except ValueError as exc:
         raise click.ClickException(f"EAEDIT_UI_REVIEW_TOKEN: {exc}") from None
     uvicorn.run(app, host=host, port=port, log_level="warning")

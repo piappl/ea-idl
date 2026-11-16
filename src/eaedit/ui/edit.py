@@ -437,7 +437,7 @@ async def events(request: Request, model: str) -> EventStream:
         raise HTTPException(404, detail=f"no open model {model!r}")
     # Subscribed before the response starts: once the browser sees the stream open (and reloads what it shows),
     # no later event can be missed. Closed by the stream's end, or after the response if it never started.
-    subscription = request.app.state.events.subscribe(model)
+    subscription = request.app.state.events.subscribe(model, request.state.role)
 
     async def stream():
         async for event in subscription:
