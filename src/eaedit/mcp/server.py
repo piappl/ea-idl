@@ -1,13 +1,17 @@
 """The MCP server: tools over the workspace, explore, diagram, report and package modules. Every reply is text.
 
 Annotations are evaluated (no ``from __future__ import annotations``): the SDK reads them to build tool schemas.
-Tools run one at a time (a lock), in the SDK's worker thread, so the event loop keeps answering while one works.
+Tools run one at a time (a lock, which a host can share with its own routes), each in a worker thread, so the event
+loop keeps answering while one works. A host can also watch what each call changed (``on_change``) and veto ending a
+session (``may_end_session``); every operation records the actor ``mcp:<client>``.
 """
 
+import contextvars
 import difflib
 import functools
 import inspect
 import json
+import logging
 import os
 import re
 import sys
@@ -15,8 +19,9 @@ import threading
 from dataclasses import dataclass
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import anyio
 import click
 from pydantic import ValidationError
 from mcp.server.mcpserver import MCPServer
@@ -40,6 +45,10 @@ from eaedit.mcp.models import Models
 from eaedit.mcp.workspace import Config, Workspace
 from eaedit.ops import OPERATIONS, load_all
 from eaedit.scope import POLICIES
+from eaedit.session import LoggedOp, Session
+from eaedit.touched import merge, op_touched
+
+log = logging.getLogger(__name__)
 
 INSTRUCTIONS = (
     "Edits one Enterprise Architect model. Explore first (overview, search, describe, usages, stereotype); things "
@@ -86,6 +95,69 @@ class _Reply(Exception):
     """A finished error text (already starting with ``error:``)."""
 
 
+#: The actor every operation an MCP tool runs records: ``mcp:<client>``, or just this when the client gave no name.
+ACTOR = "mcp"
+#: The calling client's ``clientInfo.name`` for the duration of a tool call (None: not known).
+_CLIENT: contextvars.ContextVar[str | None] = contextvars.ContextVar("eaedit_mcp_client", default=None)
+
+
+def actor() -> str:
+    """The actor of the tool call in progress: ``mcp:<client>``, or ``mcp`` when the client is not known."""
+    client = _CLIENT.get()
+    return f"{ACTOR}:{client}" if client else ACTOR
+
+
+def _client_name(context: Any) -> str | None:
+    """The client's ``clientInfo.name`` from its initialize request (or request envelope), if it gave one."""
+    try:
+        params = context.request_context.session.client_params
+    except Exception:  # no request behind the call (a direct call_tool), or a session without client params
+        return None
+    name = getattr(getattr(params, "client_info", None), "name", None)
+    return name.strip() or None if isinstance(name, str) else None
+
+
+ChangeType = Literal["op", "undo", "revert", "session", "commit", "discard"]
+
+
+@dataclass
+class ChangeNote:
+    """What one tool call changed in one model's session, for ``build_server(on_change=...)``. ``type``: ``commit``
+    or ``discard`` (the session is gone), ``session`` (another session, or none left by any other tool), ``undo``,
+    ``revert`` or ``op`` (the same session moved on); ``touched``: GUIDs from the change-log entries that came or
+    went; ``actor``: who ran the call (``mcp:<client>``)."""
+
+    type: ChangeType
+    touched: list[str]
+    actor: str
+
+
+#: One model's session as a tool call found it: the session, its version and its log (by serial).
+_State = tuple[Session | None, int, dict[int, LoggedOp]]
+
+
+def _state(session: Session | None) -> _State:
+    if session is None:
+        return None, 0, {}
+    return session, session.version, {op.serial: op for op in session.log}
+
+
+def change_note(tool: str, before: _State, after: _State, who: str) -> ChangeNote | None:
+    """What a call of ``tool`` changed between two states of one model (None: nothing)."""
+    (b_session, b_version, b_log), (a_session, a_version, a_log) = before, after
+    if a_session is b_session and a_version == b_version:
+        return None
+    if a_session is None:
+        kind: ChangeType = tool if tool in ("commit", "discard") else "session"  # type: ignore[assignment]
+        return ChangeNote(kind, [], who)
+    if a_session is not b_session:
+        return ChangeNote("session", merge(g for op in a_log.values() for g in op_touched(a_session, op)), who)
+    kind = tool if tool in ("undo", "revert") else "op"  # type: ignore[assignment]
+    came = [op for serial, op in a_log.items() if b_log.get(serial) is not op]
+    went = [op for serial, op in b_log.items() if a_log.get(serial) is not op]
+    return ChangeNote(kind, merge(g for op in [*came, *went] for g in op_touched(a_session, op)), who)
+
+
 def _line(exc: BaseException) -> str:
     text = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
     return text + "".join(f" ({note})" for note in getattr(exc, "__notes__", []))
@@ -123,12 +195,15 @@ class _Server(MCPServer):
         if fn is None:
             near = difflib.get_close_matches(name, self.tool_functions, n=3, cutoff=0.5)
             return _text(f"error: unknown tool {name!r}" + (f"; did you mean {', '.join(near)}?" if near else ""), True)
+        token = _CLIENT.set(_client_name(context))
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
             if not isinstance(exc.__cause__, ValidationError):
                 raise
             return _text(_argument_error(fn, exc.__cause__), is_error=True)
+        finally:
+            _CLIENT.reset(token)
 
 
 def _argument_error(fn: Callable[..., str], exc: ValidationError) -> str:
@@ -151,21 +226,40 @@ def _argument_error(fn: Callable[..., str], exc: ValidationError) -> str:
     return f"error: {fn.__name__}: {'; '.join(problems.values())}; parameters: {fn.__name__}({shown})"
 
 
-def _register(server: _Server, lock: threading.Lock, words: Callable[[str, str | None], str]) -> Callable:
+def _register(
+    server: _Server,
+    lock: threading.Lock,
+    words: Callable[[str, str | None], str],
+    states: Callable[[], dict[str, _State]],
+    on_change: Callable[[str, ChangeNote], None] | None,
+) -> Callable:
     """Register ``fn`` (returning text) as a tool whose failures come back as ``error:`` text in agent words.
-    Replies are model data and stay as the tool wrote them; tools put their warnings in agent words themselves."""
+    Replies are model data and stay as the tool wrote them; tools put their warnings in agent words themselves.
+
+    The tool runs ``fn`` in a worker thread (never on the event loop) holding ``lock``; then, still holding it,
+    ``on_change`` hears once about every model whose session the call changed (``states``: each model's before and
+    after), whether the call succeeded or failed."""
 
     def register(fn: Callable[..., str]) -> Callable[..., str]:
-        @functools.wraps(fn)
-        def tool(*args, **kwargs) -> CallToolResult:
+        def call(*args, **kwargs) -> CallToolResult:
             with lock:
+                before = states() if on_change is not None else {}
                 try:
-                    return _text(fn(*args, **kwargs))
+                    result = _text(fn(*args, **kwargs))
                 except Exception as exc:
                     # A _Reply is finished text (it may list model names); eaedit and eacore messages get agent words.
                     text = error_text(exc)
                     model = kwargs.get("model")
-                    return _text(text if isinstance(exc, _Reply) else words(text, model), is_error=True)
+                    result = _text(text if isinstance(exc, _Reply) else words(text, model), is_error=True)
+                if on_change is not None:
+                    _notify(fn.__name__, before, states(), on_change)
+                return result
+
+        @functools.wraps(fn)
+        async def tool(*args, **kwargs) -> CallToolResult:
+            # the copied context carries the caller's client name (actor) into the worker thread
+            context = contextvars.copy_context()
+            return await anyio.to_thread.run_sync(context.run, functools.partial(call, *args, **kwargs))
 
         # The SDK would validate a ``str`` return as structured output; a CallToolResult is passed through.
         tool.__signature__ = inspect.signature(fn).replace(return_annotation=CallToolResult)
@@ -178,6 +272,22 @@ def _register(server: _Server, lock: threading.Lock, words: Callable[[str, str |
         return fn
 
     return register
+
+
+def _notify(
+    tool: str, before: dict[str, _State], after: dict[str, _State], on_change: Callable[[str, ChangeNote], None]
+) -> None:
+    """Tell ``on_change`` about each model whose session moved; a failing hook is logged, the reply still stands."""
+    empty: _State = (None, 0, {})
+    who = actor()
+    for name in [*before, *(n for n in after if n not in before)]:
+        note = change_note(tool, before.get(name, empty), after.get(name, empty), who)
+        if note is None:
+            continue
+        try:
+            on_change(name, note)
+        except Exception:
+            log.exception("on_change failed for %s after %s", name, tool)
 
 
 # --- helpers --------------------------------------------------------------------------------------------------
@@ -311,7 +421,17 @@ def _preview_text(workspace: Workspace, diagrams: bool = False, idl: bool = Fals
 # --- the server -----------------------------------------------------------------------------------------------
 
 
-def build_server(models: Models | Workspace) -> MCPServer:
+def build_server(
+    models: Models | Workspace,
+    *,
+    lock: "threading.Lock | None" = None,
+    on_change: Callable[[str, ChangeNote], None] | None = None,
+    may_end_session: Callable[[str], str | None] | None = None,
+) -> MCPServer:
+    """The MCP server over ``models``. A host sharing them passes its own ``lock`` (tools and its routes then run
+    one at a time), ``on_change(model, note)`` to hear what each tool call changed, and ``may_end_session(model)``,
+    asked before a tool commits, discards, replaces or drops an open session: a reason refuses the call with
+    ``error: <reason>`` and nothing changes; None allows it. The defaults: a private lock, no hook, always allowed."""
     load_all()
     server = _Server("eaedit", instructions=INSTRUCTIONS)
     registry = Models.of(models) if isinstance(models, Workspace) else models
@@ -333,7 +453,19 @@ def build_server(models: Models | Workspace) -> MCPServer:
             return text
         return agent_words(text, session.working, session.original)
 
-    tool = _register(server, threading.Lock(), words)
+    def states() -> dict[str, _State]:
+        return {name: _state(registry.get(name).session) for name in registry.names()}
+
+    def end_session(model: str | None) -> None:
+        """Ask ``may_end_session`` before a tool ends or replaces ``model``'s session; a reason refuses the call."""
+        if may_end_session is None:
+            return
+        ws(model)  # an unknown model is its own error
+        reason = may_end_session(model if model is not None else registry.default or "")
+        if reason:
+            raise _Reply(f"error: {reason}")
+
+    tool = _register(server, lock or threading.Lock(), words, states, on_change)
     #: The last commit's report per model, so commit(page=K) can page it after the session is gone.
     committed: dict[Path, str] = {}
 
@@ -400,6 +532,8 @@ def build_server(models: Models | Workspace) -> MCPServer:
         """Close an open model. Staged edits are not lost: its working file stays, and opening the model again
         then open_session(resume=true) brings them back. Example: close_model(name="source")"""
         workspace = registry.get(name)
+        if workspace.session is not None:
+            end_session(name)
         was_default = registry.default == name
         count = registry.close(name)
         text = f"closed {name}"
@@ -501,6 +635,8 @@ def build_server(models: Models | Workspace) -> MCPServer:
         `resume=true` replays its edits onto the new model; a resumed session keeps its saved focus and policy unless
         new ones are given. Example: open_session(focus=["Model::Logical"])"""
         workspace = ws(model)
+        if workspace.session is not None and resume and workspace.stale():
+            end_session(model)  # the rebase replaces the open session
         result = workspace.open_session([focus] if isinstance(focus, str) else focus, policy, resume)
         session = workspace.require_session()
         names = [resolve.qualified_name(session.working, ref) for ref in session.scope.focus]
@@ -567,7 +703,7 @@ def build_server(models: Models | Workspace) -> MCPServer:
             raise _Reply("error: args must be a JSON object of the operation's parameters")
         session = workspace.require_session()
         try:
-            result = workspace.run(op, args)
+            result = workspace.run(op, args, actor=actor())
         except AmbiguousNameError as exc:
             listing = explore.describe(session, exc.name).splitlines()
             candidates = listing[1:] if listing and listing[0].startswith("ambiguous:") else []
@@ -598,6 +734,8 @@ def build_server(models: Models | Workspace) -> MCPServer:
         touched. Example: discard()"""
         workspace = ws(model)
         had = workspace.session is not None or workspace.working_file.is_file()
+        if had:
+            end_session(model)
         workspace.discard()
         return "session discarded" if had else "no session to discard"
 
@@ -621,6 +759,7 @@ def build_server(models: Models | Workspace) -> MCPServer:
             if workspace.config.model not in committed:
                 raise _Reply("error: no commit report yet; commit() first")
             return _paged(committed[workspace.config.model], page, False)
+        end_session(model)
         report = package.commit_with_report(workspace)
         committed[workspace.config.model] = report.rstrip("\n")
         return _paged(committed[workspace.config.model], 1, False)
@@ -645,7 +784,7 @@ def build_server(models: Models | Workspace) -> MCPServer:
         source = Path(path)
         if not source.is_absolute():
             source = workspace.config.out_dir / source
-        result = package.apply_changes(workspace, source)
+        result = package.apply_changes(workspace, source, actor=actor())
         return f"{result.message}\n\n{_preview_text(workspace)}"
 
     # --- diagrams ---
@@ -673,7 +812,7 @@ def build_server(models: Models | Workspace) -> MCPServer:
         workspace = ws(model)
         session = workspace.require_session()
         start = len(session.log)
-        results = svg_io.import_svg(session, svg, owner)
+        results = svg_io.import_svg(session, svg, owner, actor=actor())
         workspace.save()
         lines = [f"ok: {len(session.log) - start} operations"]
         lines += [f"ok {r.guid}" for r in results if r.guid]

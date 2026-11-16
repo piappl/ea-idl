@@ -100,8 +100,9 @@ def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> 
     return target
 
 
-def apply_changes(workspace: Workspace, path: Path) -> OpenResult:
-    """Replay a change package (or a change file) into a new session; the caller previews and commits.
+def apply_changes(workspace: Workspace, path: Path, actor: str | None = None) -> OpenResult:
+    """Replay a change package (or a change file) into a new session; the caller previews and commits. An
+    operation the package logged without an actor is recorded as ``actor``.
 
     All or nothing: if any operation fails, the session is discarded and the error names that operation.
     """
@@ -118,7 +119,7 @@ def apply_changes(workspace: Workspace, path: Path) -> OpenResult:
     try:
         for index, op in enumerate(ops, 1):
             try:
-                changefile.replay(workspace.require_session(), [op], author=author)
+                changefile.replay(workspace.require_session(), [op], author=author, actor=actor)
             except Exception as exc:
                 raise EaeditError(f"op {index} ({op.name}) of {source.name} failed: {exc}") from None
         workspace.save()

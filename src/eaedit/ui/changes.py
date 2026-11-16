@@ -7,10 +7,13 @@ from typing import Any
 
 from eacore.records import Record, Ref
 from eacore.tablemap import EA_TABLEMAP
-from eaedit.errors import EaeditError
 from eaedit.ops import query
-from eaedit.resolve import find, guid_of
+from eaedit.resolve import guid_of
 from eaedit.session import LoggedOp
+from eaedit.touched import arg_guids as arg_guids
+from eaedit.touched import merge, op_touched as op_touched
+from eaedit.touched import batch_steps as _steps
+from eaedit.touched import resolve_item as _resolve
 from eaedit.ui.index import index_for
 
 #: Tables whose rows are items with a GUID of their own (a package's ``t_object`` twin shares its package's GUID).
@@ -140,34 +143,6 @@ def marks_for(session) -> dict[str, str]:
     return index.marks
 
 
-def _resolve(session, value: Any) -> Record | None:
-    """The item a GUID or qualified-name argument names, in the working copy or else the original; None otherwise.
-
-    Only GUIDs and qualified names (with ``::``) are tried: resolving any other text means a scan of the model."""
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not ((text.startswith("{") and text.endswith("}")) or "::" in text):
-        return None
-    for rs in (session.working, session.original):
-        try:
-            record = rs.resolve(find(rs, text))
-        except EaeditError:
-            continue
-        if record is not None:
-            return record
-    return None
-
-
-def merge(guids: Iterable[str | None]) -> list[str]:
-    """The GUIDs in order, without blanks and repeats."""
-    seen: list[str] = []
-    for guid in guids:
-        if guid and guid not in seen:
-            seen.append(guid)
-    return seen
-
-
 def with_neighbours(session, guids: Iterable[str | None]) -> list[str]:
     """The GUIDs, then the items whose views list them: an attribute's element, a connector's two ends.
 
@@ -196,15 +171,6 @@ def with_neighbours(session, guids: Iterable[str | None]) -> list[str]:
     return merge([*items, *extra])
 
 
-def _steps(value: Any) -> list[dict[str, Any]] | None:
-    """The inner operations' arguments when ``value`` is a ``batch``'s ``ops``; None for any other value."""
-    if not isinstance(value, list) or not value:
-        return None
-    if not all(isinstance(step, dict) and isinstance(step.get("args"), dict) for step in value):
-        return None
-    return [step["args"] for step in value]
-
-
 def arg_items(session, args: dict[str, Any]) -> dict[str, Record]:
     """The arguments that name model items, by argument name (a ``batch``: its operations' arguments, the first
     one naming an item under a name winning)."""
@@ -220,19 +186,6 @@ def arg_items(session, args: dict[str, Any]) -> dict[str, Record]:
         if record is not None:
             found[key] = record
     return found
-
-
-def arg_guids(session, args: dict[str, Any]) -> list[str]:
-    """GUIDs of the items an operation's arguments name (a ``batch``: every operation's)."""
-    guids: list[str | None] = []
-    for key, value in args.items():
-        steps = _steps(value)
-        if steps is not None:
-            guids += [guid for step in steps for guid in arg_guids(session, step)]
-        else:
-            record = _resolve(session, value)
-            guids.append(guid_of(record) if record is not None else None)
-    return merge(guids)
 
 
 def _display(session, record: Record) -> str:

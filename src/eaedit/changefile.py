@@ -164,6 +164,7 @@ def replay(
     *,
     author_wins: bool = False,
     keep_serials: bool = False,
+    actor: str | None = None,
 ) -> list[OpResult]:
     """Run each logged operation on ``session`` with the clock fixed to its time and its GUIDs reproduced.
 
@@ -171,7 +172,8 @@ def replay(
     author, stands in for the session's while it replays (``author_wins``: ``author``, when given, before the
     operation's own); an operation that ran as someone other than the session's author is logged with that author,
     so a later replay (a resume, a revert) keeps it. ``keep_serials``: the operations are the session's own log
-    (a resume, a revert) and keep their serials; otherwise the session numbers them as new ones.
+    (a resume, a revert) and keep their serials; otherwise the session numbers them as new ones. An operation
+    logged without an actor is recorded as ``actor``.
 
     A change file carries the follow-on level it was recorded at (``follow_ons``; a file without it predates the
     follow-on rules: level 0). The session runs at that level from here on (it saves with it too), so the file
@@ -203,7 +205,7 @@ def replay(
             args, queue = _call(op)
             session.queue_guids(queue)
             session.queue_serial(op.serial if keep_serials and op.serial else None)
-            results.append(session.run(op.name, actor=op.actor, **args))
+            results.append(session.run(op.name, actor=op.actor or actor, **args))
             if session.author != own_author:
                 session.log[-1].author = session.author
         except Exception as exc:  # any failure, so the CLI's one-line error names the operation

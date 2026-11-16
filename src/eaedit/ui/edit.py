@@ -419,7 +419,7 @@ def list_changes(request: Request, model: str) -> list[ChangeEntry]:
                 summary=changes.summary(session, op),
                 actor=op.actor,
                 at=op.at,
-                touched=changes.merge([*op.created, *changes.arg_guids(session, op.args)]),
+                touched=changes.op_touched(session, op),
             )
             for index, op in enumerate(session.log)
         ]

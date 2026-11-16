@@ -414,8 +414,9 @@ def _validate(session, header: dict[str, str], shapes: list[_Shape], lines: list
 class _Importer:
     """Turns the file's difference against the diagram into operations, run one by one in the session."""
 
-    def __init__(self, session) -> None:
+    def __init__(self, session, actor: str | None = None) -> None:
         self.session = session
+        self.actor = actor
         self.diagram = ""
         self.results: list[OpResult] = []
         self.warnings: list[EditWarning] = []
@@ -423,7 +424,7 @@ class _Importer:
         self.notes: dict[str, str] = {}
 
     def run(self, op: str, /, **kwargs) -> str | None:
-        result = self.session.run(op, **kwargs)
+        result = self.session.run(op, actor=self.actor, **kwargs)
         self.results.append(result)
         return result.guid
 
@@ -591,14 +592,14 @@ class _Importer:
         self.run("link_note", note=guid_of(note), target=guid_of(target))
 
 
-def import_svg(session, svg_text: str, owner: str | None = None) -> list[OpResult]:
+def import_svg(session, svg_text: str, owner: str | None = None, actor: str | None = None) -> list[OpResult]:
     """Stage the difference between an eaedit SVG and its diagram (a new diagram in ``owner`` without
     ``data-ea-diagram``). A file that breaks the rules is refused before anything is staged; an operation failing
-    part way undoes the ones before it.
+    part way undoes the ones before it. Each operation records ``actor``.
     """
     header, shapes, lines = _read(svg_text)
     _validate(session, header, shapes, lines)
-    importer = _Importer(session)
+    importer = _Importer(session, actor)
     start = len(session.log)
     try:
         importer.header(header, owner)
