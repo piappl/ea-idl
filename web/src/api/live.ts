@@ -12,7 +12,7 @@ export type LiveEvent = components["schemas"]["Event"];
  * and the diagram list are invalidated broadly; items precisely when the event names them.
  */
 export function keysFor(
-  event: Pick<LiveEvent, "model" | "touched"> & { type?: string },
+  event: Pick<LiveEvent, "model" | "touched"> & { type?: LiveEvent["type"] },
 ): QueryKey[] {
   const model = event.model;
   // a view-settings change touches only the settings of the diagrams it names, not the model

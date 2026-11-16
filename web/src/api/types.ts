@@ -903,6 +903,11 @@ export interface components {
         Toolbox: {
             /** Sections */
             sections: components["schemas"]["ToolSection"][];
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /** TreeNode */
         TreeNode: {

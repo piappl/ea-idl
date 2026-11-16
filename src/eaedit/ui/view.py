@@ -7,10 +7,12 @@ modelling rule. View settings are a user preference of the diagram, not model co
 
 from __future__ import annotations
 
+import logging
 import os
+import stat
 import tempfile
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -26,9 +28,10 @@ from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of
 from eaedit.ui.app import with_session
 from eaedit.ui.edit import ACTOR
-from eaedit.ui.read import _IDL_ICONS, _TYPE_ICONS, IDL_KINDS, _kind_stereotype
+from eaedit.ui.read import IDL_ICONS, IDL_KINDS, TYPE_ICONS, kind_stereotype
 from eaedit.ui.schemas import DiagramViewSettings, Icon, Tool, Toolbox, ToolSection
 
+LOG = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/models/{model}")
 
 #: Where the settings of a model live, next to it.
@@ -37,17 +40,6 @@ SIDE_SUFFIX = ".eaedit-view.yaml"
 _PLAIN = ("Class", "Interface", "Enumeration")
 #: Spellings of one kind in ``EA_KINDS``: only the first is offered.
 _ALIASES = {"Realization"}
-
-
-def _stereotype_ref(session, name: str) -> str:
-    """What to send to apply ``name``: the catalogue's own entry (a profile-less one by its bare name)."""
-    try:
-        fq = session.catalogues.lookup(name)
-    except AmbiguousStereotype:
-        fq = None
-    if fq is None:
-        return name
-    return name if fq.rpartition("::")[0] == UNKNOWN_PROFILE else fq
 
 
 def _label(name: str) -> str:
@@ -59,16 +51,40 @@ def _label(name: str) -> str:
 _DEFAULT_NAMES = SimpleNamespace(main_class="DataElement", package="DataModel")
 
 
-def _idl_stereotypes(workspace) -> Any:
-    """The IDL stereotype names of the first eaidl config (the defaults when there is none or it does not load)."""
-    for path in workspace.config.idl_configs:
-        try:
-            from eaedit.mcp import idl
+#: Parsed eaidl configs by path: ``(mtime_ns, names or None, problem or None)``, so a request re-reads the file only
+#: when it changed (a failure is cached the same way, and logged once).
+_IDL_CACHE: dict[Path, tuple[int, Any, str | None]] = {}
 
-            return idl.load(Path(path)).stereotypes
-        except (ValueError, OSError):
-            break
-    return _DEFAULT_NAMES
+
+def _idl_names(path: Path) -> tuple[Any, str | None]:
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError as exc:
+        problem = f"IDL config {path} could not be read: {exc.strerror or exc}; using default stereotype names"
+        _IDL_CACHE.pop(path, None)
+        LOG.warning(problem)
+        return _DEFAULT_NAMES, problem
+    cached = _IDL_CACHE.get(path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1], cached[2]
+    try:
+        from eaedit.mcp import idl
+
+        names, problem = idl.load(path).stereotypes, None
+    except (ValueError, OSError) as exc:
+        names = _DEFAULT_NAMES
+        problem = f"IDL config {path} could not be read: {exc}; using default stereotype names"
+        LOG.warning(problem)
+    _IDL_CACHE[path] = (mtime, names, problem)
+    return names, problem
+
+
+def _idl_stereotypes(workspace) -> tuple[Any, list[str]]:
+    """The IDL stereotype names of the first eaidl config, and what went wrong reading it (the defaults then)."""
+    for path in workspace.config.idl_configs:
+        names, problem = _idl_names(Path(path))
+        return names, [problem] if problem else []
+    return _DEFAULT_NAMES, []
 
 
 def _in_data_model(session, package: Ref | None, name: str) -> bool:
@@ -157,36 +173,40 @@ def _viewpoint(session, record: Record, diagram: str, package: str) -> tuple[Too
                 if applies is None or applies[:1] == ["Package"]:
                     continue  # unknown here, abstract, or a package (a package has its own create command)
                 type = applies[0] if applies else "Class"
-                ref = _stereotype_ref(session, item)
+                ref = kind_stereotype(session, item, item)
                 if _is_connector(type):
                     tools.append(_connector_tool(f"connector:{item}", _label(item), type, ref))
                 else:
-                    icon = _TYPE_ICONS.get(type, "other")
+                    icon = TYPE_ICONS.get(type, "other")
                     tools.append(_element_tool(f"element:{item}", _label(item), icon, diagram, package, type, [ref]))
             return ToolSection(title=d.alias or d.name, items=tools), set(box.items)
     return None, set()
 
 
-def _idl_section(session, workspace, package_ref: Ref | None, diagram: str, package: str) -> ToolSection | None:
+def _idl_section(
+    session, workspace, package_ref: Ref | None, diagram: str, package: str
+) -> tuple[ToolSection | None, list[str]]:
     if not workspace.config.idl_configs:
-        return None
-    config = _idl_stereotypes(workspace)
+        return None, []
+    config, warnings = _idl_stereotypes(workspace)
     implied = (
-        [_stereotype_ref(session, config.main_class)] if _in_data_model(session, package_ref, config.package) else []
+        [kind_stereotype(session, config.main_class, config.main_class)]
+        if _in_data_model(session, package_ref, config.package)
+        else []
     )
     tools = [
         _element_tool(
             f"idl:{keyword}",
             keyword.capitalize(),
-            _IDL_ICONS[st],
+            IDL_ICONS[st],
             diagram,
             package,
             "Class",
-            [*implied, _kind_stereotype(session, st)],
+            [*implied, kind_stereotype(session, st)],
         )
         for keyword, st in IDL_KINDS
     ]
-    return ToolSection(title="IDL", items=tools)
+    return ToolSection(title="IDL", items=tools), warnings
 
 
 def _connectors(session, skip: set[str]) -> list[ToolSection]:
@@ -210,7 +230,7 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
             other.rpartition("::")[2] == _label(fq) for other in session.catalogues.fqnames() if other != fq
         ):
             continue  # the same stereotype, applied before its profile was known
-        stereotyped.append(_connector_tool(f"connector:{fq}", _label(fq), applies[0], _stereotype_ref(session, fq)))
+        stereotyped.append(_connector_tool(f"connector:{fq}", _label(fq), applies[0], kind_stereotype(session, fq, fq)))
     if stereotyped:
         sections.append(ToolSection(title="Stereotyped connectors", items=stereotyped))
     return sections
@@ -226,16 +246,18 @@ def toolbox(session, workspace, guid: str) -> Toolbox:
     viewpoint, held = _viewpoint(session, record, guid, package)
     if viewpoint is not None:
         sections.append(viewpoint)
-    idl = _idl_section(session, workspace, package_ref if isinstance(package_ref, Ref) else None, guid, package)
+    idl, warnings = _idl_section(
+        session, workspace, package_ref if isinstance(package_ref, Ref) else None, guid, package
+    )
     if idl is not None:
         sections.append(idl)
-    basic = [_element_tool(f"plain:{name}", name, _TYPE_ICONS[name], guid, package, name, []) for name in _PLAIN]
+    basic = [_element_tool(f"plain:{name}", name, TYPE_ICONS[name], guid, package, name, []) for name in _PLAIN]
     basic.append(
         Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
     )
     sections.append(ToolSection(title="Basic", items=basic))
     sections.extend(_connectors(session, held))
-    return Toolbox(sections=sections)
+    return Toolbox(sections=sections, warnings=warnings)
 
 
 @router.get("/diagrams/{guid}/toolbox", response_model=Toolbox)
@@ -268,10 +290,21 @@ def _read(path: Path) -> dict:
     return data
 
 
+def _mode(path: Path) -> int:
+    """The file's own permissions, else the usual 0o666 minus the umask (``mkstemp`` makes files private)."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        mask = os.umask(0)
+        os.umask(mask)
+        return 0o666 & ~mask
+
+
 def _write(path: Path, data: dict) -> None:
     """Atomically: a temporary file in the same folder, then a rename over the target."""
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
+        os.chmod(temp, _mode(path))
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             yaml.safe_dump(data, out, sort_keys=False, allow_unicode=True)
         os.replace(temp, path)
@@ -295,9 +328,9 @@ def _settings(entry: Any) -> DiagramViewSettings:
 @router.get("/diagrams/{guid}/view", response_model=DiagramViewSettings)
 def get_view(request: Request, model: str, guid: str) -> DiagramViewSettings:
     def run(session) -> DiagramViewSettings:
-        session.find(guid, kinds=("diagram",))  # a 404 for anything else
+        key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))  # a 404 for anything else
         path = side_file(request.app.state.models.get(model).config.model)
-        return _settings(_read(path).get("diagrams", {}).get(guid))
+        return _settings(_read(path).get("diagrams", {}).get(key))
 
     return with_session(request, model, run)
 
@@ -307,20 +340,20 @@ def put_view(request: Request, model: str, guid: str, body: DiagramViewSettings)
     """Replace the diagram's settings in the side file (other diagrams and unknown keys stay), then announce it."""
 
     def run(session) -> DiagramViewSettings:
-        session.find(guid, kinds=("diagram",))
+        key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))
         path = side_file(request.app.state.models.get(model).config.model)
         data = _read(path)
         diagrams = data.setdefault("diagrams", {})
-        entry = diagrams.get(guid)
+        entry = diagrams.get(key)
         entry = dict(entry) if isinstance(entry, dict) else {}
         entry["separate"] = list(dict.fromkeys(body.separate))
         entry["notes_on_shapes"] = body.notes_on_shapes
-        diagrams[guid] = entry
+        diagrams[key] = entry
         try:
             _write(path, data)
         except OSError as exc:
             raise HTTPException(500, detail=f"{path.name} cannot be written: {exc}") from None
-        request.app.state.events.emit(model, "view", [guid], ACTOR)
+        request.app.state.events.emit(model, "view", [key], ACTOR)
         return _settings(entry)
 
     return with_session(request, model, run)

@@ -1017,8 +1017,10 @@
           "separate": {
             "default": [],
             "items": {
+              "maxLength": 500,
               "type": "string"
             },
+            "maxItems": 1000,
             "title": "Separate",
             "type": "array"
           }
@@ -1727,6 +1729,14 @@
               "$ref": "#/components/schemas/ToolSection"
             },
             "title": "Sections",
+            "type": "array"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
             "type": "array"
           }
         },

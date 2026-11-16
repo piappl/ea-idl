@@ -53,7 +53,7 @@ CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "Prim
 
 
 #: First stereotype that names an IDL kind wins; else the EA object type decides.
-_IDL_ICONS: dict[str, Icon] = {
+IDL_ICONS: dict[str, Icon] = {
     "idlStruct": "struct",
     "idlEnum": "enum",
     "idlTypedef": "typedef",
@@ -68,7 +68,7 @@ IDL_KINDS = (
     ("typedef", "idlTypedef"),
     ("map", "idlMap"),
 )
-_TYPE_ICONS: dict[str, Icon] = {
+TYPE_ICONS: dict[str, Icon] = {
     "Class": "class",
     "Interface": "interface",
     "Enumeration": "enumeration",
@@ -81,10 +81,10 @@ _TYPE_ICONS: dict[str, Icon] = {
 def icon_of(session, element: Record) -> Icon:
     """Icon of a ``t_object`` row (see ``schemas.Icon``)."""
     for name, fq in stereotype_names(session, element, index_for(session)):
-        icon = _IDL_ICONS.get(name) or _IDL_ICONS.get((fq or "").rsplit("::", 1)[-1])
+        icon = IDL_ICONS.get(name) or IDL_ICONS.get((fq or "").rsplit("::", 1)[-1])
         if icon:
             return icon
-    return _TYPE_ICONS.get(element.values.get("attr_object_type") or "", "other")
+    return TYPE_ICONS.get(element.values.get("attr_object_type") or "", "other")
 
 
 def _ref(record: Record) -> Ref:
@@ -314,15 +314,15 @@ def details(session, guid: str, idl_layer: bool = False) -> Details:
     return result
 
 
-def _kind_stereotype(session, name: str) -> str:
-    """What to send to add an IDL kind stereotype: the catalogue's own entry (a profile-less one by its bare name),
-    else the IDL profile's name."""
+def kind_stereotype(session, name: str, fallback: str | None = None) -> str:
+    """What to send to apply stereotype ``name``: the catalogue's own entry (a profile-less one by its bare name),
+    else ``fallback`` (default: the IDL profile's ``IDL::<name>``)."""
     try:
         fq = session.catalogues.lookup(name)
     except AmbiguousStereotype:
         fq = None
     if fq is None:
-        return f"IDL::{name}"
+        return fallback if fallback is not None else f"IDL::{name}"
     return name if fq.rpartition("::")[0] == UNKNOWN_PROFILE else fq
 
 
@@ -338,7 +338,7 @@ def _add_kinds(session, result: Details, idl_layer: bool) -> None:
             label=f"{keyword}  «{st}»",
             stereotype=current
             if current is not None and current.rpartition("::")[2] == st
-            else _kind_stereotype(session, st),
+            else kind_stereotype(session, st),
         )
         for keyword, st in IDL_KINDS
     ]

@@ -284,3 +284,102 @@ def test_create_and_place_through_the_api_is_one_change_and_undoable(tmp_path):
     assert len(c.get(f"{API}/changes").json()) == 1
     assert c.post(f"{API}/ops/undo").status_code == 200
     assert c.get(f"{API}/session").json()["pending"] == 0
+
+
+# --- IDL config handling ---
+
+
+def _config(tmp_path, extra: str) -> Path:
+    path = tmp_path / "idl.yaml"
+    path.write_text((DATA / "config.yaml").read_text() + "\n" + extra)
+    return path
+
+
+def _idl_names(c, model, diagram=IDENT):
+    body = c.get(f"{API}/diagrams/{_guid(model, diagram)}/toolbox").json()
+    struct = _tools(body)["idl:struct"]
+    return [s.rpartition("::")[2] for s in struct["args"]["stereotypes"]], body["warnings"]
+
+
+def test_idl_toolbox_uses_the_names_of_the_loaded_config(tmp_path):
+    config = _config(tmp_path, "stereotypes:\n  main_class: Elem\n")
+    c, model = _client(tmp_path, idl_configs=[config])
+    assert _idl_names(c, model) == (["Elem", "idlStruct"], [])
+
+
+def test_idl_toolbox_implies_nothing_outside_the_data_model_package(tmp_path):
+    c, model = _client(tmp_path, idl_configs=[DATA / "config.yaml"])
+    assert _idl_names(c, model, P2) == (["idlStruct"], [])  # Model::p2 is no DataModel and has none above
+    config = _config(tmp_path, "stereotypes:\n  package: NoSuchPackageStereotype\n")
+    c, model = _client(tmp_path, idl_configs=[config])
+    assert _idl_names(c, model) == (["idlStruct"], [])
+
+
+def test_broken_idl_config_warns_and_uses_defaults(tmp_path, caplog):
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("stereotypes: [not, a, mapping]\n")
+    c, model = _client(tmp_path, idl_configs=[broken])
+    with caplog.at_level("WARNING"):
+        names, warnings = _idl_names(c, model)
+    assert names == ["DataElement", "idlStruct"]
+    assert len(warnings) == 1 and "broken.yaml" in warnings[0] and "using default stereotype names" in warnings[0]
+    assert "broken.yaml" in caplog.text
+    missing = tmp_path / "gone.yaml"
+    c, model = _client(tmp_path, idl_configs=[missing])
+    assert "gone.yaml" in _idl_names(c, model)[1][0]
+
+
+def test_idl_config_is_parsed_once_until_it_changes(tmp_path, monkeypatch):
+    import os
+
+    from eaedit.mcp import idl
+
+    config = _config(tmp_path, "")
+    c, model = _client(tmp_path, idl_configs=[config])
+    calls = []
+    real = idl.load
+    monkeypatch.setattr(idl, "load", lambda *a, **k: calls.append(a) or real(*a, **k))
+    _idl_names(c, model)
+    _idl_names(c, model)
+    assert len(calls) == 1
+    config.write_text(config.read_text() + "stereotypes:\n  main_class: Changed\n")
+    os.utime(config, ns=(1, config.stat().st_mtime_ns + 5_000_000_000))
+    assert _idl_names(c, model)[0] == ["Changed", "idlStruct"] and len(calls) == 2
+
+
+# --- view settings: key, permissions, validation ---
+
+
+def test_view_settings_key_is_normalised(tmp_path):
+    c, model = _client(tmp_path)
+    guid = _guid(model, IDENT)
+    c.put(f"{API}/diagrams/{guid.lower()}/view", json={"separate": ["a"], "notes_on_shapes": True})
+    assert c.get(f"{API}/diagrams/{guid}/view").json()["separate"] == ["a"]
+    data = yaml.safe_load(model.with_name("nafv4.eaedit-view.yaml").read_text())
+    assert list(data["diagrams"]) == [guid]
+
+
+def test_view_settings_file_has_normal_permissions(tmp_path):
+    import os
+    import stat
+
+    c, model = _client(tmp_path)
+    guid = _guid(model, IDENT)
+    mask = os.umask(0o022)
+    try:
+        c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": True})
+        side = model.with_name("nafv4.eaedit-view.yaml")
+        assert stat.S_IMODE(side.stat().st_mode) == 0o644
+        side.chmod(0o664)
+        c.put(f"{API}/diagrams/{guid}/view", json={"separate": [], "notes_on_shapes": False})
+        assert stat.S_IMODE(side.stat().st_mode) == 0o664
+    finally:
+        os.umask(mask)
+
+
+@pytest.mark.parametrize("separate", ["a", [1], [{"x": 1}], ["x" * 501], ["k"] * 1001])
+def test_view_settings_refuse_a_bad_separate_list(tmp_path, separate):
+    c, model = _client(tmp_path)
+    r = c.put(f"{API}/diagrams/{_guid(model, IDENT)}/view", json={"separate": separate, "notes_on_shapes": False})
+    assert r.status_code in (400, 422)
+    assert not model.with_name("nafv4.eaedit-view.yaml").exists()

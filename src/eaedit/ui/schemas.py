@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
 LinkStatus = Literal["linked", "unlinked", "primitive", "unknown"]
 #: How an item differs from the model file in the open session: inserted, or its row, attributes or tags changed.
@@ -365,13 +365,15 @@ class ToolSection(BaseModel):
 
 class Toolbox(BaseModel):
     sections: list[ToolSection]
+    #: Things the user should know about the toolbox, e.g. an IDL config that could not be read.
+    warnings: list[str] = []
 
 
 class DiagramViewSettings(BaseModel):
     """How one diagram is shown to this model's users; kept in a file next to the model, never in the model."""
 
     #: Keys of the connector pairs drawn apart instead of bundled.
-    separate: list[str] = []
+    separate: list[Annotated[str, StringConstraints(max_length=500)]] = Field(default=[], max_length=1000)
     notes_on_shapes: bool = False
 
 
