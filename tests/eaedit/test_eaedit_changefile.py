@@ -317,3 +317,18 @@ def test_session_id_round_trips_and_is_new_per_session(nafv4_path, qea_copy, tmp
     assert session_id(changes_file) == a.session_id
     changes_file.write_text("eaedit: 1\nops: []\n")
     assert session_id(changes_file) is None
+
+
+@pytest.mark.parametrize(
+    ("serials", "expected"),
+    [([3, 1, 7], [3, 1, 7]), ([None, None, None], [1, 2, 3]), ([None, None, 5], [6, 7, 5])],
+)
+def test_serial_numbering_of_a_loaded_file(tmp_path, serials, expected):
+    changes_file = tmp_path / "s.yaml"
+    ops = "".join(
+        f"- op: create_element\n{'' if s is None else f'  serial: {s}' + chr(10)}"
+        "  at: '2026-01-02 03:04:05'\n  args: {package: 'Model::core::message', name: X}\n"
+        for s in serials
+    )
+    changes_file.write_text("eaedit: 1\nops:\n" + ops)
+    assert [o.serial for o in load(changes_file)] == expected
