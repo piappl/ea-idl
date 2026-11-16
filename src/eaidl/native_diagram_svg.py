@@ -1029,7 +1029,7 @@ def _render_sequence_message(
         # Self-referencing loop: small rectangle on the right side
         loop_w = 40
         loop_bottom = y2 if y2 > y1 else y1 + 15
-        d = f"M {x1},{y1} L {x1+loop_w},{y1} L {x1+loop_w},{loop_bottom} L {x2},{loop_bottom}"
+        d = f"M {x1},{y1} L {x1 + loop_w},{y1} L {x1 + loop_w},{loop_bottom} L {x2},{loop_bottom}"
         ET.SubElement(g, "path", d=d, fill="none", stroke=stroke, **{"stroke-width": stroke_w, "marker-end": arrow})
     else:
         path_attrs: Dict[str, str] = {
@@ -1766,11 +1766,11 @@ def _render_note_node(
     g = ET.SubElement(parent, "g", **{"class": "node-note", "data-object-id": str(node.object_id)})
 
     # Dog-eared polygon
-    points = f"{x},{y} {x+w-f},{y} {x+w},{y+f} {x+w},{y+h} {x},{y+h}"
+    points = f"{x},{y} {x + w - f},{y} {x + w},{y + f} {x + w},{y + h} {x},{y + h}"
     ET.SubElement(g, "polygon", points=points, fill=note_bg, stroke=note_border, **{"stroke-width": "1"})
 
     # Fold triangle
-    fold_pts = f"{x+w-f},{y} {x+w},{y+f} {x+w-f},{y+f}"
+    fold_pts = f"{x + w - f},{y} {x + w},{y + f} {x + w - f},{y + f}"
     ET.SubElement(g, "polygon", points=fold_pts, fill=fold_fill, stroke=note_border, **{"stroke-width": "1"})
 
     raw = node.note_text or node.name or ""
@@ -2085,6 +2085,17 @@ def _render_activity_node(parent: ET.Element, node: NativeDiagramNode, style) ->
                 "fill": text_color,
             },
         ).text = line
+
+
+def connector_dash(ctype: str, ea_detail_nodes: bool) -> Optional[str]:
+    """The ``stroke-dasharray`` a connector of type *ctype* is drawn with; None for a solid line."""
+    if ctype == "NoteLink":
+        return "4,3"
+    if ctype in ("Usage", "Dependency", "Abstraction", "Realisation"):
+        return "5,3"
+    if ctype == "InformationFlow" and ea_detail_nodes:
+        return "6,3"
+    return None
 
 
 def connector_end_markers(
@@ -2412,7 +2423,7 @@ def _render_connector(
         dx = p2[0] - p1[0]
         control_y = (p1[1] + p2[1]) / 2 + (-18 if top_arc else 10)
         curved_state_control_y = control_y
-        d = f"M {p1[0]},{p1[1]} C {p1[0] + dx * 0.28},{control_y} " f"{p1[0] + dx * 0.72},{control_y} {p2[0]},{p2[1]}"
+        d = f"M {p1[0]},{p1[1]} C {p1[0] + dx * 0.28},{control_y} {p1[0] + dx * 0.72},{control_y} {p2[0]},{p2[1]}"
         all_pts = [p1, p2]
     else:
         d = "M " + " L ".join(f"{px},{py}" for px, py in all_pts)
@@ -2460,12 +2471,9 @@ def _render_connector(
         "stroke": stroke,
         "stroke-width": stroke_w,
     }
-    if is_note_link:
-        path_attrs["stroke-dasharray"] = "4,3"
-    elif ctype in ("Usage", "Dependency", "Abstraction", "Realisation"):
-        path_attrs["stroke-dasharray"] = "5,3"
-    elif ctype == "InformationFlow" and style.ea_detail_nodes:
-        path_attrs["stroke-dasharray"] = "6,3"
+    dash = connector_dash(ctype, style.ea_detail_nodes)
+    if dash:
+        path_attrs["stroke-dasharray"] = dash
 
     marker_start, marker_end = connector_end_markers(
         ctype,
