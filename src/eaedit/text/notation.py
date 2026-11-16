@@ -52,6 +52,11 @@ class TypeRef:
 
     text: str
     quoted: bool = False
+    #: Where the parser read it (1-based line, UTF-16 columns, end exclusive; 0: not from a text); not its value.
+    line: int = field(default=0, compare=False, repr=False)
+    col: int = field(default=0, compare=False, repr=False)
+    end_line: int = field(default=0, compare=False, repr=False)
+    end_col: int = field(default=0, compare=False, repr=False)
 
     @property
     def qualified(self) -> bool:

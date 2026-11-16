@@ -361,11 +361,11 @@ class _Parser:
         if isinstance(node, ast.Constant) and node.value is Ellipsis:
             return None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return TypeRef(node.value, True)
+            return self.ref(node, node.value, True)
         name = dotted_name(node)
         if name is None or not bare_allowed(name, self.reserved):
             raise unreadable
-        return TypeRef(name)
+        return self.ref(node, name)
 
     # --- classes ---
 
@@ -392,9 +392,9 @@ class _Parser:
             elif name in ELEMENT_WORDS or name in self.kind_words:
                 raise _Unreadable(base, f"{name}: a class has one kind")
             elif name is not None and bare_allowed(name, self.reserved):
-                item.bases.append(TypeRef(name))
+                item.bases.append(self.ref(base, name))
             elif isinstance(base, ast.Constant) and isinstance(base.value, str):
-                item.bases.append(TypeRef(base.value, True))
+                item.bases.append(self.ref(base, base.value, True))
             else:
                 raise _Unreadable(base, BASE.format(self.segment(base)))
         previous: AttrItem | LiteralItem | None = None
@@ -480,11 +480,23 @@ class _Parser:
     def type_name(self, node: ast.expr, annotation: ast.expr) -> TypeRef | None:
         """A type as written: a (dotted) name not reserved, or a string; ``""`` is no type."""
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return TypeRef(node.value, True) if node.value else None
+            return self.ref(node, node.value, True) if node.value else None
         name = dotted_name(node)
         if name is None or not bare_allowed(name, self.reserved):
             raise _Unreadable(annotation, TYPE.format(self.segment(annotation)))
-        return TypeRef(name)
+        return self.ref(node, name)
+
+    def ref(self, node: ast.expr, text: str, quoted: bool = False) -> TypeRef:
+        """A type or base as written, with the range it was read from."""
+        line, end_line = node.lineno, node.end_lineno
+        return TypeRef(
+            text,
+            quoted,
+            line,
+            self.col(line, self.chars(line, node.col_offset)),
+            end_line,
+            self.col(end_line, self.chars(end_line, node.end_col_offset)),
+        )
 
     # --- values, tags, stereotypes ---
 

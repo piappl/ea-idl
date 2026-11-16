@@ -208,8 +208,9 @@ def test_missing_attribute_is_deleted_and_new_one_added_in_place(s):
     )
     assert summaries(ok(result)) == ["− Store.sequence_regular"]
     result, new = edit(s, "package", CORE_DATA, '    one: "Identifier"\n', '    one: "Identifier"\n    zero: string\n')
-    assert summaries(ok(result)) == ["+ Store.zero: string"]
-    assert [op["op"] for op in result.items[0].ops] == ["add_attribute", "move_attribute"]
+    assert summaries(ok(result)) == ["+ Store.zero: string", "~ Store attribute order"]
+    assert [op["op"] for op in result.items[0].ops] == ["add_attribute"]
+    assert [op["op"] for op in result.items[1].ops] == ["move_attribute"]
     apply(s, result)
     assert text_of(s, "package", CORE_DATA) == new
 
@@ -223,8 +224,9 @@ def test_attribute_rename_pairs_by_position_and_flips(s):
     assert item.flip == one and item.target == one
     assert item.ops == [{"op": "update_attribute", "args": {"attr": one, "name": "first"}}]
     flipped = planned(s, "package", CORE_DATA, new, flips={item.flip})
-    assert [i.kind for i in flipped.items] == ["delete", "create"]
-    assert summaries(flipped) == ["− Store.one", '+ Store.first: "Identifier"']
+    assert [i.kind for i in flipped.items] == ["delete", "create", "update"]
+    assert summaries(flipped) == ["− Store.one", '+ Store.first: "Identifier"', "~ Store attribute order"]
+    assert [i.flip for i in flipped.items[:2]] == [item.flip, item.flip]  # either one flips it back
     apply(s, result)
     assert guid_of(attribute(s, f"{CORE_DATA}::Store", "first")) == one
     assert text_of(s, "package", CORE_DATA) == new
@@ -289,7 +291,10 @@ def test_class_rename_keeps_identity_and_references(s):
     (item,) = result.items
     assert (item.kind, item.summary, item.flip, item.target) == ("rename", "~ rename FlexibleName → Flex", flex, flex)
     flipped = planned(s, "package", CORE_DATA, new, flips={flex})
-    assert summaries(flipped) == ["+ struct Flex in core.data (1 attr)"]  # FlexibleName itself is left alone
+    (created,) = flipped.items  # FlexibleName itself is left alone
+    assert created.summary.startswith("+ struct Flex in core.data (1 attr)")
+    assert created.summary.endswith(" — old class FlexibleName stays — write `del FlexibleName` to delete it")
+    assert created.flip == flex
     apply(s, result)
     assert guid_of(element(s, f"{CORE_DATA}::Flex")) == flex
     values = attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")
@@ -384,7 +389,6 @@ def test_duplicate_class_and_edited_stub(ro):
     text = text_of(ro, "package", CORE_DATA)
     result = planned(ro, "package", CORE_DATA, text + "\nclass Store:\n    ...\n")
     assert messages(result) == ["class Store declared twice"]
-    edited = text.replace('# read-only: Note "Random', '# read-only: Note "Other')
     edited = text.replace('# read-only: Note "Not that', '# read-only: Note "Now that')
     result = planned(ro, "package", CORE_DATA, edited)
     assert messages(result) == ['read-only: Note "Now that this enum has values set." can\'t be edited in text']
@@ -404,7 +408,10 @@ def test_new_class_gets_implied_stereotypes(s):
     )
     ok(result)
     (item,) = result.items
-    assert (item.kind, item.summary) == ("create", "+ struct Fresh in core.data (1 attr)")
+    assert (item.kind, item.summary) == (
+        "create",
+        "+ struct Fresh in core.data (1 attr) (5 stereotype tags left unset)",
+    )
     create = item.ops[0]
     assert create["op"] == "create_element"
     assert create["args"]["stereotype"] == "NAFv4-Core::DataElement"
@@ -417,7 +424,7 @@ def test_new_class_gets_implied_stereotypes(s):
 
 def test_new_typedef(s):
     result, new = edit(s, "package", CORE_MESSAGE, "OptionValue = string\n", "OptionValue = string\n\nCount = long\n")
-    assert summaries(ok(result)) == ["+ typedef Count in core.message (0 attr)"]
+    assert summaries(ok(result)) == ["+ typedef Count in core.message (0 attr) (5 stereotype tags left unset)"]
     apply(s, result)
     assert element(s, f"{CORE_MESSAGE}::Count").values["attr_genlinks"] == "Parent=long;"
     assert summaries(planned(s, "package", CORE_MESSAGE, new)) == []
@@ -443,7 +450,7 @@ def test_diagram_new_class_is_created_and_placed_in_the_section_package(s):
     )
     ok(result)
     (item,) = result.items
-    assert item.summary == "+ struct Brand in core.message (0 attr) · placed on diagram"
+    assert item.summary == "+ struct Brand in core.message (0 attr) · placed on diagram (5 stereotype tags left unset)"
     op = item.ops[0]
     assert op["op"] == "create_and_place"
     assert op["args"]["diagram"] == L7
@@ -597,3 +604,100 @@ def test_new_stereotype_tags_with_defaults_are_unset_unless_written(s):
     assert cleared  # idlTypedef's tags with a default in this model's catalogue
     apply(s, result)
     assert "\nCount = long\n" in text_of(s, "package", CORE_MESSAGE)
+
+
+# --- review fixes ---
+
+
+def test_rename_of_a_class_changed_in_the_model_is_a_conflict(s):
+    base = fingerprints(build_package(s, CORE_DATA))
+    text = text_of(s, "package", CORE_DATA)
+    s.run("update_element", el=guid_of(element(s, f"{CORE_DATA}::FlexibleName")), notes="agent")
+    edited = text.replace("class FlexibleName(Struct):", "class Flex(Struct):")
+    result = planned(s, "package", CORE_DATA, edited, base_version=base)
+    assert result.items == []
+    assert [c.summary for c in result.conflicts] == ["! FlexibleName changed in the model since the text was loaded"]
+
+
+def test_reorder_and_add_end_in_text_order(s):
+    result, new = edit(
+        s,
+        "package",
+        CORE_MESSAGE,
+        "    key: string\n    value: OptionValue\n",
+        "    value: OptionValue\n    new: long\n    key: string\n",
+    )
+    assert summaries(ok(result)) == ["+ Options.new: long", "~ Options attribute order"]
+    apply(s, result)
+    owner = Ref("t_object", element(s, f"{CORE_MESSAGE}::Options").key)
+    assert [a.values["attr_name"] for a in index_for(s).attributes_by_owner[owner]] == ["value", "new", "key"]
+    assert text_of(s, "package", CORE_MESSAGE) == new
+
+
+TYPES = "Model::core::common::types"
+
+
+def test_rename_offers_to_retype_attributes_typed_by_name(s):
+    by_name = [
+        a
+        for a in s.working.records("t_attribute")
+        if a.values.get("attr_type") == "Identifier" and not isinstance(a.values.get("attr_classifier"), Ref)
+    ]
+    assert by_name
+    result, new = edit(s, "package", TYPES, "\nIdentifier = ", "\nIdent = ")
+    ok(result)
+    rename, follow = result.items
+    ident = guid_of(element(s, f"{TYPES}::Identifier"))
+    assert rename.summary == "~ rename Identifier → Ident"
+    assert follow.summary == f"~ also update {len(by_name)} attribute(s) typed 'Identifier' by name"
+    assert follow.flip == f"retype:{ident}"
+    assert {op["args"]["attr"] for op in follow.ops} == {guid_of(a) for a in by_name}
+    assert all(op["args"]["type"] == "Ident" for op in follow.ops)
+    off = planned(s, "package", TYPES, new, flips={follow.flip})
+    assert off.items[1].summary.endswith("(off)") and off.items[1].ops == []
+    apply(s, result)
+    assert attribute(s, f"{CORE_DATA}::Store", "one").values["attr_type"] == "Ident"
+
+
+def test_retype_by_name_leaves_attributes_the_text_retypes(ro):
+    text = text_of(ro, "diagram", IDENTIFIER)
+    edited = text.replace("\nIdentifier = ", "\nIdent = ").replace(
+        '    identifier: "Identifier"\n', "    identifier: Ident\n"
+    )
+    result = ok(planned(ro, "diagram", IDENTIFIER, edited))
+    retyped = guid_of(attribute(ro, f"{CORE_DATA}::IdentifierOrName", "identifier"))
+    follow = next(i for i in result.items if i.flip and i.flip.startswith("retype:"))
+    assert retyped not in {op["args"]["attr"] for op in follow.ops}
+    assert any(op["args"].get("attr") == retyped and op["args"].get("type") for i in result.items for op in i.ops)
+
+
+def test_type_and_base_errors_mark_the_reference(ro):
+    text = text_of(ro, "package", CORE_DATA).replace("    value: string\n", "    value: list[nowhere.Message]\n")
+    (err,) = planned(ro, "package", CORE_DATA, text).errors
+    line = text.split("\n").index("    value: list[nowhere.Message]") + 1
+    assert (err.line, err.col, err.end_line, err.end_col) == (line, 17, line, 32)
+    text = text_of(ro, "package", CORE_MESSAGE).replace("(AbstractMessageHeader):", "(Nope):")
+    (err,) = planned(ro, "package", CORE_MESSAGE, text).errors
+    assert (err.col, err.end_col, err.message) == (21, 25, 'MessageHeader: unknown base "Nope"')
+
+
+def test_type_matching_no_element_is_quoted_and_warned(ro):
+    result, _ = edit(
+        ro, "package", CORE_MESSAGE, "    value: OptionValue\n", "    value: OptionValue\n    other: Identifer\n"
+    )
+    assert summaries(ok(result)) == ['+ Options.other: "Identifer"']
+    (warning,) = result.warnings
+    assert warning.message == "type 'Identifer' matches no element; kept as text"
+    assert (warning.col, warning.end_col) == (12, 21)
+    result, _ = edit(
+        ro, "package", CORE_MESSAGE, "    value: OptionValue\n", "    value: OptionValue\n    other: long\n"
+    )
+    assert (summaries(result), result.warnings) == (["+ Options.other: long"], [])
+
+
+def test_references_name_classifiers_only(ro):
+    # Asset1 is a Part (in p2): no type or base names it
+    result, _ = edit(ro, "package", CORE_DATA, "    value: string\n", "    value: Asset1\n")
+    assert ok(result).items[0].ops[0]["args"]["type"] == "Asset1"
+    result, _ = edit(ro, "package", CORE_MESSAGE, "(AbstractMessageHeader):", "(Asset1):")
+    assert messages(result) == ['MessageHeader: unknown base "Asset1"']

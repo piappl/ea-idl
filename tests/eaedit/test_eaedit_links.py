@@ -372,3 +372,34 @@ def test_flagged_file_into_an_empty_session_without_follow_ons_turns_them_on(naf
     replay(target, path)
     assert target.follow_ons
     assert _conn(target, conn)["attr_destrole"] == "uno"
+
+
+FLEX = "Model::core::data::FlexibleName"
+DATA_MESSAGE = "Model::core::message::DataMessage"
+
+
+def test_element_rename_follows_attribute_type_text(session):
+    assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"
+    result = session.update_element(el=FLEX, name="Flex")
+    [warning] = _codes(result, "type-followed")
+    assert "1 attribute" in warning.message
+    assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "Flex"
+    session.undo()
+    assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"
+
+
+def test_element_rename_follow_on_replays(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.update_element(el=FLEX, name="Flex")
+    path = tmp_path / "rename.yaml"
+    save(first, path)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    replay(target, path)
+    assert _attr(target, DATA_MESSAGE, "values").values["attr_type"] == "Flex"
+
+
+def test_element_rename_without_follow_ons_keeps_type_text(session):
+    session.follow_ons = False
+    result = session.update_element(el=FLEX, name="Flex")
+    assert not _codes(result, "type-followed")
+    assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"

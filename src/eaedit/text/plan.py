@@ -10,14 +10,18 @@ Matching: a text class or typedef is the model's item of the same name in the sa
 rest, a model item the text leaves out and a new text item at the same position (else the only one of each) are
 proposed as a rename (``flip``: its id; flipped, the text item is created and the model item left alone). A model
 item the text leaves out is left alone; only ``del X`` deletes. Attributes and literals pair the same way within
-their class, by position; one the text leaves out is deleted.
+their class, by position (flipped: delete + add); one the text leaves out is deleted; the moves into text order come
+last, in one item per class. A class rename also offers to retype the attributes typed by its old name as text alone
+(item flip id ``retype:<guid>``, on unless flipped); eaedit itself follows the ones typed by classifier.
 
 Types and bases resolve as the notation says, against the model as the plan leaves it (a class the text renames or
-creates is found by its new name). Only a changed type text is resolved again.
+creates is found by its new name), and only to classifiers (``CLASSIFIERS``). Only a changed type text is resolved
+again; one that names no element and no attribute's type text is kept as text with a warning, quoted in summaries.
 
 Conflicts: ``base_version`` (``fingerprints`` of the items the text was rendered from) tells what the text changed.
 A text item equal to its loaded version is not planned at all, whatever the model did since; one changed in the text
-whose model item changed since (or appeared, disappeared or was renamed) is a conflict, planned as nothing.
+whose model item changed since (or appeared, disappeared or was renamed) is a conflict, planned as nothing; so is a
+rename in the text of a class changed in the model since.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from eaedit.text.notation import (
     TypeRef,
     multiplicity_source,
     one_line,
+    py_str,
     type_source,
     value_source,
 )
@@ -80,6 +85,8 @@ class PlanResult:
     #: Apply only when there are none: an item is planned without what an error stopped.
     errors: list[TextError] = field(default_factory=list)
     conflicts: list[PlanItem] = field(default_factory=list)
+    #: Not stopping the plan, but worth a look (a type that names no element, e.g. a typo, is kept as text).
+    warnings: list[TextError] = field(default_factory=list)
 
 
 def batch_ops(items: list[PlanItem]) -> list[dict]:
@@ -143,6 +150,21 @@ def _line_error(line: int | None, message: str) -> TextError:
     return TextError(line, 1, line + 1, 1, message)
 
 
+def _ref_error(ref: TypeRef | None, line: int | None, message: str) -> TextError:
+    """An error marking where the parser read ``ref``, else the whole of ``line``."""
+    if ref is not None and ref.line:
+        return TextError(ref.line, ref.col, ref.end_line, ref.end_col, message)
+    return _line_error(line, message)
+
+
+def _unset(count: int) -> str:
+    return f" ({count} stereotype tags left unset)" if count else ""
+
+
+#: Element types a type or base may name (an attribute's classifier, a generalization's target).
+CLASSIFIERS = frozenset({"Class", "Enumeration", "DataType", "Interface", "PrimitiveType"})
+
+
 @dataclass
 class _Target:
     """An element a type or base may name, as the plan leaves the model."""
@@ -179,6 +201,9 @@ class _New:
     text: ClassItem | TypedefItem
     group: _Group
     guid: str
+    #: A flipped rename: the model class left alone, by name, and the flip id.
+    kept: str | None = None
+    flip: str | None = None
 
 
 class _Planner:
@@ -324,6 +349,9 @@ class _Planner:
                 self.update(what)
             else:
                 self.create(what)
+        for pair in pairs:
+            if pair.renamed:
+                self.retype_by_name(pair)
         for d, item, group in deletes:
             self.add(
                 "delete",
@@ -416,8 +444,7 @@ class _Planner:
             if isinstance(item, (ClassItem, TypedefItem))
             and item.name not in text_named
             and item.name not in deleted
-            and item.guid not in self.flips
-            and (self.base is None or not self.changed_in_model(group, item))
+            and (self.base is None or item_key(group.section, item.name) in self.base)
         }
         paired: list[tuple[Item, Item]] = []
         for position, item in list(unmatched):
@@ -432,7 +459,12 @@ class _Planner:
                 paired.append((item, other))
                 unmatched.clear()
         for item, other in paired:
-            pairs.append(_Pair(item, other, group, renamed=True))
+            if other.guid in self.flips:
+                news.append(_New(item, group, new_guid(), kept=other.name, flip=other.guid))
+            elif self.changed_in_model(group, other):
+                self.conflict(other.name, other.guid, item.line)  # renamed in the text, changed in the model
+            else:
+                pairs.append(_Pair(item, other, group, renamed=True))
         for _, item in unmatched:
             news.append(_New(item, group, new_guid()))
 
@@ -458,7 +490,7 @@ class _Planner:
         found = [
             _Target(guid_of(r), self.names.package_of(r), name, record=r)
             for r in self.index.elements_by_name.get(name, [])
-            if guid_of(r) not in self.gone
+            if r.values.get("attr_object_type") in CLASSIFIERS and guid_of(r) not in self.gone
         ]
         return found + self.pending.get(name, [])
 
@@ -491,14 +523,16 @@ class _Planner:
             return None, f'{what}: "{ref.text}" is ambiguous – write {written}'
         return (found[0] if found else None), None
 
-    def typing(self, ref: TypeRef | None, package: Key | None, what: str) -> tuple[str | None, str | None]:
-        """``type=`` for add/update_attribute: the element's GUID, else the type text; and an error."""
-        if ref is None:
-            return None, None
+    def typing(self, ref: TypeRef, package: Key | None, what: str, line: int) -> tuple[_Target | None, bool]:
+        """The element ``ref`` names (None: type text, with a warning where it may be a typo); False after an error."""
         target, problem = self.resolve(ref, package, what)
         if problem:
-            return None, problem
-        return (target.guid if target is not None else ref.text), None
+            self.result.errors.append(_ref_error(ref, line, problem))
+            return None, False
+        if target is None and not ref.quoted and ref.text not in self.index.attributes_by_type_name:
+            message = f"type '{ref.text}' matches no element; kept as text"
+            self.result.warnings.append(_ref_error(ref, line, message))
+        return target, True
 
     # --- stereotypes and kinds ---
 
@@ -536,11 +570,9 @@ class _Planner:
         found = []
         for base in item.bases:
             target, problem = self.resolve(base, package, item.name)
-            if problem:
-                self.error(item.line, problem)
-                return None
-            if target is None:
-                self.error(item.line, f'{item.name}: unknown base "{base.text}"')
+            if problem or target is None:
+                message = problem or f'{item.name}: unknown base "{base.text}"'
+                self.result.errors.append(_ref_error(base, item.line, message))
                 return None
             found.append(target)
         return found
@@ -617,8 +649,9 @@ class _Planner:
             ops = [_op("add_stereotype", target=g, name=new)]
         else:
             ops = [_op("remove_stereotype", target=g, name=old)]
-        ops += self.cleared(g, [new] if new else [], t.tags, record)
-        self.add("update", g, f"~ {t.name} kind {self.word(old)} → {self.word(new)}", ops, t.line)
+        unset = self.cleared(g, [new] if new else [], t.tags, record)
+        summary = f"~ {t.name} kind {self.word(old)} → {self.word(new)}{_unset(len(unset))}"
+        self.add("update", g, summary, ops + unset, t.line)
 
     def cleared(self, g: str, stereotypes: list[str], text_tags: dict, record: Record | None) -> list[dict]:
         """Unset the tags that applying ``stereotypes`` adds with a default (see ``apply_stereotype``) where the text
@@ -692,8 +725,9 @@ class _Planner:
         ops = [_op("remove_stereotype", target=g, name=s) for fq, s in old_fq.items() if fq not in new_fq]
         added = [s for fq, s in new_fq.items() if fq not in old_fq]
         ops += [_op("add_stereotype", target=g, name=s) for s in added]
-        ops += self.cleared(g, added, tags, record)
-        self.add("update", g, f"~ {name} stereotypes → {', '.join(new) or NONE}", ops, line)
+        unset = self.cleared(g, added, tags, record)
+        summary = f"~ {name} stereotypes → {', '.join(new) or NONE}{_unset(len(unset))}"
+        self.add("update", g, summary, ops + unset, line)
 
     def tags(self, name: str, g: str, line: int, record: Record | None, old: dict, new: dict) -> None:
         for key, value in new.items():
@@ -740,20 +774,25 @@ class _Planner:
             return
         model_named = {member.name: member for member in model}
         text_names = {member.name for member in text}
-        matched: list[tuple[AttrItem | LiteralItem, AttrItem | LiteralItem | None]] = []
         unmatched_model = {i: member for i, member in enumerate(model) if member.name not in text_names}
-        renames: dict[int, AttrItem | LiteralItem] = {}
+        matched: list[tuple[AttrItem | LiteralItem, AttrItem | LiteralItem | None]] = []
+        renames: set[int] = set()
+        #: Flipped renames: text position -> flip id, on both the deletion and the addition.
+        flipped: dict[int, str] = {}
+        flip_of: dict[str, str] = {}
         for i, member in enumerate(text):
             current = model_named.get(member.name)
             if current is None:
                 other = unmatched_model.get(i)
-                if other is not None and other.guid not in self.flips:
-                    renames[i] = other
+                if other is not None and other.guid in self.flips:
+                    flipped[i] = flip_of[other.guid] = other.guid
+                elif other is not None:
+                    renames.add(i)
                     del unmatched_model[i]
                     current = other
             matched.append((member, current))
 
-        # Renames first, then changes, deletions, additions (each followed by the moves that put it in place).
+        # Renames, changes, deletions, additions; then the moves into text order, against the final membership.
         for i, (member, current) in enumerate(matched):
             if i in renames:
                 summary = f"~ {t.name}.{current.name} → {t.name}.{member.name}"
@@ -763,50 +802,33 @@ class _Planner:
             if current is not None:
                 self.member(t.name, member, current, package)
         for current in unmatched_model.values():
-            self.add(
-                "delete",
-                current.guid,
-                f"− {t.name}.{current.name}",
-                [_op("delete_attribute", attr=current.guid)],
-                t.line,
-            )
-
+            ops = [_op("delete_attribute", attr=current.guid)]
+            self.add("delete", current.guid, f"− {t.name}.{current.name}", ops, t.line, flip=flip_of.get(current.guid))
         deleted = {c.guid for c in unmatched_model.values()}
         order = [current.guid for current in model if current.guid not in deleted]
-        wanted: list[str | None] = []
-        added: dict[str, PlanItem] = {}
-        for member, current in matched:
+        wanted: list[str] = []
+        for i, (member, current) in enumerate(matched):
             if current is not None:
                 wanted.append(current.guid)
                 continue
-            ops, guid = self.new_member(t.name, g, member, package)
+            added = self.new_member(t.name, g, member, package)
+            if added is None:
+                continue
+            ops, guid, summary = added
             wanted.append(guid)
-            if ops is None:
-                continue
             order.append(guid)
-            added[guid] = PlanItem("create", guid, self.member_summary(t.name, member), ops, member.line)
-            self.items.append(added[guid])
-        # The moves that put the members in text order, each with the addition it places, if any.
-        for position, guid in enumerate([w for w in wanted if w in order]):
-            if order[position] == guid:
-                continue
-            order.remove(guid)
-            order.insert(position, guid)
-            op = _op("move_attribute", attr=guid, position=position)
-            if guid in added:
-                added[guid].ops.append(op)
-            else:
-                self.add("update", guid, f"~ {t.name} attribute order", [op], t.line)
-
-    def member_summary(self, owner: str, member: AttrItem | LiteralItem) -> str:
-        if isinstance(member, LiteralItem):
-            value = f" = {value_source(member.value)}" if member.value is not None else ""
-            return f"+ {owner}.{member.name}{value}"
-        annotation = multiplicity_source(type_source(member.type), member.lower, member.upper)
-        return f"+ {owner}.{member.name}: {annotation}" + (" ¶" if member.notes else "")
+            self.add("create", guid, summary, ops, member.line, flip=flipped.get(i))
+        moves = []
+        for position, guid in enumerate(wanted):
+            if order[position] != guid:
+                order.remove(guid)
+                order.insert(position, guid)
+                moves.append(_op("move_attribute", attr=guid, position=position))
+        if moves:
+            self.add("update", g, f"~ {t.name} attribute order", moves, t.line)
 
     def new_member(self, owner: str, g: str, member: AttrItem | LiteralItem, package: Key):
-        """Operations adding ``member`` to element ``g``; None after an error."""
+        """``(ops, guid, summary)`` adding ``member`` to element ``g``; None after an error."""
         guid = new_guid()
         args: dict = {"el": g, "name": member.name}
         if isinstance(member, LiteralItem):
@@ -814,13 +836,15 @@ class _Planner:
                 args["default"] = member.value
             if member.notes:
                 args["notes"] = _model_notes(member.notes)
-            return [_op("add_attribute", **args, guid=guid)], guid
-        type_value, problem = self.typing(member.type, package, f"{owner}.{member.name}")
-        if problem:
-            self.error(member.line, problem)
-            return None, guid
-        if type_value is not None:
-            args["type"] = type_value
+            value = f" = {value_source(member.value)}" if member.value is not None else ""
+            return [_op("add_attribute", **args, guid=guid)], guid, f"+ {owner}.{member.name}{value}"
+        shown = type_source(member.type)
+        if member.type is not None:
+            target, usable = self.typing(member.type, package, f"{owner}.{member.name}", member.line)
+            if not usable:
+                return None
+            args["type"] = target.guid if target is not None else member.type.text
+            shown = self.type_shown(member.type, target)
         if (member.lower, member.upper) != ("1", "1"):
             args["lower"], args["upper"] = member.lower, member.upper
         if member.default is not None:
@@ -831,9 +855,20 @@ class _Planner:
             args["notes"] = _model_notes(member.notes)
         ops = [_op("add_attribute", **args, guid=guid)]
         ops += [_op("add_stereotype", target=guid, name=s) for s in member.stereotypes[1:]]
-        ops += self.cleared(guid, member.stereotypes, member.tags, None)
-        ops += [_op("set_tag", target=guid, name=k, value=v) for k, v in member.tags.items()]
-        return ops, guid
+        unset = self.cleared(guid, member.stereotypes, member.tags, None)
+        ops += unset + [_op("set_tag", target=guid, name=k, value=v) for k, v in member.tags.items()]
+        annotation = multiplicity_source(shown, member.lower, member.upper)
+        summary = f"+ {owner}.{member.name}: {annotation}" + (" ¶" if member.notes else "") + _unset(len(unset))
+        return ops, guid, summary
+
+    def type_shown(self, ref: TypeRef | None, target: _Target | None) -> str:
+        """A type for a summary: quoted where it names no element and no attribute of the model has that type text
+        (a typo shows; ``string`` stays bare)."""
+        if ref is None:
+            return NONE
+        if target is None and not ref.quoted and ref.text not in self.index.attributes_by_type_name:
+            return py_str(ref.text)
+        return type_source(ref)
 
     def member(self, owner: str, t: AttrItem | LiteralItem, m: AttrItem | LiteralItem, package: Key) -> None:
         g, label, line = m.guid, f"{owner}.{t.name}", t.line
@@ -842,13 +877,8 @@ class _Planner:
                 ops = [_op("update_attribute", attr=g, default=t.value)]
                 self.add("update", g, f"~ {label} value {_value(m.value)} → {_value(t.value)}", ops, line)
             if t.notes != m.notes:
-                self.add(
-                    "update",
-                    g,
-                    f"~ {label} notes",
-                    [_op("update_attribute", attr=g, notes=_model_notes(t.notes))],
-                    line,
-                )
+                ops = [_op("update_attribute", attr=g, notes=_model_notes(t.notes))]
+                self.add("update", g, f"~ {label} notes", ops, line)
             return
         if t.type != m.type:
             self.retype(label, t, m, package)
@@ -859,9 +889,8 @@ class _Planner:
             summary = f"~ {label} default {_value(m.default)} → {_value(t.default)}"
             self.add("update", g, summary, [_op("update_attribute", attr=g, default=t.default)], line)
         if t.notes != m.notes:
-            self.add(
-                "update", g, f"~ {label} notes", [_op("update_attribute", attr=g, notes=_model_notes(t.notes))], line
-            )
+            ops = [_op("update_attribute", attr=g, notes=_model_notes(t.notes))]
+            self.add("update", g, f"~ {label} notes", ops, line)
         if t.tags != m.tags or set(t.stereotypes) != set(m.stereotypes):
             record = self.record_of(g, kinds=("attribute",))
             self.stereotypes(label, g, line, m.stereotypes, t.stereotypes, t.tags, record)
@@ -872,12 +901,12 @@ class _Planner:
         record = self.record_of(m.guid, kinds=("attribute",))
         classifier = self.b.element(record.values.get("attr_classifier"))
         type_text = record.values.get("attr_type")
+        target = None
         if t.type is None:
             value, same = None, not type_text and classifier is None
         else:
-            target, problem = self.resolve(t.type, package, label)
-            if problem:
-                self.error(t.line, problem)
+            target, usable = self.typing(t.type, package, label, t.line)
+            if not usable:
                 return
             if target is not None:
                 value = target.guid
@@ -886,8 +915,41 @@ class _Planner:
                 value = t.type.text
                 same = classifier is None and type_text == value
         if not same:
-            summary = f"~ {label} type {_type_text(m.type)} → {_type_text(t.type)}"
+            summary = f"~ {label} type {_type_text(m.type)} → {self.type_shown(t.type, target)}"
             self.add("update", m.guid, summary, [_op("update_attribute", attr=m.guid, type=value)], t.line)
+
+    def retype_by_name(self, pair: _Pair) -> None:
+        """For a class rename: the attributes typed by its old name as text alone (no classifier) whose text names
+        it by eaedit's link rule, set to the new name; one flippable item (``retype:<guid>``), on unless flipped.
+        Attributes the same plan already retypes or deletes are left to that."""
+        old, new, guid = pair.model.name, pair.text.name, pair.model.guid
+        element = self.record_of(guid)
+        handled = {
+            op["args"]["attr"]
+            for item in self.items
+            for op in item.ops
+            if op["op"] == "delete_attribute" or (op["op"] == "update_attribute" and "type" in op["args"])
+        }
+        found = []
+        for attribute in self.index.attributes_by_type_name.get(old, []):
+            if self.b.element(attribute.values.get("attr_classifier")) is not None or guid_of(attribute) in handled:
+                continue
+            owner = self.b.element(attribute.values.get("attr_object_id"))
+            package = self.names.package_of(owner) if owner is not None else None
+            named = [
+                r for r in self.index.elements_by_name.get(old, []) if r.values.get("attr_object_type") in CLASSIFIERS
+            ]
+            named = [r for r in named if self.names.package_of(r) == package] or named
+            if [r.key for r in named] == [element.key]:
+                found.append(guid_of(attribute))
+        if not found:
+            return
+        flip = f"retype:{guid}"
+        summary = f"~ also update {len(found)} attribute(s) typed '{old}' by name"
+        ops = [_op("update_attribute", attr=a, type=new) for a in found]
+        if flip in self.flips:
+            summary, ops = summary + " (off)", []
+        self.add("update", guid, summary, ops, pair.text.line, flip=flip)
 
     # --- creation ---
 
@@ -943,7 +1005,8 @@ class _Planner:
                 args["notes"] = _model_notes(t.notes)
             ops = [_op("create_element", **args, guid=g)]
             ops += [_op("add_stereotype", target=g, name=s) for s in stereotypes[1:]]
-        ops += self.cleared(g, stereotypes, t.tags, None)
+        unset = self.cleared(g, stereotypes, t.tags, None)
+        ops += unset
         if isinstance(t, TypedefItem) and t.base is not None:
             ops.append(_op("update_element", el=g, genlinks=f"Parent={t.base.text};"))
         ops += [_op("set_tag", target=g, name=k, value=v) for k, v in t.tags.items()]
@@ -951,13 +1014,16 @@ class _Planner:
         summary = f"+ {word} {t.name} in {group.label} ({count} attr)"
         if self.scope == "diagram":
             summary += " · placed on diagram"
-        item = PlanItem("create", g, summary, ops, t.line, early=1)
+        summary += _unset(len(unset))
+        if new.kept:
+            summary += f" — old class {new.kept} stays — write `del {new.kept}` to delete it"
+        item = PlanItem("create", g, summary, ops, t.line, new.flip, early=1)
         self.items.append(item)
         if isinstance(t, ClassItem):
             for member in [*t.attributes, *t.literals]:
-                more, _ = self.new_member(t.name, g, member, package)
-                if more is not None:
-                    item.ops.extend(more)
+                added = self.new_member(t.name, g, member, package)
+                if added is not None:
+                    item.ops.extend(added[0])
 
 
 def plan(

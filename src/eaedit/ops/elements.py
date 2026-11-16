@@ -122,7 +122,23 @@ def update_element(session, el: str, **fields) -> str:
     values = apply_fields("t_object", record.values, fields)
     values["attr_modifieddate"] = timestamp(session.now())
     session.put(Record("t_object", record.key, values, record.rid))
+    name = values.get("attr_name")
+    if "name" in fields and name != record.values.get("attr_name") and session.follow_ons:
+        _follow_rename(session, record, name)
     return guid_of(record)
+
+
+def _follow_rename(session, record: Record, name: str | None) -> None:
+    """Attributes typed by the renamed element (their classifier) show its new name, as EA keeps them."""
+    me = Ref("t_object", record.key)
+    count = 0
+    for attribute in list(session.working.records("t_attribute")):
+        values = attribute.values
+        if values.get("attr_classifier") == me and values.get("attr_type") != name:
+            session.put(Record("t_attribute", attribute.key, {**values, "attr_type": name}, attribute.rid))
+            count += 1
+    if count:
+        session.warn("type-followed", f"type of {count} attribute(s) typed by it set to {name!r}", guid_of(record))
 
 
 def _descendants(session, keys: Iterable[Key]) -> list[Key]:

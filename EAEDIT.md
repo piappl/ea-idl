@@ -127,6 +127,13 @@ Notes:
   Unknown operations, arguments that do not fit an operation, and a `batch` inside a batch are refused before
   anything runs. Returns what each operation returned, in order (`OpResult.guid` is that list).
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
+  `update_element` takes `name`, `alias`, `notes`, `status`, `version`, `phase`, `scope`, `complexity`,
+  `abstract`, `author`, `keywords`, `multiplicity`, `leaf`, `root`, `active`, `gentype` and `genlinks` (EA's
+  `Parent=X;` / `Implements=X;` text: the aliased type of an IDL typedef, a type the model does not hold).
+- Renaming an element (`update_element(name=)`) also sets the type text of every attribute typed by it (its
+  classifier) to the new name, as EA shows them, inside the same operation (warning `type-followed` with the
+  count). Attributes typed by name only (no classifier) are left as they are. Like the link follow-ons below, it
+  runs only in a session with follow-ons (`follow_ons`), so an old change file replays as recorded.
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
 - `move_element` moves nested elements with their owner. Moving a nested element on its own unnests it (ParentID
@@ -163,6 +170,11 @@ Notes:
   is refused, since one file cannot hold both behaviours. `keep_association=True` is the opt-out for
   `delete_attribute` only; renaming, retyping and changing the multiplicity have none.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
+- Text views (`eaedit.text`: render, parse, `plan`) plan an edited package or diagram text as these operations.
+  One deliberate difference from EA: a stereotype the plan applies (a new class's kind and implied stereotypes, an
+  added stereotype) brings its tags with catalogue defaults, as above; the plan then unsets every such tag the text
+  does not write, because the text names every tag that has a value. The plan item says so ("(N stereotype tags
+  left unset)").
 
 ## Catalogues
 
