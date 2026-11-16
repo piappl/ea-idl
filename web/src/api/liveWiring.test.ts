@@ -227,3 +227,41 @@ describe("attachUndoKey", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("agent activity", () => {
+  const emitAs = (type: string, actor: string | null, touched: string[] = []) => {
+    connectLive("m", new QueryClient());
+    last().emit({ ...event(type, touched), actor });
+  };
+  beforeEach(() => useUi.setState({ agent: null }));
+
+  it("an op by mcp:<client> sets the chip's state", () => {
+    emitAs("op", "mcp:x", ["a", "b"]);
+    expect(useUi.getState().agent).toEqual({ client: "x", count: 2 });
+  });
+
+  it.each(["undo", "revert"])("a %s by an agent does too", (type) => {
+    emitAs(type, "mcp:x", ["a"]);
+    expect(useUi.getState().agent).toEqual({ client: "x", count: 1 });
+  });
+
+  it("the UI's own op, and an agent's commit, show no chip", () => {
+    emitAs("op", "ui");
+    emitAs("commit", "mcp:x");
+    expect(useUi.getState().agent).toBeNull();
+  });
+
+  it("the chip clears itself after a few seconds", () => {
+    emitAs("op", "mcp:x", ["a"]);
+    vi.advanceTimersByTime(8000);
+    expect(useUi.getState().agent).toBeNull();
+  });
+
+  it("an agent's commit refreshes like the UI's own", () => {
+    const { qc, keys } = spyClient();
+    connectLive("m", qc);
+    last().emit({ ...event("commit"), actor: "mcp:x" });
+    expect(keys()).toContainEqual(["session", "m"]);
+    expect(keys()).toContainEqual(["tree", "m"]);
+  });
+});

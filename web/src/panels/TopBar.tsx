@@ -67,6 +67,7 @@ export function useSessionActions() {
 }
 
 export function TopBar() {
+  const queryClient = useQueryClient();
   const model = useUi((s) => s.model);
   const setModel = useUi((s) => s.setModel);
   const { data, error } = useQuery({
@@ -95,6 +96,7 @@ export function TopBar() {
   const file = current?.path.split(/[\\/]/).pop() ?? "";
   const { pending, commit, discard, refresh, fail } = useSessionActions();
   const openReview = useUi((s) => s.openReview);
+  const agent = useUi((s) => s.agent);
   // a reviewer (the read-only review link) sees the session but neither commits, discards, resumes nor widens it
   const author = useUi((s) => s.author);
   // changes saved by a session that is not open (the server restarted): resume or discard them
@@ -149,6 +151,9 @@ export function TopBar() {
             setModel(e.target.value);
           }}
           aria-label="Model"
+          // an agent may have opened a model since the list was fetched
+          onMouseDown={() => void queryClient.refetchQueries({ queryKey: ["models"] })}
+          onFocus={() => void queryClient.refetchQueries({ queryKey: ["models"] })}
         >
           {data.map((m) => (
             <option key={m.name} value={m.name}>
@@ -214,6 +219,17 @@ export function TopBar() {
         </span>
       )}
       <span className="spacer" />
+      {agent && (
+        <button
+          type="button"
+          className="chip on"
+          title="An agent changed the model: open the review"
+          onClick={openReview}
+        >
+          agent {agent.client} edited{" "}
+          {agent.count > 0 ? `${agent.count} item${agent.count === 1 ? "" : "s"}` : "the model"}
+        </button>
+      )}
       {pending > 0 && <span className="pending">● {pending} pending</span>}
       <StaleAlert />
       {/* when stale, the alert's Replay button sits next to Discard: the two ways on */}

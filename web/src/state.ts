@@ -43,6 +43,8 @@ type Ui = {
   stale: boolean;
   /** A transient status-bar message. */
   notice: string | null;
+  /** The latest edit an agent (MCP) made, for the top bar's chip; cleared after a few seconds. */
+  agent: { client: string; count: number } | null;
   /** Whether this viewer may change the model (`GET /api/me`): false for the read-only review link, whose page
    * offers no edit (no toolbox, no Commit, read-only properties and text); false until the server has said. */
   author: boolean;
@@ -54,6 +56,7 @@ type Ui = {
   setAuthor: (author: boolean) => void;
   setStale: (stale: boolean) => void;
   setNotice: (notice: string | null) => void;
+  setAgent: (agent: { client: string; count: number } | null) => void;
   setModel: (model: string) => void;
   select: (sel: Selection | null) => void;
   openDiagram: (guid: string) => void;
@@ -79,6 +82,7 @@ export const useUi = create<Ui>((set) => ({
   editedTexts: [],
   stale: false,
   notice: null,
+  agent: null,
   author: false,
   reviewOpen: false,
   reviewActive: false,
@@ -86,6 +90,7 @@ export const useUi = create<Ui>((set) => ({
   setAuthor: (author) => set({ author }),
   setStale: (stale) => set({ stale }),
   setNotice: (notice) => set({ notice }),
+  setAgent: (agent) => set({ agent }),
   setModel: (model) =>
     set((s) =>
       s.model === model

@@ -87,6 +87,20 @@ const invalidate = (qc: QueryClient, keys: QueryKey[]) => {
 /** Events that settle the stale flag: a new, committed or discarded session no longer lags the file. */
 const SETTLES_STALE = new Set(["session", "commit", "discard"]);
 
+/** How long the top bar's "agent edited" chip stays. */
+export const AGENT_CHIP_MS = 6000;
+let agentTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** An op, undo or revert by an MCP client (actor `mcp:<client>`) raises the transient chip. */
+function noteAgent(event: LiveEvent) {
+  if (!event.actor?.startsWith("mcp:")) return;
+  if (event.type !== "op" && event.type !== "undo" && event.type !== "revert") return;
+  const { setAgent } = useUi.getState();
+  setAgent({ client: event.actor.slice(4), count: event.touched.length });
+  clearTimeout(agentTimer);
+  agentTimer = setTimeout(() => setAgent(null), AGENT_CHIP_MS);
+}
+
 /**
  * Subscribe to one model's change events; returns the disposer. Events are not replayed, so every
  * reconnect (not the first open, whose queries are fresh) invalidates all of the model's queries.
@@ -122,6 +136,7 @@ export function connectLive(model: string, qc: QueryClient): () => void {
       const { setStale } = useUi.getState();
       if (event.type === "stale") setStale(true);
       else if (SETTLES_STALE.has(event.type)) setStale(false);
+      noteAgent(event);
       invalidate(qc, keysFor({ ...event, model }));
       // a view-settings change or a comment leaves the IDL as it is
       if (event.type !== "view" && event.type !== "comment") idl();
