@@ -299,7 +299,14 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
         click.echo("  only reachable from this machine; serve with --host 0.0.0.0 to share it")
     else:
         click.echo("  reachable from other machines that can reach this one")
-    app = create_app(models, token, review_token=review_token)
+        if url_host is None and host in ("0.0.0.0", "::"):
+            click.echo(
+                "  the link names localhost: add --url-host <name> (this machine's name or address) for one colleagues can open"
+            )
+    try:
+        app = create_app(models, token, review_token=review_token)
+    except ValueError as exc:
+        raise click.ClickException(f"EAEDIT_UI_REVIEW_TOKEN: {exc}") from None
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 

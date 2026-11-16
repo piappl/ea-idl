@@ -48,7 +48,9 @@ test("the review link: browse, read and review, but no toolbox, no Commit, read-
   page.on("request", (r) => {
     if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
   });
+  const me = page.waitForResponse((r) => r.url().endsWith("/api/me") && r.ok());
   await page.goto(`/?token=${REVIEW_TOKEN}`);
+  expect(await (await me).json()).toEqual({ role: "reviewer" });
   const bar = page.locator(".bar:not(.bottom)");
   await expect(bar).toContainText("review link · read-only");
   await expect(bar).toContainText("1 pending");
@@ -103,4 +105,31 @@ test("the review link's writes are refused by the server", async ({ request }) =
     data: {},
   });
   expect(commit.status()).toBe(403);
+});
+
+test("an author tab whose browser opened the review link since turns read-only on its next write", async ({
+  page,
+  context,
+}) => {
+  await page.goto(`/?token=${TOKEN}`);
+  const bar = page.locator(".bar:not(.bottom)");
+  await expect(bar.getByRole("button", { name: "Commit" })).toBeVisible();
+  await expand(page, "Model");
+  await expand(page, "core");
+  await expand(page, "data");
+  await row(page, "Shop", "struct").click();
+  const name = page.locator(".props .ptitle input[aria-label='Name']");
+  await expect(name).toHaveValue("Shop");
+
+  // the review link in another tab of the same browser: the author cookie is gone
+  const other = await context.newPage();
+  await other.goto(`/?token=${REVIEW_TOKEN}`);
+  await expect(other.locator(".bar:not(.bottom)")).toContainText("review link · read-only");
+
+  await name.fill("Shop2");
+  await name.press("Enter");
+  await expect(page.locator(".props")).toContainText("read-only review link");
+  await expect(bar).toContainText("review link · read-only");
+  await expect(bar.getByRole("button", { name: "Commit" })).toHaveCount(0);
+  await expect(name).toHaveAttribute("readonly", "");
 });

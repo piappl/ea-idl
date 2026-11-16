@@ -4,8 +4,10 @@ import re
 
 import pytest
 from click.testing import CliRunner
-from fastapi import APIRouter, Request
-from fastapi.routing import iter_route_contexts
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.staticfiles import StaticFiles
+from starlette.routing import Mount
 from fastapi.testclient import TestClient
 
 from eaedit.cli import cli
@@ -43,6 +45,47 @@ def author(roles_app):
 def _routes(app):
     """Every route of the app, those of included routers too, with its full path, methods and endpoint."""
     return [route for route in iter_route_contexts(app.routes) if route.methods]
+
+
+def _unguarded(app) -> list:
+    """Entries of the app the author guard (an app dependency) may not reach: anything but an API route, and the one
+    static mount at the root (whose StaticFiles answers GET and HEAD only)."""
+    odd = []
+    mounts = 0
+    for entry in iter_route_contexts(app.routes):
+        route = entry.original_route
+        if isinstance(route, APIRoute):
+            continue
+        if type(route) is Mount and route.path == "" and isinstance(route.app, StaticFiles) and mounts == 0:
+            mounts += 1
+            continue
+        odd.append(route)
+    return odd
+
+
+def test_every_entry_of_the_app_is_guarded(roles_app):
+    """A mounted sub-app, a websocket or a raw Starlette route would escape the guard and the walk below: none is."""
+    assert _unguarded(roles_app) == []
+
+
+def test_an_unguarded_entry_is_caught(model_copy):
+    """The check above fails for a sub-app mounted under /api (which the guard does not reach) or a websocket route."""
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    app = create_app(models, "t", review_token="r")
+    sub = FastAPI()
+
+    @sub.post("/x")
+    def x() -> dict:
+        return {}
+
+    app.mount("/api/sub", sub)
+
+    @app.websocket("/api/ws")
+    async def ws(websocket) -> None:  # pragma: no cover - never connected
+        await websocket.close()
+
+    assert {getattr(r, "path", None) for r in _unguarded(app)} == {"/api/sub", "/api/ws"}
 
 
 def _writes(app) -> list[tuple[str, str]]:
@@ -124,10 +167,16 @@ def test_a_route_marked_reviewer_writable_takes_the_reviewers_write(model_copy):
     assert c.post("/api/models/nafv4/probe-unmarked").json() == READ_ONLY
 
 
-def test_reviewer_refused_before_the_body_is_read(reviewer):
-    """No body, a malformed one: still the role's 403, not a 422 telling the reviewer what the route wants."""
+def test_reviewer_refused_before_the_body_is_validated(reviewer):
+    """No body, a wrong one: still the role's 403, not a 422 telling the reviewer what the route wants. Only a body
+    sent as JSON that does not parse is a 422 (FastAPI decodes it before any dependency runs): it says nothing about
+    the route, and nothing is written."""
     assert reviewer.post("/api/models/nafv4/ops").json() == READ_ONLY
+    assert reviewer.post("/api/models/nafv4/ops", json={"no": "op"}).json() == READ_ONLY
     assert reviewer.post("/api/models/nafv4/ops", content=b"{not json").json() == READ_ONLY
+    r = reviewer.post("/api/models/nafv4/ops", content=b"{not json", headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert [e["type"] for e in r.json()["detail"]] == ["json_invalid"]
 
 
 def test_reviewer_reads(reviewer):
@@ -190,6 +239,14 @@ def test_review_token_random_by_default_and_never_the_author_token(model_copy):
         create_app(models, "t", review_token="t")
 
 
+def test_tokens_whose_cookie_names_collide_refused(model_copy, monkeypatch):
+    models = Models()
+    models.add(Config(model=model_copy), name="nafv4", default=True)
+    monkeypatch.setattr("eaedit.ui.app.cookie_name", lambda token: "eaedit_same")
+    with pytest.raises(ValueError, match="cookie"):
+        create_app(models, "t", review_token="r")
+
+
 def _serve(monkeypatch, tmp_path, *args, review: str | None = "rev"):
     seen = {}
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(app=app))
@@ -218,6 +275,14 @@ def test_serve_prints_the_review_link_on_other_hosts(monkeypatch, tmp_path):
     assert "review link (read-only): http://10.0.0.5:8765/?token=rev" in out
     assert "only reachable from this machine" not in out
     assert "reachable from other machines" in out
+    assert "--url-host" not in out
+
+
+def test_serve_on_all_interfaces_hints_at_url_host(monkeypatch, tmp_path):
+    """Listening on 0.0.0.0 with no --url-host prints localhost, which a colleague cannot open: say so."""
+    out, _ = _serve(monkeypatch, tmp_path, "--host", "0.0.0.0")
+    assert "review link (read-only): http://localhost:8765/?token=rev" in out
+    assert "--url-host <name>" in out
 
 
 def test_serve_random_review_token(monkeypatch, tmp_path):

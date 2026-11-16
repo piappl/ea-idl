@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { ApiError } from "./api/client";
+import { ApiError, onReadOnlyRefusal } from "./api/client";
 import "./theme.css";
 
 const queryClient = new QueryClient({
@@ -15,6 +15,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// A write refused as a reviewer's: the browser opened the review link since; the page asks its role again.
+onReadOnlyRefusal(() => queryClient.invalidateQueries({ queryKey: ["me"] }));
 
 // The token has become a cookie with the page's response: keep it out of the address bar and history.
 const here = new URL(window.location.href);

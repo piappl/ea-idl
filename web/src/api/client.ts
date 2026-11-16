@@ -60,6 +60,18 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
+/** The 403 detail of a write the server refused because this page is on the read-only review link. */
+export const READ_ONLY = "read-only review link";
+
+let readOnlyRefused: () => void = () => {};
+/**
+ * Called when a write is refused as a reviewer's: this page thought it was the author's, but the browser has since
+ * opened the review link (one role per browser), so the role is to be asked again.
+ */
+export function onReadOnlyRefusal(fn: () => void) {
+  readOnlyRefused = fn;
+}
+
 /** The header the server requires on every write (a page on another site cannot send it: CSRF guard). */
 export const WRITE_HEADER = { "X-Eaedit": "1" };
 
@@ -71,7 +83,11 @@ export async function send<T>(method: string, path: string, body?: unknown): Pro
       body === undefined ? WRITE_HEADER : { ...WRITE_HEADER, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw await failure(res);
+  if (!res.ok) {
+    const e = await failure(res);
+    if (e.status === 403 && e.detail === READ_ONLY) readOnlyRefused();
+    throw e;
+  }
   return (await res.json()) as T;
 }
 

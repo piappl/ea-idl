@@ -73,7 +73,9 @@ def reviewer_writable(endpoint: Callable[..., T]) -> Callable[..., T]:
 
 def _author_writes(request: Request) -> None:
     """Every route's guard: a reviewer's write is refused unless the route is ``reviewer_writable``. As an app
-    dependency it runs before the body is read, so a reviewer learns nothing about what a write route wants."""
+    dependency it runs before the body is validated, so a reviewer learns nothing about what a write route wants (a
+    body sent as JSON that does not parse is still a 422: FastAPI decodes it first). It guards API routes only: a
+    mounted sub-app or a websocket route would escape it (``tests/ui/test_ui_roles.py`` checks there is none)."""
     if request.method in SAFE_METHODS or request.state.role == AUTHOR:
         return
     route = request.scope.get("route")
@@ -144,6 +146,8 @@ def create_app(models: Models, token: str, review_token: str | None = None) -> F
     review_token = review_token or secrets.token_urlsafe(16)
     if review_token == token:
         raise ValueError("the review token must differ from the author token")
+    if cookie_name(review_token) == cookie_name(token):
+        raise ValueError("the review and author tokens give the same cookie name: pick another review token")
     app = FastAPI(
         title="eaedit",
         docs_url=None,
