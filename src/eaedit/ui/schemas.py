@@ -488,10 +488,14 @@ class TextApplyOutcome(BaseModel):
     outcome: OpOutcome | None
     #: How many classes and typedefs the apply created.
     created: int = 0
-    #: The text as the model reads after the apply, and the base to edit on: its fingerprints, except that a
-    #: refused (conflicting) item keeps the one the request had, so the edits kept for it are refused again
-    #: instead of overwriting what changed in the model.
+    #: The text to edit on: the model's after the apply, but each refused (conflicting) item as the request's text
+    #: has it, so the user's edits for those stay while everything else (another actor's changes, applied
+    #: ``del`` lines) reads as the model does.
     text: str
+    #: The model's own text after the apply (``text`` without the refused edits).
+    model_text: str
+    #: The base to edit on: the fingerprints of ``model_text``, except that a refused item keeps the one the
+    #: request had, so its kept edits are refused again instead of overwriting what changed in the model.
     base: dict[str, str]
 
 

@@ -1049,6 +1049,8 @@ export interface components {
              * @default 0
              */
             created: number;
+            /** Model Text */
+            model_text: string;
             outcome: components["schemas"]["OpOutcome"] | null;
             /** Text */
             text: string;

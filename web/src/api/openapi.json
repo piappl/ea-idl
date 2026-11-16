@@ -1906,6 +1906,10 @@
             "title": "Created",
             "type": "integer"
           },
+          "model_text": {
+            "title": "Model Text",
+            "type": "string"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -1926,6 +1930,7 @@
           "conflicts",
           "outcome",
           "text",
+          "model_text",
           "base"
         ],
         "title": "TextApplyOutcome",

@@ -223,21 +223,67 @@ def test_apply_conflict_is_listed_and_the_rest_applied(client, data):
     now = _view(client, data)["text"]
     assert "other_note" in now and "extra_note" not in now
     assert [c["op"] for c in client.get(f"{API}/changes").json()] == ["add_attribute", "batch"]
-    # the new base and text: the model's after the apply, except the refused class keeps the base the edits had
+    # the new base: the model's after the apply, except the refused class keeps the base the edits had
     after = _view(client, data)
-    assert body["text"] == after["text"]
+    assert body["model_text"] == after["text"]
     store_key = next(k for k in view["base"] if k.endswith("/Store"))
     assert body["base"][store_key] == view["base"][store_key] != after["base"][store_key]
     assert {k: v for k, v in body["base"].items() if k != store_key} == {
         k: v for k, v in after["base"].items() if k != store_key
     }
     assert body["created"] == 0
+    # the new text: the model's, but the refused class as the user wrote it
+    assert "extra_note" in body["text"] and "sneaky" not in body["text"] and "other_note" in body["text"]
     # applied again over the new base, the kept edits are refused again: the model's change is never overwritten
-    r = client.post(_url(data, "/apply"), json={"text": text, "base": body["base"], "flips": []})
+    r = client.post(_url(data, "/apply"), json={"text": body["text"], "base": body["base"], "flips": []})
     assert r.status_code == 200, r.text
     again = r.json()
     assert again["applied"] == 0 and [c["kind"] for c in again["conflicts"]] == ["conflict"]
     assert "sneaky" in _view(client, data)["text"]
+
+
+def _attribute_op(client, data, cls, name):
+    guid = next(i for i in client.get(f"{API}/tree", params={"parent": data}).json() if i["name"] == cls)["guid"]
+    r = client.post(f"{API}/ops", json={"op": "add_attribute", "args": {"el": guid, "name": name, "type": "long"}})
+    assert r.status_code == 200, r.text
+
+
+def test_partial_apply_text_shows_the_model_but_the_refused_items(client, data):
+    _open(client)
+    view = _view(client, data)
+    brand = "class Brand(Struct):\n    a: long\n"
+    r = client.post(_url(data, "/apply"), json={"text": view["text"] + "\n" + brand, "base": view["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    view = _view(client, data)
+    assert brand in view["text"]
+    # the user: edits Store and FlexibleName, deletes Brand; an agent meanwhile changes Store and IdentifierOrName
+    text = view["text"].replace("class Store(Struct):\n", "class Store(Struct):\n    extra_note: string\n", 1)
+    text = text.replace("class FlexibleName(Struct):\n", "class FlexibleName(Struct):\n    other_note: string\n", 1)
+    text = text.replace(brand, "del Brand\n", 1)
+    _attribute_op(client, data, "Store", "sneaky")
+    _attribute_op(client, data, "IdentifierOrName", "agent_y")
+    r = client.post(_url(data, "/apply"), json={"text": text, "base": view["base"], "flips": []})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [c["summary"] for c in body["conflicts"]] == ["! Store changed in the model since the text was loaded"]
+    # the editor's new text: the agent's IdentifierOrName, FlexibleName applied, Brand and its del gone, Store as
+    # the user wrote it
+    out = body["text"]
+    assert "agent_y" in out and "other_note" in out and "extra_note" in out
+    assert "sneaky" not in out and "Brand" not in out
+    model = _view(client, data)["text"]
+    assert out != model and body["model_text"] == model
+    # planned again: only the refused Store; nothing for the agent's change, no error for the applied del
+    r = client.post(_url(data, "/plan"), json={"text": out, "base": body["base"], "flips": []})
+    plan = r.json()
+    assert plan["items"] == [] and plan["errors"] == []
+    assert [c["summary"] for c in plan["conflicts"]] == ["! Store changed in the model since the text was loaded"]
+    # applied again: still refused, the agent's changes stay
+    r = client.post(_url(data, "/apply"), json={"text": out, "base": body["base"], "flips": []})
+    again = r.json()
+    assert again["applied"] == 0 and len(again["conflicts"]) == 1
+    model = _view(client, data)["text"]
+    assert "agent_y" in model and "sneaky" in model and "extra_note" not in model
 
 
 def test_apply_counts_created_classes_and_returns_the_new_text(client, data):
@@ -249,7 +295,7 @@ def test_apply_counts_created_classes_and_returns_the_new_text(client, data):
     body = r.json()
     assert body["created"] == 1
     after = _view(client, data)
-    assert (body["text"], body["base"]) == (after["text"], after["base"])
+    assert (body["text"], body["model_text"], body["base"]) == (after["text"], after["text"], after["base"])
 
 
 def test_apply_outside_focus_is_refused_with_outside(client, data, model_copy):

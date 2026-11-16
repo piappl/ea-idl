@@ -42,6 +42,7 @@ from eaedit.text.notation import (
     DelItem,
     Item,
     LiteralItem,
+    Section,
     StubItem,
     TextModel,
     TypedefItem,
@@ -89,6 +90,9 @@ class PlanItem:
     #: For a conflict: the ``base_version`` key of the item refused (a new base keeps its old fingerprint, so
     #: the same edit is refused again); None otherwise.
     base_key: str | None = field(default=None, compare=False)
+    #: For a conflict: the text's item that was refused (a ``del`` too), kept in the text shown after the apply;
+    #: None for the notes or a conflict found without one.
+    text_item: Item | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -99,6 +103,50 @@ class PlanResult:
     conflicts: list[PlanItem] = field(default_factory=list)
     #: Not stopping the plan, but worth a look (a type that names no element, e.g. a typo, is kept as text).
     warnings: list[TextError] = field(default_factory=list)
+
+
+def keep_refused(model: TextModel, text: TextModel, conflicts: list[PlanItem]) -> TextModel:
+    """``model`` (the model's text items after an apply) with the refused items as ``text`` has them: what the
+    user wrote for those stays, everything else reads as the model does (another actor's changes, applied
+    ``del`` lines gone). ``model`` is changed in place and returned."""
+    for conflict in conflicts:
+        if conflict.base_key == NOTES_KEY:
+            model.notes = text.notes
+            continue
+        if conflict.base_key is None or conflict.text_item is None:
+            continue
+        section_text, _, name = conflict.base_key.rpartition("/")
+        section = next((s for s in model.sections if section_key(s.package) == section_text), None)
+        if section is None:
+            source = next((s for s in text.sections if section_key(s.package) == section_text), None)
+            section = Section(source.package if source is not None else None)
+            model.sections.append(section)
+        _put(section, name, conflict.text_item, text)
+    return model
+
+
+def _named(item: Item) -> str | None:
+    return item.name if isinstance(item, (ClassItem, TypedefItem, DelItem)) else None
+
+
+def _put(section: Section, name: str, item: Item, text: TextModel) -> None:
+    """``item`` in ``section`` in place of the item named ``name``; when there is none, after the item that
+    precedes it in ``text`` (else first)."""
+    for i, current in enumerate(section.items):
+        if _named(current) == name:
+            section.items[i] = item
+            return
+    before: list[str] = []
+    for source in text.sections:
+        at = next((i for i, x in enumerate(source.items) if x is item), None)
+        if at is not None:
+            before = [n for n in map(_named, source.items[:at]) if n]
+    names = [_named(x) for x in section.items]
+    for previous in reversed(before):
+        if previous in names:
+            section.items.insert(names.index(previous) + 1, item)
+            return
+    section.items.insert(0, item)
 
 
 def batch_ops(items: list[PlanItem]) -> list[dict]:
@@ -247,8 +295,17 @@ class _Planner:
     def error(self, line: int | None, message: str) -> None:
         self.result.errors.append(_line_error(line, message))
 
-    def conflict(self, group: _Group, name: str, guid: str | None, line: int | None) -> None:
-        item = PlanItem("conflict", guid, CONFLICT.format(name), [], line, base_key=item_key(group.section, name))
+    def conflict(self, group: _Group, name: str, guid: str | None, line: int | None, text_item: Item) -> None:
+        """Refuse ``text_item``, the text's version of the model's ``name`` (changed in the model since)."""
+        item = PlanItem(
+            "conflict",
+            guid,
+            CONFLICT.format(name),
+            [],
+            line,
+            base_key=item_key(group.section, name),
+            text_item=text_item,
+        )
         self.result.conflicts.append(item)
 
     def add(self, kind, target, summary, ops, line, flip=None, early=0, flip_label=None) -> None:
@@ -424,7 +481,7 @@ class _Planner:
             elif target is None:
                 self.error(d.line, f"del {d.name}: no such class here")
             elif self.changed_in_model(group, target):
-                self.conflict(group, d.name, target.guid, d.line)
+                self.conflict(group, d.name, target.guid, d.line, d)
             else:
                 deleted.add(d.name)
                 deletes.append((d, target, group))
@@ -438,7 +495,7 @@ class _Planner:
             current = model_named.get(item.name)
             if current is None:
                 if self.base is not None and item_key(group.section, item.name) in self.base:
-                    self.conflict(group, item.name, None, item.line)  # gone or renamed in the model since
+                    self.conflict(group, item.name, None, item.line, item)  # gone or renamed in the model since
                 elif self.clash(group, item):
                     pass
                 else:
@@ -448,7 +505,7 @@ class _Planner:
                 what = "typedef" if isinstance(current, TypedefItem) else "class"
                 self.error(item.line, f"{item.name} is a {what} in the model: delete it and declare it again")
             elif self.changed_in_model(group, current):
-                self.conflict(group, item.name, current.guid, item.line)
+                self.conflict(group, item.name, current.guid, item.line, item)
             else:
                 pairs.append(_Pair(item, current, group))
 
@@ -477,7 +534,9 @@ class _Planner:
             if other.guid in self.flips:
                 news.append(_New(item, group, new_guid(), kept=other.name, flip=other.guid))
             elif self.changed_in_model(group, other):
-                self.conflict(group, other.name, other.guid, item.line)  # renamed in the text, changed in the model
+                self.conflict(
+                    group, other.name, other.guid, item.line, item
+                )  # renamed in the text, changed in the model
             else:
                 pairs.append(_Pair(item, other, group, renamed=True))
         for _, item in unmatched:

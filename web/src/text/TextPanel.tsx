@@ -191,14 +191,17 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
       const out = await applyText(model, scope, guid, body, focus);
       setSummary(appliedSummary(out.applied, out.created, scope));
       setApplyWarnings(out.outcome?.warnings ?? []);
-      const view = { ...loaded, text: out.text, base: out.base };
+      const view = { ...loaded, text: out.model_text, base: out.base };
       // the model's text is known now: an older copy arriving late would look like another change
       qc.setQueryData(queryKey, view);
       if (out.conflicts.length > 0) {
-        // the refused edits stay in the editor, against a base that refuses them again
+        // the editor shows the model, but the refused items as the user wrote them (against a base that refuses
+        // them again): another actor's changes show, applied `del` lines go
         planner.cancel();
         setLoaded(view);
         setFlips([]);
+        setValue(out.text);
+        replaceText(out.text);
         setNotice(conflictNotice(out.conflicts.length));
       } else {
         load(view);
@@ -228,6 +231,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     show,
     qc,
     queryKey,
+    replaceText,
   ]);
 
   const applyRef = useRef(apply);

@@ -17,6 +17,7 @@ from eaedit.text import (
     build_package,
     fingerprints,
     format_text,
+    keep_refused,
     parse,
     plan,
     profile_for,
@@ -67,8 +68,12 @@ def _result(result: PlanResult) -> PlanResultOut:
     )
 
 
+def _build(session, scope: str, guid: str):
+    return build_package(session, guid) if scope == "package" else build_diagram(session, guid)
+
+
 def _view(session, scope: str, guid: str) -> TextView:
-    built = build_package(session, guid) if scope == "package" else build_diagram(session, guid)
+    built = _build(session, scope, guid)
     return TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
 
 
@@ -123,13 +128,21 @@ def apply_text(request: Request, model: str, scope: Scope, guid: str, body: Text
         ops = batch_ops(result.items)
 
         def outcome_of(applied: int, outcome: OpOutcome | None) -> TextApplyOutcome:
-            view = _view(session, scope, guid)
+            built = _build(session, scope, guid)
+            view = TextView(text=format_text(built), base=fingerprints(built), scope=scope, target=guid)
+            text = view.text
+            if result.conflicts:
+                # the model as it reads now, but the refused items as the user wrote them
+                edited = parse(body.text, profile_for(session)).model
+                if edited is not None:
+                    text = format_text(keep_refused(built, edited, result.conflicts))
             return TextApplyOutcome(
                 applied=applied,
                 conflicts=conflicts,
                 outcome=outcome,
                 created=_created(result.items) if applied else 0,
-                text=view.text,
+                text=text,
+                model_text=view.text,
                 base=_next_base(view, result.conflicts, body.base),
             )
 

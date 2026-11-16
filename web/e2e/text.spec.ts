@@ -54,6 +54,16 @@ async function cursorAfter(page: Page, text: string) {
   await page.keyboard.press("End");
 }
 
+const DATA = "{B68C47BB-5B85-42e7-8FD5-131C7126DCFB}";
+
+/** The GUID of a class of core::data. */
+async function guidOf(page: Page, name: string): Promise<string> {
+  const r = await page.request.get(`${API}/tree?parent=${encodeURIComponent(DATA)}&token=${TOKEN}`);
+  const found = ((await r.json()) as { name: string; guid: string }[]).find((n) => n.name === name);
+  expect(found).toBeTruthy();
+  return found?.guid as string;
+}
+
 async function storeAttributes(page: Page) {
   const r = await page.request.get(`${API}/items/${encodeURIComponent(STORE)}?token=${TOKEN}`);
   expect(r.ok()).toBe(true);
@@ -182,6 +192,20 @@ test("a model change keeps an edited text and says so; Reload shows it", async (
 test("Apply refuses what the model changed under the edits and applies the rest", async ({
   page,
 }) => {
+  // a class Brand to delete in the text
+  const open = await page.request.post(`${API}/session?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { focus: [], policy: "connected" },
+  });
+  expect(open.ok()).toBe(true);
+  const textUrl = `${API}/text/package/${encodeURIComponent(DATA)}`;
+  const view = await (await page.request.get(`${textUrl}?token=${TOKEN}`)).json();
+  const made = await page.request.post(`${textUrl}/apply?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { text: `${view.text}\nclass Brand(Struct):\n    a: long\n`, base: view.base, flips: [] },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+
   await openDataText(page);
   await cursorAfter(page, "class Store(Struct):");
   await page.keyboard.press("Enter");
@@ -189,19 +213,25 @@ test("Apply refuses what the model changed under the edits and applies the rest"
   await cursorAfter(page, "class FlexibleName(Struct):");
   await page.keyboard.press("Enter");
   await page.keyboard.type("other: long");
+  await editor(page).locator(".view-line", { hasText: "class Brand(Struct):" }).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.type("del Brand");
+  await expect(panel(page).locator(".pi.del", { hasText: "Brand" })).toBeVisible();
   await expect(
     panel(page).locator(".pi.add", { hasText: "+ FlexibleName.other: long" }),
   ).toBeVisible();
-  // meanwhile an agent changes Store
-  await page.request.post(`${API}/session?token=${TOKEN}`, {
-    headers: WRITE,
-    data: { focus: [], policy: "connected" },
-  });
-  const op = await page.request.post(`${API}/ops?token=${TOKEN}`, {
-    headers: WRITE,
-    data: { op: "add_attribute", args: { el: STORE, name: "agent_attr", type: "long" } },
-  });
-  expect(op.ok(), await op.text()).toBe(true);
+  // meanwhile an agent changes Store (edited in the text too) and IdentifierOrName (not edited)
+  const agent = async (el: string, name: string) => {
+    const op = await page.request.post(`${API}/ops?token=${TOKEN}`, {
+      headers: WRITE,
+      data: { op: "add_attribute", args: { el, name, type: "long" } },
+    });
+    expect(op.ok(), await op.text()).toBe(true);
+  };
+  await agent(STORE, "agent_attr");
+  await agent(await guidOf(page, "IdentifierOrName"), "agent_y");
   const conflicts = panel(page).locator(".conflicts");
   await expect(conflicts).toContainText("changed in the model since you opened the text");
   await expect(conflicts).toContainText("Store");
@@ -209,23 +239,31 @@ test("Apply refuses what the model changed under the edits and applies the rest"
   const notice =
     "1 item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.";
   await expect(panel(page)).toContainText(notice);
-  await expect(panel(page).locator(".summary")).toContainText("Applied 2 change(s).");
-  // the refused edit stays in the editor and is still refused; FlexibleName's is applied (no longer planned)
+  await expect(panel(page).locator(".summary")).toContainText("Applied 3 change(s).");
+  // the editor: the refused Store edit kept; FlexibleName applied; the agent's IdentifierOrName shown; the
+  // applied del gone
   const lines = page.locator(".textview .view-lines");
   await expect(lines).toContainText("extra: long");
   await expect(lines).toContainText("other: long");
+  await expect(lines).toContainText("agent_y: long");
+  await expect(lines).not.toContainText("Brand");
+  // planned again: only the refused Store (no error for the del, nothing for the agent's change)
   await expect(conflicts).toContainText("Store");
-  await expect(panel(page).locator(".pi.add", { hasText: "FlexibleName.other" })).toHaveCount(0);
+  // the conflict list (heading and Store) is all that is red: no error
+  await expect(panel(page).locator(".pi.err")).toHaveCount(2);
+  await expect(panel(page).locator(".plan .pi")).toHaveCount(0);
   await expect(page.locator(".dv-tab", { hasText: "● data · text" })).toBeVisible();
   await expect(panel(page)).not.toContainText("model changed");
-  // applied again: refused again, the agent's change is never overwritten
+  // applied again: refused again, the agent's changes are never overwritten
   await page.keyboard.press("Control+Enter");
   await expect(panel(page)).toContainText(notice);
   await expect(panel(page).locator(".summary")).toContainText("Nothing applied.");
   const names = (await storeAttributes(page)).map((a) => a.name);
   expect(names).toContain("agent_attr");
   expect(names).not.toContain("extra");
-  await expect(pending(page)).toHaveText("● 2 pending");
+  await expect(lines).toContainText("agent_y: long");
+  // Brand made, two agent changes, the partial apply
+  await expect(pending(page)).toHaveText("● 4 pending");
 });
 
 test("Ctrl+Z in the editor undoes text, not the model", async ({ page }) => {
