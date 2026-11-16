@@ -107,8 +107,8 @@ def apply_changes(workspace: Workspace, path: Path) -> OpenResult:
     # Rows record the change file's author, as ``eaedit apply`` replays it.
     author = changefile.header(source).get("author")
     workspace.open_session()  # refuses when a session is open or a saved one exists
-    # A package recorded before linked associations followed their attributes replays without that rule.
-    workspace.require_session().follow_ons = changefile.has_follow_ons(source)
+    # A package replays at the follow-on level it was recorded at (an older one without the newer rules).
+    workspace.require_session().follow_ons = changefile.follow_on_level(source)
     try:
         for index, op in enumerate(ops, 1):
             try:

@@ -44,6 +44,9 @@ if TYPE_CHECKING:
 JournalEntry = tuple[str, Key, Record | None]
 
 REPOSITORY = "(repository)"
+#: The follow-on rules a new session runs (``Session.follow_ons``): 0 none (change files from before them),
+#: 1 attribute-link follow-ons, 2 also the element-rename follow-on into attribute type text.
+FOLLOW_ONS_LEVEL = 2
 
 
 @dataclass
@@ -202,10 +205,11 @@ class Session:
     warnings: list[EditWarning]
     #: Counts every change to ``working`` (operations, undos, rollbacks, commits): caches of derived views key on it.
     version: int
-    #: Whether linked associations follow their attribute (``link-followed``, ``link-deleted``). Off only for a
-    #: session that replays a change file recorded before the rule existed, so that file keeps producing what it
-    #: produced.
-    follow_ons: bool
+    #: Which follow-on rules run (``FOLLOW_ONS_LEVEL``): 1 and up, linked associations follow their attribute
+    #: (``link-followed``, ``link-deleted``); 2 and up, a renamed element's name follows into the type text of the
+    #: attributes it types (``type-followed``). Below the current level only for a session that replays a change
+    #: file recorded at a lower one, so that file keeps producing what it produced.
+    follow_ons: int
     #: The serial (``LoggedOp.serial``) the next new operation gets; it only grows.
     next_serial: int
     #: Names this session among those of the same model file (new for each one a commit or discard ends, kept by
@@ -238,7 +242,7 @@ class Session:
         self._baseline_issues: set[tuple] | None = None
         #: GUIDs ``new_guid`` hands out before minting fresh ones (replay seeds it per operation).
         self._guid_queue: list[str] = []
-        self.follow_ons = True
+        self.follow_ons = FOLLOW_ONS_LEVEL
         self.next_serial = 1
         self.session_id = secrets.token_hex(8)
         #: The serial the next operation keeps instead of a new one (replay of the session's own log seeds it).

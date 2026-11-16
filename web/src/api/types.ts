@@ -973,9 +973,9 @@ export interface components {
             focus: string[];
             /**
              * Follow Ons
-             * @default true
+             * @default 2
              */
-            follow_ons: boolean;
+            follow_ons: number;
             /** Notice */
             notice?: string | null;
             /** Open */

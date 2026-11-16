@@ -27,7 +27,7 @@ const info = (pending: number, focus = ["{P}"], policy = "connected") => ({
   stale: false,
   undoable: false,
   saved: 0,
-  follow_ons: true,
+  follow_ons: 2,
 });
 
 afterEach(() => vi.unstubAllGlobals());

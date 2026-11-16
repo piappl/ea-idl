@@ -12,11 +12,12 @@ import yaml
 from eaedit.defaults import timestamp
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import OPERATIONS, load_all
-from eaedit.session import LoggedOp, OpResult, Session
+from eaedit.session import FOLLOW_ONS_LEVEL, LoggedOp, OpResult, Session
 
 VERSION = 1
 AT_FORMAT = "%Y-%m-%d %H:%M:%S"
-#: Header key of files written with the attribute-link follow-on rules in force.
+#: Header key of the follow-on level a file was recorded at (``Session.follow_ons``; absent: 0). 1: attribute-link
+#: follow-ons; 2: also the element-rename follow-on. Each level replays its file as recorded.
 FOLLOW_ONS = "follow_ons"
 #: Header key of the serial the session's next operation gets (``Session.next_serial``).
 NEXT_SERIAL = "next_serial"
@@ -31,7 +32,7 @@ def save(session: Session, path: str | Path, extra: dict | None = None) -> None:
         "source": session.path.name,
         "author": session.author,
         # Absent from files recorded before linked associations followed their attribute: they replay without it.
-        **({FOLLOW_ONS: 1} if session.follow_ons else {}),
+        **({FOLLOW_ONS: session.follow_ons} if session.follow_ons else {}),
         NEXT_SERIAL: session.next_serial,
         SESSION_ID: session.session_id,
         **(extra or {}),
@@ -62,9 +63,19 @@ def header(path: str | Path) -> dict:
     return {key: value for key, value in data.items() if key != "ops"}
 
 
-def has_follow_ons(path: str | Path) -> bool:
-    """Whether the change file was recorded with the follow-on rules (files without the flag predate them)."""
-    return bool(_data(path).get(FOLLOW_ONS))
+def follow_on_level(path: str | Path) -> int:
+    """The follow-on level the change file was recorded at (``Session.follow_ons``); 0 for a file without the flag,
+    which predates them."""
+    level = _data(path).get(FOLLOW_ONS) or 0
+    if level is True:  # a flag, never written so, read as the first level
+        return 1
+    if not isinstance(level, int) or level < 0:
+        raise InvalidOperationError(f"{path}: follow_ons must be a level 0..{FOLLOW_ONS_LEVEL} (found {level!r})")
+    if level > FOLLOW_ONS_LEVEL:
+        raise InvalidOperationError(
+            f"{path}: recorded at follow-on level {level}, newer than this eaedit's {FOLLOW_ONS_LEVEL}"
+        )
+    return level
 
 
 def _data(path: str | Path) -> dict:
@@ -162,26 +173,22 @@ def replay(
     so a later replay (a resume, a revert) keeps it. ``keep_serials``: the operations are the session's own log
     (a resume, a revert) and keep their serials; otherwise the session numbers them as new ones.
 
-    A change file without the ``follow_ons`` flag predates the attribute-link follow-on rules: the session then
-    runs without them from here on (it saves without the flag too), so the file replays as recorded. A flagged
-    file turns them back on in a session that runs without them. Either switch needs a session with no operations
-    yet. Operation lists carry no flag: set ``session.follow_ons`` first.
+    A change file carries the follow-on level it was recorded at (``follow_ons``; a file without it predates the
+    follow-on rules: level 0). The session runs at that level from here on (it saves with it too), so the file
+    replays as recorded: a level-0 file without the attribute-link follow-ons, a level-1 file without the
+    element-rename follow-on. Switching levels needs a session with no operations yet. Operation lists carry no
+    level: set ``session.follow_ons`` first.
     """
     load_all()
-    if isinstance(source, (str, Path)) and session.follow_ons and not has_follow_ons(source):
-        if session.log:
-            raise InvalidOperationError(
-                f"{source}: recorded before linked associations followed their attributes, "
-                "so it cannot replay into a session that already has operations"
-            )
-        session.follow_ons = False
-    elif isinstance(source, (str, Path)) and not session.follow_ons and has_follow_ons(source):
-        if session.log:
-            raise InvalidOperationError(
-                f"{source}: recorded with linked associations following their attributes, "
-                "so it cannot replay into a session that already has operations without them"
-            )
-        session.follow_ons = True
+    if isinstance(source, (str, Path)):
+        level = follow_on_level(source)
+        if level != session.follow_ons:
+            if session.log:
+                raise InvalidOperationError(
+                    f"{source}: recorded at follow-on level {level}, so it cannot replay into a session that "
+                    f"already has operations at level {session.follow_ons}"
+                )
+            session.follow_ons = level
     file_author, ops = _read(source) if isinstance(source, (str, Path)) else (None, list(source))
     author = author or file_author
     results = []

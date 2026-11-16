@@ -7,6 +7,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from eaedit.session import FOLLOW_ONS_LEVEL
+
 LinkStatus = Literal["linked", "unlinked", "primitive", "unknown"]
 #: How an item differs from the model file in the open session: inserted, or its row, attributes or tags changed.
 ChangeMark = Literal["new", "modified"]
@@ -250,8 +252,9 @@ class SessionInfo(BaseModel):
     saved: int
     #: The open session's id (``ChangeEntry.session_id``); None with no session open.
     session_id: str | None = None
-    #: The session runs the attribute-link follow-on rules; false for one resumed from an older change file.
-    follow_ons: bool = True
+    #: The follow-on rules the session runs (``Session.follow_ons``): 2 all; lower for one resumed from an older
+    #: change file (1: no element-rename follow-on; 0: no attribute-link follow-ons either).
+    follow_ons: int = FOLLOW_ONS_LEVEL
     #: Only in the answer to an open: a resume that stopped at a failing operation says so here.
     notice: str | None = None
     #: Only in the answer to an open: the file a resume that stopped at a failing operation kept the full log in.

@@ -1673,9 +1673,9 @@
             "type": "array"
           },
           "follow_ons": {
-            "default": true,
+            "default": 2,
             "title": "Follow Ons",
-            "type": "boolean"
+            "type": "integer"
           },
           "notice": {
             "anyOf": [

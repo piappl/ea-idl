@@ -111,8 +111,9 @@ Session:
   `delete_attribute` now also change the Association linked to the attribute (target role, target, an existing
   cardinality, deletion) within the same operation and report each as a `link-followed` warning (a deletion as
   `link-deleted`); `delete_attribute` takes `keep_association=true` to leave the Association. Unlinked attributes behave as before. Working files and
-  change packages written before this (no `follow_ons: 1` in the header) are resumed and applied without the
-  follow-ons, exactly as recorded; new ones carry the flag. See [EAEDIT.md](./EAEDIT.md).
+  change packages carry the follow-on level they were recorded at (`follow_ons: 2` in new ones; level 1 files
+  predate the element-rename follow-on, files without the key predate both) and are resumed and applied with
+  exactly that level's rules, as recorded. See [EAEDIT.md](./EAEDIT.md).
 - Stereotypes: `edit` accepts `replace_stereotype` (`target`, `old`, `new`) to swap one stereotype for another in a
   single operation (one undo; nothing changes if either half fails). See [EAEDIT.md](./EAEDIT.md#operations).
 - Diagrams: `edit` accepts `place`, `set_bounds`, `remove_from_diagram`, `show_connector` and `hide_connector`

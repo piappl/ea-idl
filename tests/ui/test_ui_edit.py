@@ -54,7 +54,7 @@ def test_session_closed_at_start(client):
         "undoable": False,
         "saved": 0,
         "session_id": None,
-        "follow_ons": True,
+        "follow_ons": 2,
         "notice": None,
         "rejected": None,
     }
@@ -504,7 +504,7 @@ def test_old_working_file_resumes_with_follow_ons_off(client, model_copy):
     data = yaml.safe_load(working.read_text())
     del data["follow_ons"]
     working.write_text(yaml.safe_dump(data))
-    assert _resume(again)["follow_ons"] is False
+    assert _resume(again)["follow_ons"] == 0
 
 
 def test_replay_onto_the_changed_file(client, model_copy):

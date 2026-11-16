@@ -275,7 +275,7 @@ def test_old_file_without_flag_replays_as_recorded(nafv4_path, qea_copy, tmp_pat
     recorded.delete_connector(conn=conn)
     old = tmp_path / "old.yaml"
     _old_file(old, conn)
-    assert not changefile.has_follow_ons(old)
+    assert not changefile.follow_on_level(old)
     target = _open(qea_copy(nafv4_path, "target.qea"))
     replay(target, old)
     assert [op.name for op in target.log] == ["delete_attribute", "delete_connector"]
@@ -283,7 +283,7 @@ def test_old_file_without_flag_replays_as_recorded(nafv4_path, qea_copy, tmp_pat
     assert not target.follow_ons
     # the session keeps recording in the old way: its file stays unflagged
     save(target, tmp_path / "again.yaml")
-    assert not changefile.has_follow_ons(tmp_path / "again.yaml")
+    assert not changefile.follow_on_level(tmp_path / "again.yaml")
 
 
 def test_old_file_cannot_replay_into_a_session_with_operations(nafv4_path, qea_copy, tmp_path):
@@ -303,7 +303,7 @@ def test_new_file_carries_flag_and_replays_with_follow_ons(nafv4_path, qea_copy,
     first.delete_attribute(attr=f"{STORE}.optional_one")
     path = tmp_path / "new.yaml"
     save(first, path)
-    assert changefile.has_follow_ons(path)
+    assert changefile.follow_on_level(path)
     second = _open(qea_copy(nafv4_path, "b.qea"))
     replay(second, path)
     assert second.follow_ons
@@ -323,12 +323,12 @@ def test_mcp_working_file_without_flag_resumes_with_old_behaviour(nafv4_path, qe
     assert (result.resumed, result.total) == (2, 2)
     assert not ws.session.follow_ons
     assert _gone(ws.session, conn)
-    assert not changefile.has_follow_ons(ws.working_file)  # re-saved without the flag
+    assert not changefile.follow_on_level(ws.working_file)  # re-saved without the flag
     ws.discard()
     # a new session writes the flag
     ws.open_session()
     ws.run("update_attribute", {"attr": f"{STORE}.optional_one", "name": "opt"})
-    assert changefile.has_follow_ons(ws.working_file)
+    assert changefile.follow_on_level(ws.working_file)
 
 
 def test_link_attribute_without_owner_is_refused(session):
@@ -354,9 +354,9 @@ def test_flagged_file_cannot_replay_into_a_session_without_follow_ons(nafv4_path
     path = tmp_path / "new.yaml"
     save(first, path)
     target = _open(qea_copy(nafv4_path, "b.qea"))
-    target.follow_ons = False
+    target.follow_ons = 0
     target.add_attribute(el=MESSAGE, name="ref", type=IDENTIFIER)
-    with pytest.raises(InvalidOperationError, match="without them"):
+    with pytest.raises(InvalidOperationError, match="already has operations at level 0"):
         replay(target, path)
     assert not target.follow_ons and len(target.log) == 1
 
@@ -368,7 +368,7 @@ def test_flagged_file_into_an_empty_session_without_follow_ons_turns_them_on(naf
     path = tmp_path / "new.yaml"
     save(first, path)
     target = _open(qea_copy(nafv4_path, "b.qea"))
-    target.follow_ons = False
+    target.follow_ons = 0
     replay(target, path)
     assert target.follow_ons
     assert _conn(target, conn)["attr_destrole"] == "uno"
@@ -398,8 +398,85 @@ def test_element_rename_follow_on_replays(nafv4_path, qea_copy, tmp_path):
     assert _attr(target, DATA_MESSAGE, "values").values["attr_type"] == "Flex"
 
 
-def test_element_rename_without_follow_ons_keeps_type_text(session):
-    session.follow_ons = False
+@pytest.mark.parametrize("level", [0, 1])
+def test_element_rename_below_level_2_keeps_type_text(session, level):
+    session.follow_ons = level
     result = session.update_element(el=FLEX, name="Flex")
     assert not _codes(result, "type-followed")
     assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"
+
+
+def _with_level(path, level):
+    """``path`` rewritten as a change file of follow-on ``level`` (None: no flag)."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.pop("follow_ons", None)
+    if level is not None:
+        data["follow_ons"] = level
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_new_file_is_level_2(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.update_element(el=FLEX, name="Flex")
+    path = tmp_path / "rename.yaml"
+    save(first, path)
+    assert changefile.follow_on_level(path) == 2 == changefile.FOLLOW_ONS_LEVEL
+
+
+@pytest.mark.parametrize(("level", "followed"), [(None, False), (1, False), (2, True)])
+def test_rename_follow_on_replays_only_from_level_2(nafv4_path, qea_copy, tmp_path, level, followed):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.update_element(el=FLEX, name="Flex")
+    path = tmp_path / "rename.yaml"
+    save(first, path)
+    _with_level(path, level)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    results = replay(target, path)
+    assert target.follow_ons == (level or 0)
+    assert bool(_codes(results[0], "type-followed")) is followed
+    expected = "Flex" if followed else "FlexibleName"
+    assert _attr(target, DATA_MESSAGE, "values").values["attr_type"] == expected
+    # the session keeps recording at the file's level
+    save(target, tmp_path / "again.yaml")
+    assert changefile.follow_on_level(tmp_path / "again.yaml") == (level or 0)
+
+
+def test_level_1_file_keeps_link_follow_ons(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    conn = guid_of(_linked(first, STORE, "one"))
+    first.update_attribute(attr=f"{STORE}.one", name="uno")
+    path = tmp_path / "new.yaml"
+    save(first, path)
+    _with_level(path, 1)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    replay(target, path)
+    assert target.follow_ons == 1
+    assert _conn(target, conn)["attr_destrole"] == "uno"
+
+
+def test_level_1_file_cannot_replay_into_a_session_with_operations_at_level_2(nafv4_path, qea_copy, tmp_path):
+    first = _open(qea_copy(nafv4_path, "a.qea"))
+    first.update_element(el=FLEX, name="Flex")
+    path = tmp_path / "rename.yaml"
+    save(first, path)
+    _with_level(path, 1)
+    target = _open(qea_copy(nafv4_path, "b.qea"))
+    target.update_element(el=MESSAGE, notes="x")
+    with pytest.raises(InvalidOperationError, match="already has operations"):
+        replay(target, path)
+    assert target.follow_ons == 2
+
+
+def test_mcp_level_1_working_file_resumes_at_level_1(nafv4_path, qea_copy, tmp_path):
+    path = qea_copy(nafv4_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    ws = Workspace(Config(path, focus=["Model::core"], out_dir=out))
+    ws.open_session()
+    ws.run("update_element", {"el": FLEX, "name": "Flex"})
+    _with_level(ws.working_file, 1)
+    ws._close(keep_working_file=True)
+    ws.open_session(resume=True)
+    assert ws.session.follow_ons == 1
+    assert _attr(ws.session, DATA_MESSAGE, "values").values["attr_type"] == "FlexibleName"
+    assert changefile.follow_on_level(ws.working_file) == 1

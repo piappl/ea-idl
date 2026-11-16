@@ -132,8 +132,9 @@ Notes:
   `Parent=X;` / `Implements=X;` text: the aliased type of an IDL typedef, a type the model does not hold).
 - Renaming an element (`update_element(name=)`) also sets the type text of every attribute typed by it (its
   classifier) to the new name, as EA shows them, inside the same operation (warning `type-followed` with the
-  count). Attributes typed by name only (no classifier) are left as they are. Like the link follow-ons below, it
-  runs only in a session with follow-ons (`follow_ons`), so an old change file replays as recorded.
+  count). Attributes typed by name only (no classifier) are left as they are. It runs only in a session at
+  follow-on level 2 (see the versioning below), so a change file recorded before it (level 0 or 1) replays without
+  it, as recorded.
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
 - `move_element` moves nested elements with their owner. Moving a nested element on its own unnests it (ParentID
@@ -161,13 +162,15 @@ Notes:
 - These follow-on rules change what existing calls do for every client, not only the browser: an agent or a script
   that renamed, retyped or deleted a linked attribute used to leave its Association behind and now gets it moved or
   deleted too. The follow-on happens inside the same logged operation, so the log gains no operations. Change files
-  are versioned for this: `changefile.save` writes `follow_ons: 1` in the header of every new file, and a file
-  without that key (recorded before the rule, possibly with a manual `delete_connector`, `update_connector` or
-  `reconnect` after the attribute operation) replays without follow-ons, exactly as recorded: `delete_attribute`
-  then leaves the Association as with `keep_association=True`, and `update_attribute` touches no connector. The
-  session that replays such a file stays without follow-ons and saves without the flag, so its own later
-  operations stay consistent with the file. Replaying an unflagged file into a session that already has operations
-  is refused, since one file cannot hold both behaviours. `keep_association=True` is the opt-out for
+  are versioned for this by a follow-on level in the header (`Session.follow_ons`, `changefile.follow_on_level`):
+  `changefile.save` writes `follow_ons: 2` in every new file. Level 1 files were recorded with these link follow-ons
+  but before the element-rename follow-on above; a file without the key (level 0) was recorded before either,
+  possibly with a manual `delete_connector`, `update_connector` or `reconnect` after the attribute operation. Each
+  replays with exactly the rules of its level, so as recorded: at level 0 `delete_attribute` leaves the Association
+  as with `keep_association=True` and `update_attribute` touches no connector; at levels 0 and 1 renaming an element
+  leaves attribute type text alone. The session that replays such a file stays at its level and saves with it, so
+  its own later operations stay consistent with the file. Replaying a file into a session at another level that
+  already has operations is refused, since one file cannot hold both behaviours. `keep_association=True` is the opt-out for
   `delete_attribute` only; renaming, retyping and changing the multiplicity have none.
 - `connect` with a stereotype checks both ends against the profile's connector rules and warns, never refuses.
 - Text views (`eaedit.text`: render, parse, `plan`) plan an edited package or diagram text as these operations.

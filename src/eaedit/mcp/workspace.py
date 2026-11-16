@@ -227,7 +227,7 @@ class Workspace:
         focus, policy = self._scope(None, None, True)
         trial = self._open(focus, policy)
         try:
-            trial.follow_ons = changefile.has_follow_ons(self.working_file)
+            trial.follow_ons = changefile.follow_on_level(self.working_file)
             kept, failure = _replay(trial, ops)
         finally:
             trial.backend.close()
@@ -278,8 +278,8 @@ class Workspace:
 
     def _resume(self, session: Session) -> OpenResult:
         ops = self.saved_ops()
-        # A working file written before linked associations followed their attributes keeps its old behaviour.
-        session.follow_ons = changefile.has_follow_ons(self.working_file)
+        # A working file written at an older follow-on level keeps its old behaviour.
+        session.follow_ons = changefile.follow_on_level(self.working_file)
         # the saved session's id stays its own (a file written before ids gets the fresh one, saved right after)
         session.session_id = changefile.session_id(self.working_file) or session.session_id
         kept, failure = _replay(session, ops)

@@ -123,7 +123,7 @@ def update_element(session, el: str, **fields) -> str:
     values["attr_modifieddate"] = timestamp(session.now())
     session.put(Record("t_object", record.key, values, record.rid))
     name = values.get("attr_name")
-    if "name" in fields and name != record.values.get("attr_name") and session.follow_ons:
+    if "name" in fields and name != record.values.get("attr_name") and session.follow_ons >= 2:
         _follow_rename(session, record, name)
     return guid_of(record)
 
