@@ -157,12 +157,20 @@ export function TopBar() {
             whole model
           </span>
         ))}
-      {session?.open && !session.follow_ons && (
+      {session?.open && session.follow_ons === 0 && (
         <span
           className="chip"
-          title="This session was resumed from a change file written before linked associations followed their attributes: renaming, retyping or deleting a linked attribute leaves its association as it is."
+          title="This session was resumed from a change file written before linked associations followed their attributes: renaming, retyping or deleting a linked attribute leaves its association as it is, and renaming a class leaves the type text of the attributes it types as it is."
         >
-          old change file: link follow-ons off
+          old change file: follow-ons off
+        </span>
+      )}
+      {session?.open && session.follow_ons === 1 && (
+        <span
+          className="chip"
+          title="This session was resumed from a change file written before a class rename followed into the type text of the attributes it types: renaming a class leaves their type text as it is."
+        >
+          old change file: rename follow-on off
         </span>
       )}
       <span className="spacer" />

@@ -303,6 +303,20 @@ test("closing an edited text tab asks first; the tab shows it is edited", async 
   await expect(page.locator(".dv-tab", { hasText: "data · text" })).toHaveCount(0);
 });
 
+test("leaving the page with an edited text asks first", async ({ page }) => {
+  await openDataText(page, false);
+  await cursorAfter(page, "class Store(Struct):");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("extra: long");
+  await expect(page.locator(".dv-tab", { hasText: "● data · text" })).toBeVisible();
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  expect(page.isClosed()).toBe(false);
+});
+
 test("the editor works offline: nothing is fetched from another host", async ({ page }) => {
   const outside: string[] = [];
   await page.route("**/*", (route) => {

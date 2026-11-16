@@ -316,6 +316,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
         applyWarnings={applyWarnings}
         notice={notice}
         failure={failure}
+        kindWords={loaded?.kind_words ?? []}
       />
     </div>
   );

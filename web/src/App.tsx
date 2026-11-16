@@ -18,6 +18,7 @@ import { StatusBar } from "./panels/StatusBar";
 import { TopBar } from "./panels/TopBar";
 import { Tree } from "./panels/Tree";
 import { parseTextKey, type TextScope, textKey, useUi } from "./state";
+import { guardUnload } from "./text/unload";
 
 // The canvas (React Flow) loads with the first diagram opened, keeping it out of the initial chunk.
 const DiagramPanel = lazy(() =>
@@ -210,6 +211,8 @@ export function App() {
   const model = useUi((s) => s.model);
   useLiveEvents(model);
   useUndoKey(model);
+  // reloading or closing the page with a text tab edited asks first, as closing the tab does
+  useEffect(() => guardUnload(() => useUi.getState().editedTexts.length > 0), []);
 
   useEffect(() => {
     if (apiRef.current) sync(apiRef.current, openDiagrams, activeDiagram, openTexts, activeText);

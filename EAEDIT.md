@@ -707,8 +707,8 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
 - **Saved sessions.** The session's changes are saved in the working file after every operation, so they survive a
   restart of the server. A server that finds them offers "Resume N saved changes" and "Discard them" in the top bar;
   until you choose, an edit is refused with a pointer to those buttons (nothing is discarded on its own). A session
-  resumed from a change file written before linked associations followed their attributes keeps the old behaviour,
-  and a chip ("old change file: link follow-ons off") says so.
+  resumed from a change file written at an older follow-on level keeps that level's behaviour, and a chip says so
+  ("old change file: follow-ons off" for level 0, "old change file: rename follow-on off" for level 1).
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
   refused with a message and nothing is taken back.
@@ -798,7 +798,8 @@ diagram's, each in a tab of its own (`<name> · text`).
   it works offline. It loads with the first text opened, as a chunk of its own.
 - Beside the editor, "Changes from text" shows what Apply would do, planned by the server a moment after each edit
   (`POST .../plan`): the planned items (added, changed and deleted marked differently), the errors (also as markers
-  in the editor, at their position), warnings and conflicts, and a cheat sheet of the notation. Nothing is synced
+  in the editor, at their position), warnings and conflicts, and a cheat sheet of the notation (with the model's
+  own kind words; none for a model without them). Nothing is synced
   live: the text is applied only on **Apply** or **Ctrl/Cmd+Enter** (in the editor or the panel), as one change of
   the session (one undo). Apply is disabled while there is an error or nothing to apply. The session opens on the
   package (for a diagram text, the diagram's package), and the focus widens on a yes, as for any edit. The result
@@ -811,8 +812,8 @@ diagram's, each in a tab of its own (`<name> · text`).
   to see it"; the edits stay, and Apply reports what changed under them as conflicts.
 - Conflicts are not applied, and the editor keeps the user's text for them (the rest shows the model as it is now);
   the panel says how many items were not applied and that Reload shows the model's version.
-- A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. Reloading
-  the page discards the edits.
+- A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. So does
+  reloading or closing the page (the browser's own "leave site?" prompt); leaving anyway discards the edits.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.

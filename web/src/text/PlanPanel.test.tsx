@@ -21,6 +21,7 @@ const props = (extra: Partial<PlanPanelProps> = {}): PlanPanelProps => ({
   applyWarnings: [],
   notice: null,
   failure: null,
+  kindWords: ["Struct", "Union"],
   ...extra,
 });
 
@@ -93,5 +94,16 @@ describe("PlanPanel", () => {
     const out = html(props({ shown, applyWarnings: ["type 'lng' names no element"] }));
     expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
     expect(out).toContain('<div class="pi chg">⚠ type &#x27;lng&#x27; names no element</div>');
+  });
+
+  it("names the model's kind words in the cheat sheet, and none for a model without them", () => {
+    const out = html(props({ kindWords: ["Struct", "Union"] }));
+    expect(out).toContain("class X(Struct):");
+    expect(out).toContain("kind = Struct · Union (omit when inherited from the base)");
+    expect(out).not.toContain("Map");
+    const plain = html(props({ kindWords: [] }));
+    expect(plain).not.toContain("kind =");
+    expect(plain).not.toContain("Struct");
+    expect(plain).toContain("class X(Base):");
   });
 });

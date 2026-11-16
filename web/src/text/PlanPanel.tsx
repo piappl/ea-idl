@@ -1,4 +1,4 @@
-import { CHEAT_FOOTER, CHEAT_ROWS, CHEAT_TITLE } from "./cheatsheet";
+import { CHEAT_FOOTER, CHEAT_TITLE, cheatRows } from "./cheatsheet";
 import { flipAction, itemClass, type PlanItem, type Shown } from "./planner";
 
 export type PlanPanelProps = {
@@ -18,6 +18,8 @@ export type PlanPanelProps = {
   notice: string | null;
   /** Why the last apply or load failed. */
   failure: string | null;
+  /** The kind words of the model's text profile, for the cheat sheet (`TextView.kind_words`). */
+  kindWords: string[];
 };
 
 function Item({ item, onFlip }: { item: PlanItem; onFlip: (id: string) => void }) {
@@ -51,6 +53,7 @@ export function PlanPanel({
   applyWarnings,
   notice,
   failure,
+  kindWords,
 }: PlanPanelProps) {
   const canApply = ready && !busy && shown.errors.length === 0 && shown.items.length > 0;
   return (
@@ -132,7 +135,7 @@ export function PlanPanel({
           <b>{CHEAT_TITLE}</b>
           <table>
             <tbody>
-              {CHEAT_ROWS.map(([text, meaning]) => (
+              {cheatRows(kindWords).map(([text, meaning]) => (
                 <tr key={text}>
                   <td className="cx">{text}</td>
                   <td className="cm">{meaning}</td>
