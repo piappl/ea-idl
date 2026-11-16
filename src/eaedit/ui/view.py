@@ -371,8 +371,13 @@ def put_view(request: Request, model: str, guid: str, body: DiagramViewSettings)
     """Replace the diagram's settings in the side file (other diagrams and unknown keys stay), then announce it."""
 
     def run(session) -> DiagramViewSettings:
+        workspace = request.app.state.models.get(model)
+        try:
+            workspace.require_writable()  # a read-only or review-only model writes nothing, view settings neither
+        except EaeditError as exc:
+            raise HTTPException(403, detail=str(exc)) from None
         key = guid_of(session.working.resolve(session.find(guid, kinds=("diagram",))))
-        path = side_file(request.app.state.models.get(model).config.model)
+        path = side_file(workspace.config.model)
         data = _read_or_400(path)
         diagrams = data.setdefault("diagrams", {})
         entry = diagrams.get(key)

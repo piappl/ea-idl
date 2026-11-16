@@ -20,6 +20,8 @@ from eaedit.mcp.words import agent_words
 from eaedit.mcp.workspace import CHANGES_FILE, REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
 
 REPORTS_DIR = "reports"
+#: Comment files a review of the package left beside its change file (``<change file stem>.comments.yaml``).
+COMMENTS_GLOB = "*.comments.yaml"
 #: The server's own files in the output directory: no change package may take their place.
 _RESERVED = {WORKING_FILE, REJECTED_FILE, REPORTS_DIR}
 #: The rejected logs of later partial resumes (``REJECTED_N``).
@@ -84,6 +86,11 @@ def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> 
                 (staging / "diagrams" / f"{stem}.svg").write_text(export_svg(session, guid), encoding="utf-8")
         for stem, text in diffs.items():
             (staging / ("idl-" + stem + ".diff" if separate else "idl.diff")).write_text(text + "\n", encoding="utf-8")
+        if target.is_dir():
+            # reviewers' comments (``eaedit serve --review``) sit beside the change file: a re-export keeps them
+            for comments in target.glob(COMMENTS_GLOB):
+                if comments.is_file():
+                    shutil.copy2(comments, staging / comments.name)
         if target.exists():
             shutil.rmtree(target) if target.is_dir() else target.unlink()
         staging.rename(target)

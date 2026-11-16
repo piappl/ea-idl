@@ -1733,6 +1733,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description the comments file is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {

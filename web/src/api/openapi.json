@@ -273,7 +273,6 @@
         "properties": {
           "name": {
             "maxLength": 100,
-            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -290,7 +289,6 @@
           },
           "text": {
             "maxLength": 20000,
-            "minLength": 1,
             "title": "Text",
             "type": "string"
           }
@@ -3183,6 +3181,9 @@
           },
           "400": {
             "description": "the comments file is unreadable"
+          },
+          "409": {
+            "description": "the comments file is full"
           },
           "422": {
             "content": {

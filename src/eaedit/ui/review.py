@@ -347,9 +347,8 @@ def review(request: Request, model: str) -> Review:
         package = workspace.review
         if package is None:
             return built_for(session).review
-        return built_for(session).review.model_copy(
-            update={"package": str(package.changes), "failing": package.failing}
-        )
+        shown = f"{package.changes.parent.name}/{package.changes.name}"  # not the server's own path
+        return built_for(session).review.model_copy(update={"package": shown, "failing": package.failing})
 
     return with_workspace(request, model, run, write=False)
 

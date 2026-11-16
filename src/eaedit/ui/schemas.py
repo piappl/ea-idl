@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from eaedit.session import FOLLOW_ONS_LEVEL
 
@@ -404,7 +405,8 @@ class Review(BaseModel):
     outside_focus: list[str]
     pending: int
     session_id: str | None = None
-    #: A review-only session: the change file of the package under review (None for a live session).
+    #: A review-only session: the package under review, as ``<package directory>/<change file>`` (None for a live
+    #: session).
     package: str | None = None
     #: A review-only session whose package did not replay in full: the first operation that failed, and why (the
     #: operations before it are the ones reviewed).
@@ -646,8 +648,34 @@ class Comment(BaseModel):
     text: str
 
 
+#: Characters that reorder or hide text (bidi embeddings, overrides and isolates): a comment never carries them.
+_BIDI = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
+
+
+def _cleaned(value: str, keep: str = "") -> str:
+    """``value`` without control and format characters (bidi controls, zero-width marks) but those in ``keep``."""
+    return "".join(c for c in value if c in keep or (c not in _BIDI and unicodedata.category(c) not in ("Cc", "Cf")))
+
+
 class CommentIn(BaseModel):
     target: ChangeTarget | ItemTarget
-    #: The commenter's display name, kept by the browser.
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
+    #: The commenter's display name, kept by the browser; one line, without control or bidi characters.
+    name: Annotated[str, StringConstraints(max_length=100)]
+    #: Without control characters (but line breaks and tabs) and without bidi controls.
+    text: Annotated[str, StringConstraints(max_length=20_000)]
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        value = " ".join(_cleaned(value).split())
+        if not value:
+            raise ValueError("a comment needs the commenter's name")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, value: str) -> str:
+        value = _cleaned(value, keep="\n\t").strip()
+        if not value:
+            raise ValueError("a comment needs a text")
+        return value

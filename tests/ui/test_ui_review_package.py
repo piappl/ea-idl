@@ -93,7 +93,7 @@ def test_the_change_list_is_the_packages_ops(holder, changes):
     assert {c["session_id"] for c in listed} == {saved["session_id"]}
     review = holder.get(f"{API}/review").json()
     assert review["pending"] == 2
-    assert review["package"] == str(changes)
+    assert review["package"] == "rename-store/changes.yaml"  # not the server's own path
     assert review["failing"] is None
     assert [g["name"] for g in review["groups"]] == ["Shop", "FlexibleName"]
     session = holder.get(f"{API}/session").json()
@@ -227,3 +227,68 @@ def test_serve_review_cli_reports_a_failing_op(monkeypatch, reviewer_model, chan
     r = CliRunner().invoke(cli, ["serve", "--review", str(changes), str(reviewer_model)])
     assert r.exit_code == 0, r.output
     assert "replayed 1 of 2" in r.output and "op 2 update_element(" in r.output
+
+
+def test_a_diverged_copy_where_the_element_was_deleted_and_committed(reviewer_model, changes):
+    """The colleague's copy moved on: FlexibleName deleted and committed there, so the package's second op fails."""
+    mine = Workspace(Config(model=reviewer_model))
+    mine.open_session()
+    mine.run("delete_element", {"el": FLEX_NAME})
+    mine.commit()
+    mine.close()
+    app = _app(reviewer_model, changes)
+    c = _client(app, app.state.review_cookie, "r")
+    review = c.get(f"{API}/review").json()
+    assert review["pending"] == 1
+    assert [g["name"] for g in review["groups"]] == ["Shop"]
+    assert review["failing"].startswith("op 2 update_element(") and FLEX_NAME in review["failing"]
+    assert "0 later operation(s) not replayed" in review["failing"]
+    app.state.models.get("nafv4").close()
+
+
+def test_view_settings_refused_by_the_workspace_itself(reviewer_model, changes):
+    """Even on an app that does not know it is review-only (an author token), the workspace refuses the view PUT."""
+    models = Models()
+    models.add(Config(model=reviewer_model), name="nafv4", default=True)
+    models.get("nafv4").open_review(changes)
+    app = create_app(models, "t", review_token="r")
+    c = _client(app, app.state.cookie, "t")
+    assert c.get("/api/me").json() == {"role": "author"}
+    diagram = c.get(f"{API}/review").json()["groups"][0]["changes"][0]["diagrams"][0]
+    r = c.put(f"{API}/diagrams/{diagram}/view", json={"separate": [], "notes_on_shapes": True})
+    assert r.status_code == 403 and r.json() == {"detail": REVIEW_ONLY}
+    assert not reviewer_model.with_name("nafv4.eaedit-view.yaml").exists()
+    models.get("nafv4").close()
+
+
+def test_a_comment_names_a_change_of_the_package(holder):
+    change = holder.get(f"{API}/changes").json()[0]
+    ok = {"serial": change["serial"], "session_id": change["session_id"]}
+    for target in ({"serial": 99, "session_id": change["session_id"]}, {"serial": change["serial"], "session_id": "x"}):
+        r = holder.post(f"{API}/comments", json={"target": target, "name": "Ada", "text": "hm"})
+        assert r.status_code == 422, target
+        assert "package under review" in r.json()["detail"]
+    assert holder.post(f"{API}/comments", json={"target": ok, "name": "Ada", "text": "hm"}).status_code == 200
+
+
+def test_a_re_export_keeps_the_reviewers_comments(tmp_path, reviewer_model, changes):
+    """``export_changes(overwrite=True)`` replaces the package, but not the comments a review left beside it."""
+    app = _app(reviewer_model, changes)
+    c = _client(app, app.state.review_cookie, "r")
+    change = c.get(f"{API}/changes").json()[0]
+    target = {"serial": change["serial"], "session_id": change["session_id"]}
+    assert c.post(f"{API}/comments", json={"target": target, "name": "Ada", "text": "keep me"}).status_code == 200
+    app.state.models.get("nafv4").close()
+    side = changes.with_name("changes.comments.yaml")
+    saved = side.read_bytes()
+
+    source = tmp_path / "author" / "nafv4.qea"  # the author's model, where the package was made
+    workspace = Workspace(Config(model=source))
+    workspace.open_session()
+    workspace.run("update_element", {"el": STORE, "name": "Shop"}, actor="ui")
+    target_dir = package.export_changes(workspace, "rename-store", overwrite=True)
+    workspace.discard()
+    workspace.close()
+    assert target_dir == changes.parent
+    assert side.read_bytes() == saved
+    assert len(yaml.safe_load(changes.read_text(encoding="utf-8"))["ops"]) == 1  # the package itself was replaced

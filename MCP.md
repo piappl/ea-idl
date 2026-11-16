@@ -176,6 +176,7 @@ Nothing is written to the model except by `commit` and by the commit that follow
 
 A name that exists is refused unless `overwrite=true`, and so are the names of the server's own files
 (`working.yaml`, `working.rejected.yaml`, `working.rejected-<n>.yaml`, `reports`) and names starting with `.`.
+An overwrite replaces the whole directory but keeps the reviewers' comment files in it (`*.comments.yaml`).
 `commit` also saves its report as `<out>/reports/<timestamp>.md`.
 
 `apply_changes(path)` takes the package directory (relative paths are under the output directory) or a change file.

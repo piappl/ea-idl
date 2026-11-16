@@ -2,16 +2,20 @@
 
 import hashlib
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 import yaml
+import httpx
 from fastapi.testclient import TestClient
+from ui_server import serve
 
 from eaedit.mcp import package
 from eaedit.mcp.models import Models
 from eaedit.mcp.workspace import Config, Workspace
 from eaedit.ui.app import create_app
+from eaedit.ui import comments as comments_module
 from eaedit.ui.comments import comments_file
 
 DATA = Path(__file__).parent.parent / "data" / "nafv4.qea"
@@ -154,3 +158,37 @@ def test_review_only_comments_go_next_to_the_package_and_apply_changes_ignores_t
     workspace.close()
     assert TEXT.encode() not in source.read_bytes()
     assert TEXT.encode("utf-16-le") not in source.read_bytes()
+
+
+def test_names_and_texts_lose_control_and_bidi_characters(author):
+    r = _post(author, {"guid": STORE}, name="Ada\u202e\u0007 \n Lovelace\u200b", text="line\u202e one\nline two\u0000")
+    assert r.status_code == 200, r.text
+    assert r.json()["author"] == "Ada Lovelace"
+    assert r.json()["text"] == "line one\nline two"
+    assert _post(author, {"guid": STORE}, name="\u202e\u2066").status_code == 422
+
+
+def test_a_full_comments_file_refuses_more(author, monkeypatch):
+    monkeypatch.setattr(comments_module, "MAX_COMMENTS", 2)
+    assert _post(author, {"guid": STORE}).status_code == 200
+    assert _post(author, {"guid": STORE}).status_code == 200
+    r = _post(author, {"guid": STORE})
+    assert r.status_code == 409 and "2 comments" in r.json()["detail"]
+    assert len(author.get(f"{API}/comments").json()) == 2
+
+
+def test_concurrent_posts_lose_none(roles_app):
+    """Posts from many clients at once on a real server: each read-append-write runs under the app lock."""
+    with serve(roles_app) as base:
+        cookies = {roles_app.state.review_cookie: "r"}
+
+        def post(i: int) -> int:
+            with httpx.Client(base_url=base, cookies=cookies, headers={"X-Eaedit": "1"}) as c:
+                body = {"target": {"guid": STORE}, "name": f"r{i}", "text": f"comment {i}"}
+                return c.post(f"{API}/comments", json=body).status_code
+
+        with ThreadPoolExecutor(8) as pool:
+            assert set(pool.map(post, range(40))) == {200}
+        with httpx.Client(base_url=base, cookies=cookies) as c:
+            texts = sorted(x["text"] for x in c.get(f"{API}/comments").json())
+    assert texts == sorted(f"comment {i}" for i in range(40))
