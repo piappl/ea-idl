@@ -492,7 +492,7 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   show the server-rendered SVG instead. The server builds each box's compartments (visibility signs, «stereotype»
   groups, inherited attributes, hidden or filtered attributes, the notes compartment) and each connector end
   (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
-  are not edited on the canvas.
+  drawn on the canvas are edited there (see Diagram editing below); the server-rendered SVG ones are read-only.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 
@@ -531,8 +531,8 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   session info and pushes a `revert` event. The body names the change as listed (`{"op": ..., "at": ...}`): when the
   change at that index is another one by now (another tab undid an earlier change), it is a 409 and nothing changes.
   A later change that depends on it refuses the revert with a 400 whose message names that change counting from 1
-  and whose `depends_on` is its 0-based index; nothing changes. An index the session does not have is a 404. (The
-  change list that offers it comes later.)
+  and whose `depends_on` is its 0-based index; nothing changes. An index the session does not have is a 404.
+  `GET /api/models/{model}/changes` lists the session's changes (index, op, summary, actor, time, what they touch).
 - **Live updates.** The server pushes an event for every operation, undo, revert, session open, commit and discard,
   so other tabs show changes without a reload. Items that are new or changed in the session are labelled green or
   amber. An agent over [MCP](./MCP.md) or the CLI runs in a process of its own today, with its own session over the
@@ -552,8 +552,46 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   sent; on Cancel a session opened just for the preview is discarded again. A type is sent as typed; the server links
   a plain name by eaedit's rule (the owner's package first, else the one element of that name) and sets the
   classifier.
-- The UI never creates an attribute or an association by itself: an association comes from the link toggle, and an
-  attribute from the grid.
+- The UI never creates an attribute or an association by itself: an association comes from the link toggle (or the
+  toolbox, below, which only ever runs `connect`), and an attribute from the grid.
+
+### Diagram editing
+
+On a canvas diagram every edit is one operation of the session, with the opening, focus and widening rules above;
+Ctrl/Cmd+Z undoes it.
+
+- **Move.** Dragging a shape runs `set_bounds` on release (positions snap to a grid; Esc during the drag puts the
+  shape back). **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
+- **Hide or delete.** Del, Backspace or "Hide from diagram" in the context menu removes the shape from the diagram
+  only (`remove_from_diagram`; a connector: `hide_connector`; a bundle of connectors hides each); the element stays
+  in the model and on other diagrams. A note belongs to its diagram, so for a note the same keys delete it (a note
+  shown nowhere else goes with its last shape). "Delete from model..." in the context menu is the only way to delete
+  an element or connector (`delete_element`, `delete_connector`), after a confirmation, and removes it from every
+  diagram. Del never deletes from the model.
+- **Toolbox.** `GET /api/models/{model}/diagrams/{guid}/toolbox` builds the tools the canvas offers from the
+  catalogues, eaedit's connector kinds and the IDL layer, so the client holds no modelling rule: the diagram's
+  viewpoint stereotypes, the IDL kinds, plain Class, Interface and Enumeration, a Note, then the connector kinds
+  (stereotyped ones in their own section). A tool whose EA storage is not verified yet is marked `?`, and warns as
+  its operation does. Pick an element tool and click the canvas: `create_and_place` in the diagram's package at the
+  clicked point (`at`), named by eaedit (`NewClass1`, ...) and sized for its kind; pick a note tool: `add_note`
+  with empty text. The tool is put down after one use; Esc cancels it.
+- **Connect.** Pick a connector tool, click the source then the target: `connect` (a note at either end makes it
+  a `link_note`; two notes do nothing). Faster: select a class and drag its arrow handle onto another class for an
+  Association, with Shift for a Generalization. Connect never creates an attribute (see `add_attribute_for`).
+- **Drag from the tree.** An element dragged from the model tree onto the canvas is placed where it is dropped
+  (`place` with `at`); one the diagram already shows is selected instead.
+- **Show related.** A shape's "+N" badge (N elements joined to it by connectors the diagram does not show) opens the
+  element's properties at that list, and so does selecting the element; "Show" beside one places it (`place`, no position: eaedit finds a free spot,
+  and writes the link rows of the connectors whose ends are then both on the diagram).
+- **View settings.** "Draw separately on this diagram" (a connector's properties: connectors of one type joining the
+  same pair are drawn side by side, with role labels, instead of as one bundle) and "Show element notes on shapes"
+  (the diagram's properties) are preferences of this UI, not model content (EA keeps no equivalent for the first,
+  and shows notes only on shapes set to show them). They are saved per diagram, by GUID, in
+  `<model stem>.eaedit-view.yaml` next to the model (`GET`/`PUT /api/models/{model}/diagrams/{guid}/view`), written
+  atomically, never into the `.qea`, and kept across commits. Unknown keys and other diagrams' entries are kept; a
+  file that cannot be read is a 400 and is not overwritten. A change pushes a `view` event.
+- **Scope.** A diagram edit the session's focus refuses (an element dropped from another package, say) asks whether
+  to widen the focus to the named packages, and on yes widens it and runs the operation once more.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.
