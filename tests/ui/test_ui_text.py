@@ -461,6 +461,30 @@ def test_rename_follow_on_outside_the_session_focus_is_warned(client, data):
     assert warning["message"].endswith("widen the focus to include core.message before applying")
 
 
+@pytest.mark.parametrize(("policy", "warned"), [("connected", 1), ("advisory", 0), ("off", 0)])
+def test_rename_follow_on_warning_only_where_the_policy_refuses(client, data, policy, warned):
+    view = _view(client, data)
+    body = {"text": view["text"].replace("class FlexibleName", "class FlexName"), "base": view["base"], "flips": []}
+    _open(client, policy=policy)
+    assert len(client.post(_url(data, "/plan"), json=body).json()["warnings"]) == warned
+
+
+def test_plan_conflict_carries_the_model_and_user_text(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"].replace("class Store(Struct):\n", "class Store(Struct):\n    extra_note: string\n", 1)
+    store = next(i for i in client.get(f"{API}/tree", params={"parent": data}).json() if i["name"] == "Store")
+    client.post(f"{API}/ops", json={"op": "add_attribute", "args": {"el": store["guid"], "name": "sneaky"}})
+    plan = client.post(_url(data, "/plan"), json={"text": text, "base": view["base"], "flips": []}).json()
+    [c] = plan["conflicts"]
+    assert c["model_text"].startswith("class Store(Struct):")
+    assert "sneaky" in c["model_text"] and "extra_note" not in c["model_text"]
+    assert "extra_note" in c["user_text"] and "sneaky" not in c["user_text"]
+    lines = text.split("\n")
+    assert "\n".join(lines[c["user_start_line"] - 1 : c["user_end_line"]]) == c["user_text"]
+    assert all(i["model_text"] is None for i in plan["items"])
+
+
 def test_request_without_base_plans_edits_without_conflicts(client, data):
     view = _view(client, data)
     text = view["text"].replace("class FlexibleName", "class FlexName")
@@ -472,3 +496,17 @@ def test_request_without_base_plans_edits_without_conflicts(client, data):
     summaries = [i["summary"] for i in plan["items"]]
     assert any(s.startswith("~ rename FlexibleName → FlexName") for s in summaries)
     assert any(s.startswith("+ Store.extra_note") for s in summaries)
+
+
+def test_conflict_item_taken_as_the_models_is_no_conflict(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"].replace("class Store(Struct):\n", "class Store(Struct):\n    extra_note: string\n", 1)
+    store = next(i for i in client.get(f"{API}/tree", params={"parent": data}).json() if i["name"] == "Store")
+    client.post(f"{API}/ops", json={"op": "add_attribute", "args": {"el": store["guid"], "name": "sneaky"}})
+    body = {"text": text, "base": view["base"], "flips": []}
+    [c] = client.post(_url(data, "/plan"), json=body).json()["conflicts"]
+    lines = text.split("\n")
+    lines[c["user_start_line"] - 1 : c["user_end_line"]] = c["model_text"].split("\n")
+    plan = client.post(_url(data, "/plan"), json={**body, "text": "\n".join(lines)}).json()
+    assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []

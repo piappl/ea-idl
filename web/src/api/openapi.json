@@ -1469,6 +1469,17 @@
             ],
             "title": "Line"
           },
+          "model_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Text"
+          },
           "ops": {
             "items": {
               "additionalProperties": true,
@@ -1491,6 +1502,39 @@
               }
             ],
             "title": "Target"
+          },
+          "user_end_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User End Line"
+          },
+          "user_start_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Start Line"
+          },
+          "user_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Text"
           }
         },
         "required": [

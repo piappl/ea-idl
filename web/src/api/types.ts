@@ -896,6 +896,8 @@ export interface components {
             kind: "create" | "update" | "delete" | "rename" | "place" | "conflict";
             /** Line */
             line: number | null;
+            /** Model Text */
+            model_text?: string | null;
             /** Ops */
             ops: {
                 [key: string]: unknown;
@@ -904,6 +906,12 @@ export interface components {
             summary: string;
             /** Target */
             target: string | null;
+            /** User End Line */
+            user_end_line?: number | null;
+            /** User Start Line */
+            user_start_line?: number | null;
+            /** User Text */
+            user_text?: string | null;
         };
         /** PlanResultOut */
         PlanResultOut: {

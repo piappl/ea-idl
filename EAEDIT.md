@@ -164,7 +164,9 @@ Notes:
   deleted too. The follow-on happens inside the same logged operation, so the log gains no operations. Change files
   are versioned for this by a follow-on level in the header (`Session.follow_ons`, `changefile.follow_on_level`):
   `changefile.save` writes `follow_ons: 2` in every new file. Level 1 files were recorded with these link follow-ons
-  but before the element-rename follow-on above; a file without the key (level 0) was recorded before either,
+  but before the element-rename follow-on above (one exception: files written by the development branch between the
+  rename follow-on and the level change were recorded WITH the rename follow-on yet say level 1, so replayed at level 1
+  they do not follow the rename; that code was never released, so only such branch-built files are affected); a file without the key (level 0) was recorded before either,
   possibly with a manual `delete_connector`, `update_connector` or `reconnect` after the attribute operation. Each
   replays with exactly the rules of its level, so as recorded: at level 0 `delete_attribute` leaves the Association
   as with `keep_association=True` and `update_attribute` touches no connector; at levels 0 and 1 renaming an element
@@ -615,16 +617,19 @@ out changes nothing; a stub line the model does not have is an error.
   old name as text only (no classifier) and the typedefs whose base (`Parent=`/`Implements=`) names it are offered
   as one more item, `retype`, on by default; flipping it leaves them as they are. Attributes typed by classifier
   follow by eaedit's own rename follow-on (see [Operations](#operations)); the rename item says how many and in
-  which packages ("also sets type text of 2 attribute(s) in core.message"). When the session has a focus and any of
-  those packages is outside it, the plan warns "... outside the session focus – widen the focus to include
-  <packages> before applying", since the apply would be refused there.
+  which packages ("also sets type text of 2 attribute(s) in core.message"); attributes the same plan deletes (or
+  whose class it deletes) or retypes are not counted. When the session has a focus, its policy refuses (`package`,
+  `connected`) and any of those packages is outside the focus, the plan warns "... outside the session focus – widen
+  the focus to include <packages> before applying", since the apply would be refused there; under `advisory` and
+  `off` it does not warn.
 - **Stereotype default tags.** A tag that one of the element's stereotypes defines and that is empty is not written
   in the text (EA adds those itself). Removing a tag a stereotype defines leaves it unset on the element (`set_tag`
   with no value) instead of deleting it; any other removed tag is deleted.
 - **Conflicts.** The text carries the model state it was loaded from (`base`: a fingerprint per item, from
   `fingerprints`). A text item equal to its loaded version is not planned, whatever the model did since. An item
   changed in the text whose model item also changed since (or was deleted or renamed since; the notes too) is a
-  conflict: it is planned as nothing and listed. A rename in the text of a class changed in the model since is one
+  conflict: it is planned as nothing and listed (unless the text already reads exactly as the model's item now does:
+  then there is nothing to overwrite, and it is no conflict). A rename in the text of a class changed in the model since is one
   too. Apply runs everything that is not in conflict as one operation and refuses the rest. The text to go on with
   shows the model as it is now, except that each refused item stays as the user wrote it, with its old base, so it
   is refused again until it is edited against the new model.
@@ -639,7 +644,7 @@ package's or diagram's GUID; the token and `X-Eaedit` rules are those of the [Br
 | Route | Does |
 |---|---|
 | `GET` | `{text, base, scope, target, kind_words}`: the text and its fingerprints, from the session's working copy when one is open, and the kind words a class header may name in this model (none without the stereotypes they stand for; the browser's cheat sheet lists them). |
-| `POST .../plan` | Body `{text, base, flips}` (`base` left out: nothing is checked for conflicts, every difference from the model is planned); answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items) and the warnings. Runs nothing. |
+| `POST .../plan` | Body `{text, base, flips}` (`base` left out: nothing is checked for conflicts, every difference from the model is planned); answers `{items, errors, conflicts, warnings}`: the plan items (`kind`, `target`, `summary`, `ops`, `line`, `flip`, `flip_label`), the errors (`line`, `col`, `end_line`, `end_col`, `message`, in the units of a Monaco marker), the conflicts (as items, each also with `model_text`, the model's current text of the refused item or null when it is gone, `user_text`, the item as the text has it, and `user_start_line`/`user_end_line`, the lines it spans in the text) and the warnings. Runs nothing. |
 | `POST .../apply` | Same body; plans again under the lock and runs every item without a conflict as ONE `batch` operation (actor `ui`: one undo, one revert). Needs a session (409 `no session`; the browser opens one on the package). |
 
 The apply answers `{applied, conflicts, outcome, created, text, model_text, base}`: `applied` the plan items that
@@ -811,7 +816,11 @@ diagram's, each in a tab of its own (`<name> · text`).
   another actor, an undo or a reconnect reloads it. Over an edited text the panel only says "model changed; Reload
   to see it"; the edits stay, and Apply reports what changed under them as conflicts.
 - Conflicts are not applied, and the editor keeps the user's text for them (the rest shows the model as it is now);
-  the panel says how many items were not applied and that Reload shows the model's version.
+  the panel says how many items were not applied and that Reload shows the model's version. Each conflict the
+  model still has gets **Compare**: a read-only side-by-side (Monaco's diff editor, in the text chunk) of the model's
+  current version of the item and the text's. **Take model's** there replaces the item's lines in the editor with the
+  model's as one undoable edit (it is offered while the text is as planned); the item then reads as the model and is
+  no longer a conflict.
 - A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. So does
   reloading or closing the page (the browser's own "leave site?" prompt); leaving anyway discards the edits.
 

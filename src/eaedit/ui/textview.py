@@ -9,10 +9,12 @@ from fastapi import APIRouter, Request
 from eaedit.errors import EaeditError
 from eaedit.mcp.workspace import Workspace
 from eaedit.text import (
+    ClassItem,
     PlanItem,
     PlanResult,
     TextError,
     TextModel,
+    TypedefItem,
     batch_ops,
     build_diagram,
     build_package,
@@ -23,7 +25,9 @@ from eaedit.text import (
     plan,
     profile_for,
 )
+from eaedit.text.plan import section_key
 from eaedit.text.profile import class_kind_words
+from eaedit.text.render import item_text
 from eaedit.ui import changes
 from eaedit.ui.app import Refused, with_session
 from eaedit.ui.edit import ACTOR, _emit, _guids, _refused, _session, with_workspace
@@ -53,6 +57,26 @@ def _item(i: PlanItem) -> PlanItemOut:
     )
 
 
+def _compare(item: PlanItemOut, conflict: PlanItem, built: TextModel, edited: TextModel, lines: list[str]) -> None:
+    """Fill ``item`` (a conflict) with the model's current text of the refused item and the user's, with where the
+    user's lines are (up to the next item or section marker of the user's text)."""
+    if conflict.base_key is None or conflict.text_item is None or conflict.text_item.line <= 0:
+        return
+    section_text, _, name = conflict.base_key.rpartition("/")
+    for section in built.sections:
+        if section_key(section.package) == section_text:
+            for current in section.items:
+                if isinstance(current, (ClassItem, TypedefItem)) and current.name == name:
+                    item.model_text = item_text(current)
+    item.user_text = item_text(conflict.text_item)
+    start = conflict.text_item.line
+    marks = [x.line for s in edited.sections for x in (s, *s.items) if x.line > start]
+    end = min(marks, default=len(lines) + 1) - 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    item.user_start_line, item.user_end_line = start, end
+
+
 def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> tuple[PlanResult, TextModel | None]:
     """The plan of ``body.text`` over ``session``, and the parsed text it was made from (its conflicts point into
     it); a text that does not parse is a result carrying only its errors, and no text."""
@@ -64,9 +88,9 @@ def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> tuple[PlanRe
 
 def _focus(session):
     """The packages ``session`` may edit (keys), for the plan's focus warnings; None when its scope is the whole
-    model or not enforced (no session open: the read-only snapshot's)."""
+    model or does not refuse (no session open: the read-only snapshot's; policy ``advisory`` or ``off``)."""
     scope = session.scope
-    if not scope.focus or scope.policy == "off":
+    if not scope.focus or scope.policy not in ("package", "connected"):
         return None
     return scope.focus_packages(session.working)
 
@@ -119,7 +143,17 @@ def get_text(request: Request, model: str, scope: Scope, guid: str) -> TextView:
 @router.post("/plan", response_model=PlanResultOut)
 def plan_text(request: Request, model: str, scope: Scope, guid: str, body: TextPlanRequest) -> PlanResultOut:
     """What the edited text would change; nothing is run."""
-    return with_session(request, model, lambda session: _result(_plan(session, scope, guid, body)[0]))
+
+    def run(session) -> PlanResultOut:
+        result, edited = _plan(session, scope, guid, body)
+        out = _result(result)
+        if result.conflicts and edited is not None:
+            built, lines = _build(session, scope, guid), body.text.split("\n")
+            for item, conflict in zip(out.conflicts, result.conflicts):
+                _compare(item, conflict, built, edited, lines)
+        return out
+
+    return with_session(request, model, run)
 
 
 @router.post(

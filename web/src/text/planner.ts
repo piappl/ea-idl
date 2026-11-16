@@ -132,3 +132,14 @@ export function appliedSummary(applied: number, created: number, scope: TextScop
 /** The notice after an apply that refused `n` conflicting items: their edits stay in the editor. */
 export const conflictNotice = (n: number) =>
   `${n} item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.`;
+
+/** What "Compare" shows for a conflict: the model's current item text and the user's, and the lines of the user's
+ * in the text; none when the model no longer has the item (or it is the notes). */
+export function comparison(
+  item: PlanItem,
+): { model: string; user: string; start: number; end: number } | null {
+  const { model_text, user_text, user_start_line, user_end_line } = item;
+  if (item.kind !== "conflict" || model_text == null || user_text == null) return null;
+  if (user_start_line == null || user_end_line == null) return null;
+  return { model: model_text, user: user_text, start: user_start_line, end: user_end_line };
+}

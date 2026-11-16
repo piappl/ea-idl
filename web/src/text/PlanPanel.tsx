@@ -1,11 +1,13 @@
 import { CHEAT_FOOTER, CHEAT_TITLE, cheatRows } from "./cheatsheet";
-import { flipAction, itemClass, type PlanItem, type Shown } from "./planner";
+import { comparison, flipAction, itemClass, type PlanItem, type Shown } from "./planner";
 
 export type PlanPanelProps = {
   shown: Shown;
   onFlip: (id: string) => void;
   onApply: () => void;
   onReload: () => void;
+  /** Open the side-by-side of a refused item with the model's current version. */
+  onCompare: (item: PlanItem) => void;
   /** An apply or reload is running. */
   busy: boolean;
   /** What Apply needs is known (for a diagram text: the package a session opens on). */
@@ -47,6 +49,7 @@ export function PlanPanel({
   onFlip,
   onApply,
   onReload,
+  onCompare,
   busy,
   ready,
   summary,
@@ -109,6 +112,16 @@ export function PlanPanel({
             {shown.conflicts.map((c) => (
               <div key={`${c.target}:${c.summary}`} className="pi err">
                 {c.summary}
+                {comparison(c) && (
+                  <button
+                    type="button"
+                    className="small flip"
+                    title="Compare the model's version with yours"
+                    onClick={() => onCompare(c)}
+                  >
+                    Compare
+                  </button>
+                )}
               </div>
             ))}
           </div>

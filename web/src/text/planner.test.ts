@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appliedSummary,
+  comparison,
   conflictNotice,
   createPlanner,
   flipAction,
@@ -174,5 +175,40 @@ describe("plan display", () => {
     expect(conflictNotice(2)).toBe(
       "2 item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.",
     );
+  });
+});
+
+describe("comparison", () => {
+  const base = {
+    kind: "conflict" as const,
+    target: "{T}",
+    summary: "! Store",
+    ops: [],
+    line: 3,
+  };
+  it("is the model's and the user's text with the user's lines, for a conflict that has them", () => {
+    expect(
+      comparison({
+        ...base,
+        model_text: "m",
+        user_text: "u",
+        user_start_line: 3,
+        user_end_line: 6,
+      }),
+    ).toEqual({ model: "m", user: "u", start: 3, end: 6 });
+  });
+  it("is none without the model's text, or for an item that is not a conflict", () => {
+    expect(comparison({ ...base, model_text: null, user_text: "u" })).toBeNull();
+    expect(comparison({ ...base })).toBeNull();
+    expect(
+      comparison({
+        ...base,
+        kind: "update",
+        model_text: "m",
+        user_text: "u",
+        user_start_line: 1,
+        user_end_line: 1,
+      }),
+    ).toBeNull();
   });
 });

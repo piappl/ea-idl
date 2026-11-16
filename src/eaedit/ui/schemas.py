@@ -458,6 +458,14 @@ class PlanItemOut(BaseModel):
     #: What sending ``flip`` back does ("as delete + add", "as new class (old stays)", "as rename", "turn off",
     #: "turn on"), for the button offering it; None without a flip.
     flip_label: str | None = None
+    #: For a conflict (in a plan): the model's current text of the refused item, as the text view renders it; None
+    #: when the model no longer has it, and for the notes.
+    model_text: str | None = None
+    #: For such a conflict: the item as the user's text has it (re-rendered), and the 1-based lines it spans in
+    #: that text (``user_end_line`` inclusive, trailing blank lines left out), for "take the model's".
+    user_text: str | None = None
+    user_start_line: int | None = None
+    user_end_line: int | None = None
 
 
 class PlanResultOut(BaseModel):

@@ -331,6 +331,8 @@ class _Planner:
         self.gone: set[str] = set()
         #: Elements the plan creates or renames, by their new name.
         self.pending: dict[str, list[_Target]] = {}
+        #: Rename items awaiting their follow-on note, which needs the rest of the plan (see ``note_followed``).
+        self.renames: list[tuple[PlanItem, _Pair]] = []
         self._sections: dict[str, list[Key]] | None = None
         self._shown: set[Key] | None = None
         self._type_texts: set[str] | None = None
@@ -464,6 +466,8 @@ class _Planner:
                 self.update(what)
             else:
                 self.create(what)
+        for item, pair in self.renames:
+            self.note_followed(item, pair)
         for pair in pairs:
             if pair.renamed:
                 self.retype_by_name(pair)
@@ -549,7 +553,8 @@ class _Planner:
             if type(current) is not type(item):
                 what = "typedef" if isinstance(current, TypedefItem) else "class"
                 self.error(item.line, f"{item.name} is a {what} in the model: delete it and declare it again")
-            elif self.changed_in_model(group, current):
+            elif self.changed_in_model(group, current) and item_text(item) != item_text(current):
+                # (a text that already reads as the model now does is no conflict: there is nothing to overwrite)
                 self.conflict(group, item.name, current.guid, item.line, item)
             else:
                 pairs.append(_Pair(item, current, group))
@@ -752,13 +757,6 @@ class _Planner:
         g = m.guid
         if pair.renamed:
             summary = f"~ rename {m.name} → {t.name}"
-            followed = self.rename_followed(g, t.name)
-            if followed:
-                packages = {self.names.package_of(owner) for owner in followed}
-                listed = ", ".join(sorted(self.names.section(p) for p in packages))
-                summary += f" — also sets type text of {len(followed)} attribute(s) in {listed}"
-                what = f"rename {m.name} → {t.name} also sets type text of attributes"
-                self.outside_focus(packages, t.line, what)
             self.add(
                 "rename",
                 g,
@@ -769,6 +767,7 @@ class _Planner:
                 early=1,
                 flip_label=FLIP_NEW_CLASS,
             )
+            self.renames.append((self.items[-1], pair))
         elif item_text(t) == item_text(m):
             return
         name = t.name
@@ -805,19 +804,50 @@ class _Planner:
         if isinstance(t, ClassItem):
             self.members(t, m, g, group.package)
 
+    def note_followed(self, item: PlanItem, pair: _Pair) -> None:
+        """Say on rename ``item`` which attributes the rename follows into, and warn where that leaves the focus.
+        Done after the whole plan is made: the attributes the plan itself deletes or retypes do not count."""
+        followed = self.rename_followed(pair.model.guid, pair.text.name)
+        if not followed:
+            return
+        packages = {self.names.package_of(owner) for owner in followed}
+        listed = ", ".join(sorted(self.names.section(p) for p in packages))
+        item.summary += f" — also sets type text of {len(followed)} attribute(s) in {listed}"
+        what = f"rename {pair.model.name} → {pair.text.name} also sets type text of attributes"
+        self.outside_focus(packages, pair.text.line, what)
+
+    def handled(self) -> tuple[set[str], set[str]]:
+        """``(attributes, elements)`` the plan so far deletes or retypes (``update_attribute`` with a type), and
+        the elements it deletes or gives new ``genlinks``."""
+        attributes = {
+            op["args"]["attr"]
+            for item in self.items
+            for op in item.ops
+            if op["op"] == "delete_attribute" or (op["op"] == "update_attribute" and "type" in op["args"])
+        }
+        elements = {
+            op["args"]["el"]
+            for item in self.items
+            for op in item.ops
+            if op["op"] == "delete_element" or (op["op"] == "update_element" and "genlinks" in op["args"])
+        }
+        return attributes, elements
+
     def rename_followed(self, guid: str, name: str) -> list[Record]:
         """The owners of the attributes eaedit's rename follow-on retypes when element ``guid`` is renamed to
-        ``name``, one per attribute: those typed by it (classifier) whose type text is not ``name`` already. None
-        below follow-on level 2, where a rename does not follow."""
+        ``name``, one per attribute: those typed by it (classifier) whose type text is not ``name`` already and
+        that the plan does not delete (with their class) or retype itself. None below follow-on level 2, where a
+        rename does not follow."""
         if self.session.follow_ons < 2:
             return []
         me = Ref("t_object", self.record_of(guid).key)
+        attributes, elements = self.handled()
         owners = []
         for attribute in self.session.working.records("t_attribute"):
             values = attribute.values
             if values.get("attr_classifier") == me and values.get("attr_type") != name:
                 owner = self.b.element(values.get("attr_object_id"))
-                if owner is not None:
+                if owner is not None and guid_of(attribute) not in attributes and guid_of(owner) not in elements:
                     owners.append(owner)
         return owners
 
@@ -1106,18 +1136,7 @@ class _Planner:
         Attributes the same plan already retypes or deletes are left to that."""
         old, new, guid = pair.model.name, pair.text.name, pair.model.guid
         element = self.record_of(guid)
-        handled = {
-            op["args"]["attr"]
-            for item in self.items
-            for op in item.ops
-            if op["op"] == "delete_attribute" or (op["op"] == "update_attribute" and "type" in op["args"])
-        }
-        handled |= {
-            op["args"]["el"]
-            for item in self.items
-            for op in item.ops
-            if op["op"] == "delete_element" or (op["op"] == "update_element" and "genlinks" in op["args"])
-        }
+        handled = set().union(*self.handled())
         named = [r for r in self.index.elements_by_name.get(old, []) if r.values.get("attr_object_type") in CLASSIFIERS]
 
         def names_it(package: Key | None) -> bool:

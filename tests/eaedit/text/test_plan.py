@@ -306,6 +306,25 @@ def test_class_rename_keeps_identity_and_references(s):
     assert s.working.get("t_object", element(s, f"{CORE_DATA}::Flex").key) is not None
 
 
+@pytest.mark.parametrize("change", ["delete", "retype"])
+def test_rename_follow_on_does_not_count_attributes_the_plan_deletes_or_retypes(s, change):
+    flex = guid_of(element(s, f"{CORE_DATA}::FlexibleName"))
+    s.run("add_attribute", el=guid_of(element(s, f"{CORE_DATA}::Store")), name="flexy", type=flex)
+    old = text_of(s, "package", CORE_DATA)
+    assert "flexy: FlexibleName\n" in old
+    new = old.replace("class FlexibleName(Struct):", "class Flex(Struct):")
+    new = new.replace("    flexy: FlexibleName\n", "" if change == "delete" else "    flexy: string\n")
+    result = planned(s, "package", CORE_DATA, new)
+    (rename,) = [i for i in result.items if i.kind == "rename"]
+    # DataMessage.values (core.message) still follows; Store.flexy (core.data) is left to the plan's own change
+    assert rename.summary == "~ rename FlexibleName → Flex — also sets type text of 1 attribute(s) in core.message"
+    # and when nothing is left for the rename to follow into, there is no note at all
+    s.run("delete_attribute", attr=guid_of(attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")))
+    result = planned(s, "package", CORE_DATA, new)
+    (rename,) = [i for i in result.items if i.kind == "rename"]
+    assert rename.summary == "~ rename FlexibleName → Flex"
+
+
 def test_rename_and_retype_to_the_new_name_in_one_text(s):
     old = text_of(s, "package", CORE_DATA)
     new = old.replace("class FlexibleName(Struct):", "class Flex(Struct):").replace(

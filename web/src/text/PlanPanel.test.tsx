@@ -15,6 +15,7 @@ const props = (extra: Partial<PlanPanelProps> = {}): PlanPanelProps => ({
   onFlip: () => {},
   onApply: () => {},
   onReload: () => {},
+  onCompare: () => {},
   busy: false,
   ready: true,
   summary: null,
@@ -69,6 +70,27 @@ describe("PlanPanel", () => {
     expect(out).toContain("changed in the model since you opened the text");
     expect(out).toContain('class="plan stale"');
     expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Apply/);
+  });
+
+  it("offers Compare on a conflict whose model text is known, and not on one without", () => {
+    const withText: PlanItem = {
+      ...item("conflict", "! Store changed in the model since the text was loaded"),
+      model_text: "class Store(Struct):\n    a: long",
+      user_text: "class Store(Struct):\n    b: long",
+      user_start_line: 4,
+      user_end_line: 5,
+    };
+    const gone = item("conflict", "! Gone changed in the model since the text was loaded");
+    const shown = {
+      items: [],
+      conflicts: [withText, gone],
+      errors: [],
+      warnings: [],
+      stale: false,
+    };
+    const out = html(props({ shown }));
+    expect(out.match(/>Compare<\/button>/g)).toHaveLength(1);
+    expect(out).toMatch(/Store changed in the model since the text was loaded<button[^>]*>Compare/);
   });
 
   it("says when there is nothing to change, and shows the summary and notices", () => {

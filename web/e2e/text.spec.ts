@@ -351,3 +351,46 @@ test("a diagram's text opens from its tab", async ({ page }) => {
   await expect(page.locator(".textview .view-lines")).toContainText("# %% core.data");
   await expect(panel(page)).toContainText("No changes.");
 });
+
+test("compare a refused item with the model's, take the model's, undo", async ({ page }) => {
+  const open = await page.request.post(`${API}/session?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { focus: [], policy: "connected" },
+  });
+  expect(open.ok()).toBe(true);
+  await openDataText(page);
+  await cursorAfter(page, "class Store(Struct):");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("extra: long");
+  await expect(panel(page).locator(".pi.add", { hasText: "+ Store.extra: long" })).toBeVisible();
+  // meanwhile an agent changes Store
+  const op = await page.request.post(`${API}/ops?token=${TOKEN}`, {
+    headers: WRITE,
+    data: { op: "add_attribute", args: { el: STORE, name: "agent_attr", type: "long" } },
+  });
+  expect(op.ok(), await op.text()).toBe(true);
+  const conflicts = panel(page).locator(".conflicts");
+  await expect(conflicts).toContainText("changed in the model since you opened the text");
+  await conflicts.getByRole("button", { name: "Compare" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compare with the model" });
+  await expect(dialog).toBeVisible();
+  // a diff editor: the model's text on the left, the user's on the right
+  await expect(dialog.locator(".monaco-diff-editor")).toBeVisible();
+  await expect(dialog.locator(".editor.original .view-lines")).toContainText("agent_attr");
+  await expect(dialog.locator(".editor.original .view-lines")).not.toContainText("extra: long");
+  await expect(dialog.locator(".editor.modified .view-lines")).toContainText("extra: long");
+  await expect(dialog.locator(".editor.modified .view-lines")).not.toContainText("agent_attr");
+  await dialog.getByRole("button", { name: "Take model's" }).click();
+  await expect(dialog).toHaveCount(0);
+  const lines = page.locator(".textview .view-lines");
+  await expect(lines).toContainText("agent_attr");
+  await expect(lines).not.toContainText("extra: long");
+  // the text now reads as the model: nothing is refused, nothing to apply
+  await expect(conflicts).toHaveCount(0);
+  await expect(panel(page)).toContainText("No changes.");
+  // an undoable edit
+  await editor(page).locator(".view-line", { hasText: "agent_attr" }).first().click();
+  await page.keyboard.press("Control+z");
+  await expect(lines).toContainText("extra: long");
+  await expect(conflicts).toContainText("Store");
+});

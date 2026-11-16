@@ -13,14 +13,17 @@ import {
 } from "../api/edit";
 import { messageOf, noteRefusedOpen } from "../panels/fields";
 import { textKey, useUi } from "../state";
+import { CompareDialog } from "./CompareDialog";
 import { toMarkers } from "./markers";
 import { type Monaco, monaco } from "./monaco";
 import { PlanPanel } from "./PlanPanel";
 import {
   appliedSummary,
+  comparison,
   conflictNotice,
   createPlanner,
   EMPTY,
+  type PlanItem,
   type PlanRequest,
   type PlanResult,
   type Shown,
@@ -74,6 +77,8 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
   const [applyWarnings, setApplyWarnings] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** The refused item being compared, and what the plan was made for (its lines are valid for that text only). */
+  const [comparing, setComparing] = useState<{ item: PlanItem; for: string } | null>(null);
   const dirty = loaded !== null && value !== loaded.text;
 
   // the tab shows the edited mark, and closing it (or switching models) asks first
@@ -121,6 +126,22 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     editor.executeEdits(OWNER, [{ range: m.getFullModelRange(), text }]);
     editor.pushUndoStop();
   }, []);
+
+  /** Replace the user's lines of the compared item with the model's: one undoable edit. */
+  const takeModels = useCallback(() => {
+    const editor = editorRef.current;
+    const m = editor?.getModel();
+    const c = comparing ? comparison(comparing.item) : null;
+    if (!editor || !m || !comparing || !c) return;
+    if (comparing.for !== planned({ text: m.getValue(), flips })) return;
+    if (c.start < 1 || c.end < c.start || c.end > m.getLineCount()) return;
+    editor.pushUndoStop();
+    editor.executeEdits(OWNER, [
+      { range: new monaco.Range(c.start, 1, c.end, m.getLineMaxColumn(c.end)), text: c.model },
+    ]);
+    editor.pushUndoStop();
+    setComparing(null);
+  }, [comparing, flips]);
 
   /** Show `view` in the editor as the new base: edits, flips and the plan go. */
   const load = useCallback(
@@ -305,11 +326,22 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
           />
         )}
       </div>
+      {comparing && comparison(comparing.item) && (
+        <CompareDialog
+          title={comparing.item.summary}
+          model={comparison(comparing.item)?.model ?? ""}
+          user={comparison(comparing.item)?.user ?? ""}
+          outdated={comparing.for !== planned({ text: value, flips })}
+          onTake={takeModels}
+          onClose={() => setComparing(null)}
+        />
+      )}
       <PlanPanel
         shown={shown}
         onFlip={(id) => setFlips((f) => toggleFlip(f, id))}
         onApply={() => void apply()}
         onReload={() => void reload()}
+        onCompare={(item) => plannedFor !== null && setComparing({ item, for: plannedFor })}
         busy={busy}
         ready={ready}
         summary={summary}
