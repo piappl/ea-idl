@@ -285,8 +285,8 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review, 
         if (exc.name or "").split(".")[0] not in ("uvicorn", "fastapi", "starlette", "sse_starlette"):
             raise
         raise click.ClickException("the UI needs the ui extra: pip install 'eaidl[ui]'") from None
-    mcp = not no_mcp and not review
-    if mcp:
+    serve_mcp = not no_mcp and not review
+    if serve_mcp:
         try:
             import mcp.server  # noqa: F401
         except ModuleNotFoundError as exc:
@@ -325,7 +325,7 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review, 
     click.echo(f"http://{shown}:{port}/?token={token}" + (" (read-only)" if review else ""))
     if not review:  # with --review the one link is read-only already
         click.echo(f"review link (read-only): http://{shown}:{port}/?token={review_token}")
-    if mcp:
+    if serve_mcp:
         click.echo(f"MCP (streamable HTTP): http://{shown}:{port}/mcp  (Authorization: Bearer {token})")
     if _loopback(host):
         click.echo("  only reachable from this machine; serve with --host 0.0.0.0 to share it")
@@ -337,7 +337,7 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author, review, 
             )
     try:
         app = create_app(
-            models, token, review_token=review_token, review_only=bool(review), mcp=mcp, hosts=[host, url_host]
+            models, token, review_token=review_token, review_only=bool(review), mcp=serve_mcp, hosts=[host, url_host]
         )
     except ValueError as exc:
         raise click.ClickException(f"EAEDIT_UI_REVIEW_TOKEN: {exc}") from None

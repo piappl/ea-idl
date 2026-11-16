@@ -204,7 +204,11 @@ def create_app(
             if _valid(given, review_token):
                 return JSONResponse({"detail": READ_ONLY}, status_code=403)
             if not _valid(given, token):
-                return JSONResponse({"detail": "missing or wrong bearer token"}, status_code=401)
+                return JSONResponse(
+                    {"detail": "missing or wrong bearer token"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
             return await call_next(request)
         given = request.query_params.get("token")
         via_query = next((role for role, (_, t) in roles.items() if _valid(given, t)), None)

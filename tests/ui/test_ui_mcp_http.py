@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import queue
+import shutil
 import socket
 import threading
 import time
@@ -17,6 +18,9 @@ pytest.importorskip("mcp")
 
 import httpx2  # noqa: E402
 from click.testing import CliRunner  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 from mcp.client import Client  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 from mcp_types import Implementation  # noqa: E402
@@ -61,11 +65,11 @@ def _guid(model_copy, name):
 class Listener:
     """The ``change`` events of one SSE stream (opened with ``token``), read into a queue in a background thread."""
 
-    def __init__(self, base: str, token: str = AUTHOR) -> None:
+    def __init__(self, base: str, token: str = AUTHOR, model: str = "nafv4") -> None:
         self.events: queue.Queue = queue.Queue()
         host, port = base.removeprefix("http://").split(":")
         self.sock = socket.create_connection((host, int(port)), timeout=30)
-        request = f"GET {API}/events?token={token} HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n"
+        request = f"GET /api/models/{model}/events?token={token} HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\n\r\n"
         self.sock.sendall(request.encode())
         self.stream = self.sock.makefile("rb")
         self.status = int(self.stream.readline().split()[1])
@@ -220,6 +224,7 @@ def test_mcp_auth(mcp_app):
             assert r.json() == {"detail": "read-only review link"}
             wrong = http.post(url, json=INIT, headers={**MCP_HEADERS, "Authorization": "Bearer nope"})
             assert wrong.status_code == 401
+            assert wrong.headers["www-authenticate"] == "Bearer"
             basic = http.post(url, json=INIT, headers={**MCP_HEADERS, "Authorization": f"Basic {AUTHOR}"})
             assert basic.status_code == 401
             cookie = {"Cookie": f"{mcp_app.state.cookie}={AUTHOR}"}
@@ -245,6 +250,72 @@ def test_mcp_host_check(model_copy):
             for host in ("eaedit.example", "localhost", "127.0.0.1"):
                 r = http.post(f"{base}/mcp", json=INIT, headers={**auth, "Host": f"{host}:{port}"})
                 assert r.status_code == 200, (host, r.status_code, r.text)
+
+
+def test_mcp_origin_check(mcp_app):
+    """A browser page on another site (its Origin) is refused even with the token."""
+    with serve(mcp_app) as base, httpx.Client(timeout=30) as http:
+        auth = {**MCP_HEADERS, "Authorization": f"Bearer {AUTHOR}"}
+        r = http.post(f"{base}/mcp", json=INIT, headers={**auth, "Origin": "http://evil.example"})
+        assert r.status_code == 403
+        local = http.post(f"{base}/mcp", json=INIT, headers={**auth, "Origin": base})
+        assert local.status_code == 200
+
+
+def test_websocket_never_reaches_the_manager(mcp_app, monkeypatch):
+    """The gate is an http middleware: a websocket on /mcp skips it, so the MCP app itself refuses it."""
+    calls = []
+
+    async def handle(self, scope, receive, send):  # pragma: no cover - must not run
+        calls.append(scope)
+
+    monkeypatch.setattr(StreamableHTTPSessionManager, "handle_request", handle)
+    with TestClient(mcp_app) as client:
+        for path in ("/mcp", "/mcp/"):
+            with pytest.raises(WebSocketDisconnect), client.websocket_connect(path) as ws:
+                ws.receive_text()
+    assert calls == []
+
+
+def test_deleted_item_invalidates_everything(mcp_app, model_copy):
+    """An item the call deleted no longer resolves, so its neighbours are unknown: the event names no item (the
+    browser then reloads them all)."""
+    store = _guid(model_copy, STORE)
+    with serve(mcp_app) as base:
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]})]))
+        listener = Listener(base)
+        try:
+            results = _agent(base, [("edit", {"op": "delete_element", "args": {"el": store}})])
+            assert not any(err for err, _ in results), results
+            event = listener.next()
+            assert event["type"] == "op"
+            assert event["touched"] == []
+        finally:
+            listener.close()
+
+
+def test_note_for_a_closed_model(mcp_app, model_copy, tmp_path):
+    """close_model of a model with a session: the hook hears of a model no longer registered, and emits."""
+    (tmp_path / "o").mkdir()
+    other = tmp_path / "o" / "other.qea"
+    shutil.copy(model_copy, other)
+    mcp_app.state.models.add(Config(model=other), name="other")
+    with serve(mcp_app) as base:
+        listener = Listener(base, token=REVIEWER, model="other")  # an author stream would refuse the close
+        try:
+            results = _agent(
+                base,
+                [("open_session", {"focus": [CORE], "model": "other"}), ("close_model", {"name": "other"})],
+            )
+            assert not any(err for err, _ in results), results
+            assert listener.next()["type"] == "session"  # opened
+            closed = listener.next()
+            assert closed["type"] == "session" and closed["touched"] == []
+        finally:
+            listener.close()
+        assert "other" not in mcp_app.state.models.names()
+        [(err, text)] = _agent(base, [("models", {})])  # the server goes on
+        assert not err, text
 
 
 def test_long_tool_does_not_block_loop(mcp_app, monkeypatch):
@@ -290,6 +361,33 @@ def test_no_mcp_has_no_mount(model_copy):
     models.add(Config(model=model_copy), name="nafv4", default=True)
     app = create_app(models, AUTHOR, review_token=REVIEWER, mcp=False)
     assert not any(getattr(r, "path", None) == "/mcp" for r in app.routes)
+    with TestClient(app) as client:
+        r = client.post("/mcp", json=INIT, headers={**MCP_HEADERS, "Authorization": f"Bearer {AUTHOR}"})
+        assert r.status_code == 404
+
+
+def test_serve_passes_hosts(monkeypatch, tmp_path):
+    """--host and --url-host reach the MCP endpoint's Host check."""
+    import eaedit.ui.app as app_module
+
+    seen = {}
+    real = app_module.create_app
+
+    def recording(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "create_app", recording)
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(app=app))
+    model = tmp_path / "m.qea"
+    model.write_bytes(b"")
+    args = ["serve", str(model), "--host", "0.0.0.0", "--url-host", "box.example"]
+    r = CliRunner().invoke(cli, args)
+    assert r.exit_code == 0, r.output
+    assert seen["mcp"] is True
+    assert set(seen["hosts"]) == {"0.0.0.0", "box.example"}
+    allowed = seen["app"].state.mcp.settings.allowed_hosts
+    assert {"box.example:*", "0.0.0.0:*", "localhost:*", "127.0.0.1:*"} <= set(allowed)
 
 
 def test_serve_prints_mcp_url(monkeypatch, tmp_path):

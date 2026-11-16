@@ -9,6 +9,7 @@ Access is the gate's (``eaedit.ui.app``): the author token as ``Authorization: B
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import AsyncIterator, Iterable
 
 from fastapi import FastAPI
@@ -61,10 +62,9 @@ class McpApp:
 
     @contextlib.asynccontextmanager
     async def lifespan(self) -> AsyncIterator[None]:
-        manager = StreamableHTTPSessionManager(
-            app=self.server._lowlevel_server,  # what MCPServer.streamable_http_app hands its own manager
-            security_settings=self.settings,
-        )
+        # each call makes the server a new session manager (its Starlette app is not used: this app is mounted)
+        self.server.streamable_http_app(transport_security=self.settings)
+        manager: StreamableHTTPSessionManager = self.server.session_manager
         async with manager.run():
             self.manager = manager
             try:
@@ -73,6 +73,11 @@ class McpApp:
                 self.manager = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            # the gate (an http middleware) never sees a websocket: none may reach the manager
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+            return
         if self.manager is None:
             await JSONResponse({"detail": "the MCP endpoint is not running"}, status_code=503)(scope, receive, send)
             return
@@ -95,6 +100,11 @@ class _Mount(Mount):
         return super().matches(scope)
 
 
+def _exists(session, guid: str) -> bool:
+    """Whether ``guid`` names a row of the session's working copy."""
+    return any(session.working.resolve(ref) is not None for ref in session.working.by_guid(guid))
+
+
 def mount_mcp(app: FastAPI, models: Models, hosts: Iterable[str | None] = ()) -> None:
     """Serve the MCP server over ``models`` at ``/mcp`` on ``app`` (made by ``create_app``, whose lock, events and
     lifespan it uses); ``hosts``: the names the server is reached by, for the Host check."""
@@ -105,10 +115,15 @@ def mount_mcp(app: FastAPI, models: Models, hosts: Iterable[str | None] = ()) ->
         touched = note.touched
         if model in models.names():
             workspace = models.get(model)
-            if workspace.session is not None:
-                # the items whose views list the touched ones, as the UI's own events name them (an item the call
-                # deleted no longer resolves: its neighbours are not added)
-                touched = changes.with_neighbours(workspace.session, touched)
+            session = workspace.session
+            if session is not None:
+                if all(_exists(session, guid) for guid in touched):
+                    # the items whose views list the touched ones, as the UI's own events name them
+                    touched = changes.with_neighbours(session, touched)
+                else:
+                    # an item the call deleted (or undid the creation of): its neighbours are no longer known
+                    # here, so the browsers reload every item
+                    touched = []
             if note.type in ("session", "commit", "discard"):
                 state.watcher.forget(model)  # the agent's own commit is not news from the disk
         # A model closed by the call is announced all the same: its browsers learn its session ended.
@@ -117,6 +132,7 @@ def mount_mcp(app: FastAPI, models: Models, hosts: Iterable[str | None] = ()) ->
     def may_end_session(model: str) -> str | None:
         return AWAITING_REVIEW if state.events.author_subscribers(model) > 0 else None
 
+    logging.getLogger("mcp").setLevel(logging.WARNING)  # the SDK logs each request at INFO
     server = build_server(models, lock=state.lock, on_change=on_change, may_end_session=may_end_session)
     mcp = state.mcp = McpApp(server, security(hosts))
     app.router.routes.insert(0, _Mount(PATH, app=mcp, name="mcp"))
