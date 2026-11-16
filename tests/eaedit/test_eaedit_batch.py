@@ -36,7 +36,7 @@ def test_batch_is_one_log_entry_and_one_undo(nafv4_path, qea_copy):
     steps = _hide_all(session)
     assert len(steps) >= 2
     result = session.batch(ops=steps)
-    assert len(result.guid) == len(steps)
+    assert result.guid is None and len(result.results) == len(steps)
     assert [op.name for op in session.log] == ["batch"]
     assert all(r.values["attr_hidden"] == 1 for r in _links(session))
     session.undo()

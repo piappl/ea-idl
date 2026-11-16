@@ -23,7 +23,8 @@ _MODULES = (
 
 
 def operation(name: str):
-    """Register ``fn(session, **kwargs) -> str | None`` (returns the primary GUID touched/created)."""
+    """Register ``fn(session, **kwargs) -> str | None`` (returns the primary GUID touched/created). Only ``batch``
+    returns a list (one entry per operation it ran): ``OpResult.results``, with ``guid`` None."""
 
     def register(fn):
         from eaedit.session import Session  # ops modules load after the session module

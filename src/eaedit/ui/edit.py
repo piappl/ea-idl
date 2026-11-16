@@ -102,6 +102,7 @@ def _info(workspace: Workspace, notice: str | None = None, rejected: str | None 
         stale=workspace.stale(),
         undoable=bool(session.log) and session.log[-1].actor == ACTOR,
         saved=0,
+        session_id=session.session_id,
         follow_ons=session.follow_ons,
         notice=notice,
         rejected=rejected,
@@ -286,7 +287,7 @@ def _refused(session, exc: EaeditError) -> Refused:
 
 def _guids(result) -> list[str]:
     """What the operation returned: its GUID, or a ``batch``'s, one per operation (None ones left out)."""
-    returned = result.guid if isinstance(result.guid, list) else [result.guid]
+    returned = result.results if result.results is not None else [result.guid]
     return [guid for guid in returned if isinstance(guid, str)]
 
 
@@ -309,7 +310,7 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         _emit(request, model, "op", touched)
         return OpOutcome(
             index=len(session.log) - 1,
-            guid=result.guid if isinstance(result.guid, str) else None,
+            guid=result.guid,
             guids=_guids(result),
             warnings=[str(w) for w in result.warnings],
             touched=touched,
@@ -381,6 +382,8 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
 
     def run(workspace: Workspace) -> SessionInfo:
         session = _session(workspace)
+        if body.session_id != session.session_id:
+            raise HTTPException(409, detail="the session is another one now; reload first")
         if not 0 <= index < len(session.log):
             raise HTTPException(404, detail=f"no change {index} (the session has {len(session.log)})")
         op = session.log[index]
@@ -411,6 +414,7 @@ def list_changes(request: Request, model: str) -> list[ChangeEntry]:
             ChangeEntry(
                 index=index,
                 serial=op.serial,
+                session_id=session.session_id,
                 op=op.name,
                 summary=changes.summary(session, op),
                 actor=op.actor,

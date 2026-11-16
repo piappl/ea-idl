@@ -280,6 +280,8 @@ class Workspace:
         ops = self.saved_ops()
         # A working file written before linked associations followed their attributes keeps its old behaviour.
         session.follow_ons = changefile.has_follow_ons(self.working_file)
+        # the saved session's id stays its own (a file written before ids gets the fresh one, saved right after)
+        session.session_id = changefile.session_id(self.working_file) or session.session_id
         kept, failure = _replay(session, ops)
         # past every serial the saved session handed out (an undone operation's too): none is ever given again
         session.next_serial = max(session.next_serial, changefile.next_serial(self.working_file))

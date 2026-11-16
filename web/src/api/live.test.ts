@@ -61,9 +61,9 @@ describe("keysFor", () => {
 describe("revert", () => {
   it("posts to the change's revert route, naming the change as listed", async () => {
     const calls = mockFetch([[200, { open: true }]]);
-    await revert("m", { index: 3, serial: 7 });
+    await revert("m", { index: 3, serial: 7, session_id: "ab12" });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/models/m/ops/3/revert"]);
-    expect(calls[0].body).toEqual({ serial: 7 });
+    expect(calls[0].body).toEqual({ serial: 7, session_id: "ab12" });
   });
 });
 

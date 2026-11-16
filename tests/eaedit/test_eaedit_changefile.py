@@ -6,7 +6,7 @@ import yaml
 
 from eacore.report import to_json
 from eaedit import InvalidOperationError, LoggedOp, Session
-from eaedit.changefile import header, load, replay, save
+from eaedit.changefile import header, load, replay, save, session_id
 
 FIXED = datetime(2026, 1, 2, 3, 4, 5)
 PKG = "Model::core::message::Gadgets"
@@ -235,6 +235,7 @@ def test_extra_keys_are_kept_beside_the_log(nafv4_path, qea_copy, tmp_path):
         "author": "tester",
         "follow_ons": 1,  # new files say they were recorded with the attribute-link follow-on rules
         "next_serial": 2,
+        "session_id": session.session_id,
         "focus": ["{X}"],
         "policy": "advisory",
     }
@@ -296,3 +297,23 @@ def test_changefile_without_serials_numbers_them_in_order(tmp_path):
     op = "- op: create_element\n  at: '2026-01-02 03:04:05'\n  args: {package: 'Model::core::message', name: Old}\n"
     changes_file.write_text("eaedit: 1\nops:\n" + op * 3)
     assert [o.serial for o in load(changes_file)] == [1, 2, 3]
+
+
+def test_changefile_with_duplicate_serials_is_refused(tmp_path):
+    changes_file = tmp_path / "dup.yaml"
+    op = "- op: create_element\n  serial: 2\n  at: '2026-01-02 03:04:05'\n  args: {package: 'Model::core::message', name: X}\n"
+    changes_file.write_text("eaedit: 1\nops:\n" + op * 2)
+    with pytest.raises(InvalidOperationError, match="operation 2 is malformed: serial 2 is used twice"):
+        load(changes_file)
+
+
+def test_session_id_round_trips_and_is_new_per_session(nafv4_path, qea_copy, tmp_path):
+    a = Session.open(qea_copy(nafv4_path, "a.qea"))
+    b = Session.open(qea_copy(nafv4_path, "b.qea"))
+    assert a.session_id and a.session_id != b.session_id
+    changes_file = tmp_path / "changes.yaml"
+    save(a, changes_file)
+    assert yaml.safe_load(changes_file.read_text())["session_id"] == a.session_id
+    assert session_id(changes_file) == a.session_id
+    changes_file.write_text("eaedit: 1\nops: []\n")
+    assert session_id(changes_file) is None

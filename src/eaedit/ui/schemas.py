@@ -248,6 +248,8 @@ class SessionInfo(BaseModel):
     #: With no session open: operations saved in the working file (a session from before a restart), which the
     #: browser offers to resume or discard. 0 when a session is open.
     saved: int
+    #: The open session's id (``ChangeEntry.session_id``); None with no session open.
+    session_id: str | None = None
     #: The session runs the attribute-link follow-on rules; false for one resumed from an older change file.
     follow_ons: bool = True
     #: Only in the answer to an open: a resume that stopped at a failing operation says so here.
@@ -317,6 +319,9 @@ class RevertRequest(BaseModel):
     back another. A serial is never given to another change of the session, not across a resume either."""
 
     serial: int
+    #: The session the caller listed it in (``ChangeEntry.session_id``): a serial counts only in that one; a
+    #: commit or discard ends it, and the next session numbers from 1 again. Another session: 409.
+    session_id: str
 
 
 class OpPreview(BaseModel):
@@ -338,6 +343,8 @@ class ChangeEntry(BaseModel):
     index: int
     #: Names the change for good (``POST ops/{index}/revert`` takes it); never reused in the session.
     serial: int
+    #: The session this change belongs to; ``POST ops/{index}/revert`` takes it along with the serial.
+    session_id: str
     op: str
     summary: str
     actor: str | None

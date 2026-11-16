@@ -30,13 +30,19 @@ export const discard = (model: string, expectedPending?: number) =>
   discardSession(model, expectedPending);
 
 /**
- * Revert a change as `getChanges` listed it, whoever made it, as if it had never run. Its `serial` (never given to
- * another change) goes along, so a list gone stale (another tab undid an earlier change) is a 409 instead of
- * reverting another change. The server answers 400 naming the later change that depends on it (`depends_on`;
- * nothing changes then), 404 for no such change.
+ * Revert a change as `getChanges` listed it, whoever made it, as if it had never run. Its `serial` and `session_id`
+ * go along (a serial counts only in its session), so a list gone stale (another tab undid an earlier change, or a
+ * commit started a new session) is a 409 instead of reverting another change. The server answers 400 naming the
+ * later change that depends on it (`depends_on`; nothing changes then), 404 for no such change.
  */
-export const revert = (model: string, change: Pick<ChangeEntry, "index" | "serial">) =>
-  send<SessionInfo>("POST", `${m(model)}/ops/${change.index}/revert`, { serial: change.serial });
+export const revert = (
+  model: string,
+  change: Pick<ChangeEntry, "index" | "serial" | "session_id">,
+) =>
+  send<SessionInfo>("POST", `${m(model)}/ops/${change.index}/revert`, {
+    serial: change.serial,
+    session_id: change.session_id,
+  });
 
 /** Undo the user's own last edit; the server answers 409 when the last change is not theirs. */
 export const undo = (model: string) => send<OpOutcome>("POST", `${m(model)}/ops/undo`);

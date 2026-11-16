@@ -53,6 +53,7 @@ def test_session_closed_at_start(client):
         "stale": False,
         "undoable": False,
         "saved": 0,
+        "session_id": None,
         "follow_ons": True,
         "notice": None,
         "rejected": None,
@@ -772,20 +773,24 @@ def test_revert_refused_names_the_dependent_change(client, model_copy, monkeypat
 def test_revert_unknown_index_404(client, model_copy):
     _open(client)
     _rename(client, _guid(model_copy, STORE), "Shop")
-    r = client.post(f"{API}/ops/1/revert", json={"serial": 1})
+    r = client.post(f"{API}/ops/1/revert", json={"serial": 1, "session_id": _sid(client)})
     assert r.status_code == 404
     assert "no change 1" in r.json()["detail"]
 
 
 def test_revert_without_session_409(client):
-    r = client.post(f"{API}/ops/0/revert", json={"serial": 1})
+    r = client.post(f"{API}/ops/0/revert", json={"serial": 1, "session_id": "x"})
     assert r.status_code == 409
+
+
+def _sid(client):
+    return client.get(f"{API}/session").json()["session_id"]
 
 
 def _revert(client, index):
     """Revert change ``index`` as the browser does: naming the change it lists there."""
     entry = client.get(f"{API}/changes").json()[index]
-    return client.post(f"{API}/ops/{index}/revert", json={"serial": entry["serial"]})
+    return client.post(f"{API}/ops/{index}/revert", json={"serial": entry["serial"], "session_id": entry["session_id"]})
 
 
 def test_revert_of_a_stale_twin_is_409(client, model_copy, monkeypatch):
@@ -807,11 +812,70 @@ def test_revert_of_a_stale_twin_is_409(client, model_copy, monkeypatch):
     workspace.close()
     _open(client, resume=True)
     working = workspace.working_file.read_text()
-    r = client.post(f"{API}/ops/0/revert", json={"serial": listed[0]["serial"]})
+    r = client.post(f"{API}/ops/0/revert", json={"serial": listed[0]["serial"], "session_id": listed[0]["session_id"]})
     assert r.status_code == 409
     assert "reload first" in r.json()["detail"]
     assert workspace.working_file.read_text() == working
     assert client.get(f"{API}/session").json()["pending"] == 1
+
+
+@pytest.mark.parametrize("ending", ["commit", "discard"])
+def test_stale_revert_across_a_new_session_is_409(client, model_copy, ending):
+    """A tab that listed the old session's change 1 must not revert the new session's first change (serial 1)."""
+    store = _guid(model_copy, STORE)
+    first = _open(client)["session_id"]
+    _rename(client, store, "Shop")
+    stale = client.get(f"{API}/changes").json()[0]
+    assert stale["serial"] == 1 and stale["session_id"] == first
+    end = client.post(f"{API}/session/commit") if ending == "commit" else client.delete(f"{API}/session")
+    assert end.status_code == 200
+    second = _open(client)["session_id"]
+    assert second != first
+    _rename(client, store, "Shed")
+    mine = client.get(f"{API}/changes").json()[0]
+    assert mine["serial"] == 1 and mine["session_id"] == second
+    working = _workspace(client.app).working_file.read_text()
+    r = client.post(f"{API}/ops/0/revert", json={"serial": 1, "session_id": first})
+    assert r.status_code == 409
+    assert _workspace(client.app).working_file.read_text() == working
+    assert client.get(f"{API}/session").json()["pending"] == 1
+    assert _revert(client, 0).status_code == 200
+
+
+def test_session_id_kept_by_resume_refocus_and_revert(client, model_copy):
+    store = _guid(model_copy, STORE)
+    sid = _open(client)["session_id"]
+    _rename(client, store, "Shop")
+    _rename(client, store, "Shed")
+    assert _revert(client, 0).json()["session_id"] == sid
+    assert _open(client, focus=(), policy=None, refocus=True)["session_id"] == sid
+    _workspace(client.app).close()
+    assert _open(client, resume=True)["session_id"] == sid
+    assert [c["session_id"] for c in client.get(f"{API}/changes").json()] == [sid]
+
+
+def test_working_file_without_a_session_id_gets_one_and_keeps_it(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    _rename(client, store, "Shop")
+    workspace = _workspace(client.app)
+    saved = yaml.safe_load(workspace.working_file.read_text())
+    assert isinstance(saved.pop("session_id"), str)
+    workspace.working_file.write_text(yaml.safe_dump(saved, sort_keys=False))
+    workspace.close()
+    sid = _open(client, resume=True)["session_id"]
+    assert sid and yaml.safe_load(workspace.working_file.read_text())["session_id"] == sid
+    workspace.close()
+    assert _open(client, resume=True)["session_id"] == sid
+
+
+def test_batch_op_outcome_lists_every_result(client, model_copy):
+    store = _guid(model_copy, STORE)
+    _open(client)
+    steps = [{"op": "update_element", "args": {"el": store, "name": "A"}}] * 2
+    r = client.post(f"{API}/ops", json={"op": "batch", "args": {"ops": steps}})
+    assert r.status_code == 200, r.text
+    assert r.json()["guid"] is None and r.json()["guids"] == [store, store]
 
 
 def test_revert_of_a_change_that_moved_is_409(client, model_copy, monkeypatch):
@@ -825,7 +889,7 @@ def test_revert_of_a_change_that_moved_is_409(client, model_copy, monkeypatch):
     working = _workspace(client.app).working_file.read_text()
     events = []
     monkeypatch.setattr(client.app.state.events, "emit", lambda *a, **k: events.append(a))
-    r = client.post(f"{API}/ops/1/revert", json={"serial": listed[1]["serial"]})
+    r = client.post(f"{API}/ops/1/revert", json={"serial": listed[1]["serial"], "session_id": listed[1]["session_id"]})
     assert r.status_code == 409
     now = client.get(f"{API}/changes").json()[1]
     assert r.json()["detail"] == f"change 1 is now another one (update_element #{now['serial']}); reload first"

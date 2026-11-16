@@ -176,6 +176,10 @@
             "title": "Serial",
             "type": "integer"
           },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -191,6 +195,7 @@
         "required": [
           "index",
           "serial",
+          "session_id",
           "op",
           "summary",
           "actor",
@@ -1498,10 +1503,15 @@
           "serial": {
             "title": "Serial",
             "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
           }
         },
         "required": [
-          "serial"
+          "serial",
+          "session_id"
         ],
         "title": "RevertRequest",
         "type": "object"
@@ -1589,6 +1599,17 @@
           "saved": {
             "title": "Saved",
             "type": "integer"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           },
           "stale": {
             "title": "Stale",

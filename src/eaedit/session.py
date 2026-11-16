@@ -7,6 +7,7 @@ import enum
 import functools
 import getpass
 import inspect
+import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePath
@@ -47,8 +48,12 @@ REPOSITORY = "(repository)"
 
 @dataclass
 class OpResult:
+    #: The operation's primary GUID (a DUID for ``place``); None when it returns nothing or is a ``batch``.
     guid: str | None
     warnings: list[EditWarning]
+    #: For a ``batch``: what each of its operations returned, in order (None for one that returns nothing);
+    #: None for any other operation.
+    results: list[str | None] | None = None
 
 
 @dataclass
@@ -203,6 +208,9 @@ class Session:
     follow_ons: bool
     #: The serial (``LoggedOp.serial``) the next new operation gets; it only grows.
     next_serial: int
+    #: Names this session among those of the same model file (new for each one a commit or discard ends, kept by
+    #: a resume, a refocus and a revert): a serial means something only with it.
+    session_id: str
 
     def __init__(
         self,
@@ -232,6 +240,7 @@ class Session:
         self._guid_queue: list[str] = []
         self.follow_ons = True
         self.next_serial = 1
+        self.session_id = secrets.token_hex(8)
         #: The serial the next operation keeps instead of a new one (replay of the session's own log seeds it).
         self._queued_serial: int | None = None
         #: the last row id ``new_rid`` handed out, per table (from the records' largest; cleared on commit)
@@ -384,7 +393,7 @@ class Session:
         op = _Running([], set(), [], self.clock(), [])
         self._running = op
         try:
-            guid = fn(self, **kwargs)
+            returned = fn(self, **kwargs)
             self._check_scope(op)
         except BaseException:
             self._rollback(op.journal)
@@ -405,7 +414,9 @@ class Session:
         self._done.append(_Done(op.journal, op.warnings))
         self.warnings.extend(op.warnings)
         self.version += 1
-        return OpResult(guid, list(op.warnings))
+        if isinstance(returned, list):  # a batch: one result per operation
+            return OpResult(None, list(op.warnings), list(returned))
+        return OpResult(returned, list(op.warnings))
 
     def __getattr__(self, name: str):
         # Only reached for missing attributes; touches no instance state, so copy/pickle probes are safe.

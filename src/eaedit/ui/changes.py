@@ -274,7 +274,8 @@ def summary(session, op: LoggedOp) -> str:
     if steps is not None:
         counts: dict[str, int] = {}
         for step in op.args["ops"]:
-            counts[step["op"]] = counts.get(step["op"], 0) + 1
+            name = step.get("op") if isinstance(step.get("op"), str) else "?"
+            counts[name] = counts.get(name, 0) + 1
         return "batch: " + ", ".join(name if n == 1 else f"{name} ×{n}" for name, n in counts.items())
     subject_key, subject = _subject(session, op)
     fields = [k for k in op.args if k != subject_key and k != "guid" and not _is_guid(op.args[k])]

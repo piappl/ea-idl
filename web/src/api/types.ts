@@ -401,6 +401,8 @@ export interface components {
             op: string;
             /** Serial */
             serial: number;
+            /** Session Id */
+            session_id: string;
             /** Summary */
             summary: string;
             /** Touched */
@@ -858,6 +860,8 @@ export interface components {
         RevertRequest: {
             /** Serial */
             serial: number;
+            /** Session Id */
+            session_id: string;
         };
         /**
          * Row
@@ -890,6 +894,8 @@ export interface components {
             rejected?: string | null;
             /** Saved */
             saved: number;
+            /** Session Id */
+            session_id?: string | null;
             /** Stale */
             stale: boolean;
             /** Undoable */
