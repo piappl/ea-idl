@@ -20,6 +20,7 @@ from eaedit.text.names import Names
 from eaedit.text.notation import (
     decode_docstring,
     docstring_lines,
+    TypeRef,
     normal_bounds,
     py_str,
     type_source,
@@ -53,11 +54,11 @@ def lines_of(text: str) -> list[str]:
 def test_struct_header_and_multiplicities(data_text):
     lines = lines_of(data_text)
     assert "class Store(Struct):" in lines
-    assert "    one: Identifier" in lines
-    assert "    sequence_regular: list[Identifier]" in lines
-    assert "    sequence_upper_bound: conlist(Identifier, max_items=5)" in lines
-    assert "    sequence_lower_bound: conlist(Identifier, min_items=1)" in lines
-    assert "    sequence_bound: conlist(Identifier, min_items=1, max_items=5)" in lines
+    assert '    one: "Identifier"' in lines  # unlinked type text a bare name would link
+    assert '    sequence_regular: list["Identifier"]' in lines
+    assert '    sequence_upper_bound: conlist("Identifier", max_items=5)' in lines
+    assert '    sequence_lower_bound: conlist("Identifier", min_items=1)' in lines
+    assert '    sequence_bound: conlist("Identifier", min_items=1, max_items=5)' in lines
 
 
 def test_attribute_order_is_model_order(data_text):
@@ -78,9 +79,9 @@ def test_attribute_order_is_model_order(data_text):
 
 def test_attribute_stereotypes_in_annotated(data_text):
     lines = lines_of(data_text)
-    assert '    optional_one: Annotated[Identifier, stereotype("optional")]' in lines
+    assert '    optional_one: Annotated["Identifier", stereotype("optional")]' in lines
     assert (
-        '    optional_sequence_upper_bound: Annotated[conlist(Identifier, max_items=5), stereotype("optional")]'
+        '    optional_sequence_upper_bound: Annotated[conlist("Identifier", max_items=5), stereotype("optional")]'
         in lines
     )
 
@@ -146,7 +147,7 @@ def test_message_package(session):
 def test_typedef_base_that_is_not_a_name(session):
     lines = lines_of(render_package(session, "Model::core::recursion"))
     assert 'Children = "sequence<Node>"' in lines
-    assert '    children: Annotated[list[Node], stereotype("optional")]' in lines
+    assert '    children: Annotated[list["Node"], stereotype("optional")]' in lines
 
 
 def test_nested_part_is_a_stub_inside_its_class(session):
@@ -184,7 +185,7 @@ def test_text_model_items_and_lines(session):
     assert store.kind_word == "Struct" and store.stereotypes == [] and store.bases == []
     assert store.guid
     one = store.attributes[0]
-    assert (one.name, one.type, one.lower, one.upper) == ("one", "Identifier", "1", "1")
+    assert (one.name, one.type, one.lower, one.upper) == ("one", TypeRef("Identifier", True), "1", "1")
     assert one.guid
     upper = store.attributes[3]
     assert (upper.lower, upper.upper) == ("0", "5")
@@ -194,7 +195,7 @@ def test_text_model_items_and_lines(session):
     assert formatted == text
     lines = lines_of(formatted)
     assert lines[store.line - 1] == "class Store(Struct):"
-    assert lines[one.line - 1] == "    one: Identifier"
+    assert lines[one.line - 1] == '    one: "Identifier"'
     enum = next(i for i in section.items if isinstance(i, ClassItem) and i.name == "MeasurementTypeEnum")
     assert [(lit.name, lit.value) for lit in enum.literals] == [
         ("MeasurementTypeEnum_TEMPERATURE_MEASUREMENT", "1"),
@@ -211,7 +212,7 @@ def test_typedef_items(session):
     by_name = {i.name: i for i in model.sections[0].items}
     ident = by_name["Identifier"]
     assert isinstance(ident, TypedefItem)
-    assert ident.base == "string"
+    assert ident.base == TypeRef("string")
     assert list(ident.tags) == ["pattern_ecma262"]
 
 
@@ -262,9 +263,16 @@ def test_format_synthetic_items():
                     ClassItem(
                         "Thing",
                         kind_word="Struct",
-                        bases=["other.Base"],
+                        bases=[TypeRef("other.Base")],
                         attributes=[
-                            AttrItem("a", "unsigned long", "0", "1", default="7", tags={"default": "d", "k": None}),
+                            AttrItem(
+                                "a",
+                                TypeRef("unsigned long", True),
+                                "0",
+                                "1",
+                                default="7",
+                                tags={"default": "d", "k": None},
+                            ),
                             AttrItem("b", None, "2", "2"),
                         ],
                     ),
@@ -442,7 +450,7 @@ def test_references_through_non_name_packages_use_qualified_strings(nafv4_path):
 def test_unlinked_type_text_equal_to_a_notation_word_is_quoted():
     from eaedit.text import AttrItem, Section, TextModel, format_text
 
-    item = ClassItem("X", attributes=[AttrItem(w, w) for w in ("Annotated", "Field", "conlist", "list")])
+    item = ClassItem("X", attributes=[AttrItem(w, TypeRef(w, True)) for w in ("Annotated", "Field", "conlist", "list")])
     text = format_text(TextModel(None, [Section(None, [item])]))
     assert '    Annotated: "Annotated"' in lines_of(text)
     assert '    list: "list"' in lines_of(text)
@@ -514,9 +522,10 @@ def test_py_str_is_a_python_literal():
 
 
 def test_type_source():
-    assert type_source("long") == "long"
-    assert type_source("L7.Message") == "L7.Message"
-    assert type_source("unsigned long") == '"unsigned long"'
+    assert type_source(TypeRef("long")) == "long"
+    assert type_source(TypeRef("L7.Message")) == "L7.Message"
+    assert type_source(TypeRef("Identifier", True)) == '"Identifier"'
+    assert type_source(TypeRef("unsigned long", True)) == '"unsigned long"'
     assert type_source(None) == '""'
 
 

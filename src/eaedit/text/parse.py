@@ -1,8 +1,9 @@
 """Text -> ``TextModel``: the inverse of ``eaedit.text.render.format_text``. Pure: no session, no name resolution.
 
 The text is read with Python's ``ast`` (statements) and ``tokenize`` (comments: the header, ``# %%`` section markers
-and ``# read-only: ...`` stub lines). References are kept as written (bare, dotted, or a quoted ``::`` qualified
-name), as is raw type text; ``eaedit.text.notation`` says which is which, and the planner resolves them.
+and ``# read-only: ...`` stub lines). Types and bases are kept as written, as ``TypeRef`` (bare, dotted, or quoted:
+a ``::`` qualified name or raw type text); ``eaedit.text.notation`` says which is which; the planner resolves them.
+Comment lines are read as ``notation.one_line`` normalises them, the same way the renderer writes them.
 
 Positions: every ``TextError`` has 1-based lines and 1-based columns counted in UTF-16 code units, the end column
 exclusive, as a Monaco marker takes them. The text is normalised first (a leading BOM dropped, ``\\r\\n`` and ``\\r``
@@ -16,12 +17,14 @@ import ast
 import io
 import re
 import tokenize
+import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
 from eacore.catalogue import TextProfile
 from eaedit.text.notation import (
     ELEMENT_WORDS,
+    NOTATION_NAMES,
     STUB_PREFIX,
     AttrItem,
     ClassItem,
@@ -32,8 +35,11 @@ from eaedit.text.notation import (
     StubItem,
     TextModel,
     TypedefItem,
+    TypeRef,
+    bare_allowed,
     decode_docstring,
     dotted_name,
+    one_line,
     value_text,
 )
 
@@ -66,7 +72,7 @@ NOTHING = "docstring here belongs to nothing"
 OUTSIDE = "indented line outside a class"
 
 _MARKER = re.compile(r"#\s*%%(.*)")
-_READ_ONLY = re.compile(r"#\s*read-only\b\s*:?\s*", re.IGNORECASE)
+_READ_ONLY = re.compile(r"#\s*read-only\s*:\s*", re.IGNORECASE)
 
 
 def _u16(text: str) -> int:
@@ -119,6 +125,8 @@ class _Parser:
         self.source = text.replace("\r\n", "\n").replace("\r", "\n")
         self.lines = self.source.split("\n")
         self.kind_words = set(profile.kind_words)
+        #: Words a type or base may not be written bare (the notation's own, element and kind words).
+        self.reserved = NOTATION_NAMES | frozenset(ELEMENT_WORDS) | frozenset(self.kind_words)
         self.errors: list[TextError] = []
 
     # --- positions ---
@@ -181,6 +189,9 @@ class _Parser:
         end_line = e.end_lineno or line
         end = (e.end_offset or 0) - 1
         message = "use spaces" if isinstance(e, TabError) else e.msg
+        if message.startswith("unterminated triple-quoted"):  # Python marks the opening quote: mark the rest too
+            end_line = len(self.lines) if self.lines[-1] or len(self.lines) == 1 else len(self.lines) - 1
+            end = len(self.lines[end_line - 1])
         self.error(line, start, end_line, end, message)
 
     def check_tabs(self, tree: ast.Module) -> None:
@@ -198,9 +209,13 @@ class _Parser:
         found = []
         try:
             for tok in tokenize.generate_tokens(io.StringIO(self.source).readline):
+                if tok.type == tokenize.NAME and unicodedata.normalize("NFKC", tok.string) != tok.string:
+                    (line, start), (_, end) = tok.start, tok.end
+                    normal = unicodedata.normalize("NFKC", tok.string)
+                    self.error(line, start, line, end, f"write the name as {normal}")
                 if tok.type != tokenize.COMMENT:
                     continue
-                text = tok.string.rstrip()
+                text = one_line(tok.string)
                 if _MARKER.match(text):
                     kind = "marker"
                 elif text.startswith(STUB_PREFIX) and len(text) > len(STUB_PREFIX):
@@ -342,22 +357,24 @@ class _Parser:
             item.base = self.typedef_base(value, unreadable)
         return item
 
-    def typedef_base(self, node: ast.expr, unreadable: _Unreadable) -> str | None:
+    def typedef_base(self, node: ast.expr, unreadable: _Unreadable) -> TypeRef | None:
         if isinstance(node, ast.Constant) and node.value is Ellipsis:
             return None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
+            return TypeRef(node.value, True)
         name = dotted_name(node)
-        if name is None:
+        if name is None or not bare_allowed(name, self.reserved):
             raise unreadable
-        return name
+        return TypeRef(name)
 
     # --- classes ---
 
     def klass(self, node: ast.ClassDef) -> ClassItem:
         item = ClassItem(node.name, line=node.lineno)
-        if node.type_params or node.keywords:
+        if node.type_params:
             raise _Unreadable(node, TOP_LEVEL.format(self.segment(node)))
+        if node.keywords:
+            raise _Unreadable(node.keywords[0], BASE.format(self.segment(node.keywords[0])))
         for decorator in node.decorator_list:
             name = _call_name(decorator)
             if name == "stereotype":
@@ -374,10 +391,10 @@ class _Parser:
                 item.kind_word = name
             elif name in ELEMENT_WORDS or name in self.kind_words:
                 raise _Unreadable(base, f"{name}: a class has one kind")
-            elif name is not None:
-                item.bases.append(name)
+            elif name is not None and bare_allowed(name, self.reserved):
+                item.bases.append(TypeRef(name))
             elif isinstance(base, ast.Constant) and isinstance(base.value, str):
-                item.bases.append(base.value)
+                item.bases.append(TypeRef(base.value, True))
             else:
                 raise _Unreadable(base, BASE.format(self.segment(base)))
         previous: AttrItem | LiteralItem | None = None
@@ -442,7 +459,7 @@ class _Parser:
             item.default = self.value(value)
         return item
 
-    def multiplicity(self, node: ast.expr, annotation: ast.expr) -> tuple[str | None, str, str]:
+    def multiplicity(self, node: ast.expr, annotation: ast.expr) -> tuple[TypeRef | None, str, str]:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if isinstance(node.right, ast.Constant) and node.right.value is None:
                 return self.type_name(node.left, annotation), "0", "1"
@@ -460,14 +477,14 @@ class _Parser:
             return self.type_name(node.args[0], annotation), bounds["min_items"], bounds["max_items"]
         return self.type_name(node, annotation), "1", "1"
 
-    def type_name(self, node: ast.expr, annotation: ast.expr) -> str | None:
-        """A type as written: a (dotted) name, or a string's text; ``""`` is no type."""
+    def type_name(self, node: ast.expr, annotation: ast.expr) -> TypeRef | None:
+        """A type as written: a (dotted) name not reserved, or a string; ``""`` is no type."""
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value or None
+            return TypeRef(node.value, True) if node.value else None
         name = dotted_name(node)
-        if name is None:
+        if name is None or not bare_allowed(name, self.reserved):
             raise _Unreadable(annotation, TYPE.format(self.segment(annotation)))
-        return name
+        return TypeRef(name)
 
     # --- values, tags, stereotypes ---
 
@@ -511,4 +528,8 @@ class _Parser:
 
 def parse(text: str, profile: TextProfile) -> ParseResult:
     """The ``TextModel`` a package or diagram text describes, or the errors that stop it being read."""
-    return _Parser(text, profile).run()
+    try:
+        return _Parser(text, profile).run()
+    except (RecursionError, MemoryError, UnicodeError, ValueError) as e:
+        message = "the text is nested too deeply" if isinstance(e, RecursionError) else f"can't read the text: {e}"
+        return ParseResult(None, [TextError(1, 1, 1, 2, message)])

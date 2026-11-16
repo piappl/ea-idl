@@ -10,6 +10,7 @@ from eaedit.text.notation import (
     StubItem,
     TextModel,
     TypedefItem,
+    TypeRef,
 )
 from eaedit.text.parse import ParseResult, TextError, parse, stub_error
 from eaedit.text.profile import profile_for
@@ -27,6 +28,7 @@ __all__ = [
     "TextError",
     "TextModel",
     "TypedefItem",
+    "TypeRef",
     "build_diagram",
     "build_package",
     "format_text",

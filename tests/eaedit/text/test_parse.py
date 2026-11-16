@@ -17,6 +17,7 @@ from eaedit.text import (
     StubItem,
     TextModel,
     TypedefItem,
+    TypeRef,
     build_diagram,
     build_package,
     format_text,
@@ -101,12 +102,13 @@ def test_plain_class_and_ellipsis():
 def test_bases_bare_dotted_and_qualified():
     item = only('class X(Struct, Base, L7.Message, "Model::core msg::Message"):\n    ...\n')
     assert item.kind_word == "Struct"
-    assert item.bases == ["Base", "L7.Message", "Model::core msg::Message"]
+    assert item.bases == [TypeRef("Base"), TypeRef("L7.Message"), TypeRef("Model::core msg::Message", True)]
+    assert item.bases[2].qualified and not item.bases[2].raw
 
 
 def test_kind_word_not_in_profile_is_a_base():
     model = parse("class X(Struct):\n    ...\n", TextProfile()).model
-    assert model.sections[0].items[0] == ClassItem("X", bases=["Struct"], line=1)
+    assert model.sections[0].items[0] == ClassItem("X", bases=[TypeRef("Struct")], line=1)
 
 
 def test_element_word():
@@ -126,15 +128,15 @@ def test_multiplicities():
         "    f: conlist(T, min_items=1)\n"
         '    g: conlist(T, min_items=2, max_items="n")\n'
     )
-    got = [(a.name, a.type, a.lower, a.upper, a.line) for a in item.attributes]
+    got = [(a.name, a.type.text, a.type.quoted, a.lower, a.upper, a.line) for a in item.attributes]
     assert got == [
-        ("a", "T", "1", "1", 2),
-        ("b", "T", "0", "1", 3),
-        ("c", "T", "0", "*", 4),
-        ("d", "T", "1", "5", 5),
-        ("e", "T", "0", "5", 6),
-        ("f", "T", "1", "*", 7),
-        ("g", "T", "2", "n", 8),
+        ("a", "T", False, "1", "1", 2),
+        ("b", "T", False, "0", "1", 3),
+        ("c", "T", False, "0", "*", 4),
+        ("d", "T", False, "1", "5", 5),
+        ("e", "T", False, "0", "5", 6),
+        ("f", "T", False, "1", "*", 7),
+        ("g", "T", False, "2", "n", 8),
     ]
 
 
@@ -148,12 +150,13 @@ def test_types_dotted_quoted_and_empty():
         '    e: "list"\n'
     )
     assert [a.type for a in item.attributes] == [
-        "core.message.Message",
-        "unsigned long",
-        "Model::core msg::Message",
+        TypeRef("core.message.Message"),
+        TypeRef("unsigned long", True),
+        TypeRef("Model::core msg::Message", True),
         None,
-        "list",
+        TypeRef("list", True),
     ]
+    assert item.attributes[1].type.raw and item.attributes[2].type.qualified
 
 
 def test_attribute_notes_default_and_tags():
@@ -167,18 +170,20 @@ def test_attribute_notes_default_and_tags():
         "    e: long = -1.5\n"
     )
     a, b, c, d, e = item.attributes
-    assert a == AttrItem("a", "long", default="5", notes="the a", line=2)
+    assert a == AttrItem("a", TypeRef("long"), default="5", notes="the a", line=2)
     assert b.default == "Kind_ONE"
     assert c.default == "x y"
     assert d == AttrItem(
-        "d", "unsigned long", "0", "1", "7", {"k": None, "n": "-3", "default": "d", "my tag": ""}, line=6
+        "d", TypeRef("unsigned long", True), "0", "1", "7", {"k": None, "n": "-3", "default": "d", "my tag": ""}, line=6
     )
     assert e.default == "-1.5"
 
 
 def test_attribute_stereotypes():
     item = only('class S:\n    a: Annotated[conlist(Identifier, max_items=5), stereotype("optional", "IDL::x")]\n')
-    assert item.attributes == [AttrItem("a", "Identifier", "0", "5", stereotypes=["optional", "IDL::x"], line=2)]
+    assert item.attributes == [
+        AttrItem("a", TypeRef("Identifier"), "0", "5", stereotypes=["optional", "IDL::x"], line=2)
+    ]
 
 
 def test_typedefs():
@@ -192,17 +197,17 @@ def test_typedefs():
         'Two = Annotated[octet, stereotype("y")]\n'
     )
     assert found == [
-        TypedefItem("Name", "string", line=1),
+        TypedefItem("Name", TypeRef("string"), line=1),
         TypedefItem("Gone", None, line=2),
-        TypedefItem("Children", "sequence<Node>", line=3),
-        TypedefItem("Ref", "core.Name", line=4),
-        TypedefItem("GUID", "string", {"pattern": "[0-9]", "max_items": "3"}, ["x"], "typedef notes", line=5),
-        TypedefItem("Two", "octet", stereotypes=["y"], line=7),
+        TypedefItem("Children", TypeRef("sequence<Node>", True), line=3),
+        TypedefItem("Ref", TypeRef("core.Name"), line=4),
+        TypedefItem("GUID", TypeRef("string"), {"pattern": "[0-9]", "max_items": "3"}, ["x"], "typedef notes", line=5),
+        TypedefItem("Two", TypeRef("octet"), stereotypes=["y"], line=7),
     ]
 
 
 def test_typedef_with_empty_base_text():
-    assert only('X = ""\n') == TypedefItem("X", "", line=1)
+    assert only('X = ""\n') == TypedefItem("X", TypeRef("", True), line=1)
 
 
 def test_class_decorators():
@@ -257,13 +262,13 @@ def test_sections_and_stubs():
                 ClassItem(
                     "Node",
                     kind_word="Struct",
-                    attributes=[AttrItem("id", "Identifier", line=9)],
+                    attributes=[AttrItem("id", TypeRef("Identifier"), line=9)],
                     stubs=[StubItem("# read-only: Part id", line=10)],
                     line=8,
                 ),
             ],
         ),
-        Section("core msg.types", [TypedefItem("Identifier", "string", line=14)]),
+        Section("core msg.types", [TypedefItem("Identifier", TypeRef("string"), line=14)]),
     ]
 
 
@@ -453,13 +458,21 @@ def test_synthetic_model_round_trips():
                     ClassItem(
                         "Thing",
                         kind_word="Struct",
-                        bases=["other.Base", "Model::a b::C"],
+                        bases=[TypeRef("other.Base"), TypeRef("Model::a b::C", True)],
                         stereotypes=["s1", "P::s2"],
                         notes='ends with "quote" and \\ and """ and \r',
                         attributes=[
-                            AttrItem("a", "unsigned long", "0", "1", default="7", tags={"default": "d", "k": None}),
+                            AttrItem(
+                                "a",
+                                TypeRef("unsigned long", True),
+                                "0",
+                                "1",
+                                default="7",
+                                tags={"default": "d", "k": None},
+                            ),
                             AttrItem("b", None, "2", "2", notes="\n\nlead\n  x\n"),
-                            AttrItem("c", "list", "1", "n", stereotypes=["s"]),
+                            AttrItem("c", TypeRef("list", True), "1", "n", stereotypes=["s"]),
+                            AttrItem("d", TypeRef("Identifier", True)),
                         ],
                         stubs=[StubItem("# read-only: Part p")],
                     ),
@@ -533,7 +546,7 @@ def test_second_kind_word():
 
 
 def test_quoted_kind_word_is_a_base():
-    assert only('class S("Struct"):\n    ...\n').bases == ["Struct"]
+    assert only('class S("Struct"):\n    ...\n').bases == [TypeRef("Struct", True)]
 
 
 def test_bad_base_and_stereotype_arguments():
@@ -562,3 +575,102 @@ def test_typedef_notes_once():
 
 def test_empty_docstring_is_no_notes():
     assert only('class S:\n    """"""\n').notes is None
+
+
+# --- review round 1 ---
+
+
+def test_stub_names_with_line_breaks_and_trailing_space_round_trip(nafv4_path):
+    s = Session.open(nafv4_path)
+    try:
+        ix = index_for(s)
+        parts = {e.values["attr_name"]: e for rows in ix.elements_by_name.values() for e in rows}
+        s.run("update_element", el=parts["Asset1"].values["attr_ea_guid"], name="Asset1 ")
+        s.run("update_element", el=parts["Asset2"].values["attr_ea_guid"], name="two\nlines\x01\u2028x")
+        s.run("update_element", el=parts["InteractionFragment1"].values["attr_ea_guid"], name="end \n")
+        profile = profile_for(s)
+        for model in views(s):
+            text = format_text(model)
+            assert parse(text, profile).model == without_guids(model), text
+        lines = format_text(build_package(s, "Model::p2")).split("\n")
+        assert "    # read-only: Part Asset1  «ResourceRole»" in lines
+        assert "    # read-only: Part two lines x «ResourceRole»" in lines
+        assert "# read-only: InteractionFragment end" in format_text(build_package(s, "Model::p6")).split("\n")
+    finally:
+        s.backend.close()
+
+
+def test_comment_text_is_normalised_like_the_renderer():
+    item = only("class R:\n    # read-only: Part A\x0c  \n    ...\n")
+    assert item.stubs[0].text == "# read-only: Part A"
+
+
+@pytest.mark.parametrize("notes", ['x"""', '"""', 'x""""', 'a"""b"', '"', 'x""', "a\u2028b\x85c", '"""\n""""\n"'])
+def test_notes_with_quotes_round_trip(notes):
+    model = TextModel(
+        notes,
+        [
+            Section(
+                None,
+                [
+                    ClassItem("C", notes=notes, attributes=[AttrItem("a", TypeRef("long"), notes=notes)]),
+                    TypedefItem("T", TypeRef("string"), notes=notes),
+                ],
+            )
+        ],
+    )
+    text = format_text(model)
+    assert parse(text, PROFILE).model == model, text
+
+
+def test_bare_reserved_words_are_not_types():
+    for text, col, end in [
+        ("class S:\n    a: list\n", 8, 12),
+        ("class S:\n    a: Struct\n", 8, 14),
+        ("class S:\n    a: Enumeration | None\n", 8, 26),
+        ("class S:\n    a: list[None]\n", 8, 18),
+    ]:
+        err = one_error(text)
+        assert (err.line, err.col, err.end_col) == (2, col, end)
+        assert err.message.startswith("can't read type")
+    assert one_error("X = Field\n").message.startswith('can\'t read typedef "Field"')
+    assert one_error("class S(Annotated):\n    ...\n").message.startswith('can\'t read base "Annotated"')
+    assert only('class S:\n    a: "list"\n').attributes[0].type == TypeRef("list", True)
+
+
+def test_parse_never_raises():
+    for text in ['x = "\x00"\n', "-" * 200000 + "1\n", "X = " + "[" * 5000 + "]" * 5000 + "\n"]:
+        result = parse(text, PROFILE)
+        assert result.model is None and len(result.errors) == 1
+        assert result.errors[0].line == 1
+
+
+def test_only_read_only_colon_comments_are_stubs():
+    model = ok("# read-only stuff explained\nclass S:\n    ...\n")
+    assert model.header == "# read-only stuff explained"
+    assert one_error("# Read-Only : Part X\n").message == "read-only: Part X can't be edited in text"
+
+
+def test_names_python_would_normalise_are_flagged():
+    assert one_error("class ﬁle:\n    ...\n") == TextError(1, 7, 1, 10, "write the name as file")
+    assert one_error("class S:\n    a: ﬁle\n") == TextError(2, 8, 2, 11, "write the name as file")
+
+
+def test_more_error_positions():
+    def at(text):
+        err = one_error(text)
+        return (err.line, err.col, err.end_line, err.end_col, err.message.split(" – ")[0])
+
+    assert at("class S(f(x)):\n    ...\n") == (1, 9, 1, 13, 'can\'t read base "f(x)"')
+    assert at("@stereotype(1)\nclass S:\n    ...\n") == (1, 13, 1, 14, 'can\'t read "1"')
+    assert at("@tags(**x)\nclass S:\n    ...\n") == (1, 7, 1, 10, 'can\'t read "**x"')
+    assert at("class S:\n    a: T = Field(**x)\n") == (2, 18, 2, 21, 'can\'t read "**x"')
+    assert at("class S:\n    a: conlist(T, size=3)\n") == (2, 8, 2, 26, 'can\'t read type "conlist(T, size=3)"')
+    assert at("class S:\n    a: conlist(T, max_items=None)\n") == (2, 29, 2, 33, 'can\'t read value "None"')
+    inside = "X = Annotated[\n    string,\n    {}\n    Field(k=1),\n]\n"
+    assert at(inside.format("# read-only: Part A")) == (3, 5, 3, 24, "read-only line inside a statement")
+    assert at(inside.format("# %% p")) == (3, 5, 3, 11, "section marker inside a statement")
+    assert at("X = Annotated[string, Foo(k=1)]\n") == (1, 5, 1, 32, 'can\'t read typedef "Annotated[string, Foo(k=1)]"')
+    assert at("class S(metaclass=M):\n    ...\n") == (1, 9, 1, 20, 'can\'t read base "metaclass=M"')
+    err = one_error('class S:\n    """open\n    a: T\n')
+    assert (err.line, err.col, err.end_line, err.end_col) == (2, 5, 3, 9)

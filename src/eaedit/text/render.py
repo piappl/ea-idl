@@ -25,11 +25,14 @@ from eaedit.text.notation import (
     StubItem,
     TextModel,
     TypedefItem,
+    TypeRef,
+    bare_allowed,
     docstring_lines,
     is_name,
     multiplicity_source,
     normal_bounds,
     notes_text,
+    one_line,
     py_str,
     type_source,
     value_source,
@@ -123,7 +126,7 @@ class _Builder:
             if len(note) > STUB_NOTE_CHARS:
                 note = note[:STUB_NOTE_CHARS].rstrip() + "…"
             text = f'{kind} "{note}"' if note else kind
-        return StubItem(STUB_PREFIX + text, guid_of(element))
+        return StubItem(one_line(STUB_PREFIX + text), guid_of(element))
 
     def covered(self, element: Record) -> bool:
         values = element.values
@@ -131,6 +134,18 @@ class _Builder:
             return False
         attributes = self.index.attributes_by_owner.get(Ref("t_object", element.key), [])
         return all(is_name(a.values.get("attr_name")) for a in attributes)
+
+    def ref(self, element: Record, package: Key | None) -> TypeRef:
+        """``element`` as a type or base written in ``package``: bare, dotted, or by qualified name."""
+        text = self.names.reference(element, package)
+        if bare_allowed(text, self.names.reserved):
+            return TypeRef(text)
+        return TypeRef(text if "::" in text else self.names.qualified(element), True)
+
+    def raw(self, text: str, package: Key | None) -> TypeRef:
+        """Type text linked to nothing: quoted where written bare it would be read as a reference to an element."""
+        bare = bare_allowed(text, self.names.reserved) and not self.names.resolve(text, package)
+        return TypeRef(text, not bare)
 
     def generalizations(self, element: Record) -> list[Record]:
         me = Ref("t_object", element.key)
@@ -166,7 +181,8 @@ class _Builder:
         if kind_fq in self.profile.typedef_stereotypes and values.get("attr_object_type") == "Class":
             if not attributes and not nested and not bases:
                 found = TYPEDEF_BASE.search(values.get("attr_genlinks") or "")
-                return TypedefItem(name, found.group(1) if found else None, tags, extras, notes, guid=guid_of(element))
+                base = self.raw(found.group(1), package) if found else None
+                return TypedefItem(name, base, tags, extras, notes, guid=guid_of(element))
 
         inherited = kind_fq is not None and any(
             (k := self.kind(self.entries(base))) is not None and k[1] == kind_fq for base in bases
@@ -174,7 +190,7 @@ class _Builder:
         item = ClassItem(
             name,
             kind_word=self.word_of[kind_fq] if kind_fq and not inherited else None,
-            bases=[self.names.reference(base, package) for base in bases],
+            bases=[self.ref(base, package) for base in bases],
             stereotypes=extras,
             tags=tags,
             notes=notes,
@@ -202,11 +218,13 @@ class _Builder:
         type_text = values.get("attr_type")
         classifier = self.element(values.get("attr_classifier"))
         if classifier is not None and type_text and classifier.values.get("attr_name") == type_text:
-            type_text = self.names.reference(classifier, package)
+            type_ref = self.ref(classifier, package)
+        else:
+            type_ref = self.raw(type_text, package) if type_text else None
         lower, upper = normal_bounds(values.get("attr_lowerbound"), values.get("attr_upperbound"))
         return AttrItem(
             values["attr_name"],
-            type_text or None,
+            type_ref,
             lower,
             upper,
             values.get("attr_default") or None,
@@ -230,11 +248,11 @@ class _Builder:
         if implied:
             header += f" ({', '.join(implied)} implied)"
         items: list[Item] = [
-            StubItem(f"{STUB_PREFIX}package {p.values.get('attr_name')}", guid_of(p))
+            StubItem(one_line(f"{STUB_PREFIX}package {p.values.get('attr_name')}"), guid_of(p))
             for p in self.index.children_packages.get(record.key, [])
         ]
         items += [self.item(e, record.key) for e in self.index.elements_by_package.get(record.key, [])]
-        return TextModel(notes, [Section(None, items)], header)
+        return TextModel(notes, [Section(None, items)], one_line(header))
 
     def shown_item(self, element: Record, package: Key | None) -> Item:
         """A diagram's item: a nested element (its parent not shown) is a stub, as in the package text."""
@@ -263,7 +281,7 @@ class _Builder:
         for key in order:
             elements = sorted(by_package[key], key=lambda e: (e.values.get("attr_name") or "", str(e.key)))
             sections.append(Section(self.names.section(key), [self.shown_item(e, key) for e in elements]))
-        header = f"# diagram {record.values.get('attr_name')} in {self.names.section(own_key)}"
+        header = one_line(f"# diagram {record.values.get('attr_name')} in {self.names.section(own_key)}")
         return TextModel(notes_text(record.values.get("attr_notes")), sections, header)
 
 
