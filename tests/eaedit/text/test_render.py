@@ -26,7 +26,7 @@ from eaedit.text.notation import (
     value_source,
     value_text,
 )
-from eaedit.ui.index import index_for
+from eaedit.index import index_for
 
 
 @pytest.fixture(scope="module")
@@ -298,12 +298,39 @@ def test_every_package_and_diagram_is_valid_python(session):
     packages = [p for kids in ix.children_packages.values() for p in kids]
     assert packages
     for p in packages:
-        text = render_package(session, p.values["attr_ea_guid"])
-        ast.parse(text)
-        assert text == render_package(session, p.values["attr_ea_guid"])
+        ast.parse(render_package(session, p.values["attr_ea_guid"]))
     for d in session.working.records("t_diagram"):
-        text = render_diagram(session, d.values["attr_ea_guid"])
-        ast.parse(text)
+        ast.parse(render_diagram(session, d.values["attr_ea_guid"]))
+
+
+def test_every_view_renders_the_same_from_a_fresh_session(session, nafv4_path):
+    other = Session.open(nafv4_path)
+    try:
+        ix = index_for(session)
+        for p in [p for kids in ix.children_packages.values() for p in kids]:
+            guid = p.values["attr_ea_guid"]
+            assert render_package(session, guid) == render_package(other, guid)
+        for d in session.working.records("t_diagram"):
+            guid = d.values["attr_ea_guid"]
+            assert render_diagram(session, guid) == render_diagram(other, guid)
+    finally:
+        other.backend.close()
+
+
+def test_nested_element_without_its_parent_on_a_diagram_is_a_stub(nafv4_path):
+    s = Session.open(nafv4_path)
+    try:
+        ix = index_for(s)
+        node = ix.elements_by_name["Node"][0]
+        (part,) = [p for p in ix.nested_by_parent[node.key] if p.values["attr_name"] == "id"]
+        diagram = "Model::core::recursion::recursion"
+        s.run("place", diagram=diagram, element=part.values["attr_ea_guid"])
+        s.run("remove_from_diagram", diagram=diagram, element=node.values["attr_ea_guid"])
+        lines = lines_of(render_diagram(s, diagram))
+        assert "# read-only: Part id" in lines
+        assert not any(line.startswith("class Node") for line in lines)
+    finally:
+        s.backend.close()
 
 
 # --- profile ---
@@ -376,6 +403,50 @@ def test_names_reference_resolves_back_everywhere(session):
         for package in packages:
             ref = names.reference(element, package)
             assert names.resolve(ref, package) == [element], (element.values["attr_name"], ref)
+
+
+def test_references_through_non_name_packages_use_qualified_strings(nafv4_path):
+    s = Session.open(nafv4_path)
+    try:
+        s.run("update_package", pkg="Model::L7", name="L7 msg")
+        s.run("update_package", pkg="Model::core::message", name="class")
+        ix = index_for(s)
+        names = Names(s, ix)
+        (l7_message,) = [e for e in ix.elements_by_name["Message"] if names.package_path(e)[-1] == "L7 msg"]
+        (core_message,) = [e for e in ix.elements_by_name["Message"] if names.package_path(e)[-1] == "class"]
+        store = ix.elements_by_name["Store"][0]
+        data = store.values["attr_package_id"].key
+        assert names.reference(l7_message, data) == "Model::L7 msg::Message"
+        assert names.reference(core_message, data) == "Model::core::class::Message"
+        assert names.resolve("Model::L7 msg::Message", data) == [l7_message]
+        assert names.resolve("Model::core::class::Message", data) == [core_message]
+
+        s.run(
+            "connect",
+            source=store.values["attr_ea_guid"],
+            target=l7_message.values["attr_ea_guid"],
+            type="Generalization",
+        )
+        s.run("add_attribute", el=store.values["attr_ea_guid"], name="msg", type=core_message.values["attr_ea_guid"])
+        text = render_package(s, "Model::core::data")
+        ast.parse(text)
+        lines = lines_of(text)
+        assert 'class Store(Struct, "Model::L7 msg::Message"):' in lines
+        assert '    msg: "Model::core::class::Message"' in lines
+        ast.parse(render_package(s, "Model::core::class"))
+        ast.parse(render_package(s, "Model::L7 msg"))
+    finally:
+        s.backend.close()
+
+
+def test_unlinked_type_text_equal_to_a_notation_word_is_quoted():
+    from eaedit.text import AttrItem, Section, TextModel, format_text
+
+    item = ClassItem("X", attributes=[AttrItem(w, w) for w in ("Annotated", "Field", "conlist", "list")])
+    text = format_text(TextModel(None, [Section(None, [item])]))
+    assert '    Annotated: "Annotated"' in lines_of(text)
+    assert '    list: "list"' in lines_of(text)
+    ast.parse(text)
 
 
 # --- lexical helpers ---

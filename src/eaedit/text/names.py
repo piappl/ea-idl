@@ -3,6 +3,9 @@
 A bare name means the element of that name in the text's own package (the section's), else the only element of
 that name in the model. A dotted name ``p.q.Name`` means the element called ``Name`` whose package path ends with
 ``p.q``; ``reference`` writes the shortest such path that names exactly one element.
+
+Where such a path would hold a part that is not a Python name (``core msg``, ``class``), the reference is the
+element's EA qualified name instead, ``Model::core msg::Message``, which the text writes as a string.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from eacore.records import Key, Record, Ref
-from eaedit.text.notation import ELEMENT_WORDS, NOTATION_NAMES
+from eaedit.text.notation import ELEMENT_WORDS, NOTATION_NAMES, is_name
 
 
 class Names:
@@ -69,6 +72,8 @@ class Names:
         """How text in ``package`` names ``element``."""
         name = element.values.get("attr_name") or ""
         candidates = self.index.elements_by_name.get(name, [])
+        if not is_name(name):
+            return self.qualified(element)
         if name not in self.reserved:
             local = [c for c in candidates if self.package_of(c) == package]
             if local == [element] or (not local and candidates == [element]):
@@ -77,11 +82,19 @@ class Names:
         for size in range(1, len(path) + 1):
             suffix = path[-size:]
             if [c for c in candidates if self.package_path(c)[-size:] == suffix] == [element]:
-                return ".".join((*suffix, name))
+                return ".".join((*suffix, name)) if all(map(is_name, suffix)) else self.qualified(element)
         return name  # two elements of one name in one package: no path tells them apart
+
+    def qualified(self, element: Record) -> str:
+        """The element's EA qualified name: package path from the model root, then its name."""
+        return "::".join((*self.package_path(element), element.values.get("attr_name") or ""))
 
     def resolve(self, text: str, package: Key | None) -> list[Record]:
         """Elements ``text`` may name from ``package`` (exactly one when it is unambiguous)."""
+        if "::" in text:
+            *path, name = text.split("::")
+            wanted = tuple(path)
+            return [c for c in self.index.elements_by_name.get(name, []) if self.package_path(c) == wanted]
         *prefix, name = text.split(".")
         candidates = self.index.elements_by_name.get(name, [])
         if not prefix:

@@ -2,6 +2,31 @@
 
 Values in a ``TextModel`` are the model's own text (a type name, a tag value, an initial value), never their Python
 spelling; the helpers here turn one into the other and back, so that rendering and parsing are exact inverses.
+
+Types and bases
+---------------
+A bare or dotted name (``Identifier``, ``L7.Message``) is a reference, resolved as ``eaedit.text.names`` says. A
+quoted type or base containing ``::`` (``"Model::core msg::Message"``) is a reference by EA qualified name, written so
+where a dotted path would need a part that is not a Python name. Any other quoted type (``"unsigned long"``,
+``"Annotated"``, ``""``) is raw type text, linked to nothing. An element whose own name is not a Python name is
+listed as a stub, so it is never declared by the text.
+
+Planner invariants
+------------------
+The notation leaves out some model data. When a text item is unchanged, the planner must leave that data as it is
+(counts are from ``tests/data/nafv4.qea``):
+
+- Enum literals: their type, stereotypes, tags and bounds. 8 literals: 6 typed ``int``, 2 untyped; all bounds 1..1;
+  none have stereotypes or tags.
+- An attribute's classifier link while its type text is unchanged; only a changed type text is resolved again. 8 of
+  the 33 attributes are linked; 25 have only type text (e.g. ``Store.one: Identifier``).
+- A typedef base's origin in ``genlinks`` (``Parent=`` in 8 typedefs, ``Implements=`` in 1, ``GUIDBytes``), and the
+  ``genlinks`` of a typedef written in class form (``class X(Typedef):``; none in nafv4).
+- The order of stereotypes and of tags: compare them as sets and dicts. 15 elements have two or more stereotypes
+  (written implied, kind and extras in a fixed order); 3 typedefs have two or more visible tags.
+- Empty against unset values: ``""`` and None read the same in the text for notes and initial values (tag values
+  keep the difference: ``""`` against ``None``). nafv4 stores only None: 34 of 41 attributes and literals have no
+  initial value, 38 of 41 no notes; 38 elements have no notes; 78 tag values are unset.
 """
 
 from __future__ import annotations
@@ -208,8 +233,9 @@ def dotted_name(node: ast.expr) -> str | None:
 
 
 def type_source(text: str | None) -> str:
-    """A type as written: a (dotted) name bare, anything else (``unsigned long``, none at all) as a string."""
-    if is_dotted_name(text):
+    """A type or base as written: a (dotted) name bare; as a string anything else (``unsigned long``, none at all,
+    an EA qualified name ``Model::core msg::Message``) and a name the notation uses itself (``list``, ``Field``)."""
+    if is_dotted_name(text) and text not in NOTATION_NAMES:
         return text
     return py_str(text or "")
 

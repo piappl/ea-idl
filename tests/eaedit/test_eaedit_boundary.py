@@ -42,3 +42,31 @@ def test_eaedit_and_eaidl_do_not_import_each_other():
             if name.split(".")[0] == forbidden and (path.relative_to(SRC).as_posix(), name) not in ALLOWED
         ]
     assert offenders == []
+
+
+#: Modules outside ``eaedit/ui`` that may import it: the CLI starts the server (``eaedit serve``).
+UI_IMPORTERS = {"eaedit/cli.py"}
+
+
+def _ui_imports(path: Path) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names if a.name == "eaedit.ui" or a.name.startswith("eaedit.ui.")]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "eaedit.ui" or node.module.startswith("eaedit.ui."):
+                found.append(node.module)
+            elif node.module == "eaedit" and any(a.name == "ui" for a in node.names):
+                found.append("eaedit.ui")
+    return found
+
+
+def test_only_the_ui_and_its_launcher_import_eaedit_ui():
+    """The read index, queries and text views are eaedit's own; the UI (an optional extra) sits on top of them."""
+    offenders = [
+        f"{path.relative_to(SRC)}: {name}"
+        for path in (SRC / "eaedit").rglob("*.py")
+        if path.relative_to(SRC / "eaedit").parts[0] != "ui" and path.relative_to(SRC).as_posix() not in UI_IMPORTERS
+        for name in _ui_imports(path)
+    ]
+    assert offenders == []

@@ -49,7 +49,8 @@ def _summary(session, record: Record) -> dict:
     }
 
 
-def _tags(session, record: Record, index=None) -> dict[str, Any]:
+def tags_of(session, record: Record, index=None) -> dict[str, Any]:
+    """Tagged values of ``record`` by name, as EA shows them (the first of a duplicated name wins)."""
     owner = package_twin(session, record) if record.table == "t_package" else record
     table, column = tag_table(owner.table)
     ref = Ref(owner.table, owner.key)
@@ -66,7 +67,7 @@ def _tags(session, record: Record, index=None) -> dict[str, Any]:
 
 
 def get(session, identifier: str, index=None) -> dict:
-    """One record as a plain dict. ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces tag and stereotype scans."""
+    """One record as a plain dict. ``index`` (an ``eaedit.index.ReadIndex``) replaces tag and stereotype scans."""
     record = session.working.resolve(session.find(identifier))
     result = _summary(session, record)
     del result["stereotype"]
@@ -86,7 +87,7 @@ def get(session, identifier: str, index=None) -> dict:
         result["owner"] = _plain(session, record.values.get("attr_object_id"))
         result["classifier"] = _plain(session, record.values.get("attr_classifier"))
     result["stereotypes"] = [fq or name for name, fq in stereotype_names(session, record, index)]
-    result["tags"] = _tags(session, record, index)
+    result["tags"] = tags_of(session, record, index)
     return result
 
 
@@ -309,7 +310,7 @@ def type_target(session, attribute: Record, index=None) -> tuple[Record | None, 
 def linked_association(session, attribute: Record, index=None) -> Record | None:
     """The Association from the attribute's owner to its type's element whose target role is the attribute's name.
 
-    ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scans of the object and connector tables.
+    ``index`` (an ``eaedit.index.ReadIndex``) replaces the scans of the object and connector tables.
     """
     owner_ref = attribute.values.get("attr_object_id")
     target, _ = type_target(session, attribute, index)

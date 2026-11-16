@@ -10,7 +10,7 @@ import re
 from eacore.catalogue import AmbiguousStereotype
 from eacore.records import Key, Record, Ref
 from eaedit.ops.common import stereotype_names, stereotype_tags
-from eaedit.ops.query import _tags
+from eaedit.ops.query import tags_of
 from eaedit.resolve import guid_of
 from eaedit.text.names import Names
 from eaedit.text.notation import (
@@ -35,7 +35,7 @@ from eaedit.text.notation import (
     value_source,
 )
 from eaedit.text.profile import matches, profile_for
-from eaedit.ui.index import index_for
+from eaedit.index import index_for
 
 #: How eaidl reads a typedef's aliased type (``load.py``, ``_parse_class_basic_metadata``).
 TYPEDEF_BASE = re.compile(r"(?:Parent|Implements)=(.*?);")
@@ -48,7 +48,7 @@ Entry = tuple[str, str | None]
 def visible_tags(session, record: Record, entries: list[Entry], index) -> dict[str, str | None]:
     """Tags the text writes: all but the empty ones a stereotype of ``record`` defines (EA adds those itself)."""
     defined = stereotype_tags(session, entries)
-    return {k: v for k, v in _tags(session, record, index).items() if v not in (None, "") or k not in defined}
+    return {k: v for k, v in tags_of(session, record, index).items() if v not in (None, "") or k not in defined}
 
 
 class _Builder:
@@ -236,6 +236,13 @@ class _Builder:
         items += [self.item(e, record.key) for e in self.index.elements_by_package.get(record.key, [])]
         return TextModel(notes, [Section(None, items)], header)
 
+    def shown_item(self, element: Record, package: Key | None) -> Item:
+        """A diagram's item: a nested element (its parent not shown) is a stub, as in the package text."""
+        parent = element.values.get("attr_parentid")
+        if isinstance(parent, Ref) and parent.table == "t_object":
+            return self.stub(element)
+        return self.item(element, package)
+
     def diagram(self, identifier: str) -> TextModel:
         record = self.session.working.resolve(self.session.find(identifier, kinds=("diagram",)))
         own = record.values.get("attr_package_id")
@@ -255,7 +262,7 @@ class _Builder:
         sections = []
         for key in order:
             elements = sorted(by_package[key], key=lambda e: (e.values.get("attr_name") or "", str(e.key)))
-            sections.append(Section(self.names.section(key), [self.item(e, key) for e in elements]))
+            sections.append(Section(self.names.section(key), [self.shown_item(e, key) for e in elements]))
         header = f"# diagram {record.values.get('attr_name')} in {self.names.section(own_key)}"
         return TextModel(notes_text(record.values.get("attr_notes")), sections, header)
 
@@ -318,7 +325,7 @@ class _Writer:
             self.add(f"@tags({', '.join(_kwargs(item.tags))})")
         bases = [ELEMENT_WORDS[item.element_type]] if item.element_type in ELEMENT_WORDS else []
         bases += [item.kind_word] if item.kind_word else []
-        bases += item.bases
+        bases += [type_source(base) for base in item.bases]
         item.line = self.add(f"class {item.name}({', '.join(bases)}):" if bases else f"class {item.name}:")
         self.doc(item.notes, "    ")
         for a in item.attributes:

@@ -72,7 +72,7 @@ def _stereotype_xref(session, owner: Record, index=None) -> Record | None:
 def stereotype_entries(session, target: Record, index=None) -> list[Stereotype]:
     """Every stereotype on ``target`` as its ``t_xref`` list holds it, primary first.
 
-    ``index`` (an ``eaedit.ui.index.ReadIndex``) replaces the scan of ``t_xref``.
+    ``index`` (an ``eaedit.index.ReadIndex``) replaces the scan of ``t_xref``.
     """
     owner = _owner(session, target.table, target)
     xref = _stereotype_xref(session, owner, index)
