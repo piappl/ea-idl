@@ -50,6 +50,8 @@ const planned = (body: Pick<PlanRequest, "text" | "flips">) =>
 export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
   const model = useUi((s) => s.model) as string;
   const setTextEdited = useUi((s) => s.setTextEdited);
+  // a reviewer (the read-only review link) reads the text: the editor takes no typing and nothing applies
+  const author = useUi((s) => s.author);
   const qc = useQueryClient();
   const key = textKey(scope, guid);
   const queryKey = useMemo(() => ["text", model, scope, guid], [model, scope, guid]);
@@ -194,7 +196,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
   const focus = scope === "package" ? guid : (item.data?.refs.package ?? []);
 
   const apply = useCallback(async () => {
-    if (busyRef.current || loaded === null || !ready) return;
+    if (!author || busyRef.current || loaded === null || !ready) return;
     const text = editorRef.current?.getValue() ?? value;
     if (text === loaded.text && flips.length === 0) return;
     const body = { text, base: loaded.base, flips };
@@ -237,6 +239,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
       setBusy(false);
     }
   }, [
+    author,
     loaded,
     ready,
     value,
@@ -322,6 +325,8 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
               scrollBeyondLastLine: false,
               automaticLayout: true,
               renderWhitespace: "boundary",
+              readOnly: !author,
+              readOnlyMessage: { value: "Read-only: opened from the review link" },
             }}
           />
         )}
@@ -349,6 +354,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
         notice={notice}
         failure={failure}
         kindWords={loaded?.kind_words ?? []}
+        readOnly={!author}
       />
     </div>
   );

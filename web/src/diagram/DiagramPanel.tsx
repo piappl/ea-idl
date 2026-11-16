@@ -192,7 +192,9 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   // a session opened by an edit here is focused on the diagram's package and those of the elements on it;
   // without them (nothing to open a session on) the canvas does not edit
   const run = useOp(view.packages);
-  const editable = view.packages.length > 0;
+  // nor for a reviewer (the read-only review link): no toolbox, no move, resize, rename, delete or connect
+  const author = useUi((s) => s.author);
+  const editable = author && view.packages.length > 0;
   const wrap = useRef<HTMLDivElement>(null);
 
   // the drag in progress (a ref too: the release and Esc must see the latest one, not a render's)

@@ -22,6 +22,8 @@ export type PlanPanelProps = {
   failure: string | null;
   /** The kind words of the model's text profile, for the cheat sheet (`TextView.kind_words`). */
   kindWords: string[];
+  /** The viewer is a reviewer (the read-only review link): no Apply, the text is only shown. */
+  readOnly?: boolean;
 };
 
 function Item({ item, onFlip }: { item: PlanItem; onFlip: (id: string) => void }) {
@@ -57,6 +59,7 @@ export function PlanPanel({
   notice,
   failure,
   kindWords,
+  readOnly = false,
 }: PlanPanelProps) {
   const canApply = ready && !busy && shown.errors.length === 0 && shown.items.length > 0;
   return (
@@ -72,17 +75,24 @@ export function PlanPanel({
         >
           Reload
         </button>
-        <button
-          type="button"
-          className="primary"
-          title="Apply (Ctrl+Enter)"
-          disabled={!canApply}
-          onClick={onApply}
-        >
-          Apply
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className="primary"
+            title="Apply (Ctrl+Enter)"
+            disabled={!canApply}
+            onClick={onApply}
+          >
+            Apply
+          </button>
+        )}
       </div>
       <div className="scroll">
+        {readOnly && (
+          <div className="pi notice" role="status">
+            Read-only: opened from the review link.
+          </div>
+        )}
         {notice && (
           <div className="pi notice" role="status">
             {notice}
@@ -128,7 +138,9 @@ export function PlanPanel({
         )}
         <div className={shown.stale ? "plan stale" : "plan"}>
           {shown.items.length === 0 && shown.conflicts.length === 0 ? (
-            <div className="muted">No changes. Type to add classes, attributes or notes.</div>
+            <div className="muted">
+              No changes.{readOnly ? "" : " Type to add classes, attributes or notes."}
+            </div>
           ) : (
             shown.items.map((item) => (
               <Item

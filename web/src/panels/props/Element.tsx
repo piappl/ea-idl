@@ -58,6 +58,7 @@ function KindSelect({
 function RelatedOffDiagram({ d }: { d: Details }) {
   const model = useUi((s) => s.model);
   const diagram = useUi((s) => s.selection?.diagram ?? s.activeDiagram);
+  const author = useUi((s) => s.author);
   const { data: view } = useQuery({
     queryKey: ["diagram", model, diagram],
     queryFn: ({ signal }) => getDiagram(model as string, diagram as string, signal),
@@ -79,7 +80,7 @@ function RelatedOffDiagram({ d }: { d: Details }) {
           <span className="muted">
             {r.connectors} connector{r.connectors > 1 ? "s" : ""} · {r.package}
           </span>
-          {view.editable && view.packages.length > 0 && (
+          {author && view.editable && view.packages.length > 0 && (
             <ShowOnDiagram view={view} element={r.guid} />
           )}
         </div>

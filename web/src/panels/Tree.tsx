@@ -60,6 +60,7 @@ function Row({
   const selection = useUi((s) => s.selection);
   const select = useUi((s) => s.select);
   const openDiagram = useUi((s) => s.openDiagram);
+  const author = useUi((s) => s.author);
   const filtering = ctx.filter !== "";
   const expanded = ctx.expanded.has(node.guid);
   const { data: kids, error } = useChildren(ctx.model, node.guid, expanded && node.has_children);
@@ -80,10 +81,10 @@ function Row({
           node.change === "new" ? " new" : node.change === "modified" ? " mod" : ""
         }`}
         style={{ paddingLeft: 4 + depth * 14 }}
-        // an element can be dragged onto an open diagram (see the canvas's drop)
-        draggable={node.kind === "element"}
+        // an element can be dragged onto an open diagram (see the canvas's drop); not by a reviewer
+        draggable={author && node.kind === "element"}
         onDragStart={(e) => {
-          if (node.kind !== "element") return;
+          if (!author || node.kind !== "element") return;
           e.dataTransfer.setData(ELEMENT_DRAG, node.guid);
           e.dataTransfer.setData("text/plain", node.name ?? node.guid);
           e.dataTransfer.effectAllowed = "copy";

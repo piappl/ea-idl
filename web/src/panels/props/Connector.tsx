@@ -10,6 +10,7 @@ import {
   Tags,
   TextField,
   useAction,
+  useAuthor,
   useOp,
 } from "../fields";
 import {
@@ -54,7 +55,9 @@ function CardField({
  * after the target role, else the target in lowerCamel; typed by the target; the role set to its name). One op.
  */
 function CreateAttribute({ conn, run }: { conn: string; run: Run }) {
+  const author = useAuthor();
   const action = useAction();
+  if (!author) return null;
   return (
     <>
       {" "}

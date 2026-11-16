@@ -116,6 +116,7 @@ export function DeleteFromModel({
   run: Run;
 }) {
   const select = useUi((s) => s.select);
+  const author = useUi((s) => s.author);
   const action = useAction();
   const [confirming, setConfirming] = useState(false);
   const planned = deleteFromModel(kind, guid, what);
@@ -123,6 +124,7 @@ export function DeleteFromModel({
     setConfirming(false);
     if (await action.run(() => run(planned.op, planned.args))) select(null);
   };
+  if (!author) return null;
   return (
     <>
       <div className="actions">

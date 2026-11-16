@@ -258,7 +258,9 @@ def mcp(args) -> None:
 def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
     """Serve MODEL to a browser UI; open the printed URL (it carries the access token).
 
-    The token is random unless the environment variable EAEDIT_UI_TOKEN is set.
+    A second URL, the review link, gives read-only access: send it to a colleague who reviews the changes (serve
+    on a non-loopback --host for it to be reachable from other machines). The tokens are random unless the
+    environment variables EAEDIT_UI_TOKEN and EAEDIT_UI_REVIEW_TOKEN are set.
     """
     try:
         import uvicorn
@@ -285,8 +287,29 @@ def serve(model, catalogues, idl_configs, host, port, url_host, author) -> None:
         default=True,
     )
     token = os.environ.get("EAEDIT_UI_TOKEN") or secrets.token_urlsafe(16)
+    review_token = os.environ.get("EAEDIT_UI_REVIEW_TOKEN") or secrets.token_urlsafe(16)
+    if review_token == token:
+        raise click.ClickException("EAEDIT_UI_REVIEW_TOKEN must differ from EAEDIT_UI_TOKEN")
     shown = url_host or ("localhost" if host in ("0.0.0.0", "::") else host)
     if ":" in shown and not shown.startswith("["):
         shown = f"[{shown}]"  # an IPv6 literal in a URL
     click.echo(f"http://{shown}:{port}/?token={token}")
-    uvicorn.run(create_app(models, token), host=host, port=port, log_level="warning")
+    click.echo(f"review link (read-only): http://{shown}:{port}/?token={review_token}")
+    if _loopback(host):
+        click.echo("  only reachable from this machine; serve with --host 0.0.0.0 to share it")
+    else:
+        click.echo("  reachable from other machines that can reach this one")
+    app = create_app(models, token, review_token=review_token)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+def _loopback(host: str) -> bool:
+    """Whether ``host`` (an address or name to listen on) is reachable from this machine only."""
+    import ipaddress
+
+    if host.strip("[]").lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False

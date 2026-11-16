@@ -95,8 +95,10 @@ export function TopBar() {
   const file = current?.path.split(/[\\/]/).pop() ?? "";
   const { pending, commit, discard, refresh, fail } = useSessionActions();
   const openReview = useUi((s) => s.openReview);
+  // a reviewer (the read-only review link) sees the session but neither commits, discards, resumes nor widens it
+  const author = useUi((s) => s.author);
   // changes saved by a session that is not open (the server restarted): resume or discard them
-  const saved = session && !session.open ? session.saved : 0;
+  const saved = author && session && !session.open ? session.saved : 0;
   // A session's scope is fixed when it opens, so widening re-opens it, replaying its changes (see widenFocus).
   const widen = async () => {
     if (model === null) return;
@@ -166,9 +168,22 @@ export function TopBar() {
           {l}
         </span>
       ))}
-      <span className="chip">local · single user</span>
+      {author ? (
+        <span className="chip">local · single user</span>
+      ) : (
+        <span
+          className="chip"
+          title="Opened from the review link: you can look at everything, change nothing"
+        >
+          review link · read-only
+        </span>
+      )}
       {session?.open &&
-        (focused ? (
+        (focused && !author ? (
+          <span className="chip focus" title="The session's edits are limited to this package">
+            focus: {focusItem?.name ?? "…"} · {session.policy ?? "connected"}
+          </span>
+        ) : focused ? (
           <button
             type="button"
             className="chip focus"
@@ -215,12 +230,16 @@ export function TopBar() {
       <button type="button" onClick={openReview} title="Review the pending changes">
         Review…
       </button>
-      <button type="button" onClick={discard} disabled={pending === 0}>
-        Discard
-      </button>
-      <button type="button" className="primary" onClick={commit}>
-        Commit
-      </button>
+      {author && (
+        <>
+          <button type="button" onClick={discard} disabled={pending === 0}>
+            Discard
+          </button>
+          <button type="button" className="primary" onClick={commit}>
+            Commit
+          </button>
+        </>
+      )}
     </div>
   );
 }

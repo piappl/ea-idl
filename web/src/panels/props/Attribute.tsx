@@ -72,6 +72,7 @@ export function Attribute({ d }: { d: Details }) {
   const run = useOp(focusOf(d));
   const preview = usePreview(focusOf(d));
   const select = useUi((s) => s.select);
+  const author = useUi((s) => s.author);
   const action = useAction();
   const [confirming, setConfirming] = useState(false);
   const f = d.fields;
@@ -123,24 +124,28 @@ export function Attribute({ d }: { d: Details }) {
               {linked ? (
                 <>
                   to {d.type} (role {d.name}){" "}
-                  <button
-                    type="button"
-                    className="small"
-                    onClick={() => action.run(() => run("unlink_attribute", { attr: d.guid }))}
-                  >
-                    Remove
-                  </button>
+                  {author && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => action.run(() => run("unlink_attribute", { attr: d.guid }))}
+                    >
+                      Remove
+                    </button>
+                  )}
                 </>
               ) : d.link === "unlinked" ? (
                 <>
                   <span className="warn">none</span>{" "}
-                  <button
-                    type="button"
-                    className="small"
-                    onClick={() => action.run(() => run("link_attribute", { attr: d.guid }))}
-                  >
-                    Add association to {d.type}
-                  </button>
+                  {author && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => action.run(() => run("link_attribute", { attr: d.guid }))}
+                    >
+                      Add association to {d.type}
+                    </button>
+                  )}
                 </>
               ) : d.link === "unknown" ? (
                 <span className="unknown">unknown type</span>
@@ -160,14 +165,16 @@ export function Attribute({ d }: { d: Details }) {
             ) : d.refs.type ? (
               <span>
                 <span className="muted">name only</span>{" "}
-                <button
-                  type="button"
-                  className="small"
-                  title="Type the attribute by the element itself (sets its classifier)"
-                  onClick={() => action.run(() => update({ type: d.refs.type }))}
-                >
-                  Link type
-                </button>
+                {author && (
+                  <button
+                    type="button"
+                    className="small"
+                    title="Type the attribute by the element itself (sets its classifier)"
+                    onClick={() => action.run(() => update({ type: d.refs.type }))}
+                  >
+                    Link type
+                  </button>
+                )}
               </span>
             ) : (
               <span className="muted">—</span>
@@ -192,11 +199,13 @@ export function Attribute({ d }: { d: Details }) {
       </Field>
       <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
       <GeneratedIdl guid={d.guid} />
-      <div className="actions">
-        <button type="button" onClick={() => setConfirming(true)}>
-          Delete {literal ? "literal" : "attribute"}
-        </button>
-      </div>
+      {author && (
+        <div className="actions">
+          <button type="button" onClick={() => setConfirming(true)}>
+            Delete {literal ? "literal" : "attribute"}
+          </button>
+        </div>
+      )}
       {confirming &&
         (() => {
           const c = deleteChoices(d);

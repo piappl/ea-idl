@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PORT, TOKEN } from "./constants";
+import { PORT, REVIEW_TOKEN, TOKEN } from "./constants";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -75,7 +75,7 @@ export async function serve(model: string, port: number): Promise<ChildProcess> 
     cwd: ROOT,
     detached: true,
     stdio: "inherit",
-    env: { ...process.env, EAEDIT_UI_TOKEN: TOKEN },
+    env: { ...process.env, EAEDIT_UI_TOKEN: TOKEN, EAEDIT_UI_REVIEW_TOKEN: REVIEW_TOKEN },
   });
   try {
     await ready(server, base);

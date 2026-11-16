@@ -110,7 +110,7 @@ npm --prefix web run e2e     # Playwright against tests/data/nafv4.qea, see belo
 ```
 
 - `e2e` starts `uv run eaedit serve` on port 8799 against a temporary copy of the test model, with
-  `EAEDIT_UI_TOKEN` set, and stops it afterwards. It runs headless Chromium from `PW_CHROMIUM_PATH` if set, else the
+  `EAEDIT_UI_TOKEN` and `EAEDIT_UI_REVIEW_TOKEN` set, and stops it afterwards. It runs headless Chromium from `PW_CHROMIUM_PATH` if set, else the
   newest `~/.cache/ms-playwright/chromium-*`; install one with `npx playwright install chromium` if there is none.
 - Three pre-commit hooks run when files under `web/` are staged: `web-lint`, `web-typecheck` and `web-bundle`, which
   rebuilds into a temporary directory and fails if it differs from the committed bundle.

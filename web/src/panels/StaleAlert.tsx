@@ -35,6 +35,7 @@ export async function resume(model: string): Promise<SessionInfo | null> {
 export function StaleAlert() {
   const model = useUi((s) => s.model);
   const stale = useUi((s) => s.stale);
+  const author = useUi((s) => s.author);
   const queryClient = useQueryClient();
   const { data: session, dataUpdatedAt } = useQuery({
     queryKey: ["session", model],
@@ -60,7 +61,7 @@ export function StaleAlert() {
   return (
     <span className="stale" role="alert">
       model changed on disk
-      {session?.open && (
+      {author && session?.open && (
         <button type="button" onClick={replay}>
           Replay my changes onto the new file
         </button>

@@ -43,14 +43,15 @@ type Ui = {
   stale: boolean;
   /** A transient status-bar message. */
   notice: string | null;
-  /** Whether this viewer may change the model: revert, commit and discard on the review screen. Always true for
-   * now; a read-only reviewer turns it off. */
+  /** Whether this viewer may change the model (`GET /api/me`): false for the read-only review link, whose page
+   * offers no edit (no toolbox, no Commit, read-only properties and text); false until the server has said. */
   author: boolean;
   /** The review tab is open, and whether it is the one shown in the centre. */
   reviewOpen: boolean;
   reviewActive: boolean;
   /** GUIDs of the items the change picked on the review screen is about: ringed on the open diagrams. */
   reviewRing: string[];
+  setAuthor: (author: boolean) => void;
   setStale: (stale: boolean) => void;
   setNotice: (notice: string | null) => void;
   setModel: (model: string) => void;
@@ -78,10 +79,11 @@ export const useUi = create<Ui>((set) => ({
   editedTexts: [],
   stale: false,
   notice: null,
-  author: true,
+  author: false,
   reviewOpen: false,
   reviewActive: false,
   reviewRing: [],
+  setAuthor: (author) => set({ author }),
   setStale: (stale) => set({ stale }),
   setNotice: (notice) => set({ notice }),
   setModel: (model) =>

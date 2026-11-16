@@ -670,6 +670,13 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   the environment variable `EAEDIT_UI_TOKEN` to use a fixed token instead (the end-to-end tests do). Every write
   (any method but GET) must also carry the header `X-Eaedit: 1`, which a page on another site cannot send: a guard
   against cross-site requests. The browser sends it; a script calling the API must too.
+- A second URL, the **review link**, is printed under the first: it carries a reviewer token (random, or
+  `EAEDIT_UI_REVIEW_TOKEN`) that gives read-only access. A reviewer browses the model, opens diagrams and text views,
+  and sees the review screen (changes, before/after, IDL diff), but the page offers no edit (no toolbox, no Commit or
+  Discard, read-only properties and text) and the server refuses every write with 403 `read-only review link`.
+  `GET /api/me` answers `{"role": "author"}` or `{"role": "reviewer"}`. A browser holds one role at a time: the link
+  it opened last. With the default `--host` the link is only reachable from this machine; serve on a non-loopback
+  host to share it.
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. `--url-host` sets the host name in the printed
   URL (default: `--host`, or `localhost` for `0.0.0.0` and `::`). `--port` (default 8765), `-c/--catalogue`,

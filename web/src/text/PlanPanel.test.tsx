@@ -129,3 +129,13 @@ describe("PlanPanel", () => {
     expect(plain).toContain("class X(Base):");
   });
 });
+
+describe("PlanPanel on the review link", () => {
+  it("offers no Apply and says the text is read-only", () => {
+    const out = html(props({ readOnly: true }));
+    expect(out).not.toContain(">Apply<");
+    expect(out).toContain("Read-only: opened from the review link.");
+    expect(out).not.toContain("Type to add classes");
+    expect(html(props())).toContain(">Apply<");
+  });
+});

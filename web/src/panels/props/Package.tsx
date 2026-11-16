@@ -32,6 +32,7 @@ export function Package({ d }: { d: Details }) {
   // A root package (the model itself) has no element twin: no stereotypes or tags to edit there.
   const root = !d.refs.package;
   const openText = useUi((s) => s.openText);
+  const author = useUi((s) => s.author);
   return (
     <>
       <div className="ptitle">
@@ -65,7 +66,9 @@ export function Package({ d }: { d: Details }) {
         <button
           type="button"
           className="small"
-          title="Edit the package's classes as text"
+          title={
+            author ? "Edit the package's classes as text" : "Show the package's classes as text"
+          }
           onClick={() => openText("package", d.guid)}
         >
           Open package text

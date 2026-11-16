@@ -2,6 +2,7 @@ import type { components } from "./types";
 
 type S = components["schemas"];
 export type ModelInfo = S["ModelInfo"];
+export type Me = S["Me"];
 export type TreeNode = S["TreeNode"];
 export type Details = S["Details"];
 export type DiagramView = S["DiagramView"];
@@ -87,6 +88,9 @@ export async function loadError(path: string): Promise<string> {
 const m = (model: string) => `/api/models/${encodeURIComponent(model)}`;
 
 export const getModels = (signal?: AbortSignal) => api<ModelInfo[]>("/api/models", signal);
+
+/** The viewer's role: the author, or a reviewer on the read-only review link. */
+export const getMe = (signal?: AbortSignal) => api<Me>("/api/me", signal);
 
 export const getTree = (model: string, parent?: string, signal?: AbortSignal) =>
   api<TreeNode[]>(

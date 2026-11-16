@@ -32,6 +32,8 @@ export function useViewSettings(diagram: string | undefined) {
       const queryKey = ["view", model, diagram];
       const next = change(qc.getQueryData<ViewSettings>(queryKey) ?? DEFAULT_VIEW);
       qc.setQueryData(queryKey, next);
+      // a reviewer's change stays in this page: the server keeps the author's settings only
+      if (!useUi.getState().author) return;
       try {
         qc.setQueryData(queryKey, await putViewSettings(model, diagram, next));
       } catch (e) {

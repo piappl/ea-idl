@@ -18,6 +18,7 @@ import {
   retype,
   Section,
   useAction,
+  useAuthor,
   useDraft,
   usePreview,
 } from "../fields";
@@ -72,6 +73,7 @@ function Cell({
   onEscape,
   onPasteRows,
 }: CellProps) {
+  const author = useAuthor();
   const f = useDraft(value, save, validate, same);
   const onKeyDown = async (e: KeyboardEvent<HTMLInputElement>) => {
     const action = keyAction(e.key, { multiline: false, mod: e.ctrlKey || e.metaKey });
@@ -99,6 +101,7 @@ function Cell({
         value={f.text}
         list={list}
         placeholder={placeholder}
+        readOnly={!author}
         title={[f.text, bad].filter(Boolean).join(" – ")}
         className={[bad ? "bad" : "", f.draft.error ? "invalid" : ""].filter(Boolean).join(" ")}
         onChange={(e) => f.change(e.target.value)}
@@ -145,6 +148,7 @@ function NotesRow({
   span: number;
   save: (notes: string) => Promise<unknown>;
 }) {
+  const author = useAuthor();
   const f = useDraft(row.notes ?? "", save);
   return (
     <tr className="nrow">
@@ -154,6 +158,7 @@ function NotesRow({
           autoFocus
           aria-label={`Notes for ${row.name ?? ""}`}
           placeholder={`Notes for ${row.name ?? ""}`}
+          readOnly={!author}
           value={f.text}
           onChange={(e) => f.change(e.target.value)}
           onBlur={() => void f.commit()}
@@ -197,6 +202,8 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
     ? d.literal_rows.map((l) => ({ guid: l.guid, name: l.name, notes: l.notes, link: null }))
     : d.attributes;
   const select = useUi((s) => s.select);
+  // a reviewer sees the grid, opens notes and rows, and changes nothing
+  const author = useAuthor();
   const preview = usePreview(focusOf(d));
   const action = useAction();
   const [notesOpen, setNotesOpen] = useState<ReadonlySet<string>>(new Set());
@@ -227,12 +234,14 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
       if (r.guid) setFocusNew(r.guid);
     });
   const pasteRows = (text: string) =>
+    author &&
     action.run(async () => {
       const all = pastedArgs(text, d.guid, literals);
       await addAll(all, (args) => run("add_attribute", args));
     });
   const enter = (i: number) => (committed: boolean) => {
     if (i + 1 < rows.length) focusName(rows[i + 1].guid);
+    else if (!author) return;
     // an empty new row at the end is where the next one would go: stay on it
     else if (!committed && untouched(rows[i])) focusName(rows[i].guid);
     else void addRow();
@@ -240,7 +249,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
   /** Esc in the name of an empty new row removes it (one op) and goes back to the row above. */
   const escapeName = (i: number) => () => {
     const a = rows[i];
-    if (!untouched(a)) return false;
+    if (!author || !untouched(a)) return false;
     if (i > 0) focusName(rows[i - 1].guid);
     void action.run(() => run("delete_attribute", { attr: a.guid }));
     return true;
@@ -274,7 +283,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
           </>
         }
       >
-        {unlinked.length > 0 && (
+        {author && unlinked.length > 0 && (
           <button
             type="button"
             className="small"
@@ -284,9 +293,11 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
             ● link {unlinked.length}
           </button>
         )}
-        <button type="button" className="small" onClick={() => void addRow()}>
-          + row
-        </button>
+        {author && (
+          <button type="button" className="small" onClick={() => void addRow()}>
+            + row
+          </button>
+        )}
       </Section>
       {!literals && <TypeOptions />}
       <table className="grid">
@@ -354,7 +365,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
                       title={link.title}
                       label={`Association of ${name}`}
                       onClick={
-                        a.link === "linked" || a.link === "unlinked"
+                        author && (a.link === "linked" || a.link === "unlinked")
                           ? () => toggleLink(a)
                           : undefined
                       }
@@ -383,7 +394,9 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
                   className="x"
                   title="remove"
                   label={`Delete ${name}`}
-                  onClick={() => setAsk(deleteChoices({ ...a, type: a.type ?? null }))}
+                  onClick={
+                    author ? () => setAsk(deleteChoices({ ...a, type: a.type ?? null })) : undefined
+                  }
                 >
                   ✕
                 </Mark>
@@ -401,7 +414,10 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
         </tbody>
       </table>
       {rows.length === 0 && (
-        <div className="muted">No {literals ? "literals" : "attributes"} – “+ row” adds one</div>
+        <div className="muted">
+          No {literals ? "literals" : "attributes"}
+          {author ? " – “+ row” adds one" : ""}
+        </div>
       )}
       {ask && (
         <Confirm
@@ -418,7 +434,7 @@ export function AttributeGrid({ d, run }: { d: Details; run: OpRun }) {
         />
       )}
       <FieldError error={action.error} />
-      <div className="muted footnote">{FOOTNOTE}</div>
+      {author && <div className="muted footnote">{FOOTNOTE}</div>}
     </>
   );
 }

@@ -1415,6 +1415,23 @@
         "title": "LiteralRow",
         "type": "object"
       },
+      "Me": {
+        "properties": {
+          "role": {
+            "enum": [
+              "author",
+              "reviewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "ModelInfo": {
         "properties": {
           "default": {
@@ -2827,6 +2844,24 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/me": {
+      "get": {
+        "operationId": "me_api_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me"
+      }
+    },
     "/api/models": {
       "get": {
         "operationId": "list_models_api_models_get",

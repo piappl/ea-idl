@@ -237,6 +237,9 @@ export function usePreview(focus: string) {
   );
 }
 
+/** Whether the viewer may edit: false on the read-only review link, where every field below shows, not edits. */
+export const useAuthor = () => useUi((s) => s.author);
+
 /** An action's error, shown under it until the next try. */
 export function useAction() {
   const [error, setError] = useState<string | null>(null);
@@ -326,6 +329,7 @@ export function TextField({
   className,
   readOnly,
 }: TextProps) {
+  const author = useAuthor();
   const f = useDraft(value ?? "", save, validate, same);
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const action = keyAction(e.key, { multiline: false, mod: e.ctrlKey || e.metaKey });
@@ -344,7 +348,7 @@ export function TextField({
         value={f.text}
         placeholder={placeholder}
         list={list}
-        readOnly={readOnly}
+        readOnly={readOnly || !author}
         className={[className, f.draft.error ? "invalid" : ""].filter(Boolean).join(" ")}
         onChange={(e) => f.change(e.target.value)}
         onBlur={() => void f.commit()}
@@ -365,6 +369,7 @@ export function NotesBox({
   save: (text: string) => Promise<unknown>;
   label?: string;
 }) {
+  const author = useAuthor();
   const f = useDraft(value ?? "", save);
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const action = keyAction(e.key, { multiline: true, mod: e.ctrlKey || e.metaKey });
@@ -382,7 +387,8 @@ export function NotesBox({
       <textarea
         aria-label={label}
         value={f.text}
-        placeholder="Add notes – they go to EA notes, IDL comments and docs"
+        readOnly={!author}
+        placeholder={author ? "Add notes – they go to EA notes, IDL comments and docs" : undefined}
         onChange={(e) => f.change(e.target.value)}
         onBlur={() => void f.commit()}
         onKeyDown={onKeyDown}
@@ -404,6 +410,7 @@ export function SelectField({
   save: (value: string) => Promise<unknown>;
   label: string;
 }) {
+  const author = useAuthor();
   const action = useAction();
   // The choice being saved, shown until the model value moves away from `base` (or the save fails).
   const [picked, setPicked] = useState<{ choice: string; base: string } | null>(null);
@@ -414,6 +421,7 @@ export function SelectField({
     <span className="fld">
       <select
         aria-label={label}
+        disabled={!author}
         value={picked && picked.base === value ? picked.choice : value}
         onChange={async (e) => {
           const next = e.target.value;
@@ -471,7 +479,7 @@ export function StereotypeChips({
   names,
   metaclass,
   run,
-  readOnly,
+  readOnly: locked,
 }: {
   target: string;
   names: string[];
@@ -479,6 +487,8 @@ export function StereotypeChips({
   run: (op: string, args: Record<string, unknown>) => Promise<unknown>;
   readOnly?: boolean;
 }) {
+  const author = useAuthor();
+  const readOnly = locked || !author;
   const { data: cat } = useCatalogue();
   const [picking, setPicking] = useState(false);
   const action = useAction();
@@ -566,6 +576,7 @@ export function Tags({
   stereotypes: string[];
   run: (op: string, args: Record<string, unknown>) => Promise<unknown>;
 }) {
+  const author = useAuthor();
   const { data: cat } = useCatalogue();
   const action = useAction();
   const [adding, setAdding] = useState(false);
@@ -579,16 +590,18 @@ export function Tags({
   return (
     <>
       <Section title="Tagged values">
-        <button
-          type="button"
-          className="small"
-          onClick={() => {
-            action.clear();
-            setAdding(true);
-          }}
-        >
-          + tag
-        </button>
+        {author && (
+          <button
+            type="button"
+            className="small"
+            onClick={() => {
+              action.clear();
+              setAdding(true);
+            }}
+          >
+            + tag
+          </button>
+        )}
       </Section>
       {names.length === 0 && !adding && <div className="muted">none</div>}
       <div className="tags">
@@ -619,7 +632,7 @@ export function Tags({
                   save={save(name)}
                 />
               )}
-              {set ? (
+              {set && author ? (
                 <button
                   type="button"
                   className="x"

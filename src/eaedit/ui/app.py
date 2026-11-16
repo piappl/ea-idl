@@ -2,7 +2,10 @@
 
 The token is given once as ``/?token=...``; the app answers with a cookie (``cookie_name``: one per token, so two
 servers on one host do not overwrite each other's), which every ``/api`` call must carry; a write (any method but
-GET, HEAD and OPTIONS) must also carry the header ``X-Eaedit: 1``. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
+GET, HEAD and OPTIONS) must also carry the header ``X-Eaedit: 1``. There are two tokens, one per role: the author's
+and the read-only reviewer's (the review link). A cookie counts only when its value is its role's token. A reviewer's
+write is refused (403) unless its route's endpoint is marked ``reviewer_writable``; a browser holds one role at a
+time, the link it opened last. Requests are served one at a time per app (``app.state.lock``): a workspace's session is not
 thread-safe. ``app.state.events`` carries change events to every open browser; a task started with the app looks
 at each model file every ``app.state.stale_interval`` seconds and tells the browsers when it changed on disk.
 """
@@ -16,9 +19,9 @@ import secrets
 import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import Literal, TypeVar
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -32,6 +35,18 @@ STATIC = Path(__file__).parent / "static"
 #: The header (value ``1``) every write to ``/api`` must carry, besides the token: a CSRF guard.
 WRITE_HEADER = "X-Eaedit"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+T = TypeVar("T")
+
+#: The 403 detail of a write refused to the reviewer.
+READ_ONLY = "read-only review link"
+
+AUTHOR = "author"
+REVIEWER = "reviewer"
+Role = Literal["author", "reviewer"]
+
+
+class Me(BaseModel):
+    role: Role
 
 
 class ModelInfo(BaseModel):
@@ -50,6 +65,23 @@ def _valid(given: str | None, token: str) -> bool:
     return given is not None and secrets.compare_digest(given.encode(), token.encode())
 
 
+def reviewer_writable(endpoint: Callable[..., T]) -> Callable[..., T]:
+    """Mark a write route's endpoint as open to the reviewer (put it under the route decorator)."""
+    endpoint.reviewer_writable = True  # type: ignore[attr-defined]
+    return endpoint
+
+
+def _author_writes(request: Request) -> None:
+    """Every route's guard: a reviewer's write is refused unless the route is ``reviewer_writable``. As an app
+    dependency it runs before the body is read, so a reviewer learns nothing about what a write route wants."""
+    if request.method in SAFE_METHODS or request.state.role == AUTHOR:
+        return
+    route = request.scope.get("route")
+    if getattr(getattr(route, "endpoint", None), "reviewer_writable", False):
+        return
+    raise HTTPException(403, detail=READ_ONLY)
+
+
 class Refused(HTTPException):
     """A 400 for an op eaedit refused; ``outside`` (package GUIDs a wider focus would need) and, for a revert,
     ``depends_on`` (the index of the change that needs the reverted one) and, for a text with errors, ``errors``
@@ -66,9 +98,6 @@ class Refused(HTTPException):
         self.errors = errors
         self.outside = outside or []
         self.depends_on = depends_on
-
-
-T = TypeVar("T")
 
 
 def with_session(request: Request, model: str, fn: Callable[..., T]) -> T:
@@ -110,28 +139,57 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             await watcher
 
 
-def create_app(models: Models, token: str) -> FastAPI:
-    app = FastAPI(title="eaedit", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
+def create_app(models: Models, token: str, review_token: str | None = None) -> FastAPI:
+    """The app for ``models``; ``token`` is the author's, ``review_token`` the reviewer's (random when not given)."""
+    review_token = review_token or secrets.token_urlsafe(16)
+    if review_token == token:
+        raise ValueError("the review token must differ from the author token")
+    app = FastAPI(
+        title="eaedit",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=_lifespan,
+        dependencies=[Depends(_author_writes)],
+    )
     app.state.models = models
     app.state.lock = threading.Lock()
     app.state.events = EventBus()
     app.state.watcher = StaleWatcher(app)
     app.state.stale_interval = STALE_INTERVAL
+    app.state.review_token = review_token
     cookie = app.state.cookie = cookie_name(token)
+    review_cookie = app.state.review_cookie = cookie_name(review_token)
+    # each role's cookie and token; a cookie is that role's only when its value is that role's token
+    roles: dict[str, tuple[str, str]] = {AUTHOR: (cookie, token), REVIEWER: (review_cookie, review_token)}
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
-        via_query = _valid(request.query_params.get("token"), token)
+        given = request.query_params.get("token")
+        via_query = next((role for role, (_, t) in roles.items() if _valid(given, t)), None)
+        role = via_query or next(
+            (role for role, (name, t) in roles.items() if _valid(request.cookies.get(name), t)), None
+        )
         api = request.url.path.startswith("/api")
-        if api and not (via_query or _valid(request.cookies.get(cookie), token)):
+        if api and role is None:
             return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
         if api and request.method not in SAFE_METHODS and request.headers.get(WRITE_HEADER) != "1":
             # A page on another site cannot send a custom header without a CORS preflight, which is never granted.
             return JSONResponse({"detail": f"missing {WRITE_HEADER} header"}, status_code=403)
+        request.state.role = role
         response = await call_next(request)
         if via_query:
-            response.set_cookie(cookie, token, httponly=True, samesite="strict")
+            # the link opened last decides the browser's role: its cookie set, the other role's dropped
+            name, t = roles[via_query]
+            response.set_cookie(name, t, httponly=True, samesite="strict")
+            for other, (name, _) in roles.items():
+                if other != via_query:
+                    response.delete_cookie(name, httponly=True, samesite="strict")
         return response
+
+    @app.get("/api/me", response_model=Me)
+    def me(request: Request) -> Me:
+        return Me(role=request.state.role)
 
     @app.get("/api/models", response_model=list[ModelInfo])
     def list_models(request: Request) -> list[ModelInfo]:

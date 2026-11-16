@@ -9,7 +9,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { getItem } from "./api/client";
+import { getItem, getMe } from "./api/client";
 import { useLiveEvents, useUndoKey } from "./api/live";
 import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
@@ -77,6 +77,7 @@ const textPanelId = (key: string) => `${TEXT}${key}`;
 /** The centre group's header action: the shown diagram's text. */
 function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
   const openText = useUi((s) => s.openText);
+  const author = useUi((s) => s.author);
   const id = activePanel?.id;
   if (!id?.startsWith("diagram:")) return null;
   const guid = id.slice("diagram:".length);
@@ -85,7 +86,7 @@ function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
       <button
         type="button"
         className="small"
-        title="Edit this diagram as text"
+        title={author ? "Edit this diagram as text" : "Show this diagram as text"}
         onClick={() => openText("diagram", guid)}
       >
         Diagram text
@@ -240,8 +241,13 @@ export function App() {
   const reviewOpen = useUi((s) => s.reviewOpen);
   const reviewActive = useUi((s) => s.reviewActive);
   const model = useUi((s) => s.model);
+  const author = useUi((s) => s.author);
+  const { data: me } = useQuery({ queryKey: ["me"], queryFn: ({ signal }) => getMe(signal) });
+  useEffect(() => {
+    if (me) useUi.getState().setAuthor(me.role === "author");
+  }, [me]);
   useLiveEvents(model);
-  useUndoKey(model);
+  useUndoKey(author ? model : null);
   // reloading or closing the page with a text tab edited asks first, as closing the tab does
   useEffect(() => guardUnload(() => useUi.getState().editedTexts.length > 0), []);
 
