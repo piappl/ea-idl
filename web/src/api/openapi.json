@@ -1924,6 +1924,17 @@
             "title": "Summary",
             "type": "string"
           },
+          "take_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Text"
+          },
           "target": {
             "anyOf": [
               {

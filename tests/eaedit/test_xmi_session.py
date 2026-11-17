@@ -17,6 +17,8 @@ from eacore.xmi.document import open_xmi
 from eacore.xmi.index import index_document
 from eaedit import InvalidOperationError, Session
 from eaedit.cli import cli
+from eaedit.text import parse, profile_for, render_package
+from eaedit.text.plan import batch_ops, plan
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 XMI = DATA / "nafv4-probe-core.xmi"
@@ -941,3 +943,71 @@ def test_genlinks_edit_is_refused_on_xmi(xmi):
     assert session.log == [] and session.changes().is_empty()
     session.update_element(identifier, notes="still editable")  # other fields are
     assert session.preview().unwritable == []
+
+
+PROBE_PACKAGE = "{B68C47BB-5B85-42e7-8FD5-131C7126DCFB}"
+STORE = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"
+
+
+def _text_plan(session, text):
+    parsed = parse(text, profile_for(session))
+    assert parsed.errors == [], parsed.errors
+    result = plan(session, "package", PROBE_PACKAGE, parsed.model)
+    assert result.errors == [] and not result.conflicts
+    return result
+
+
+def test_new_typedef_with_a_base_commits_on_xmi(xmi):
+    """A typedef created in the session gets its genlinks in its new-element fragment: only an element the file
+    already has refuses a genlinks edit."""
+    session = _open(xmi, focus=[], policy="off")
+    result = _text_plan(session, render_package(session, PROBE_PACKAGE) + "\nNewTd = string\n")
+    assert any(op["op"] == "update_element" and "genlinks" in op["args"] for i in result.items for op in i.ops)
+    session.run("batch", ops=batch_ops(result.items))
+    assert session.preview().unwritable == []
+    session.commit()
+    [new] = [r for r in XmiBackend(xmi).load().records("t_object") if r.values.get("attr_name") == "NewTd"]
+    assert new.values["attr_genlinks"] == "Parent=string;"
+
+
+@pytest.fixture
+def typed_parameter(tmp_path):
+    """The probe with operation compute's parameter x typed by Store (EA's form of a class-typed parameter)."""
+    path = tmp_path / "model.xmi"
+    path.write_bytes(
+        XMI.read_bytes()
+        .replace(
+            b'name="x" direction="in" isStream="false" isException="false" isOrdered="false" isUnique="true"'
+            b' type="EAJava_double"',
+            b'name="x" direction="in" isStream="false" isException="false" isOrdered="false" isUnique="true"'
+            b' type="EAID_5C0D4783_4C92_4259_913B_A97DD9F3C93C"',
+            1,
+        )
+        .replace(
+            b'<properties pos="0" type="double" const="false" ea_guid="{6639AC97-0E56-48a4-9645-DC41EC104B6C}"/>',
+            b'<properties pos="0" type="Store" const="false" ea_guid="{6639AC97-0E56-48a4-9645-DC41EC104B6C}"/>',
+            1,
+        )
+    )
+    return path
+
+
+def test_rename_does_not_follow_into_operations_on_xmi(typed_parameter):
+    """Operation and parameter types are not writable in an XMI export: the rename follow-on leaves them, says so,
+    and the rename commits."""
+    # the text plan counts no operation for the rename
+    session = _open(typed_parameter, focus=[], policy="off")
+    text = render_package(session, PROBE_PACKAGE).replace("class Store(", "class Store2(")
+    (rename,) = [i for i in _text_plan(session, text).items if i.kind == "rename"]
+    assert rename.summary == "~ rename Store → Store2"
+    session = _open(typed_parameter, focus=[], policy="off")
+    assert session.follow_ons == 3
+    [x] = [r for r in session.working.records("t_operationparams") if r.values.get("attr_name") == "x"]
+    assert (x.values["attr_classifier"], x.values["attr_type"]) == (Ref("t_object", STORE), "Store")
+    result = session.update_element(STORE, name="Store2")
+    [warning] = [w for w in result.warnings if w.code == "type-not-followed"]
+    assert warning.message == ("operation types are not writable in this XMI export; 'compute(x)' still names 'Store'")
+    assert session.working.get("t_operationparams", x.key).values["attr_type"] == x.values["attr_type"]
+    assert session.preview().unwritable == []
+    session.commit()
+    assert XmiBackend(typed_parameter).load().get("t_object", STORE).values["attr_name"] == "Store2"

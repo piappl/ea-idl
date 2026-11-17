@@ -10,6 +10,7 @@ import {
 } from "../api/client";
 import { type AgentEdit, useUi } from "../state";
 import { nextChoice, type ThemeChoice, useTheme } from "../theme";
+import { FollowOnChip } from "./FollowOnChip";
 import { changes, resume, StaleAlert } from "./StaleAlert";
 import { widenFocus } from "./widen";
 
@@ -213,22 +214,7 @@ export function TopBar() {
             whole model
           </span>
         ))}
-      {session?.open && session.follow_ons === 0 && (
-        <span
-          className="chip"
-          title="This session was resumed from a change file written before linked associations followed their attributes: renaming, retyping or deleting a linked attribute leaves its association as it is, and renaming a class leaves the type text of the attributes it types as it is."
-        >
-          old change file: follow-ons off
-        </span>
-      )}
-      {session?.open && session.follow_ons === 1 && (
-        <span
-          className="chip"
-          title="This session was resumed from a change file written before a class rename followed into the type text of the attributes it types: renaming a class leaves their type text as it is."
-        >
-          old change file: rename follow-on off
-        </span>
-      )}
+      {session?.open && <FollowOnChip level={session.follow_ons} />}
       <span className="spacer" />
       {agent && (
         <button

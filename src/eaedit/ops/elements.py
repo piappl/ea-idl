@@ -120,8 +120,9 @@ def create_element(
 @operation("update_element")
 def update_element(session, el: str, **fields) -> str:
     record = _element(session, el)
-    if "genlinks" in fields and isinstance(session.backend, XmiBackend):
-        # the commit could not write it: refuse now rather than leave a change set no commit takes
+    if "genlinks" in fields and _in_xmi_file(session, record):
+        # the commit could not write it: refuse now rather than leave a change set no commit takes (an element new in
+        # the session is written whole, genlinks included)
         raise InvalidOperationError(
             "genlinks (a typedef's base, generalisation links) is not editable in an XMI export: "
             "edit it in the repository (.qea) or in EA"
@@ -135,24 +136,55 @@ def update_element(session, el: str, **fields) -> str:
     return guid_of(record)
 
 
+def _in_xmi_file(session, record: Record) -> bool:
+    """Whether ``record`` is a row of the XMI export the session edits (not one new in the session)."""
+    return isinstance(session.backend, XmiBackend) and session.original.get(record.table, record.key) is not None
+
+
+#: The tables a rename follows into from follow-on level 3, and the word its warning counts them by.
+_OPERATION_TABLES = {"t_operation": "operation(s)", "t_operationparams": "parameter(s)"}
+
+
 def _follow_rename(session, record: Record, name: str | None) -> None:
     """What the renamed element types (its classifier) shows its new name, as EA keeps it: attributes, and from
-    follow-on level 3 operation return types and parameter types. Type text linked to nothing is left alone."""
+    follow-on level 3 operation return types and parameter types. Type text linked to nothing is left alone. An XMI
+    export's operations and parameters are not writable: they keep the old name, with a ``type-not-followed``
+    warning each."""
     me = Ref("t_object", record.key)
-    tables = ("t_attribute", "t_operation", "t_operationparams") if session.follow_ons >= 3 else ("t_attribute",)
+    old = record.values.get("attr_name")
+    tables = ["t_attribute", *(_OPERATION_TABLES if session.follow_ons >= 3 else ())]
     counts = {}
     for table in tables:
         count = 0
         for row in list(session.working.records(table)):
             values = row.values
-            if values.get("attr_classifier") == me and values.get("attr_type") != name:
-                session.put(Record(table, row.key, {**values, "attr_type": name}, row.rid))
-                count += 1
+            if values.get("attr_classifier") != me or values.get("attr_type") == name:
+                continue
+            if table in _OPERATION_TABLES and _in_xmi_file(session, row):
+                session.warn(
+                    "type-not-followed",
+                    f"operation types are not writable in this XMI export; '{_signature(session, row)}' still names"
+                    f" {values.get('attr_type') or old!r}",
+                    guid_of(record),
+                )
+                continue
+            session.put(Record(table, row.key, {**values, "attr_type": name}, row.rid))
+            count += 1
         counts[table] = count
     if any(counts.values()):
-        words = {"t_attribute": "attribute(s)", "t_operation": "operation(s)", "t_operationparams": "parameter(s)"}
+        words = {"t_attribute": "attribute(s)", **_OPERATION_TABLES}
         typed = ", ".join(f"{n} {words[t]}" for t, n in counts.items() if n)
         session.warn("type-followed", f"type of {typed} typed by it set to {name!r}", guid_of(record))
+
+
+def _signature(session, row: Record) -> str:
+    """``op()`` for an operation row, ``op(param)`` for a parameter row."""
+    if row.table == "t_operation":
+        return f"{row.values.get('attr_name')}()"
+    ref = row.values.get("attr_operationid")
+    operation = session.working.get("t_operation", ref.key) if isinstance(ref, Ref) else None
+    owner = operation.values.get("attr_name") if operation is not None else "?"
+    return f"{owner}({row.values.get('attr_name')})"
 
 
 def _descendants(session, keys: Iterable[Key]) -> list[Key]:

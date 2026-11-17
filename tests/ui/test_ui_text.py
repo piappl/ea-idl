@@ -485,6 +485,59 @@ def test_plan_conflict_carries_the_model_and_user_text(client, data):
     assert all(i["model_text"] is None for i in plan["items"])
 
 
+def _take_text(text, c):
+    """``text`` with the conflict's lines replaced as Take model's does: by ``take_text``."""
+    lines = text.split("\n")
+    lines[c["user_start_line"] - 1 : c["user_end_line"]] = c["take_text"].split("\n")
+    return "\n".join(lines)
+
+
+def test_take_models_keeps_a_comment_between_a_typedef_and_its_docstring(client, model_copy):
+    types = _pkg(model_copy, OTHER)
+    _open(client, focus=(OTHER,))
+    view = _view(client, types)
+    text = view["text"].replace('"""ISO timestamp"""\n', '# mine\n"""ISO timestamp, edited"""\n')
+    assert text != view["text"]
+    time_ = next(i for i in client.get(f"{API}/tree", params={"parent": types}).json() if i["name"] == "Time")
+    client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": time_["guid"], "notes": "changed"}})
+    body = {"text": text, "base": view["base"], "flips": []}
+    [c] = client.post(_url(types, "/plan"), json=body).json()["conflicts"]
+    assert c["take_text"] == c["model_text"] + "\n# mine"
+    taken = _take_text(text, c)
+    assert "# mine" in taken and "edited" not in taken
+    plan = client.post(_url(types, "/plan"), json={**body, "text": taken}).json()
+    assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []
+
+
+def test_take_models_keeps_a_comment_between_a_class_and_its_stub(client, data):
+    _open(client)
+    store = next(i for i in client.get(f"{API}/tree", params={"parent": data}).json() if i["name"] == "Store")
+    r = client.post(
+        f"{API}/ops", json={"op": "create_element", "args": {"name": "Inner", "type": "Note", "parent": store["guid"]}}
+    )
+    assert r.status_code == 200, r.text
+    view = _view(client, data)
+    stub = next(line for line in view["text"].split("\n") if "Inner" in line)
+    assert stub.startswith("    # read-only:")
+    text = view["text"].replace("class Store(Struct):\n", "class Store(Struct):\n    extra_note: string\n", 1)
+    text = text.replace(f"\n{stub}", f"\n# mine\n{stub}", 1)
+    client.post(f"{API}/ops", json={"op": "add_attribute", "args": {"el": store["guid"], "name": "sneaky"}})
+    body = {"text": text, "base": view["base"], "flips": []}
+    [c] = client.post(_url(data, "/plan"), json=body).json()["conflicts"]
+    taken = _take_text(text, c)
+    assert "# mine" in taken and "extra_note" not in taken and taken.count("Inner") == 1
+    plan = client.post(_url(data, "/plan"), json={**body, "text": taken}).json()
+    assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []
+
+
+def test_take_text_is_the_model_text_when_nothing_is_kept(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"].replace("class Store(Struct):\n", "class Store(Struct):\n    extra_note: string\n", 1)
+    _, c = _conflict(client, data, "Store", text)
+    assert c["take_text"] == c["model_text"]
+
+
 def test_request_without_base_plans_edits_without_conflicts(client, data):
     view = _view(client, data)
     text = view["text"].replace("class FlexibleName", "class FlexName")

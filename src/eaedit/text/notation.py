@@ -131,6 +131,8 @@ class ClassItem:
     #: docstring; 0: not from a text); not part of the item's value.
     start_line: int = field(default=0, compare=False, repr=False)
     end_line: int = field(default=0, compare=False, repr=False)
+    #: Comment lines of the user's inside those lines but between parts of the item (not the item's).
+    loose: list[int] = field(default_factory=list, compare=False, repr=False)
 
 
 @dataclass
@@ -147,6 +149,8 @@ class TypedefItem:
     #: docstring; 0: not from a text); not part of the item's value.
     start_line: int = field(default=0, compare=False, repr=False)
     end_line: int = field(default=0, compare=False, repr=False)
+    #: Comment lines of the user's inside those lines but between parts of the item (not the item's).
+    loose: list[int] = field(default_factory=list, compare=False, repr=False)
 
 
 @dataclass

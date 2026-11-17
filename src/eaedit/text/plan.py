@@ -30,6 +30,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Literal
 
+from eacore.backends import XmiBackend
 from eacore.catalogue import AmbiguousStereotype
 from eacore.records import Key, Record, Ref
 from eaedit.defaults import new_guid
@@ -830,10 +831,11 @@ class _Planner:
         """The owners of the operations (``"operation"``) and parameters (``"parameter"``) eaedit's rename
         follow-on retypes when element ``guid`` is renamed to ``name``, one per row: those typed by it
         (classifier) whose type text is not ``name`` already and whose owner the plan does not delete. None below
-        follow-on level 3, where a rename does not follow into them."""
+        follow-on level 3, where a rename does not follow into them, and none in an XMI export, whose operations it
+        leaves (``type-not-followed``)."""
         found: dict[str, list[Record]] = {"operation": [], "parameter": []}
-        if self.session.follow_ons < 3:
-            return found
+        if self.session.follow_ons < 3 or isinstance(self.session.backend, XmiBackend):
+            return found  # an XMI export's operations are not writable: the rename leaves them (type-not-followed)
         me = Ref("t_object", self.record_of(guid).key)
         deleted = {op["args"]["el"] for item in self.items for op in item.ops if op["op"] == "delete_element"}
         working = self.session.working

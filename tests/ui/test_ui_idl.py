@@ -158,6 +158,15 @@ def test_enum_literal_has_prefixed_name():
     assert element_idl(text, "E", ["a"], "MISSING") is None
 
 
+def test_enum_literal_idl_endpoint(idl_client):
+    enum = _guid(idl_client, "Model::core::data::FlexibleNameValues")
+    literals = idl_client.get(f"{API}/items/{enum}").json()["attributes"]
+    one = next(a for a in literals if a["name"].endswith("ONE_VALUE"))
+    assert idl_client.get(f"{API}/items/{one['guid']}/idl").json()["text"].strip().rstrip(",") == (
+        "FlexibleNameValues_ONE_VALUE"
+    )
+
+
 def test_duplicate_message_names(idl_client):
     core = _idl(idl_client, "Model::core::message::Message")
     assert "struct Message {" in core["text"] and "header" in core["text"]

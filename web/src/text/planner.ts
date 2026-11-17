@@ -133,13 +133,20 @@ export function appliedSummary(applied: number, created: number, scope: TextScop
 export const conflictNotice = (n: number) =>
   `${n} item(s) not applied (changed in the model). Your edits for them are still in the editor. Reload to see the model's version.`;
 
-/** What "Compare" shows for a conflict: the model's current item text and the user's, and the lines of the user's
- * in the text; none when the model no longer has the item (or it is the notes). */
+/** What "Compare" shows for a conflict: the model's current item text and the user's, the lines of the user's in
+ * the text, and what "Take model's" puts there (`take`, the server's: the model's text plus the user's comments that
+ * sat inside the item); none when the model no longer has the item (or it is the notes). */
 export function comparison(
   item: PlanItem,
-): { model: string; user: string; start: number; end: number } | null {
-  const { model_text, user_text, user_start_line, user_end_line } = item;
+): { model: string; user: string; start: number; end: number; take: string } | null {
+  const { model_text, user_text, user_start_line, user_end_line, take_text } = item;
   if (item.kind !== "conflict" || model_text == null || user_text == null) return null;
   if (user_start_line == null || user_end_line == null) return null;
-  return { model: model_text, user: user_text, start: user_start_line, end: user_end_line };
+  return {
+    model: model_text,
+    user: user_text,
+    start: user_start_line,
+    end: user_end_line,
+    take: take_text ?? model_text,
+  };
 }

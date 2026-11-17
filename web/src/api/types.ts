@@ -1202,6 +1202,8 @@ export interface components {
             }[];
             /** Summary */
             summary: string;
+            /** Take Text */
+            take_text?: string | null;
             /** Target */
             target: string | null;
             /** User End Line */

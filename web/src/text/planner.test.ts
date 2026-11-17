@@ -195,7 +195,19 @@ describe("comparison", () => {
         user_start_line: 3,
         user_end_line: 6,
       }),
-    ).toEqual({ model: "m", user: "u", start: 3, end: 6 });
+    ).toEqual({ model: "m", user: "u", start: 3, end: 6, take: "m" });
+  });
+  it("takes the server's take text: the model's plus the user's comments inside the item", () => {
+    expect(
+      comparison({
+        ...base,
+        model_text: "T = long",
+        user_text: "T = int",
+        user_start_line: 3,
+        user_end_line: 5,
+        take_text: "T = long\n# mine",
+      })?.take,
+    ).toBe("T = long\n# mine");
   });
   it("is none without the model's text, or for an item that is not a conflict", () => {
     expect(comparison({ ...base, model_text: null, user_text: "u" })).toBeNull();

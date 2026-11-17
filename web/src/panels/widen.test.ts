@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import openapi from "../api/openapi.json";
 import { widenFocus } from "./widen";
 
 type Call = { method: string; url: string; body?: unknown; headers?: HeadersInit };
@@ -27,7 +28,8 @@ const info = (pending: number, focus = ["{P}"], policy = "connected") => ({
   stale: false,
   undoable: false,
   saved: 0,
-  follow_ons: 2,
+  // the level a new session runs at (the server's default)
+  follow_ons: openapi.components.schemas.SessionInfo.properties.follow_ons.default,
 });
 
 afterEach(() => vi.unstubAllGlobals());

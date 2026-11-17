@@ -264,7 +264,13 @@ class _Parser:
 
     def class_stub(self, item: ClassItem, comment: _Comment) -> None:
         item.stubs.append(self.stub(comment))
-        item.end_line = max(item.end_line, comment.line)
+        self.extend(item, comment.line, comment.line)
+
+    def extend(self, item: ClassItem | TypedefItem, start: int, end: int) -> None:
+        """Make lines ``start``..``end`` (a stub, a docstring) part of ``item``; a comment line between them and the
+        item is the user's (``loose``)."""
+        item.loose += [n for n in range(item.end_line + 1, start) if self.lines[n - 1].lstrip().startswith("#")]
+        item.end_line = max(item.end_line, end)
 
     def inner_comment(self, comment: _Comment, around: ast.stmt, item: ClassItem | None) -> None:
         """A marker or stub line inside a top-level statement's lines."""
@@ -312,7 +318,7 @@ class _Parser:
                     model.notes = notes
                 elif isinstance(last, TypedefItem) and last.notes is None:
                     last.notes = notes
-                    last.end_line = node.end_lineno
+                    self.extend(last, node.lineno, node.end_lineno)
                 else:
                     self.node_error(node, NOTHING)
                 return node

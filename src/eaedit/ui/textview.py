@@ -73,6 +73,8 @@ def _compare(item: PlanItemOut, conflict: PlanItem, built: TextModel, edited: Te
     if isinstance(user, (ClassItem, TypedefItem)) and user.start_line > 0 and user.end_line >= user.start_line:
         # the item's own lines: a comment between it and the next item is the user's, not the item's
         item.user_start_line, item.user_end_line = user.start_line, user.end_line
+        if item.model_text is not None:
+            item.take_text = "\n".join([item.model_text, *(lines[n - 1] for n in user.loose)])
         return
     start = user.line
     marks = [x.line for s in edited.sections for x in (s, *s.items) if x.line > start]
@@ -80,6 +82,7 @@ def _compare(item: PlanItemOut, conflict: PlanItem, built: TextModel, edited: Te
     while end > start and not lines[end - 1].strip():
         end -= 1
     item.user_start_line, item.user_end_line = start, end
+    item.take_text = item.model_text
 
 
 def _plan(session, scope: str, guid: str, body: TextPlanRequest) -> tuple[PlanResult, TextModel | None]:

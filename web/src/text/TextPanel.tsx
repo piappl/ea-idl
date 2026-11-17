@@ -139,7 +139,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
     if (c.start < 1 || c.end < c.start || c.end > m.getLineCount()) return;
     editor.pushUndoStop();
     editor.executeEdits(OWNER, [
-      { range: new monaco.Range(c.start, 1, c.end, m.getLineMaxColumn(c.end)), text: c.model },
+      { range: new monaco.Range(c.start, 1, c.end, m.getLineMaxColumn(c.end)), text: c.take },
     ]);
     editor.pushUndoStop();
     setComparing(null);

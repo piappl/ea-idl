@@ -625,10 +625,14 @@ class PlanItemOut(BaseModel):
     #: when the model no longer has it, and for the notes.
     model_text: str | None = None
     #: For such a conflict: the item as the user's text has it (re-rendered), and the 1-based lines it spans in
-    #: that text (``user_end_line`` inclusive, trailing blank lines left out), for "take the model's".
+    #: that text (the item's own lines, ``user_end_line`` inclusive), for "take the model's".
     user_text: str | None = None
     user_start_line: int | None = None
     user_end_line: int | None = None
+    #: What "take the model's" puts in place of those lines: ``model_text``, then the user's comment lines that sat
+    #: between parts of the item (a comment between a typedef and its docstring, or a class and a stub after it),
+    #: kept just after it.
+    take_text: str | None = None
 
 
 class PlanResultOut(BaseModel):

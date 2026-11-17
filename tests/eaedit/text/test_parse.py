@@ -695,3 +695,21 @@ def test_item_spans_are_its_own_lines():
     assert (a.start_line, a.line, a.end_line) == (1, 2, 4)
     assert (t.start_line, t.end_line) == (7, 8)
     assert (u.start_line, u.end_line) == (10, 10)
+
+
+def test_comments_between_parts_of_an_item_are_noted():
+    text = (
+        "class A(Struct):\n"  # 1
+        "    a: long\n"  # 2
+        "# between body and stub\n"  # 3
+        '    # read-only: Note "n"\n'  # 4
+        "\n"  # 5
+        "T = long\n"  # 6
+        "# between typedef and docstring\n"  # 7
+        '"""T\'s notes."""\n'  # 8
+    )
+    result = parse(text, PROFILE)
+    assert result.errors == []
+    a, t = result.model.sections[0].items
+    assert (a.start_line, a.end_line, a.loose) == (1, 4, [3])
+    assert (t.start_line, t.end_line, t.loose) == (6, 8, [7])
