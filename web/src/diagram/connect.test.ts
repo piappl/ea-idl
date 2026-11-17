@@ -130,10 +130,10 @@ describe("handle", () => {
 });
 
 describe("create", () => {
-  test("an element tool's op: the tool's args and the point (snapped, never negative); eaedit names it", () => {
+  test("an element tool's op: the tool's args and the point (snapped); eaedit names it", () => {
     expect(createOp(struct, { x: 41.3, y: -7 })).toEqual({
       op: "create_and_place",
-      args: { ...struct.args, at: [40, 0] },
+      args: { ...struct.args, at: [40, -8] },
     });
   });
   test("a note tool's op: empty text at the point", () => {
@@ -142,8 +142,8 @@ describe("create", () => {
       args: { diagram: "{D}", text: "", at: [12, 24] },
     });
   });
-  test("placeAt snaps and clamps", () => {
-    expect(placeAt({ x: -3, y: 9 })).toEqual([0, 8]);
+  test("placeAt snaps; past the corner stays past it (withRoom makes room)", () => {
+    expect(placeAt({ x: -3, y: 9 })).toEqual([-4, 8]);
   });
 });
 

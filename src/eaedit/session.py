@@ -411,6 +411,15 @@ class Session:
         for key, value in op.resolved.items():
             if key in params:
                 args[key] = _plain(value, f"{name}: argument {key!r}")
+        if serial is None and self._repeats_last(name, actor, op.journal):
+            # Another move or resize of the shape the last change moved: one change, as dragging it twice is one
+            # layout edit. Its first serial and journal stay (undo goes back to before the first), its rect is the new.
+            last = self.log[-1]
+            self.log[-1] = LoggedOp(name, args, op.at, [], actor, last.author, serial=last.serial)
+            self._done[-1].warnings.extend(op.warnings)
+            self.warnings.extend(op.warnings)
+            self.version += 1
+            return OpResult(returned, list(op.warnings))
         if serial is None:
             serial = self.next_serial
         self.next_serial = max(self.next_serial, serial + 1)
@@ -421,6 +430,20 @@ class Session:
         if isinstance(returned, list):  # a batch: one result per operation
             return OpResult(None, list(op.warnings), list(returned))
         return OpResult(returned, list(op.warnings))
+
+    #: Operations whose run right after one on the same rows by the same actor joins it (``run``): repositioning.
+    _MERGED = frozenset({"set_bounds"})
+
+    def _repeats_last(self, name: str, actor: str | None, journal: list[JournalEntry]) -> bool:
+        """Whether this new (not replayed) ``name`` run changed only the rows the last logged one did, both being the
+        same repositioning op by the same actor."""
+        if name not in self._MERGED or not self.log or not journal:
+            return False
+        last = self.log[-1]
+        if last.name != name or last.actor != actor:
+            return False
+        rows = {(table, key) for table, key, _ in journal}
+        return rows == {(table, key) for table, key, _ in self._done[-1].journal}
 
     def __getattr__(self, name: str):
         # Only reached for missing attributes; touches no instance state, so copy/pickle probes are safe.

@@ -1265,6 +1265,8 @@ export interface components {
             diagrams: string[];
             /** Index */
             index: number;
+            /** Item */
+            item?: string | null;
             /** Op */
             op: string;
             /** Serial */
@@ -1302,6 +1304,11 @@ export interface components {
              * @enum {string}
              */
             kind: "package" | "element" | "attribute" | "connector" | "diagram";
+            /**
+             * Layout
+             * @default false
+             */
+            layout: boolean;
             /** Name */
             name: string | null;
         };

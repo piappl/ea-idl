@@ -84,11 +84,11 @@ export function linkOp(
 export const handleOp = (source: Hit, target: Hit | null, shift: boolean): PlannedOp | null =>
   linkOp({ type: shift ? "Generalization" : "Association" }, source, target);
 
-/** A diagram point as eaedit takes it (`at`): on the grid, never negative (eaedit refuses a negative left/top). */
-export const placeAt = (p: XY): [number, number] => [
-  Math.max(0, snap(p.x)),
-  Math.max(0, snap(p.y)),
-];
+/**
+ * A diagram point as eaedit takes it (`at`): on the grid. It may be past the diagram's top-left corner (eaedit
+ * refuses a negative left/top): `withRoom` then makes room there first.
+ */
+export const placeAt = (p: XY): [number, number] => [snap(p.x), snap(p.y)];
 
 /**
  * The op an element or note tool runs for a click at `p`: the tool's op and args (what to create, on which

@@ -334,16 +334,6 @@ KNOWN: dict[tuple, tuple[str, Any, Any]] = {
     ),
     # stereotypes and their tags
     **_known(
-        "the catalogue inferred from the export gives DataElement every tag the export shows on it; EA's MDG "
-        "adds isEncapsulated and URI only",
-        _tags(
-            ZETA,
-            "callableElement documentation exclusive_maximum implementationRef max_items min_items minimum "
-            "operationRefs pattern_ecma262",
-        ),
-        {"*": OURS_ONLY},
-    ),
-    **_known(
         "the inferred catalogue has no value lists: eaedit's new catalogue tag has no 'Values: …' notes, EA's MDG has",
         [("t_objectproperties", ZETA, "isEncapsulated")],
         {"attr_notes": (None, "Values: true,false\r\n")},

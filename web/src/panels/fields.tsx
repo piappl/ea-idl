@@ -561,9 +561,30 @@ export function StereotypeChips({
   );
 }
 
+type TagInfo = components["schemas"]["TagInfo"];
+
 /**
- * Tagged values as typed fields: the item's own tags plus those its stereotypes define and it has not set
- * (enumeration tags as a select). ✕ deletes a tag; "+ tag" adds one by name.
+ * What the tag editor shows: `rows`, the tags the item has (in its order); `offer`, the other tags its stereotypes
+ * know, to add (the catalogue's order); `defs`, every known tag of its stereotypes by name (type, values, default).
+ */
+export function tagSuggestions(
+  catalogue: { fqname: string; name: string; tags: TagInfo[] }[],
+  stereotypes: string[],
+  tags: Record<string, unknown>,
+): { rows: string[]; offer: TagInfo[]; defs: Map<string, TagInfo> } {
+  const defs = new Map<string, TagInfo>();
+  for (const s of catalogue) {
+    if (!stereotypes.some((n) => n === s.fqname || n === s.name)) continue;
+    for (const t of s.tags) if (!defs.has(t.name)) defs.set(t.name, t);
+  }
+  const rows = Object.keys(tags);
+  return { rows, offer: [...defs.values()].filter((t) => !(t.name in tags)), defs };
+}
+
+/**
+ * Tagged values as typed fields: only the tags the item has (enumeration tags as a select); ✕ deletes one. "+ tag"
+ * adds one by name, offering the other tags its stereotypes know; a new tag starts empty, with the known default as
+ * the hint.
  */
 export function Tags({
   target,
@@ -580,13 +601,9 @@ export function Tags({
   const { data: cat } = useCatalogue();
   const action = useAction();
   const [adding, setAdding] = useState(false);
-  const defs = new Map<string, components["schemas"]["TagInfo"]>();
-  for (const s of cat?.stereotypes ?? []) {
-    if (!stereotypes.some((n) => n === s.fqname || n === s.name)) continue;
-    for (const t of s.tags) if (!defs.has(t.name)) defs.set(t.name, t);
-  }
-  const names = [...Object.keys(tags), ...[...defs.keys()].filter((n) => !(n in tags))];
+  const { rows, offer, defs } = tagSuggestions(cat?.stereotypes ?? [], stereotypes, tags);
   const save = (name: string) => (value: string) => run("set_tag", { target, name, value });
+  const listId = `tag-names-${target}`;
   return (
     <>
       <Section title="Tagged values">
@@ -603,11 +620,10 @@ export function Tags({
           </button>
         )}
       </Section>
-      {names.length === 0 && !adding && <div className="muted">none</div>}
+      {rows.length === 0 && !adding && <div className="muted">none</div>}
       <div className="tags">
-        {names.map((name) => {
+        {rows.map((name) => {
           const def = defs.get(name);
-          const set = name in tags;
           const value = tags[name] == null ? "" : String(tags[name]);
           return (
             <div key={name} className="tagrow">
@@ -628,11 +644,11 @@ export function Tags({
                 <TextField
                   label={`Tag ${name}`}
                   value={value}
-                  placeholder={set ? undefined : (def?.default ?? "not set")}
+                  placeholder={def?.default || undefined}
                   save={save(name)}
                 />
               )}
-              {set && author ? (
+              {author ? (
                 <button
                   type="button"
                   className="x"
@@ -654,7 +670,8 @@ export function Tags({
               // biome-ignore lint/a11y/noAutofocus: opened by "+ tag" to type the new name
               autoFocus
               aria-label="New tag name"
-              placeholder="tag name, Enter"
+              placeholder={offer.length ? "tag name (pick or type), Enter" : "tag name, Enter"}
+              list={offer.length ? listId : undefined}
               onBlur={() => setAdding(false)}
               onKeyDown={async (e) => {
                 if (e.key === "Escape") setAdding(false);
@@ -664,6 +681,15 @@ export function Tags({
                 if (name) await action.run(() => run("set_tag", { target, name, value: "" }));
               }}
             />
+            {offer.length > 0 && (
+              <datalist id={listId}>
+                {offer.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.default ? `suggested: ${t.default}` : (t.enum?.join(" | ") ?? "")}
+                  </option>
+                ))}
+              </datalist>
+            )}
           </div>
         )}
       </div>

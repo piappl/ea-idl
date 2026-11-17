@@ -64,7 +64,29 @@ export function useSessionActions() {
     }
     refresh();
   };
-  return { pending, commit, discard, refresh, fail };
+  // changes saved by an earlier server run, not resumed yet: resume them or drop them (the author decides)
+  const author = useUi((s) => s.author);
+  const saved = author && session && !session.open ? session.saved : 0;
+  const resumeSaved = async () => {
+    if (model === null) return;
+    try {
+      await resume(model);
+    } catch (e) {
+      fail(e);
+    }
+    refresh();
+  };
+  const discardSaved = async () => {
+    if (model === null || saved === 0) return;
+    if (!window.confirm(`Discard ${changes(saved)} saved from an earlier session?`)) return;
+    try {
+      await discardSession(model, saved);
+    } catch (e) {
+      fail(e);
+    }
+    refresh();
+  };
+  return { pending, commit, discard, refresh, fail, saved, resumeSaved, discardSaved };
 }
 
 export function TopBar() {
@@ -95,13 +117,13 @@ export function TopBar() {
 
   const current = data?.find((m) => m.name === model);
   const file = current?.path.split(/[\\/]/).pop() ?? "";
-  const { pending, commit, discard, refresh, fail } = useSessionActions();
+  const { pending, commit, discard, refresh, fail, saved, resumeSaved, discardSaved } =
+    useSessionActions();
   const openReview = useUi((s) => s.openReview);
   const agent = useUi((s) => s.agent);
   // a reviewer (the read-only review link) sees the session but neither commits, discards, resumes nor widens it
   const author = useUi((s) => s.author);
   // changes saved by a session that is not open (the server restarted): resume or discard them
-  const saved = author && session && !session.open ? session.saved : 0;
   // A session's scope is fixed when it opens, so widening re-opens it, replaying its changes (see widenFocus).
   const widen = async () => {
     if (model === null) return;
@@ -112,26 +134,6 @@ export function TopBar() {
     }
     refresh();
   };
-  const resumeSaved = async () => {
-    if (model === null) return;
-    try {
-      await resume(model);
-    } catch (e) {
-      fail(e);
-    }
-    refresh();
-  };
-  const discardSaved = async () => {
-    if (model === null || saved === 0) return;
-    if (!window.confirm(`Discard ${changes(saved)} saved from an earlier session?`)) return;
-    try {
-      await discardSession(model, saved);
-    } catch (e) {
-      fail(e);
-    }
-    refresh();
-  };
-
   const focused = session?.open && session.focus.length > 0;
   return (
     <div className="bar">
@@ -231,7 +233,16 @@ export function TopBar() {
           {agent.count > 0 ? `${agent.count} item${agent.count === 1 ? "" : "s"}` : "the model"}
         </button>
       )}
-      {pending > 0 && <span className="pending">● {pending} pending</span>}
+      {pending > 0 && (
+        <button
+          type="button"
+          className="pending"
+          title="Open the review of the pending changes"
+          onClick={openReview}
+        >
+          ● {pending} pending
+        </button>
+      )}
       <StaleAlert />
       {/* when stale, the alert's Replay button sits next to Discard: the two ways on */}
       {saved > 0 && (

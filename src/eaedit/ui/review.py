@@ -253,6 +253,23 @@ class _Builder:
                 return owner
         return record
 
+    def layout_of(self, index: int) -> Record | None:
+        """The diagram whose layout change ``index`` is, when it changed only rows placing things on that one diagram
+        (diagram objects and links); None for any other change."""
+        diagrams: set = set()
+        rows = self.session.changed_rows(index)
+        for table, key, before in rows:
+            if table not in _LAYOUT_COLUMNS:
+                return None
+            row = self.session.working.get(table, key) or before
+            diagram = row.values.get(_LAYOUT_COLUMNS[table]) if row is not None else None
+            if not isinstance(diagram, Ref):
+                return None
+            diagrams.add(diagram)
+        if len(diagrams) != 1:
+            return None
+        return self.rows.resolve(diagrams.pop())
+
     def group(self, record: Record | None, name_of_op: str) -> ReviewGroup | None:
         """The group of item ``record``; None for an item the session created and deleted again (it never was in
         the model, and is not now)."""
@@ -277,6 +294,10 @@ class _Builder:
         return ReviewGroup(guid=guid, kind=_KIND[record.table], name=_name(shown), icon=icon, change=change, changes=[])
 
 
+#: The rows that place things on a diagram, by table, with the column naming the diagram.
+_LAYOUT_COLUMNS = {"t_diagramobjects": "attr_diagram_id", "t_diagramlinks": "attr_diagramid"}
+
+
 def _name(record: Record) -> str | None:
     name = record.values.get("attr_name")
     if record.table == "t_connector" and not name:
@@ -289,10 +310,18 @@ def _build(session) -> _Built:
     groups: dict[str, ReviewGroup | None] = {}
     built = _Built(review=Review(groups=[], issues=[], warnings=[], outside_focus=[], pending=len(session.log)))
     for index, op in enumerate(session.log):
+        layout = builder.layout_of(index)
         subject = builder.subject(index, op)
-        guid = (guid_of(subject) if subject is not None else None) or ""
-        if guid not in groups:
-            groups[guid] = builder.group(subject, op.name)
+        if layout is not None:
+            guid = f"layout:{guid_of(layout)}"
+            if guid not in groups:
+                groups[guid] = builder.group(layout, op.name)
+                if groups[guid] is not None:
+                    groups[guid].layout = True
+        else:
+            guid = (guid_of(subject) if subject is not None else None) or ""
+            if guid not in groups:
+                groups[guid] = builder.group(subject, op.name)
         group = groups[guid]
         diagrams, touched = builder.change(index)
         built.touched[op.serial] = touched
@@ -307,6 +336,7 @@ def _build(session) -> _Built:
                 summary=changes.summary(session, op),
                 op=op.name,
                 diagrams=diagrams,
+                item=(guid_of(subject) if subject is not None else None) or None,
             )
         )
     preview = session.preview(render=False)

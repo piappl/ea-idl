@@ -168,11 +168,37 @@ test("zoomed out, a drag still stores exactly the moved rect", async ({ page, re
   expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([328, 428, 418, 498]);
 });
 
-test("a shape dragged far up and left stops at 0, 0", async ({ page, request }) => {
+test("dragged past the top-left corner: the diagram makes room in one change, nothing jumps", async ({
+  page,
+  request,
+}) => {
   await openDiagram(page);
-  await drag(page, node(page, IDENTIFIER), -600, -600);
+  const other = await stored(request, IDENT_DIAGRAM, IDENT_OR_NAME);
+  if (!other) throw new Error("IdentifierOrName is on the identifier diagram");
+  // the view may pan while the shape is dragged near its edge: compare with where things are at the release
+  await drag(page, node(page, IDENTIFIER), -600, -600, false);
+  const seen = await node(page, IDENT_OR_NAME).boundingBox();
+  await page.mouse.up();
   await expect(pending(page)).toHaveText("● 1 pending");
-  expect(await stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([0, 0, 90, 70]);
+  // the diagram shifts right and down so the shape lands 8 px inside the corner, its size kept
+  await expect.poll(() => stored(request, IDENT_DIAGRAM, IDENTIFIER)).toEqual([8, 8, 98, 78]);
+  // every other shape moved by the same amount, right and down
+  const after = await stored(request, IDENT_DIAGRAM, IDENT_OR_NAME);
+  if (!after) throw new Error("IdentifierOrName is still on the diagram");
+  const [dx, dy] = [after[0] - other[0], after[1] - other[1]];
+  expect(dx).toBeGreaterThan(0);
+  expect(dy).toBeGreaterThan(0);
+  expect(after).toEqual([other[0] + dx, other[1] + dy, other[2] + dx, other[3] + dy]);
+  // the view moved with the diagram: the other shape stays where it was on screen
+  await expect
+    .poll(async () => {
+      const now = await node(page, IDENT_OR_NAME).boundingBox();
+      return now && seen ? Math.max(Math.abs(now.x - seen.x), Math.abs(now.y - seen.y)) : 99;
+    })
+    .toBeLessThan(2);
+  // one undo takes the whole move back
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => stored(request, IDENT_DIAGRAM, IDENT_OR_NAME)).toEqual(other);
 });
 
 /** Press the selected shape's `handle`, move by (dx, dy) model px, then `finish`. */
@@ -454,7 +480,8 @@ test("two tabs: a move in one shows in the other", async ({ browser }) => {
       "data-rect",
       "328,428,418,498",
     );
-    await expect(pending(a)).toHaveText("● 2 pending");
+    // the second move of the same shape by the same person joins the first: one change
+    await expect(pending(a)).toHaveText("● 1 pending");
   } finally {
     await a.close();
     await b.close();

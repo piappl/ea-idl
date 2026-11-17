@@ -25,6 +25,9 @@ class TagDef(_Model):
     values: list[str] = Field(default_factory=list)
     description: str = ""
     stereotypes: list[str] = Field(default_factory=list)
+    #: Whether applying the stereotype writes this tag. False only for a tag inferred from a few of the stereotype's
+    #: uses: those elements' own, offered to add rather than written.
+    applied: bool = True
 
 
 class Constraint(_Model):

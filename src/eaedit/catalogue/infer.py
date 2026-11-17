@@ -31,8 +31,16 @@ def _tags_by_owner(rs: RecordSet) -> dict[Ref, list[tuple[str, str]]]:
     return tags
 
 
+def _default(counts: Counter, uses: int) -> str:
+    """The tag's most common value when more than half of the stereotype's ``uses`` carry it, else "": a value only
+    some elements have is theirs (a bound, a pattern), and a new element must not inherit it."""
+    value = min(counts, key=lambda v: (-counts[v], v))
+    return value if counts[value] * 2 > uses else ""
+
+
 def infer(rs: RecordSet) -> list[Catalogue]:
-    """One catalogue per profile seen in ``t_xref`` stereotype lists; defaults are the most common tag values."""
+    """One catalogue per profile seen in ``t_xref`` stereotype lists; a tag's default is the value most of the
+    stereotype's uses carry (``_default``)."""
     tags_of = _tags_by_owner(rs)
     # (profile, name) -> set of target refs
     targets: dict[tuple[str, str], set[Ref]] = defaultdict(set)
@@ -61,7 +69,12 @@ def infer(rs: RecordSet) -> list[Catalogue]:
             for tag, value in tags_of.get(ref, ()):
                 values[tag][value] += 1
         tags = [
-            TagDef(name=tag, default=min(counts, key=lambda v: (-counts[v], v)))
+            TagDef(
+                name=tag,
+                default=_default(counts, len(refs)),
+                # most uses carry it: a profile tag EA writes when it applies the stereotype (as the probes show)
+                applied=sum(counts.values()) * 2 > len(refs),
+            )
             for tag, counts in sorted(values.items())
         ]
         by_profile[profile].append(

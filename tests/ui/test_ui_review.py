@@ -332,3 +332,26 @@ def test_server_svg_missing_sides(client):
     _op(client, "delete_diagram", diagram=guid)
     r = _svg(client, guid, "after")
     assert r.status_code == 404 and r.json()["detail"] == "Deleted by the session."
+
+
+def test_layout_changes_fold_into_one_group_per_diagram(client):
+    """Changes that only move, resize, place, hide or stack shapes go in one "layout" group per diagram (the diagram
+    names it), not under each element; a model change stays under its element."""
+    _open(client)
+    view = client.get(f"{API}/diagrams/{D_IDENTIFIER}").json()
+    ident, name = _rect(view, IDENTIFIER), _rect(view, NAME)
+    _op(client, "set_bounds", diagram=D_IDENTIFIER, element=IDENTIFIER, rect=[ident[0] + 8, *ident[1:3], ident[3]])
+    _op(client, "set_bounds", diagram=D_IDENTIFIER, element=NAME, rect=[name[0] + 8, *name[1:3], name[3]])
+    _op(client, "update_element", el=IDENTIFIER, notes="changed")
+    _op(client, "set_bounds", diagram=D_FLEXIBLE, element=FLEX_NAME, rect=[8, 8, 98, 78])
+    groups = _review(client)["groups"]
+    layout = [g for g in groups if g["layout"]]
+    assert [(g["guid"], g["kind"], g["icon"], len(g["changes"])) for g in layout] == [
+        (D_IDENTIFIER, "diagram", "diagram", 2),
+        (D_FLEXIBLE, "diagram", "diagram", 1),
+    ]
+    model = [g for g in groups if not g["layout"]]
+    assert [(g["guid"], [c["op"] for c in g["changes"]]) for g in model] == [(IDENTIFIER, ["update_element"])]
+    # each change still names the item it is about, for the diagrams to ring
+    assert [c["item"] for c in layout[0]["changes"]] == [IDENTIFIER, NAME]
+    assert [c["item"] for c in model[0]["changes"]] == [IDENTIFIER]

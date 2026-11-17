@@ -167,6 +167,27 @@ test("create a Struct from the toolbox: placed at the click, selected, name focu
   await expect(page.locator(".react-flow__node .dg-name", { hasText: /^Fresh$/ })).toBeVisible();
 });
 
+test("a Struct placed past the top-left corner: the diagram makes room, nothing is covered", async ({
+  page,
+  request,
+}) => {
+  await openIdentifier(page);
+  const before = (await view(request)).objects;
+  await page.locator("[data-tool='idl:struct']").click();
+  // above the top edge (the toolbox covers the left one)
+  const at = await screenAt(page, 300, -24);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator(".props .ptitle input[aria-label='Name']")).toHaveValue("NewStruct1");
+  expect(await changes(request)).toEqual(["batch"]);
+  const after = (await view(request)).objects;
+  const made = after.find((o) => o.name === "NewStruct1");
+  // the click point lands 8 px below the top edge; every other shape moved down by as much
+  expect(made?.rect).toEqual([300, 8, 390, 78]);
+  const old = before.find((o) => o.element === IDENTIFIER)?.rect ?? [];
+  const now = after.find((o) => o.element === IDENTIFIER)?.rect ?? [];
+  expect([now[0] - old[0], now[1] - old[1]]).toEqual([0, 32]);
+});
+
 test("a note from the toolbox: note text focused; Esc puts a tool down", async ({
   page,
   request,

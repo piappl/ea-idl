@@ -2084,6 +2084,17 @@
             "title": "Index",
             "type": "integer"
           },
+          "item": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
           "op": {
             "title": "Op",
             "type": "string"
@@ -2186,6 +2197,11 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "layout": {
+            "default": false,
+            "title": "Layout",
+            "type": "boolean"
           },
           "name": {
             "anyOf": [

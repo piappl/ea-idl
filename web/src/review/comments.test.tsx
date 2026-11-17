@@ -104,6 +104,7 @@ const review = (extra: Partial<Review> = {}): Review => ({
       kind: "element",
       name: "Shop",
       icon: "struct",
+      layout: false,
       change: "modified",
       changes: [
         {

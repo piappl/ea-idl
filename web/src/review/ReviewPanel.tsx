@@ -6,6 +6,7 @@ import { revert } from "../api/edit";
 import { messageOf } from "../panels/fields";
 import { KindIcon } from "../panels/KindIcon";
 import { ItemLink } from "../panels/props/shared";
+import { changes, StaleAlert } from "../panels/StaleAlert";
 import { useSessionActions } from "../panels/TopBar";
 import { useUi } from "../state";
 import { BeforeAfter } from "./BeforeAfter";
@@ -37,6 +38,118 @@ const time = (at: string) =>
 const EMPTY_TEXT =
   "Edits from the diagram, the properties panel, the text views and agents (MCP) all land in the same session and show up here before commit.";
 
+/** A group's changes in the order to revert them: newest first, so each earlier one keeps its index. */
+export const revertOrder = (changes: Change[]) => [...changes].sort((a, b) => b.index - a.index);
+
+/**
+ * One group: its item (or, for a layout group, "Layout of" its diagram, folded until opened) and its changes, each
+ * with its glyph, summary, actor, time and (for the author) Revert; Revert group when it has several.
+ */
+function ChangeGroup({
+  g,
+  canRevert,
+  selected,
+  errors,
+  comments,
+  onSelect,
+  onRevert,
+  onRevertGroup,
+}: {
+  g: Group;
+  canRevert: boolean;
+  selected: number | null;
+  errors: Record<number, string>;
+  comments: Record<number, number>;
+  onSelect: (group: Group, change: Change) => void;
+  onRevert: (change: Change) => void;
+  onRevertGroup: (group: Group) => void;
+}) {
+  // a layout group starts folded, unless the picked change is in it
+  const [open, setOpen] = useState(!g.layout);
+  const shown = open || g.changes.some((c) => c.serial === selected);
+  const failed = g.changes.find((c) => errors[c.serial]);
+  return (
+    <div className={`rv-group${g.layout ? " rv-layout" : ""}`}>
+      <div className="rv-grp" data-guid={g.guid}>
+        {g.layout ? (
+          <button
+            type="button"
+            className="rv-fold"
+            aria-expanded={shown}
+            aria-label={shown ? "Fold" : "Show each change"}
+            title={shown ? "Fold" : "Show each change"}
+            onClick={() => setOpen(!shown)}
+          >
+            {shown ? "▾" : "▸"}
+          </button>
+        ) : null}
+        <KindIcon icon={g.icon} />
+        <span className="rv-name">
+          {g.layout && <span className="muted">Layout of </span>}
+          {g.name ?? "(unnamed)"}
+        </span>
+        {g.layout ? (
+          <span className="muted rv-count">
+            {g.changes.length} change{g.changes.length === 1 ? "" : "s"}
+          </span>
+        ) : (
+          <span className={`chip rv-${g.change}`}>{g.change}</span>
+        )}
+        {canRevert && g.changes.length > 1 && (
+          <button
+            type="button"
+            className="small rv-revert-group"
+            title="Take back every change of this group, newest first"
+            onClick={() => onRevertGroup(g)}
+          >
+            Revert group
+          </button>
+        )}
+      </div>
+      {!shown && failed && (
+        <div className="field-error rv-error" role="alert">
+          {errors[failed.serial]}
+        </div>
+      )}
+      {shown &&
+        g.changes.map((c) => {
+          const k = glyph(c.op);
+          return (
+            <div
+              key={c.serial}
+              className={`rv-op${selected === c.serial ? " selected" : ""}`}
+              data-serial={c.serial}
+            >
+              <span className={`k ${k.cls}`}>{k.g}</span>
+              <button type="button" className="rv-pick" onClick={() => onSelect(g, c)}>
+                <span className="rv-sum">{c.summary}</span>
+                <span className="d">
+                  {c.actor ?? "?"} · {time(c.at)}
+                  {comments[c.serial] ? (
+                    <span className="rv-cc" title="Comments on this change">
+                      {" "}
+                      · {comments[c.serial]} comment{comments[c.serial] === 1 ? "" : "s"}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+              {canRevert && (
+                <button type="button" className="small" onClick={() => onRevert(c)}>
+                  Revert
+                </button>
+              )}
+              {errors[c.serial] && (
+                <div className="field-error rv-error" role="alert">
+                  {errors[c.serial]}
+                </div>
+              )}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
 /** The changes grouped by item, each with its glyph, summary, actor, time and (for the author) Revert. */
 export function ChangeList({
   review,
@@ -46,6 +159,7 @@ export function ChangeList({
   comments = {},
   onSelect,
   onRevert,
+  onRevertGroup = () => {},
 }: {
   review: Review;
   author: boolean;
@@ -57,6 +171,8 @@ export function ChangeList({
   comments?: Record<number, number>;
   onSelect: (group: Group, change: Change) => void;
   onRevert: (change: Change) => void;
+  /** Revert every change of a group (newest first). */
+  onRevertGroup?: (group: Group) => void;
 }) {
   // a revert names the change by its session: none, nothing to revert
   const canRevert = author && !!review.session_id;
@@ -77,47 +193,17 @@ export function ChangeList({
       </p>
       {review.groups.length === 0 && <p className="muted">No item to show for these changes.</p>}
       {review.groups.map((g) => (
-        <div key={g.guid || g.name} className="rv-group">
-          <div className="rv-grp" data-guid={g.guid}>
-            <KindIcon icon={g.icon} />
-            <span className="rv-name">{g.name ?? "(unnamed)"}</span>
-            <span className={`chip rv-${g.change}`}>{g.change}</span>
-          </div>
-          {g.changes.map((c) => {
-            const k = glyph(c.op);
-            return (
-              <div
-                key={c.serial}
-                className={`rv-op${selected === c.serial ? " selected" : ""}`}
-                data-serial={c.serial}
-              >
-                <span className={`k ${k.cls}`}>{k.g}</span>
-                <button type="button" className="rv-pick" onClick={() => onSelect(g, c)}>
-                  <span className="rv-sum">{c.summary}</span>
-                  <span className="d">
-                    {c.actor ?? "?"} · {time(c.at)}
-                    {comments[c.serial] ? (
-                      <span className="rv-cc" title="Comments on this change">
-                        {" "}
-                        · {comments[c.serial]} comment{comments[c.serial] === 1 ? "" : "s"}
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-                {canRevert && (
-                  <button type="button" className="small" onClick={() => onRevert(c)}>
-                    Revert
-                  </button>
-                )}
-                {errors[c.serial] && (
-                  <div className="field-error rv-error" role="alert">
-                    {errors[c.serial]}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <ChangeGroup
+          key={g.guid || g.name}
+          g={g}
+          canRevert={canRevert}
+          selected={selected}
+          errors={errors}
+          comments={comments}
+          onSelect={onSelect}
+          onRevert={onRevert}
+          onRevertGroup={onRevertGroup}
+        />
       ))}
     </>
   );
@@ -182,7 +268,7 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
   const setRing = useUi((s) => s.setReviewRing);
   const openDiagram = useUi((s) => s.openDiagram);
   const qc = useQueryClient();
-  const { pending, commit, discard } = useSessionActions();
+  const { pending, commit, discard, saved, resumeSaved, discardSaved } = useSessionActions();
   const { data: review, error } = useQuery({
     queryKey: ["review", model],
     queryFn: ({ signal }) => getReview(model as string, signal),
@@ -220,7 +306,9 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
   const select = (g: Group, c: Change) => {
     setPicked(c.serial);
     setDiagram(c.diagrams[0] ?? null);
-    setRing(g.guid ? [g.guid] : []);
+    // a layout group is its diagram: ring the item the change moved
+    const item = c.item ?? (g.layout ? null : g.guid);
+    setRing(item ? [item] : []);
   };
   const onRevert = async (c: Change) => {
     setErrors(({ [c.serial]: _, ...rest }) => rest);
@@ -229,6 +317,27 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
       await revertChange(model, c, review.session_id);
     } catch (e) {
       setErrors((x) => ({ ...x, [c.serial]: messageOf(e) }));
+    }
+    void qc.invalidateQueries();
+  };
+  const onRevertGroup = async (g: Group) => {
+    if (!review.session_id) return;
+    const sessionId = review.session_id;
+    if (
+      !window.confirm(
+        `Revert all ${g.changes.length} changes of ${g.layout ? "the layout of " : ""}${g.name ?? "this item"}?`,
+      )
+    )
+      return;
+    for (const c of revertOrder(g.changes)) {
+      setErrors(({ [c.serial]: _, ...rest }) => rest);
+      try {
+        await revertChange(model, c, sessionId);
+      } catch (e) {
+        // a later change depends on this one: the ones after it are taken back, this one and the earlier stay
+        setErrors((x) => ({ ...x, [c.serial]: messageOf(e) }));
+        break;
+      }
     }
     void qc.invalidateQueries();
   };
@@ -248,6 +357,7 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
             comments={countsBySerial(comments ?? [], review.session_id ?? null)}
             onSelect={select}
             onRevert={(c) => void onRevert(c)}
+            onRevertGroup={(g) => void onRevertGroup(g)}
           />
           <Problems review={review} />
         </div>
@@ -307,12 +417,30 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
           {review.pending > 0 && <IdlDiff />}
         </div>
       </div>
+      {author && saved > 0 && (
+        <div className="rv-foot">
+          <span>{changes(saved)} saved from an earlier run of the server</span>
+          <span className="spacer" />
+          <button type="button" onClick={discardSaved}>
+            Discard them
+          </button>
+          <button type="button" className="primary" onClick={resumeSaved}>
+            Resume them
+          </button>
+        </div>
+      )}
       {author && review.session_id !== null && (
         <div className="rv-foot">
           <span className="muted">{pending} pending</span>
+          <StaleAlert />
           <span className="spacer" />
-          <button type="button" onClick={discard} disabled={pending === 0}>
-            Discard
+          <button
+            type="button"
+            onClick={discard}
+            disabled={pending === 0}
+            title="Take back every pending change (Discard)"
+          >
+            Revert all
           </button>
           <button type="button" className="primary" onClick={commit}>
             Commit

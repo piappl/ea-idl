@@ -64,6 +64,13 @@ async function openReview(page: Page) {
   await expect(review(page)).toBeVisible();
 }
 
+/** Open every folded layout group, so its changes are listed. */
+async function unfold(page: Page) {
+  const folded = review(page).getByRole("button", { name: "Show each change" });
+  await expect(folded.first()).toBeVisible();
+  while ((await folded.count()) > 0) await folded.first().click();
+}
+
 test.beforeEach(async ({ request }) => discard(request));
 test.afterEach(async ({ request }) => discard(request));
 
@@ -127,6 +134,7 @@ test("before/after shows the moved shape", async ({ page, request }) => {
     if (r.url().includes("/review/diagrams/")) asked.push(r.url());
   });
   await openReview(page);
+  await unfold(page);
   const change = review(page).locator(".rv-op").first();
   await expect(change.locator(".k")).toHaveText("↔");
   await change.locator(".rv-pick").click();
@@ -177,6 +185,7 @@ test("going back to a change shows its diagram fitted again", async ({ page, req
   });
   await page.goto(`/?token=${TOKEN}`);
   await openReview(page);
+  await unfold(page);
   const pick = (n: number) => review(page).locator(".rv-op").nth(n).locator(".rv-pick").click();
   const canvas = review(page).locator('.rv-canvas[data-side="before"]');
   const inside = async (guid: string) => {
@@ -205,4 +214,38 @@ test("the IDL diff shows the added attribute", async ({ page, request }) => {
   await openReview(page);
   const added = review(page).locator(".rv-idl .idl.diff .add", { hasText: "review_extra" });
   await expect(added).toBeVisible({ timeout: 20_000 });
+});
+
+test("moves of one shape are one change; a diagram's layout folds into one group that reverts at once", async ({
+  page,
+  request,
+}) => {
+  page.on("dialog", (d) => d.accept());
+  await page.goto(`/?token=${TOKEN}`);
+  const ident = (await placed(request, IDENT_DIAGRAM, IDENTIFIER)).rect;
+  const moved = (dx: number) => [ident[0] + dx, ident[1], ident[2] + dx, ident[3]];
+  await op(request, "set_bounds", { diagram: IDENT_DIAGRAM, element: IDENTIFIER, rect: moved(8) });
+  await op(request, "set_bounds", { diagram: IDENT_DIAGRAM, element: IDENTIFIER, rect: moved(16) });
+  await expect(page.locator(".bar .pending")).toHaveText("● 1 pending");
+  const other = await placed(request, HEADER_DIAGRAM, null);
+  const [l, t, r, b] = other.rect;
+  await op(request, "set_bounds", {
+    diagram: HEADER_DIAGRAM,
+    element: other.element,
+    rect: [l + 8, t, r + 8, b],
+  });
+  await op(request, "set_bounds", { diagram: IDENT_DIAGRAM, element: IDENTIFIER, rect: moved(24) });
+  await expect(page.locator(".bar .pending")).toHaveText("● 3 pending");
+  // the pending count opens the review
+  await page.locator(".bar .pending").click();
+  await expect(review(page)).toBeVisible();
+  const layout = review(page).locator(".rv-layout").filter({ hasText: "identifier" });
+  await expect(layout.locator(".rv-grp")).toContainText("Layout of identifier");
+  await expect(layout.locator(".rv-grp")).toContainText("2 changes");
+  await expect(layout.locator(".rv-op")).toHaveCount(0);
+  await layout.getByRole("button", { name: "Show each change" }).click();
+  await expect(layout.locator(".rv-op")).toHaveCount(2);
+  await layout.getByRole("button", { name: "Revert group" }).click();
+  await expect(page.locator(".bar .pending")).toHaveText("● 1 pending");
+  expect((await placed(request, IDENT_DIAGRAM, IDENTIFIER)).rect).toEqual(ident);
 });

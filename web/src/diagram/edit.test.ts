@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { DiagramView } from "../api/client";
 import {
+  boundsOps,
   type Drag,
   deleteFromModel,
   dragCancel,
@@ -8,6 +9,8 @@ import {
   dragMove,
   dragShown,
   dragStart,
+  EDGE_MARGIN,
+  GRID,
   hideOps,
   MIN_SIZE,
   movedRect,
@@ -20,6 +23,7 @@ import {
   resizeShown,
   resizeStart,
   snap,
+  withRoom,
 } from "./edit";
 
 describe("resizedRect", () => {
@@ -36,10 +40,10 @@ describe("resizedRect", () => {
     expect(resizedRect(stored, "ne", 10, -10)).toEqual([100, 40, 232, 174]);
     expect(resizedRect(stored, "sw", -10, 10)).toEqual([92, 50, 220, 184]);
   });
-  test("never smaller than the minimum, never left of or above 0", () => {
+  test("never smaller than the minimum; past the top-left corner is allowed", () => {
     expect(resizedRect(stored, "e", -500, 0)).toEqual([100, 50, 100 + MIN_SIZE, 174]);
     expect(resizedRect(stored, "nw", 500, 500)).toEqual([220 - MIN_SIZE, 174 - MIN_SIZE, 220, 174]);
-    expect(resizedRect(stored, "nw", -500, -500)).toEqual([0, 0, 220, 174]);
+    expect(resizedRect(stored, "nw", -500, -500)).toEqual([-400, -448, 220, 174]);
   });
   test("less than half a grid step leaves an off-grid edge where it is", () => {
     expect(resizedRect([13, 7, 101, 99], "se", 1, -1)).toEqual([13, 7, 101, 99]);
@@ -72,8 +76,8 @@ describe("movedRect", () => {
     expect(snap(41)).toBe(40);
   });
 
-  test("never leaves the shape at a negative left or top", () => {
-    expect(movedRect([10, 6, 50, 30], -40, -40)).toEqual([0, 0, 40, 24]);
+  test("may go past the diagram's top-left corner (the release makes room there)", () => {
+    expect(movedRect([10, 6, 50, 30], -40, -40)).toEqual([-28, -32, 12, -8]);
   });
 
   test("an unsnapped stored rect lands on the grid without changing its size", () => {
@@ -107,9 +111,9 @@ describe("drag", () => {
     expect(dragEnd(start())).toBeNull();
   });
 
-  test("dragged far up and left: the release is clamped to 0", () => {
-    expect(dragEnd(dragMove(start(), { x: -500, y: -20 }))).toEqual([0, 0, 120, 124]);
-    expect(dragShown(dragMove(start(), { x: -500, y: -20 }))).toEqual({ x: 0, y: 0 });
+  test("dragged far up and left: shown and released where the pointer has it", () => {
+    expect(dragEnd(dragMove(start(), { x: -500, y: -20 }))).toEqual([-500, -20, -380, 104]);
+    expect(dragShown(dragMove(start(), { x: -500, y: -20 }))).toEqual({ x: -500, y: -20 });
   });
 });
 
@@ -212,5 +216,69 @@ describe("deleteFromModel", () => {
       message:
         "Delete the Association Store → Identifier from the model? It disappears from every diagram.",
     });
+  });
+});
+
+describe("boundsOps", () => {
+  const D = "{D}";
+  test("inside the diagram: one set_bounds, no shift", () => {
+    expect(boundsOps(D, "{E}", [0, 8, 40, 48])).toEqual({
+      ops: [{ op: "set_bounds", args: { diagram: D, element: "{E}", rect: [0, 8, 40, 48] } }],
+      shift: { x: 0, y: 0 },
+    });
+  });
+  test("past the top or left edge: one batch shifts the diagram, then places the shape inside the margin", () => {
+    const { ops, shift } = boundsOps(D, "{E}", [-20, -4, 20, 36]);
+    expect(shift).toEqual({ x: 20 + EDGE_MARGIN, y: 4 + EDGE_MARGIN });
+    expect(ops).toEqual([
+      {
+        op: "batch",
+        args: {
+          ops: [
+            { op: "shift_diagram", args: { diagram: D, dx: shift.x, dy: shift.y } },
+            {
+              op: "set_bounds",
+              args: {
+                diagram: D,
+                element: "{E}",
+                rect: [EDGE_MARGIN, EDGE_MARGIN, 40 + EDGE_MARGIN, 40 + EDGE_MARGIN],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(boundsOps(D, "{E}", [-8, 12, 32, 52]).shift).toEqual({ x: 8 + EDGE_MARGIN, y: 0 });
+  });
+  test("the margin keeps a moved shape on the grid", () => {
+    expect(EDGE_MARGIN % GRID).toBe(0);
+  });
+});
+
+describe("withRoom", () => {
+  const D = "{D}";
+  const create = (at: [number, number]) => ({
+    op: "create_and_place",
+    args: { diagram: D, type: "Class", at },
+  });
+  test("a point inside the diagram: the op as it is", () => {
+    expect(withRoom(D, create([0, 12]))).toEqual({ op: create([0, 12]), shift: { x: 0, y: 0 } });
+  });
+  test("past the corner: one batch shifts the diagram, then runs the op at the point moved with it", () => {
+    const { op, shift } = withRoom(D, create([-20, 4]));
+    expect(shift).toEqual({ x: 20 + EDGE_MARGIN, y: 0 });
+    expect(op).toEqual({
+      op: "batch",
+      args: {
+        ops: [
+          { op: "shift_diagram", args: { diagram: D, dx: 20 + EDGE_MARGIN, dy: 0 } },
+          create([EDGE_MARGIN, 4]),
+        ],
+      },
+    });
+  });
+  test("an op without a point is left alone", () => {
+    const op = { op: "place", args: { diagram: D, element: "{E}" } };
+    expect(withRoom(D, op)).toEqual({ op, shift: { x: 0, y: 0 } });
   });
 });

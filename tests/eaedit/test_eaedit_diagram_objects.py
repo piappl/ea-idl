@@ -328,3 +328,83 @@ def test_objects_placed_together_get_instance_ids_in_placing_order(nafv4_path, q
     backend = SqlBackend.for_file(path)
     rows = [r for r in backend.load().records("t_diagramobjects") if r.values["attr_diagram_id"] == ref]
     assert [r.values["attr_object_id"].key for r in sorted(rows, key=lambda r: r.rid)] == placed
+
+
+MESSAGE_DIAGRAM = "{EBF6BA8C-F2D1-4381-9B70-90A2061CABE9}"  # bend points (Path) on 3 of its links
+RECURSION = "{33697503-BD7B-481b-AF1C-875B90E3FF48}"  # a self-connector (SCTR.* box)
+P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a sequence diagram
+
+
+def _shifted_path(path, dx, dy):
+    return "".join(f"{int(x) + dx}:{int(y) - dy};" for x, y in (p.split(":") for p in path.split(";") if p))
+
+
+@pytest.mark.parametrize("diagram", [MESSAGE_DIAGRAM, RECURSION])
+def test_shift_diagram_moves_shapes_bends_and_self_connector_boxes(nafv4_path, qea_copy, diagram):
+    session = _open(qea_copy(nafv4_path))
+    rects = {r.key: from_ea(r.values) for r in _objects(session, diagram)}
+    links = {r.key: dict(r.values) for r in _links(session, diagram)}
+    others = {r.key: r.values for r in session.working.records("t_diagramobjects") if r.key not in rects}
+    session.shift_diagram(diagram, dx=40, dy=24)
+    assert {r.key: from_ea(r.values) for r in _objects(session, diagram)} == {
+        k: (left + 40, top + 24, right + 40, bottom + 24) for k, (left, top, right, bottom) in rects.items()
+    }
+    for r in _links(session, diagram):
+        old = links[r.key]
+        assert r.values["attr_path"] == (
+            _shifted_path(old["attr_path"], 40, 24) if old["attr_path"] else old["attr_path"]
+        )
+        geometry = old["attr_geometry"]
+        for key, d in (("LEFT", 40), ("RIGHT", 40), ("TOP", -24), ("BOTTOM", -24)):
+            geometry = re.sub(
+                rf"SCTR\.{key}=(-?\d+)", lambda m, d=d, key=key: f"SCTR.{key}={int(m.group(1)) + d}", geometry
+            )
+        assert r.values["attr_geometry"] == geometry
+    assert any(links[k]["attr_path"] for k in links) or any("SCTR.LEFT" in v["attr_geometry"] for v in links.values())
+    # nothing else moves
+    assert {r.key: r.values for r in session.working.records("t_diagramobjects") if r.key not in rects} == others
+
+
+def test_shift_diagram_is_one_undo_and_refuses_what_it_cannot_do(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    before = {r.key: r.values for r in _objects(session, MESSAGE_DIAGRAM)}
+    session.shift_diagram(MESSAGE_DIAGRAM, dx=8, dy=0)
+    session.undo()
+    assert {r.key: r.values for r in _objects(session, MESSAGE_DIAGRAM)} == before
+    with pytest.raises(InvalidOperationError, match="must not be negative"):
+        session.shift_diagram(MESSAGE_DIAGRAM, dx=-4, dy=0)
+    with pytest.raises(InvalidOperationError, match="whole numbers"):
+        session.shift_diagram(MESSAGE_DIAGRAM, dx=1.5, dy=0)
+    with pytest.raises(InvalidOperationError, match="sequence diagram"):
+        session.shift_diagram(P6, dx=8, dy=8)
+
+
+def test_moves_of_one_shape_in_a_row_are_one_change(nafv4_path, qea_copy):
+    """Each drag of a shape is a set_bounds; the ones in a row on the same shape by the same actor are one change:
+    one log entry (the last rect, the first serial), one undo back to before the first."""
+    session = _open(qea_copy(nafv4_path))
+    old = from_ea(_on(session, L7, MESSAGE)[0].values)
+    rect = lambda d: (old[0] + d, old[1], old[2] + d, old[3])  # noqa: E731
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(8))
+    serial = session.log[-1].serial
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(16))
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(24))
+    assert [(op.name, op.serial) for op in session.log] == [("set_bounds", serial)]
+    assert session.log[-1].args["rect"] == list(rect(24))
+    assert from_ea(_on(session, L7, MESSAGE)[0].values) == rect(24)
+    session.undo()
+    assert from_ea(_on(session, L7, MESSAGE)[0].values) == old and session.log == []
+
+
+def test_moves_are_not_merged_across_shapes_actors_or_other_changes(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    old = from_ea(_on(session, L7, MESSAGE)[0].values)
+    other = from_ea(_on(session, L7, DATA_MESSAGE)[0].values)
+    moved = lambda r, d: (r[0] + d, r[1], r[2] + d, r[3])  # noqa: E731
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 8))
+    session.run("set_bounds", actor="ui", diagram=L7, element=DATA_MESSAGE, rect=moved(other, 8))
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 16))
+    session.run("set_bounds", actor="mcp:agent", diagram=L7, element=MESSAGE, rect=moved(old, 24))
+    session.run("update_element", actor="ui", el=MESSAGE, notes="n")
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 32))
+    assert [op.name for op in session.log] == ["set_bounds"] * 4 + ["update_element", "set_bounds"]

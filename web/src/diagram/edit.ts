@@ -11,15 +11,72 @@ export const GRID = 4;
 export const snap = (v: number) => Math.round(v / GRID) * GRID;
 
 /**
- * The stored rect moved by (dx, dy): its left and top snapped to the grid and never negative (eaedit refuses a
- * negative left or top), its size kept. Always from the STORED rect: the canvas may draw a class taller than
+ * The stored rect moved by (dx, dy): its left and top snapped to the grid, its size kept. It may go past the
+ * diagram's top-left corner: the release then makes room there (`boundsOps`). Always from the STORED rect: the canvas may draw a class taller than
  * its placement (`drawn_height`), and that grown height must never be written back.
  */
 export function movedRect(rect: Rect, dx: number, dy: number): [number, number, number, number] {
   const [l, t, r, b] = rect;
-  const left = Math.max(0, snap(l + dx));
-  const top = Math.max(0, snap(t + dy));
+  const left = snap(l + dx);
+  const top = snap(t + dy);
   return [left, top, left + (r - l), top + (b - t)];
+}
+
+/** The room left above or left of a shape that was dropped past the diagram's top-left corner (px, on the grid). */
+export const EDGE_MARGIN = 2 * GRID;
+
+/**
+ * The ops that put a shape at `rect`. Inside the diagram: one `set_bounds`. Past its top or left edge (a diagram
+ * starts at its top-left corner; eaedit refuses a negative left or top): one `batch` that first shifts the whole
+ * diagram right and down (`shift_diagram`) so the shape lands EDGE_MARGIN inside, then places it; `shift` is
+ * that move, for the view to follow so nothing seems to jump.
+ */
+export function boundsOps(
+  diagram: string,
+  element: string,
+  rect: Rect,
+): { ops: { op: string; args: Record<string, unknown> }[]; shift: XY } {
+  const [l, t, r, b] = rect;
+  const shift = { x: l < 0 ? EDGE_MARGIN - l : 0, y: t < 0 ? EDGE_MARGIN - t : 0 };
+  const placed = {
+    op: "set_bounds",
+    args: { diagram, element, rect: [l + shift.x, t + shift.y, r + shift.x, b + shift.y] },
+  };
+  if (shift.x === 0 && shift.y === 0)
+    return { ops: [{ op: "set_bounds", args: { diagram, element, rect } }], shift };
+  return {
+    ops: [
+      {
+        op: "batch",
+        args: {
+          ops: [{ op: "shift_diagram", args: { diagram, dx: shift.x, dy: shift.y } }, placed],
+        },
+      },
+    ],
+    shift,
+  };
+}
+
+/**
+ * `op` (one that places something at `args.at`) made to fit: a point past the diagram's top-left corner becomes one
+ * `batch` that first shifts the diagram right and down (`shift_diagram`) so the point lands EDGE_MARGIN inside, then
+ * runs `op` there; `shift` is that move, for the view to follow. Other ops, and points inside, are left alone.
+ */
+export function withRoom(diagram: string, op: PlannedOp): { op: PlannedOp; shift: XY } {
+  const at = op.args.at as [number, number] | undefined;
+  const shift = {
+    x: at && at[0] < 0 ? EDGE_MARGIN - at[0] : 0,
+    y: at && at[1] < 0 ? EDGE_MARGIN - at[1] : 0,
+  };
+  if (!at || (shift.x === 0 && shift.y === 0)) return { op, shift };
+  const moved = { ...op, args: { ...op.args, at: [at[0] + shift.x, at[1] + shift.y] } };
+  return {
+    op: {
+      op: "batch",
+      args: { ops: [{ op: "shift_diagram", args: { diagram, dx: shift.x, dy: shift.y } }, moved] },
+    },
+    shift,
+  };
 }
 
 /** One shape being dragged: where it started (canvas position) and where the pointer has it now. */
@@ -53,7 +110,7 @@ const still = (d: Drag) =>
 
 const target = (d: Drag) => movedRect(d.rect, d.at.x - d.origin.x, d.at.y - d.origin.y);
 
-/** Where the canvas draws the dragged shape now: snapped and clamped like the rect the release sends. */
+/** Where the canvas draws the dragged shape now: snapped like the rect the release sends. */
 export function dragShown(d: Drag): XY {
   if (still(d)) return d.origin;
   const [x, y] = target(d);
@@ -84,7 +141,7 @@ export const HANDLES: readonly HandleDir[] = ["nw", "n", "ne", "e", "se", "s", "
 /**
  * The stored rect with the edges `handle` holds moved by (dx, dy): each moved edge snapped to the grid (less
  * than half a step: not moved), the
- * left and top never negative, the shape never smaller than MIN_SIZE (the opposite edge stays put). Always from
+ * left and top may go past the diagram's corner (see `boundsOps`), the shape never smaller than MIN_SIZE (the opposite edge stays put). Always from
  * the STORED rect, never from the height the canvas draws a class with (`drawn_height`).
  */
 export function resizedRect(
@@ -96,9 +153,9 @@ export function resizedRect(
   let [l, t, r, b] = rect;
   // less than half a grid step is no move: a click on a handle leaves an off-grid edge where it is
   const to = (v: number, d: number) => (Math.abs(d) < GRID / 2 ? v : snap(v + d));
-  if (handle.includes("w")) l = Math.max(0, Math.min(to(l, dx), r - MIN_SIZE));
+  if (handle.includes("w")) l = Math.min(to(l, dx), r - MIN_SIZE);
   if (handle.includes("e")) r = Math.max(to(r, dx), l + MIN_SIZE);
-  if (handle.includes("n")) t = Math.max(0, Math.min(to(t, dy), b - MIN_SIZE));
+  if (handle.includes("n")) t = Math.min(to(t, dy), b - MIN_SIZE);
   if (handle.includes("s")) b = Math.max(to(b, dy), t + MIN_SIZE);
   return [l, t, r, b];
 }

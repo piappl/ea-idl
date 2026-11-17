@@ -57,6 +57,16 @@ def test_create_element_from_stereotype_gets_tags(nafv4_path, qea_copy, mini_mdg
     assert find(rs, "Model::core::T1") == Ref("t_object", guid)
 
 
+def test_an_inferred_stereotype_adds_only_the_tags_most_of_its_uses_carry(nafv4_path, qea_copy):
+    """nafv4 has no profile: its catalogue is learned from the model. A tag most uses of the stereotype carry is a
+    profile tag EA writes when it applies it (all 24 DataElements have URI and isEncapsulated, empty; so did EA's
+    own application in probe 4); a tag only a few carry (minimum=-40 on 1 of 24) is theirs: not written."""
+    session = _open(qea_copy(nafv4_path))
+    assert session.catalogues.origin("NAFv4-Core::DataElement").kind == "inferred"
+    result = session.create_element(package="Model::core", name="T", stereotype="NAFv4-Core::DataElement")
+    assert _tags(session.working, result.guid) == {"URI": None, "isEncapsulated": None}
+
+
 def test_create_element_child_uses_parent_package(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
     guid = session.create_element(package=None, name="Inner", parent=MESSAGE).guid

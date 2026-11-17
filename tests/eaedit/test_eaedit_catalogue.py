@@ -78,6 +78,32 @@ def test_load_catalogues_infers_from_given_model():
     assert load_catalogues([], _model()).fqnames() == []
 
 
+def test_infer_tag_default_needs_most_uses():
+    """A value only some uses of a stereotype carry is theirs, not a default: a new element would get it (eaidl turns
+    such tags into annotations). nafv4: one DataElement of 24 has ``minimum=-40``."""
+    rs = _model()
+    for i in (3, 4):
+        guid = f"{{A0000000-0000-0000-0000-00000000000{i + 1}}}"
+        rs.add(Record("t_object", guid, {"attr_ea_guid": guid, "attr_object_type": "Class"}))
+        description = "@STEREO;Name=S;FQName=P::S;@ENDSTEREO;"
+        rs.add(
+            Record(
+                "t_xref", f"x{i}", {"attr_name": "Stereotypes", "attr_client": guid, "attr_description": description}
+            )
+        )
+    (cat,) = infer(rs)
+    (stereo,) = cat.stereotypes
+    # "x" is on 2 of 5 uses now: no longer most of them
+    assert stereo.inferred_count == 5 and [(t.name, t.default) for t in stereo.tags] == [("k", "")]
+
+
+def test_infer_nafv4_one_off_values_are_not_defaults(nafv4_path):
+    cats = {c.profile: {s.name: s for s in c.stereotypes} for c in infer(load_file(nafv4_path))}
+    defaults = {t.name: t.default for t in cats["NAFv4-Core"]["DataElement"].tags}
+    assert defaults["minimum"] == defaults["exclusive_maximum"] == defaults["max_items"] == ""
+    assert defaults["pattern_ecma262"] == ""
+
+
 def test_infer_attribute_connector_tags_and_odd_xrefs():
     rs = RecordSet()
     attr, conn, cls = (f"{{B0000000-0000-0000-0000-00000000000{i}}}" for i in (1, 2, 3))

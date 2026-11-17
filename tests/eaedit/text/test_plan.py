@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from eacore.catalogue import Catalogue, Source, StereotypeDef, TagDef
 from eacore.records import Record, Ref
 from eaedit.index import index_for
 from eaedit.ops import OPERATIONS
@@ -446,7 +447,7 @@ def test_new_class_gets_implied_stereotypes(s):
     (item,) = result.items
     assert (item.kind, item.summary) == (
         "create",
-        "+ struct Fresh in core.data (1 attr) (5 stereotype tags left unset)",
+        "+ struct Fresh in core.data (1 attr)",
     )
     create = item.ops[0]
     assert create["op"] == "create_element"
@@ -460,7 +461,7 @@ def test_new_class_gets_implied_stereotypes(s):
 
 def test_new_typedef(s):
     result, new = edit(s, "package", CORE_MESSAGE, "OptionValue = string\n", "OptionValue = string\n\nCount = long\n")
-    assert summaries(ok(result)) == ["+ typedef Count in core.message (0 attr) (5 stereotype tags left unset)"]
+    assert summaries(ok(result)) == ["+ typedef Count in core.message (0 attr)"]
     apply(s, result)
     assert element(s, f"{CORE_MESSAGE}::Count").values["attr_genlinks"] == "Parent=long;"
     assert summaries(planned(s, "package", CORE_MESSAGE, new)) == []
@@ -486,7 +487,7 @@ def test_diagram_new_class_is_created_and_placed_in_the_section_package(s):
     )
     ok(result)
     (item,) = result.items
-    assert item.summary == "+ struct Brand in core.message (0 attr) · placed on diagram (5 stereotype tags left unset)"
+    assert item.summary == "+ struct Brand in core.message (0 attr) · placed on diagram"
     op = item.ops[0]
     assert op["op"] == "create_and_place"
     assert op["args"]["diagram"] == L7
@@ -633,13 +634,26 @@ def test_reordered_attributes_are_moved(s):
     assert text_of(s, "package", CORE_MESSAGE) == new
 
 
-def test_new_stereotype_tags_with_defaults_are_unset_unless_written(s):
-    result, new = edit(s, "package", CORE_MESSAGE, "OptionValue = string\n", "OptionValue = string\n\nCount = long\n")
-    ops = result.items[0].ops
-    cleared = [op["args"]["name"] for op in ops if op["op"] == "set_tag" and op["args"]["value"] is None]
-    assert cleared  # idlTypedef's tags with a default in this model's catalogue
-    apply(s, result)
-    assert "\nCount = long\n" in text_of(s, "package", CORE_MESSAGE)
+def test_new_stereotype_tags_with_defaults_are_unset_unless_written(qea_copy, tmp_path):
+    """A stereotype from a catalogue file brings its tags with their defaults; the text names every tag that has a
+    value, so the plan unsets the ones the text does not write (nafv4's inferred tags have no defaults)."""
+    yaml_path = tmp_path / "idl.yaml"
+    typedef = StereotypeDef(name="idlTypedef", applies_to=["Class"], tags=[TagDef(name="bound", default="8")])
+    Catalogue(profile="IDL", source=Source(kind="yaml"), stereotypes=[typedef]).save_yaml(yaml_path)
+    s = Session.open(qea_copy(DATA), focus=[], policy="off", catalogues=[yaml_path])
+    try:
+        result, new = edit(
+            s, "package", CORE_MESSAGE, "OptionValue = string\n", "OptionValue = string\n\nCount = long\n"
+        )
+        assert result.items[0].summary.endswith("(1 stereotype tags left unset)")
+        cleared = [
+            op["args"]["name"] for op in result.items[0].ops if op["op"] == "set_tag" and op["args"]["value"] is None
+        ]
+        assert cleared == ["bound"]
+        apply(s, result)
+        assert "\nCount = long\n" in text_of(s, "package", CORE_MESSAGE)
+    finally:
+        s.backend.close()
 
 
 # --- review fixes ---

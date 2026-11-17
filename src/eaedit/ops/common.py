@@ -225,7 +225,8 @@ def _entry(session, owner: Record, name: str, fqname: str | None) -> Stereotype:
 
 
 def apply_stereotype(session, table: str, target: Record, name: str) -> None:
-    """Add stereotype ``name`` (bare or ``Profile::Name``) and the catalogue tags ``target`` lacks."""
+    """Add stereotype ``name`` (bare or ``Profile::Name``) and the catalogue tags ``target`` lacks (of an inferred
+    stereotype, those most of its uses carry)."""
     owner = _owner(session, table, target)
     resolved = None
     try:
@@ -264,8 +265,10 @@ def apply_stereotype(session, table: str, target: Record, name: str) -> None:
     entries = stereotype_entries(session, target)
     if entry.name not in [e.name for e in entries]:
         write_stereotypes(session, table, target, entries + [entry])
+    # The stereotype's tags, as EA writes them; an inferred tag only a few uses carry is theirs, not written (the
+    # properties offer it under "+ tag").
     if resolved is not None:
-        for tag in resolved.tags:
+        for tag in (t for t in resolved.tags if t.applied):
             set_tag_value(
                 session, table, target, tag.name, tag.default or None, _values_note(tag), only_if_missing=True
             )

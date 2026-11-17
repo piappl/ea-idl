@@ -431,6 +431,58 @@ def set_bounds(session, diagram: str, element: str, rect: Sequence[int]) -> str:
     return duid(obj.values.get("attr_objectstyle")) or ""
 
 
+def _shift_path(path: str, dx: int, dy: int) -> str:
+    """A link's ``Path`` (bend points ``x:y;`` in EA's stored coordinates, y negated) moved by (dx, dy)."""
+    points = []
+    for point in path.split(";"):
+        if not point:
+            continue
+        x, _, y = point.partition(":")
+        points.append(f"{int(x) + dx}:{int(y) - dy};")
+    return "".join(points)
+
+
+_SCTR = re.compile(r"(?:(?<=;)|^)SCTR\.(LEFT|RIGHT|TOP|BOTTOM)=(-?\d+)")
+
+
+@operation("shift_diagram")
+def shift_diagram(session, diagram: str, dx: int = 0, dy: int = 0) -> str:
+    """Move everything on ``diagram`` right by ``dx`` and down by ``dy`` (px, not negative): every shape and note,
+    every connector's bend points (``Path``) and self-connector box (``SCTR.*``); the offsets EA keeps relative to
+    the shapes stay. What selecting all and moving does in EA: it makes room above or left of the drawing, which
+    starts at the diagram's top-left corner. A sequence diagram is refused (its messages' positions live on the
+    connectors)."""
+    for name, value in (("dx", dx), ("dy", dy)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise InvalidOperationError(f"{name} must be whole numbers of px, not {value!r}")
+        if value < 0:
+            raise InvalidOperationError(f"{name} must not be negative: a diagram starts at its top-left corner")
+    record = _diagram(session, diagram)
+    if record.values.get("attr_diagram_type") == "Sequence":
+        raise InvalidOperationError(
+            "a sequence diagram cannot be shifted: its messages' positions are on the connectors"
+        )
+    this = Ref("t_diagram", record.key)
+    for obj in diagram_objects(session, this):
+        left, top, right, bottom = from_ea(obj.values)
+        moved = to_ea((left + dx, top + dy, right + dx, bottom + dy))
+        session.put(Record("t_diagramobjects", obj.key, {**obj.values, **moved}, obj.rid))
+    for link in list(session.working.records("t_diagramlinks")):
+        if link.values.get("attr_diagramid") != this:
+            continue
+        values = dict(link.values)
+        if values.get("attr_path"):
+            values["attr_path"] = _shift_path(values["attr_path"], dx, dy)
+        if values.get("attr_geometry"):
+            delta = {"LEFT": dx, "RIGHT": dx, "TOP": -dy, "BOTTOM": -dy}
+            values["attr_geometry"] = _SCTR.sub(
+                lambda m: f"SCTR.{m.group(1)}={int(m.group(2)) + delta[m.group(1)]}", values["attr_geometry"]
+            )
+        if values != link.values:
+            session.put(Record("t_diagramlinks", link.key, values, link.rid))
+    return guid_of(record)
+
+
 @operation("set_stacking")
 def set_stacking(session, diagram: str, element: str, sequence: int) -> str:
     """Set an object's ``Sequence``: lower is in front, as on the hand-made rows (an owner behind its Parts on p2)."""

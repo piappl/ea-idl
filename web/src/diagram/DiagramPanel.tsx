@@ -39,6 +39,7 @@ import {
 } from "./connect";
 import { edgeTypes, type LineEdge, Markers, type Rect } from "./edges";
 import {
+  boundsOps,
   type Drag,
   deleteFromModel,
   dragCancel,
@@ -57,6 +58,7 @@ import {
   resizeMove,
   resizeShown,
   resizeStart,
+  withRoom,
 } from "./edit";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
 import { Hint, Toolbox } from "./Toolbox";
@@ -288,7 +290,9 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const runOne = useCallback(
     async (o: PlannedOp) => {
       try {
-        return (await run(o.op, o.args)).guid ?? null;
+        // a batch (room made first, say) answers per operation: what the last one made or changed
+        const done = await run(o.op, o.args);
+        return done.guid ?? done.guids?.at(-1) ?? null;
       } catch (e) {
         flash(messageOf(e));
         return null;
@@ -313,9 +317,11 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   /** An element or note tool used at `at`: create it there, select it, and put the user in its name or text. */
   const create = async (t: Tool, at: XY) => {
     // eaedit names a new element (New<label><n>) and sizes its shape
-    const guid = await runOne(createOp(t, at));
+    const { op, shift } = withRoom(view.guid, createOp(t, at));
+    const guid = await runOne(op);
     if (!guid) return;
     await refresh();
+    followShift(shift);
     select({
       guid,
       kind: "element",
@@ -408,8 +414,13 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     }
     const at = placeAt(toDiagram(e.clientX, e.clientY));
     void (async () => {
-      if (!(await runOne({ op: "place", args: { diagram: view.guid, element: guid, at } }))) return;
+      const { op, shift } = withRoom(view.guid, {
+        op: "place",
+        args: { diagram: view.guid, element: guid, at },
+      });
+      if (!(await runOne(op))) return;
       await refresh();
+      followShift(shift);
       select({ guid, kind: "element", diagram: view.guid });
     })();
   };
@@ -428,6 +439,14 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [dragging, setDrag]);
 
+  /** The diagram was shifted right/down by `shift` to make room: move the view with it, so nothing seems to jump. */
+  const followShift = (shift: XY) => {
+    const f = flow.current;
+    if (!f || (shift.x === 0 && shift.y === 0)) return;
+    const v = f.getViewport();
+    void f.setViewport({ x: v.x - shift.x * v.zoom, y: v.y - shift.y * v.zoom, zoom: v.zoom });
+  };
+
   const onDragStop = async (id: string, at: XY) => {
     const d = dragRef.current;
     setDrag(null);
@@ -437,13 +456,12 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     if (!rect || !obj?.element) return;
     const shown = { x: rect[0], y: rect[1] };
     setPlaced((p) => ({ ...p, [id]: shown }));
-    const ok = await runAll([
-      {
-        op: "set_bounds",
-        args: { diagram: view.guid, element: obj.duid ?? obj.element, rect },
-      },
-    ]);
-    if (ok) await refresh();
+    const { ops, shift } = boundsOps(view.guid, obj.duid ?? obj.element, rect);
+    const ok = await runAll(ops);
+    if (ok) {
+      await refresh();
+      followShift(shift);
+    }
     // the server's position wins now (unless the shape was moved again meanwhile)
     setPlaced((p) => {
       if (p[id] !== shown) return p;
@@ -470,13 +488,12 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     if (!rect || !obj?.element) return;
     const id = r.node;
     setResized((p) => ({ ...p, [id]: rect }));
-    const ok = await runAll([
-      {
-        op: "set_bounds",
-        args: { diagram: view.guid, element: obj.duid ?? obj.element, rect },
-      },
-    ]);
-    if (ok) await refresh();
+    const { ops, shift } = boundsOps(view.guid, obj.duid ?? obj.element, rect);
+    const ok = await runAll(ops);
+    if (ok) {
+      await refresh();
+      followShift(shift);
+    }
     // the server's rect wins now (unless the shape was resized again meanwhile)
     setResized((p) => {
       if (p[id] !== rect) return p;

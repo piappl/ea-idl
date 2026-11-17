@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BeforeAfterLayout, bounds, markClasses, ServerSvgBeforeAfter } from "./BeforeAfter";
 import { IdlDiffView } from "./IdlDiff";
-import { ChangeList, glyph, type Review, revertChange } from "./ReviewPanel";
+import { ChangeList, glyph, type Review, revertChange, revertOrder } from "./ReviewPanel";
 
 type Group = Review["groups"][number];
 type Change = Group["changes"][number];
@@ -25,6 +25,7 @@ const group = (guid: string, name: string, changes: Change[], extra = {}): Group
   icon: "struct",
   change: "modified",
   changes,
+  layout: false,
   ...extra,
 });
 
@@ -244,5 +245,44 @@ describe("server-drawn before/after", () => {
     );
     expect(out).toContain("Not in the model before the session.");
     expect(out.match(/<img /g)).toHaveLength(1);
+  });
+});
+
+describe("layout groups and group revert", () => {
+  const layout = group(
+    "{DIA}",
+    "identifier",
+    [change(5, "move Identifier", "set_bounds"), change(6, "move Name", "set_bounds")],
+    { layout: true, kind: "diagram", icon: "diagram" },
+  );
+  const out = (props = {}) =>
+    list({
+      review: review([
+        group("{S}", "Shop", [change(1, "rename Store → Shop"), change(3, "notes")]),
+        layout,
+      ]),
+      ...props,
+    });
+  it("a diagram's layout changes are one folded row: its name, how many, no change rows until opened", () => {
+    const html = out();
+    expect(html.replace(/<[^>]+>/g, "|")).toMatch(/Layout of \|*identifier/);
+    expect(html).toContain("2 changes");
+    expect(html).not.toContain("move Identifier");
+    expect(html).toContain("rename Store → Shop");
+  });
+  it("a group of several changes offers Revert group to the author", () => {
+    expect(out().match(/>Revert group</g)).toHaveLength(2);
+    expect(out({ author: false })).not.toContain("Revert group");
+    // a group of one change has its own Revert only
+    const single = list()
+      .split('class="rv-group')
+      .find((g) => g.includes('data-guid="{N}"'));
+    expect(single).toBeDefined();
+    expect(single).not.toContain("Revert group");
+  });
+  it("a group reverts newest first, so each earlier change keeps its index", () => {
+    expect(
+      revertOrder([change(1, "a"), change(3, "b"), change(2, "c")]).map((c) => c.index),
+    ).toEqual([2, 1, 0]);
   });
 });

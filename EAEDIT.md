@@ -215,6 +215,13 @@ connector end constraints. Sources, most authoritative first:
 2. **MDG technology XML**;
 3. **inferred** from a `.qea` (also from the model being edited, unless `infer=False`).
 
+An inferred stereotype knows the tags the model's elements carry. Applying it writes the tags most of its uses carry
+(a profile's tags, which EA writes when it applies the stereotype: all 24 of nafv4's DataElements have `URI` and
+`isEncapsulated`), with a value as default only when more than half of its uses share it. A tag only a few uses carry
+(a bound or pattern some elements have) is theirs: it is not written, and in the properties "+ tag" offers it by name.
+The properties list only the tags an item has. A stereotype from YAML or an MDG brings all its tags with their
+defaults, as EA writes them.
+
 For each stereotype the highest-precedence source wins; within a level, the order given. Bare names resolve if
 unambiguous, otherwise write `Profile::Name`.
 
@@ -266,7 +273,7 @@ byte for byte.
 | Area | Operations |
 |------|------------|
 | Diagrams | `create_diagram(owner, name, type)`, `update_diagram`, `delete_diagram` |
-| Objects | `place(diagram, element, rect=None, at=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram` |
+| Objects | `place(diagram, element, rect=None, at=None)`, `set_bounds`, `set_stacking`, `remove_from_diagram`, `shift_diagram(diagram, dx=0, dy=0)` |
 | Connectors | `show_connector`, `hide_connector` |
 | Creating on a diagram | `create_and_place(diagram, package, name=None, type=None, stereotypes=(), rect=None, at=None, label=None)` |
 | Notes | `add_note(diagram, text, rect=None, at=None)`, `set_note_text`, `link_note(note, target)` |
@@ -283,6 +290,11 @@ byte for byte.
   refuse a name another diagram of the same package has (the error names that diagram's GUID).
 - `place`, `set_bounds`, `set_stacking` and `remove_from_diagram` return the diagram object's DUID (`""` for an object
   without one); the other operations return the GUID of the diagram, note or connector they act on.
+- `shift_diagram(diagram, dx, dy)` moves everything on a diagram right and down (px, not negative): every shape and
+  note, connector bend points (`Path`) and self-connector boxes (`SCTR.*`); EA's offsets relative to the shapes stay.
+  A diagram starts at its top-left corner, so this is how room is made above or left of a drawing (what selecting all
+  and moving does in EA). A sequence diagram is refused. Moving the bend points is EA's behaviour when a connector's
+  ends move together, not yet checked on a sample EA wrote.
 - Elements go on a diagram wherever you place them; `place` without `rect` finds a free spot. A Part is kept inside its
   owner's rectangle (`moved-inside-owner`). When both ends of a connector are on the diagram its link row is written,
   as the GUI does. A note on a connector is stored as EA does (the note refers to the connector in `PDATA4`, `NType`
@@ -784,7 +796,7 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   the narrower one did). An edit the focus refuses says so under the field, with a pointer to the focus chip.
   The session is the server's own, shared with agents connected to `/mcp` (see MCP over HTTP above): a separate
   stdio MCP agent or CLI process runs its own session over the same working file (see below), not the browser's.
-- **Pending, commit, discard.** The top bar counts pending changes. Commit asks with the count, then writes the
+- **Pending, commit, discard.** The top bar counts pending changes; the count opens the review. Commit asks with the count, then writes the
   model; Discard asks with the count, then drops the session. Both are checked against the server: if operations
   arrived since the page last looked it is refused until you have seen the new count. A commit is refused when the
   file changed underneath: the stale alert offers "Replay my changes onto the new file" (the session is re-opened on
@@ -800,7 +812,10 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   ("old change file: follow-ons off" for level 0, "old change file: rename follow-on off" for level 1).
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
-  refused with a message and nothing is taken back.
+  refused with a message and nothing is taken back. Moving or resizing the same shape again right after is not
+  another change: it joins the last one (the log keeps its first serial and its new rect), so a shape dragged five
+  times is one change, and one undo puts it back where the first drag started. A change by someone else, or to another
+  shape, in between starts a new one; replaying a log never joins changes.
 - **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index`
   0-based, as `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the
   session info and pushes a `revert` event. The body names the change by the `serial` and the `session_id` `GET changes` lists for it
@@ -842,8 +857,12 @@ Ctrl/Cmd+Z undoes it.
 - **Move.** Dragging a shape runs `set_bounds` on release (positions snap to a grid; Esc during the drag puts the
   shape back). **Resize.** A selected shape has handles on its corners and edges (the right edge's above the arrow
   handle); dragging one runs one `set_bounds` on release with the shape's stored rectangle resized (the moved edges
-  snap to the grid, never below 20 x 20 px, the left and top never negative; a class EA draws taller than stored keeps
-  its stored height unless the handle moves it), and Esc during the drag puts it back. **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
+  snap to the grid, never below 20 x 20 px; a class EA draws taller than stored keeps
+  its stored height unless the handle moves it), and Esc during the drag puts it back. **Past the corner.** A diagram
+  starts at its top-left corner. A shape moved or resized past it is shown where you drop it, and the release makes
+  room: one `batch` shifts the whole diagram right and down (`shift_diagram`) so the shape lands 8 px inside the
+  corner, then places it. The view moves with it, so nothing seems to jump, and one undo takes it all back. A
+  toolbox click or a drop from the tree past the corner makes room the same way before creating or placing there. **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
 - **Hide or delete.** Del, Backspace or "Hide from diagram" in the context menu removes the shape from the diagram
   only (`remove_from_diagram`; a connector: `hide_connector`; a bundle of connectors hides each in one `batch`, so
   one undo brings them all back); the element stays
@@ -917,6 +936,10 @@ session the author is editing and refreshes with every change.
   new, modified or deleted (a deleted element keeps its original name). Each change shows what it did, who and when,
   and its comment count. **Revert** (author only) takes that one change back; if a later change depends on it, the server
   refuses and names that change. It sends the change's serial and the session id, so a serial of another session is refused.
+- **Layout** changes (those that only move, resize, place, hide or stack shapes and lines on one diagram, as the
+  rows they changed show) are one group per diagram, "Layout of <diagram>", folded to its change count until opened.
+  A group of several changes has **Revert group** (author only): after a confirmation it reverts them newest first,
+  and stops at one a later change depends on (its message shows under it).
 - Picking a change rings its element on the open diagrams and lists the diagrams it touches (from the change's own
   journal, not a scan): click one to see it in **Before / After**, or Open it. Before is the session's own start, not
   the file on disk. Side by side, or overlay (after over before, with an opacity slider); both sides pan and zoom
@@ -930,7 +953,9 @@ session the author is editing and refreshes with every change.
   review keeps working.
 - **Issues and warnings**: the integrity issues and catalogue warnings the commit would report, and packages the
   changes reach outside the focus.
-- **Commit** and **Discard** (author only) are in the footer, with the same guards as the top bar.
+- **Commit** and **Revert all** (Discard: every pending change taken back) are in the footer (author only), with the
+  same guards as the top bar, and the stale alert when the file changed underneath. Changes saved by an earlier run
+  of the server get their own footer row: **Resume them** or **Discard them**, as in the top bar.
 
 The front end lives in `web/` and is served from the bundle committed in `src/eaedit/ui/static`; see
 [CONTRIBUTING.md](./CONTRIBUTING.md#web-ui-development) to work on it.

@@ -380,6 +380,8 @@ class ReviewChange(BaseModel):
     at: datetime
     summary: str
     op: str
+    #: The item it is about (its group's, or for a layout change the element or note it moved), for the diagrams to ring.
+    item: str | None = None
     #: GUIDs of the diagrams it affects: one showing an element it changed, one showing both ends of a connector it
     #: changed, one whose own row, objects or links it changed (as shown before or after the session).
     diagrams: list[str]
@@ -395,6 +397,9 @@ class ReviewGroup(BaseModel):
     icon: Icon = "other"
     change: ReviewChangeKind
     changes: list[ReviewChange]
+    #: The layout of one diagram (``guid``, ``name``): its changes only move, resize, place, hide or stack shapes and
+    #: lines on it (``t_diagramobjects`` / ``t_diagramlinks`` rows), so the review folds them together.
+    layout: bool = False
 
 
 class IssueOut(BaseModel):

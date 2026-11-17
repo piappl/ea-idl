@@ -140,7 +140,9 @@ def test_long_names_keep_the_guid(nafv4_path, tmp_path):
 
 def test_stereotype_info_has_real_tag(nafv4_path, tmp_path):
     text = explore.stereotype_info(_snapshot(nafv4_path, tmp_path), "DataElement")
-    assert "  min_items: - default=16" in text
+    assert "  min_items: -" in text.splitlines()
+    # 16 is one DataElement's own value (of 24), not a default
+    assert "default=16" not in text
 
 
 def test_search_filters_and_errors(nafv4_path, tmp_path):

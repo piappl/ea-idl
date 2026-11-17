@@ -16,6 +16,7 @@ import {
   sameCard,
   sameMultiplicity,
   settle,
+  tagSuggestions,
   typeDraft,
 } from "./fields";
 
@@ -207,5 +208,37 @@ describe("review fixes", () => {
     expect("error" in cardText("x..y")).toBe(true);
     expect(sameCard("1", "1..1")).toBe(true);
     expect(sameCard("0..1", "1")).toBe(false);
+  });
+});
+
+describe("tag suggestions", () => {
+  const tag = (name: string, extra = {}) => ({
+    name,
+    default: null,
+    enum: null,
+    type: null,
+    ...extra,
+  });
+  const cat = [
+    {
+      fqname: "P::S",
+      name: "S",
+      tags: [tag("kind", { default: "a" }), tag("ref"), tag("mode", { enum: ["x", "y"] })],
+    },
+    { fqname: "P::Other", name: "Other", tags: [tag("elsewhere")] },
+  ];
+  it("lists only the tags the item has; offers its stereotypes' other tags to add, with their suggestions", () => {
+    const { rows, offer, defs } = tagSuggestions(cat, ["P::S"], { ref: "r", own: "o" });
+    expect(rows).toEqual(["ref", "own"]);
+    expect(offer.map((t) => t.name)).toEqual(["kind", "mode"]);
+    expect(defs.get("kind")?.default).toBe("a");
+    expect(defs.has("elsewhere")).toBe(false);
+  });
+  it("matches a stereotype by its bare name too", () => {
+    expect(tagSuggestions(cat, ["S"], {}).offer.map((t) => t.name)).toEqual([
+      "kind",
+      "ref",
+      "mode",
+    ]);
   });
 });
