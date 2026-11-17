@@ -2521,7 +2521,7 @@
             "type": "array"
           },
           "follow_ons": {
-            "default": 2,
+            "default": 3,
             "title": "Follow Ons",
             "type": "integer"
           },

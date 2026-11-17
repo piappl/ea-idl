@@ -54,7 +54,7 @@ def test_session_closed_at_start(client):
         "undoable": False,
         "saved": 0,
         "session_id": None,
-        "follow_ons": 2,
+        "follow_ons": 3,
         "notice": None,
         "rejected": None,
     }

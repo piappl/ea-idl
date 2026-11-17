@@ -59,7 +59,7 @@ def _item(i: PlanItem) -> PlanItemOut:
 
 def _compare(item: PlanItemOut, conflict: PlanItem, built: TextModel, edited: TextModel, lines: list[str]) -> None:
     """Fill ``item`` (a conflict) with the model's current text of the refused item and the user's, with where the
-    user's lines are (up to the next item or section marker of the user's text)."""
+    user's lines are: the item's own lines (first decorator through its last member, stub or docstring)."""
     if conflict.base_key is None or conflict.text_item is None or conflict.text_item.line <= 0:
         return
     section_text, _, name = conflict.base_key.rpartition("/")
@@ -68,8 +68,13 @@ def _compare(item: PlanItemOut, conflict: PlanItem, built: TextModel, edited: Te
             for current in section.items:
                 if isinstance(current, (ClassItem, TypedefItem)) and current.name == name:
                     item.model_text = item_text(current)
-    item.user_text = item_text(conflict.text_item)
-    start = conflict.text_item.line
+    user = conflict.text_item
+    item.user_text = item_text(user)
+    if isinstance(user, (ClassItem, TypedefItem)) and user.start_line > 0 and user.end_line >= user.start_line:
+        # the item's own lines: a comment between it and the next item is the user's, not the item's
+        item.user_start_line, item.user_end_line = user.start_line, user.end_line
+        return
+    start = user.line
     marks = [x.line for s in edited.sections for x in (s, *s.items) if x.line > start]
     end = min(marks, default=len(lines) + 1) - 1
     while end > start and not lines[end - 1].strip():

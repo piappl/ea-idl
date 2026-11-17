@@ -461,7 +461,7 @@ def test_rename_follow_on_outside_the_session_focus_is_warned(client, data):
     assert warning["message"].endswith("widen the focus to include core.message before applying")
 
 
-@pytest.mark.parametrize(("policy", "warned"), [("connected", 1), ("advisory", 0), ("off", 0)])
+@pytest.mark.parametrize(("policy", "warned"), [("package", 1), ("connected", 1), ("advisory", 0), ("off", 0)])
 def test_rename_follow_on_warning_only_where_the_policy_refuses(client, data, policy, warned):
     view = _view(client, data)
     body = {"text": view["text"].replace("class FlexibleName", "class FlexName"), "base": view["base"], "flips": []}
@@ -509,4 +509,48 @@ def test_conflict_item_taken_as_the_models_is_no_conflict(client, data):
     lines = text.split("\n")
     lines[c["user_start_line"] - 1 : c["user_end_line"]] = c["model_text"].split("\n")
     plan = client.post(_url(data, "/plan"), json={**body, "text": "\n".join(lines)}).json()
+    assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []
+
+
+def _conflict(client, data, name, text):
+    """``text`` planned after the model changed class ``name`` under it: the one conflict."""
+    view = _view(client, data)
+    el = next(i for i in client.get(f"{API}/tree", params={"parent": data}).json() if i["name"] == name)
+    client.post(f"{API}/ops", json={"op": "add_attribute", "args": {"el": el["guid"], "name": "sneaky"}})
+    body = {"text": text, "base": view["base"], "flips": []}
+    [c] = client.post(_url(data, "/plan"), json=body).json()["conflicts"]
+    return body, c
+
+
+def _take(text, c):
+    lines = text.split("\n")
+    lines[c["user_start_line"] - 1 : c["user_end_line"]] = c["model_text"].split("\n")
+    return "\n".join(lines)
+
+
+def test_take_models_keeps_a_comment_after_the_item(client, data):
+    _open(client)
+    view = _view(client, data)
+    head, rest = view["text"].split("class Store(Struct):\n", 1)
+    block, sep, tail = rest.partition("\n\n")
+    block = block.rstrip("\n")  # Store may be the text's last item
+    text = f"{head}class Store(Struct):\n    extra_note: string\n{block}\n# keep me\n{sep}{tail}"
+    body, c = _conflict(client, data, "Store", text)
+    assert text.split("\n")[c["user_end_line"] - 1] == block.split("\n")[-1]
+    taken = _take(text, c)
+    assert "# keep me" in taken and "extra_note" not in taken
+    plan = client.post(_url(data, "/plan"), json={**body, "text": taken}).json()
+    assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []
+
+
+def test_take_models_replaces_a_decorated_class_from_its_first_decorator(client, data):
+    _open(client)
+    view = _view(client, data)
+    text = view["text"].replace("class Measurement(Union):\n", "class Measurement(Union):\n    extra_note: string\n", 1)
+    body, c = _conflict(client, data, "Measurement", text)
+    assert text.split("\n")[c["user_start_line"] - 1] == '@stereotype("collapse")'
+    assert c["user_text"].startswith('@stereotype("collapse")')
+    taken = _take(text, c)
+    assert taken.count('@stereotype("collapse")') == 1
+    plan = client.post(_url(data, "/plan"), json={**body, "text": taken}).json()
     assert plan["conflicts"] == [] and plan["items"] == [] and plan["errors"] == []

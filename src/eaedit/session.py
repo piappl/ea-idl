@@ -45,8 +45,9 @@ JournalEntry = tuple[str, Key, Record | None]
 
 REPOSITORY = "(repository)"
 #: The follow-on rules a new session runs (``Session.follow_ons``): 0 none (change files from before them),
-#: 1 attribute-link follow-ons, 2 also the element-rename follow-on into attribute type text.
-FOLLOW_ONS_LEVEL = 2
+#: 1 attribute-link follow-ons, 2 also the element-rename follow-on into attribute type text, 3 also into
+#: operation return and parameter type text.
+FOLLOW_ONS_LEVEL = 3
 
 
 @dataclass
@@ -207,8 +208,9 @@ class Session:
     version: int
     #: Which follow-on rules run (``FOLLOW_ONS_LEVEL``): 1 and up, linked associations follow their attribute
     #: (``link-followed``, ``link-deleted``); 2 and up, a renamed element's name follows into the type text of the
-    #: attributes it types (``type-followed``). Below the current level only for a session that replays a change
-    #: file recorded at a lower one, so that file keeps producing what it produced.
+    #: attributes it types (``type-followed``); 3 and up, also of the operations and parameters it types. Below
+    #: the current level only for a session that replays a change file recorded at a lower one, so that file keeps
+    #: producing what it produced.
     follow_ons: int
     #: The serial (``LoggedOp.serial``) the next new operation gets; it only grows.
     next_serial: int

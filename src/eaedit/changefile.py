@@ -17,7 +17,8 @@ from eaedit.session import FOLLOW_ONS_LEVEL, LoggedOp, OpResult, Session
 VERSION = 1
 AT_FORMAT = "%Y-%m-%d %H:%M:%S"
 #: Header key of the follow-on level a file was recorded at (``Session.follow_ons``; absent: 0). 1: attribute-link
-#: follow-ons; 2: also the element-rename follow-on. Each level replays its file as recorded.
+#: follow-ons; 2: also the element-rename follow-on; 3: it also follows into operations and parameters. Each level
+#: replays its file as recorded.
 FOLLOW_ONS = "follow_ons"
 #: Header key of the serial the session's next operation gets (``Session.next_serial``).
 NEXT_SERIAL = "next_serial"

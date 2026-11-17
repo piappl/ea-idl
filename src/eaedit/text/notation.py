@@ -127,6 +127,10 @@ class ClassItem:
     #: Elements nested in this one that the notation does not cover.
     stubs: list[StubItem] = field(default_factory=list)
     guid: str | None = None
+    #: The item's own lines in the text it was read from (first decorator through its last member, stub or
+    #: docstring; 0: not from a text); not part of the item's value.
+    start_line: int = field(default=0, compare=False, repr=False)
+    end_line: int = field(default=0, compare=False, repr=False)
 
 
 @dataclass
@@ -139,6 +143,10 @@ class TypedefItem:
     notes: str | None = None
     line: int = 0
     guid: str | None = None
+    #: The item's own lines in the text it was read from (first decorator through its last member, stub or
+    #: docstring; 0: not from a text); not part of the item's value.
+    start_line: int = field(default=0, compare=False, repr=False)
+    end_line: int = field(default=0, compare=False, repr=False)
 
 
 @dataclass

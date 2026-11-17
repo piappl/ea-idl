@@ -262,6 +262,10 @@ class _Parser:
     def stub(self, comment: _Comment) -> StubItem:
         return StubItem(comment.text, line=comment.line, col=self.col(comment.line, comment.col))
 
+    def class_stub(self, item: ClassItem, comment: _Comment) -> None:
+        item.stubs.append(self.stub(comment))
+        item.end_line = max(item.end_line, comment.line)
+
     def inner_comment(self, comment: _Comment, around: ast.stmt, item: ClassItem | None) -> None:
         """A marker or stub line inside a top-level statement's lines."""
         if comment.kind == "bad":
@@ -272,7 +276,7 @@ class _Parser:
         elif comment.kind == "marker":
             self.comment_error(comment, f"section marker inside class {around.name}")
         elif item is not None:
-            item.stubs.append(self.stub(comment))
+            self.class_stub(item, comment)
 
     def outer_comment(self, comment: _Comment, model: TextModel, current: ClassItem | None, last: object):
         if comment.kind == "bad":
@@ -283,7 +287,7 @@ class _Parser:
             elif comment.kind == "marker":
                 self.comment_error(comment, f"section marker inside class {current.name}")
             else:
-                current.stubs.append(self.stub(comment))
+                self.class_stub(current, comment)
             return current, last
         elif comment.kind == "marker":
             if len(model.sections) == 1 and model.sections[0].package is None and not model.sections[0].items:
@@ -308,6 +312,7 @@ class _Parser:
                     model.notes = notes
                 elif isinstance(last, TypedefItem) and last.notes is None:
                     last.notes = notes
+                    last.end_line = node.end_lineno
                 else:
                     self.node_error(node, NOTHING)
                 return node
@@ -338,7 +343,7 @@ class _Parser:
 
     def typedef(self, node: ast.Assign) -> TypedefItem:
         value = node.value
-        item = TypedefItem(node.targets[0].id, None, line=node.lineno)
+        item = TypedefItem(node.targets[0].id, None, line=node.lineno, start_line=node.lineno, end_line=node.end_lineno)
         unreadable = _Unreadable(value, TYPEDEF.format(self.segment(value)))
         if _subscript(value, "Annotated"):
             parts = value.slice.elts if isinstance(value.slice, ast.Tuple) else []
@@ -370,7 +375,8 @@ class _Parser:
     # --- classes ---
 
     def klass(self, node: ast.ClassDef) -> ClassItem:
-        item = ClassItem(node.name, line=node.lineno)
+        start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        item = ClassItem(node.name, line=node.lineno, start_line=start, end_line=node.end_lineno)
         if node.type_params:
             raise _Unreadable(node, TOP_LEVEL.format(self.segment(node)))
         if node.keywords:

@@ -15,7 +15,7 @@ from eacore.diff import diff
 from eacore.records import Ref
 from eacore.xmi.document import open_xmi
 from eacore.xmi.index import index_document
-from eaedit import Session
+from eaedit import InvalidOperationError, Session
 from eaedit.cli import cli
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -929,3 +929,15 @@ def test_lossy_format_commit_refused(xmi_format):
     with pytest.raises(XmiPatchError, match="edits are refused"):
         session.commit()
     assert path.read_bytes() == before
+
+
+def test_genlinks_edit_is_refused_on_xmi(xmi):
+    """EA's XMI export holds a typedef's base (``genlinks``) but eaedit does not write it there: the operation refuses
+    it, rather than leaving a change no commit can write."""
+    identifier = "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"  # typedef Identifier, genlinks Parent=string;
+    session = _open(xmi)
+    with pytest.raises(InvalidOperationError, match="genlinks.*not editable in an XMI export"):
+        session.update_element(identifier, genlinks="Parent=long;")
+    assert session.log == [] and session.changes().is_empty()
+    session.update_element(identifier, notes="still editable")  # other fields are
+    assert session.preview().unwritable == []

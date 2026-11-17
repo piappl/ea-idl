@@ -61,7 +61,8 @@ NOTES_KEY = "#notes"
 NONE = "∅"
 
 UNKNOWN_SECTION = 'unknown package section "{}"'
-NO_CLASSIFIER = "type '{}' matches no classifier; kept as text"
+NO_CLASSIFIER = "type '{}' is not a class in the model; kept as plain text"
+UNKNOWN_BASE = "unknown-base: '{}' is not a type in the model; kept as text"
 OUTSIDE_FOCUS = "{} in {}, outside the session focus – widen the focus to include {} before applying"
 NOT_ON_DIAGRAM = "{} exists in {} but is not on this diagram – drag it on, or rename"
 CONFLICT = "! {} changed in the model since the text was loaded"
@@ -673,10 +674,10 @@ class _Planner:
         """Whether ``ref``, linked to no classifier, is still worth no warning: quoted, or type text in use."""
         return ref.quoted or ref.text in self.type_texts()
 
-    def warn_unknown(self, ref: TypeRef, line: int) -> None:
+    def warn_unknown(self, ref: TypeRef, line: int, message: str = NO_CLASSIFIER) -> None:
         """A warning for a bare type that names no classifier and no type text the model uses: a typo, likely."""
         if not self.known_text(ref):
-            self.result.warnings.append(_ref_error(ref, line, NO_CLASSIFIER.format(ref.text)))
+            self.result.warnings.append(_ref_error(ref, line, message.format(ref.text)))
 
     def warn_typedef_base(self, ref: TypeRef | None, package: Key | None, line: int) -> None:
         """The typo warning for a typedef's base (raw text in ``genlinks``, never linked) that names no classifier."""
@@ -684,7 +685,7 @@ class _Planner:
             return
         target, problem = self.resolve(ref, package, "")
         if target is None and problem is None:
-            self.warn_unknown(ref, line)
+            self.warn_unknown(ref, line, UNKNOWN_BASE)
 
     def outside_focus(self, packages, line: int | None, what: str) -> None:
         """A warning when ``packages`` (keys) reach outside the session's focus: apply would be refused there."""
@@ -806,16 +807,51 @@ class _Planner:
             self.members(t, m, g, group.package)
 
     def note_followed(self, item: PlanItem, pair: _Pair) -> None:
-        """Say on rename ``item`` which attributes the rename follows into, and warn where that leaves the focus.
-        Done after the whole plan is made: the attributes the plan itself deletes or retypes do not count."""
+        """Say on rename ``item`` which attributes (and operations) the rename follows into, and warn where that
+        leaves the focus. Done after the whole plan is made: the attributes the plan itself deletes or retypes do not
+        count."""
         followed = self.rename_followed(pair.model.guid, pair.text.name)
-        if not followed:
+        operations = self.operations_followed(pair.model.guid, pair.text.name)
+        if not followed and not any(operations.values()):
             return
-        packages = {self.names.package_of(owner) for owner in followed}
+        owners = [*followed, *(owner for found in operations.values() for owner in found)]
+        packages = {self.names.package_of(owner) for owner in owners}
         listed = ", ".join(sorted(self.names.section(p) for p in packages))
-        item.summary += f" — also sets type text of {len(followed)} attribute(s) in {listed}"
-        what = f"rename {pair.model.name} → {pair.text.name} also sets type text of attributes"
+        counts = [("attribute(s)", followed), *((f"{w}(s)", found) for w, found in operations.items())]
+        typed = ", ".join(f"{len(found)} {word}" for word, found in counts if found)
+        item.summary += f" — also sets type text of {typed} in {listed}"
+        kinds = " and ".join(
+            word for word, found in (("attributes", followed), ("operations", any(operations.values()))) if found
+        )
+        what = f"rename {pair.model.name} → {pair.text.name} also sets type text of {kinds}"
         self.outside_focus(packages, pair.text.line, what)
+
+    def operations_followed(self, guid: str, name: str) -> dict[str, list[Record]]:
+        """The owners of the operations (``"operation"``) and parameters (``"parameter"``) eaedit's rename
+        follow-on retypes when element ``guid`` is renamed to ``name``, one per row: those typed by it
+        (classifier) whose type text is not ``name`` already and whose owner the plan does not delete. None below
+        follow-on level 3, where a rename does not follow into them."""
+        found: dict[str, list[Record]] = {"operation": [], "parameter": []}
+        if self.session.follow_ons < 3:
+            return found
+        me = Ref("t_object", self.record_of(guid).key)
+        deleted = {op["args"]["el"] for item in self.items for op in item.ops if op["op"] == "delete_element"}
+        working = self.session.working
+
+        def add(word: str, operation: Record | None) -> None:
+            owner = self.b.element(operation.values.get("attr_object_id")) if operation is not None else None
+            if owner is not None and guid_of(owner) not in deleted:
+                found[word].append(owner)
+
+        for operation in working.records("t_operation"):
+            if operation.values.get("attr_classifier") == me and operation.values.get("attr_type") != name:
+                add("operation", operation)
+        for parameter in working.records("t_operationparams"):
+            values = parameter.values
+            if values.get("attr_classifier") == me and values.get("attr_type") != name:
+                ref = values.get("attr_operationid")
+                add("parameter", working.get("t_operation", ref.key) if isinstance(ref, Ref) else None)
+        return found
 
     def handled(self) -> tuple[set[str], set[str]]:
         """``(attributes, elements)`` the plan so far deletes or retypes (``update_attribute`` with a type), and

@@ -1421,7 +1421,7 @@ export interface components {
             focus: string[];
             /**
              * Follow Ons
-             * @default 2
+             * @default 3
              */
             follow_ons: number;
             /** Notice */

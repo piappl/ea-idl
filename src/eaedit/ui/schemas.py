@@ -299,8 +299,9 @@ class SessionInfo(BaseModel):
     saved: int
     #: The open session's id (``ChangeEntry.session_id``); None with no session open.
     session_id: str | None = None
-    #: The follow-on rules the session runs (``Session.follow_ons``): 2 all; lower for one resumed from an older
-    #: change file (1: no element-rename follow-on; 0: no attribute-link follow-ons either).
+    #: The follow-on rules the session runs (``Session.follow_ons``): 3 all; lower for one resumed from an older
+    #: change file (2: the element-rename follow-on into attributes only; 1: no element-rename follow-on; 0: no
+    #: attribute-link follow-ons either).
     follow_ons: int = FOLLOW_ONS_LEVEL
     #: Only in the answer to an open: a resume that stopped at a failing operation says so here.
     notice: str | None = None

@@ -1,5 +1,6 @@
 """Text -> plan: what applying an edited text view changes, as eaedit operations."""
 
+import sqlite3
 import time
 from pathlib import Path
 
@@ -319,11 +320,18 @@ def test_rename_follow_on_does_not_count_attributes_the_plan_deletes_or_retypes(
     (rename,) = [i for i in result.items if i.kind == "rename"]
     # DataMessage.values (core.message) still follows; Store.flexy (core.data) is left to the plan's own change
     assert rename.summary == "~ rename FlexibleName → Flex — also sets type text of 1 attribute(s) in core.message"
-    # and when nothing is left for the rename to follow into, there is no note at all
+    # the focus-warning half: focused on core.data, the follow-on into core.message is warned (not Store.flexy)
+    focus = {package_key(s, CORE_DATA)}
+    assert [w.message for w in planned(s, "package", CORE_DATA, new, focus=focus).warnings] == [
+        "rename FlexibleName → Flex also sets type text of attributes in core.message, outside the session focus"
+        " – widen the focus to include core.message before applying"
+    ]
+    # and when nothing is left for the rename to follow into, there is no note and no warning at all
     s.run("delete_attribute", attr=guid_of(attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")))
     result = planned(s, "package", CORE_DATA, new)
     (rename,) = [i for i in result.items if i.kind == "rename"]
     assert rename.summary == "~ rename FlexibleName → Flex"
+    assert planned(s, "package", CORE_DATA, new, focus=focus).warnings == []
 
 
 def test_rename_follow_on_does_not_count_attributes_of_a_class_the_plan_deletes(s):
@@ -739,7 +747,7 @@ def test_type_matching_no_element_is_quoted_and_warned(ro):
     )
     assert summaries(ok(result)) == ['+ Options.other: "Identifer"']
     (warning,) = result.warnings
-    assert warning.message == "type 'Identifer' matches no classifier; kept as text"
+    assert warning.message == "type 'Identifer' is not a class in the model; kept as plain text"
     assert (warning.col, warning.end_col) == (12, 21)
     result, _ = edit(
         ro, "package", CORE_MESSAGE, "    value: OptionValue\n", "    value: OptionValue\n    other: long\n"
@@ -784,6 +792,57 @@ def test_rename_follow_on_outside_the_focus_is_warned(s):
     wide = {package_key(s, CORE_DATA), package_key(s, CORE_MESSAGE)}
     result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):", focus=wide)
     assert result.warnings == []
+
+
+def test_rename_summary_counts_the_operation_types_its_follow_on_retypes(qea_copy):
+    # nafv4 has no operations: DataMessage (core.message) gets get(p) -> FlexibleName, both by classifier
+    path = qea_copy(DATA)
+    db = sqlite3.connect(path)
+    try:
+        [(owner,)] = db.execute("SELECT Object_ID FROM t_object WHERE Name = 'DataMessage'").fetchall()
+        [(flex,)] = db.execute("SELECT Object_ID FROM t_object WHERE Name = 'FlexibleName'").fetchall()
+        db.execute(
+            "INSERT INTO t_operation (Object_ID, Name, Type, Classifier, ea_guid) VALUES (?, 'get', 'FlexibleName', ?,"
+            " '{0A000000-0000-4000-8000-000000000001}')",
+            (owner, str(flex)),
+        )
+        [(op,)] = db.execute("SELECT OperationID FROM t_operation WHERE Name = 'get'").fetchall()
+        db.execute(
+            "INSERT INTO t_operationparams (OperationID, Name, Type, Classifier, ea_guid) VALUES (?, 'p',"
+            " 'FlexibleName', ?, '{0A000000-0000-4000-8000-000000000003}')",
+            (op, str(flex)),
+        )
+        db.commit()
+    finally:
+        db.close()
+    s = Session.open(path, focus=[], policy="off")
+    try:
+        result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):")
+        (item,) = ok(result).items
+        assert item.summary == (
+            "~ rename FlexibleName → Flex — also sets type text of 1 attribute(s), 1 operation(s), 1 parameter(s)"
+            " in core.message"
+        )
+        s.run("delete_attribute", attr=guid_of(attribute(s, f"{CORE_MESSAGE}::DataMessage", "values")))
+        result, _ = edit(
+            s,
+            "package",
+            CORE_DATA,
+            "class FlexibleName(Struct):",
+            "class Flex(Struct):",
+            focus={package_key(s, CORE_DATA)},
+        )
+        (item,) = ok(result).items
+        assert item.summary.endswith("also sets type text of 1 operation(s), 1 parameter(s) in core.message")
+        (warning,) = result.warnings
+        assert warning.message.startswith(
+            "rename FlexibleName → Flex also sets type text of operations in core.message"
+        )
+        s.follow_ons = 2
+        result, _ = edit(s, "package", CORE_DATA, "class FlexibleName(Struct):", "class Flex(Struct):")
+        assert summaries(ok(result)) == ["~ rename FlexibleName → Flex"]
+    finally:
+        s.backend.close()
 
 
 def test_rename_at_follow_on_level_1_counts_nothing(s):
@@ -843,10 +902,10 @@ def test_attribute_rename_pairs_the_only_removed_and_added_one(s):
 def test_typedef_base_typo_is_warned(ro):
     result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = strnig\n")
     (warning,) = ok(result).warnings
-    assert warning.message == "type 'strnig' matches no classifier; kept as text"
+    assert warning.message == "unknown-base: 'strnig' is not a type in the model; kept as text"
     result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = string\n\nNick = strnig\n")
     (warning,) = ok(result).warnings
-    assert warning.message == "type 'strnig' matches no classifier; kept as text"
+    assert warning.message == "unknown-base: 'strnig' is not a type in the model; kept as text"
     result, _ = edit(ro, "package", TYPES, "\nName = string\n", "\nName = float\n")
     assert ok(result).warnings == []  # another typedef's base
 

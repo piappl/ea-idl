@@ -674,3 +674,24 @@ def test_more_error_positions():
     assert at("class S(metaclass=M):\n    ...\n") == (1, 9, 1, 20, 'can\'t read base "metaclass=M"')
     err = one_error('class S:\n    """open\n    a: T\n')
     assert (err.line, err.col, err.end_line, err.end_col) == (2, 5, 3, 9)
+
+
+def test_item_spans_are_its_own_lines():
+    text = (
+        '@stereotype("collapse")\n'  # 1
+        "class A(Struct):\n"  # 2
+        "    a: long\n"  # 3
+        '    # read-only: Note "n"\n'  # 4
+        "# a comment of the user's\n"  # 5
+        "\n"  # 6
+        "T = long\n"  # 7
+        '"""T\'s notes."""\n'  # 8
+        "# another\n"  # 9
+        "U = long\n"  # 10
+    )
+    result = parse(text, PROFILE)
+    assert result.errors == []
+    a, t, u = result.model.sections[0].items
+    assert (a.start_line, a.line, a.end_line) == (1, 2, 4)
+    assert (t.start_line, t.end_line) == (7, 8)
+    assert (u.start_line, u.end_line) == (10, 10)

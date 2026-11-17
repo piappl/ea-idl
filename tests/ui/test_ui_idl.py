@@ -150,19 +150,12 @@ def test_block_comment_is_whole(idl_client):
     assert lines[-1].endswith("Time;")
 
 
-def test_enum_literal_has_prefixed_name(idl_client):
-    enum = next(
-        a
-        for a in idl_client.get(f"{API}/items/{_guid(idl_client, 'Model::core::data::FlexibleNameValues')}").json()[
-            "attributes"
-        ]
-        if a["name"].endswith("ONE_VALUE")
-    )
-    assert _idl(idl_client, "Model::core::data::FlexibleNameValues")["text"]
-    assert (
-        idl_client.get(f"{API}/items/{enum['guid']}/idl").json()["text"].strip().rstrip(",")
-        == "FlexibleNameValues_ONE_VALUE"
-    )
+def test_enum_literal_has_prefixed_name():
+    """eaidl writes an enum's literals prefixed with the enum's name: literal ONE_VALUE of enum E is E_ONE_VALUE."""
+    text = "module a {\n    enum E {\n        E_ONE_VALUE,\n        E_OTHER_VALUE\n    };\n};\n"
+    assert element_idl(text, "E", ["a"], "ONE_VALUE").strip() == "E_ONE_VALUE,"
+    assert element_idl(text, "E", ["a"], "OTHER_VALUE").strip() == "E_OTHER_VALUE"
+    assert element_idl(text, "E", ["a"], "MISSING") is None
 
 
 def test_duplicate_message_names(idl_client):

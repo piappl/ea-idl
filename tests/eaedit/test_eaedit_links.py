@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime
 
 import pytest
@@ -415,12 +416,12 @@ def _with_level(path, level):
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
-def test_new_file_is_level_2(nafv4_path, qea_copy, tmp_path):
+def test_new_file_is_level_3(nafv4_path, qea_copy, tmp_path):
     first = _open(qea_copy(nafv4_path, "a.qea"))
     first.update_element(el=FLEX, name="Flex")
     path = tmp_path / "rename.yaml"
     save(first, path)
-    assert changefile.follow_on_level(path) == 2 == changefile.FOLLOW_ONS_LEVEL
+    assert changefile.follow_on_level(path) == 3 == changefile.FOLLOW_ONS_LEVEL
 
 
 @pytest.mark.parametrize(("level", "followed"), [(None, False), (1, False), (2, True)])
@@ -441,6 +442,82 @@ def test_rename_follow_on_replays_only_from_level_2(nafv4_path, qea_copy, tmp_pa
     assert changefile.follow_on_level(tmp_path / "again.yaml") == (level or 0)
 
 
+#: Operations built into a nafv4 copy (nafv4 has none): DataMessage.get(p, q) returns FlexibleName by classifier,
+#: p is typed by it, q and DataMessage.text_only() name it as text only.
+OP_GET = "{0A000000-0000-4000-8000-000000000001}"
+OP_TEXT = "{0A000000-0000-4000-8000-000000000002}"
+PARAM_P = "{0A000000-0000-4000-8000-000000000003}"
+PARAM_Q = "{0A000000-0000-4000-8000-000000000004}"
+
+
+def _with_operations(path):
+    db = sqlite3.connect(path)
+    try:
+        [(owner,)] = db.execute("SELECT Object_ID FROM t_object WHERE Name = 'DataMessage'").fetchall()
+        [(flex,)] = db.execute("SELECT Object_ID FROM t_object WHERE Name = 'FlexibleName'").fetchall()
+        operation = "INSERT INTO t_operation (Object_ID, Name, Scope, Type, Classifier, ea_guid) VALUES (?,?,?,?,?,?)"
+        db.execute(operation, (owner, "get", "Public", "FlexibleName", str(flex), OP_GET))
+        db.execute(operation, (owner, "text_only", "Public", "FlexibleName", None, OP_TEXT))
+        [(get,)] = db.execute("SELECT OperationID FROM t_operation WHERE ea_guid = ?", (OP_GET,)).fetchall()
+        param = (
+            "INSERT INTO t_operationparams (OperationID, Name, Type, Kind, Classifier, ea_guid) VALUES (?,?,?,?,?,?)"
+        )
+        db.execute(param, (get, "p", "FlexibleName", "in", str(flex), PARAM_P))
+        db.execute(param, (get, "q", "FlexibleName", "in", "0", PARAM_Q))
+        db.commit()
+    finally:
+        db.close()
+    return path
+
+
+def _op_types(session):
+    return [
+        session.working.get(table, key).values["attr_type"]
+        for table, key in (
+            ("t_operation", OP_GET),
+            ("t_operation", OP_TEXT),
+            ("t_operationparams", PARAM_P),
+            ("t_operationparams", PARAM_Q),
+        )
+    ]
+
+
+def test_element_rename_follows_operation_types(nafv4_path, qea_copy):
+    session = _open(_with_operations(qea_copy(nafv4_path)))
+    assert _op_types(session) == ["FlexibleName"] * 4
+    result = session.update_element(el=FLEX, name="Flex")
+    [warning] = _codes(result, "type-followed")
+    assert "1 attribute(s)" in warning.message and "1 operation(s)" in warning.message
+    assert "1 parameter(s)" in warning.message
+    assert _op_types(session) == ["Flex", "FlexibleName", "Flex", "FlexibleName"]  # text-only ones stay
+    session.undo()
+    assert _op_types(session) == ["FlexibleName"] * 4
+
+
+def test_element_rename_at_level_2_keeps_operation_types(nafv4_path, qea_copy):
+    session = _open(_with_operations(qea_copy(nafv4_path)))
+    session.follow_ons = 2
+    result = session.update_element(el=FLEX, name="Flex")
+    [warning] = _codes(result, "type-followed")
+    assert "operation" not in warning.message and "parameter" not in warning.message
+    assert _attr(session, DATA_MESSAGE, "values").values["attr_type"] == "Flex"
+    assert _op_types(session) == ["FlexibleName"] * 4
+
+
+@pytest.mark.parametrize(("level", "followed"), [(2, False), (3, True)])
+def test_operation_follow_on_replays_only_from_level_3(nafv4_path, qea_copy, tmp_path, level, followed):
+    first = _open(_with_operations(qea_copy(nafv4_path, "a.qea")))
+    first.update_element(el=FLEX, name="Flex")
+    path = tmp_path / "rename.yaml"
+    save(first, path)
+    _with_level(path, level)
+    target = _open(_with_operations(qea_copy(nafv4_path, "b.qea")))
+    replay(target, path)
+    assert target.follow_ons == level
+    assert _attr(target, DATA_MESSAGE, "values").values["attr_type"] == "Flex"
+    assert _op_types(target)[0] == ("Flex" if followed else "FlexibleName")
+
+
 def test_level_1_file_keeps_link_follow_ons(nafv4_path, qea_copy, tmp_path):
     first = _open(qea_copy(nafv4_path, "a.qea"))
     conn = guid_of(_linked(first, STORE, "one"))
@@ -454,7 +531,7 @@ def test_level_1_file_keeps_link_follow_ons(nafv4_path, qea_copy, tmp_path):
     assert _conn(target, conn)["attr_destrole"] == "uno"
 
 
-def test_level_1_file_cannot_replay_into_a_session_with_operations_at_level_2(nafv4_path, qea_copy, tmp_path):
+def test_level_1_file_cannot_replay_into_a_session_with_operations_at_the_current_level(nafv4_path, qea_copy, tmp_path):
     first = _open(qea_copy(nafv4_path, "a.qea"))
     first.update_element(el=FLEX, name="Flex")
     path = tmp_path / "rename.yaml"
@@ -464,7 +541,7 @@ def test_level_1_file_cannot_replay_into_a_session_with_operations_at_level_2(na
     target.update_element(el=MESSAGE, notes="x")
     with pytest.raises(InvalidOperationError, match="already has operations"):
         replay(target, path)
-    assert target.follow_ons == 2
+    assert target.follow_ons == changefile.FOLLOW_ONS_LEVEL
 
 
 def test_mcp_level_1_working_file_resumes_at_level_1(nafv4_path, qea_copy, tmp_path):
