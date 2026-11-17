@@ -129,12 +129,20 @@ Notes:
 - `update_*` take column-style fields (`s.update_element(el=..., alias="x")`).
   `update_element` takes `name`, `alias`, `notes`, `status`, `version`, `phase`, `scope`, `complexity`,
   `abstract`, `author`, `keywords`, `multiplicity`, `leaf`, `root`, `active`, `gentype` and `genlinks` (EA's
-  `Parent=X;` / `Implements=X;` text: the aliased type of an IDL typedef, a type the model does not hold).
+  `Parent=X;` / `Implements=X;` text: the aliased type of an IDL typedef, a type the model does not hold). On an
+  XMI export `genlinks` is refused for an element that is already in the exported file (the writer cannot change
+  it: it would stage an edit that never commits); an element created in the session takes it.
 - Renaming an element (`update_element(name=)`) also sets the type text of every attribute typed by it (its
   classifier) to the new name, as EA shows them, inside the same operation (warning `type-followed` with the
   count). Attributes typed by name only (no classifier) are left as they are. It runs only in a session at
   follow-on level 2 (see the versioning below), so a change file recorded before it (level 0 or 1) replays without
   it, as recorded.
+- At follow-on level 3 the rename also sets the type text of the operation return types and operation parameters
+  typed by the element (their classifier); the `type-followed` warning then lists the counts ("type of 1
+  attribute(s), 1 operation(s), 1 parameter(s) typed by it set to 'Flex'"). Rows with type text only are left alone.
+  On an XMI export operation types are not followed: each operation or parameter typed by the element gets a
+  `type-not-followed` warning ("operation types are not writable in this XMI export; 'compute(x)' still names
+  'Store'") and keeps its type text; attributes still follow.
 - Session methods also take positional arguments in the operation's parameter order (`s.delete_element("X")`,
   `s.create_element("Model::Demo", "Engine")`); the log records them by name.
 - `move_element` moves nested elements with their owner. Moving a nested element on its own unnests it (ParentID
@@ -163,7 +171,7 @@ Notes:
   that renamed, retyped or deleted a linked attribute used to leave its Association behind and now gets it moved or
   deleted too. The follow-on happens inside the same logged operation, so the log gains no operations. Change files
   are versioned for this by a follow-on level in the header (`Session.follow_ons`, `changefile.follow_on_level`):
-  `changefile.save` writes `follow_ons: 2` in every new file. Level 1 files were recorded with these link follow-ons
+  `changefile.save` writes `follow_ons: 3` in every new file. Level 1 files were recorded with these link follow-ons
   but before the element-rename follow-on above (one exception: files written by the development branch between
   the rename follow-on and the level change were recorded WITH the rename follow-on yet say level 1, so replayed at
   level 1 they do not follow the rename; that code was never released, so only such branch-built files are
@@ -171,7 +179,7 @@ Notes:
   possibly with a manual `delete_connector`, `update_connector` or `reconnect` after the attribute operation. Each
   replays with exactly the rules of its level, so as recorded: at level 0 `delete_attribute` leaves the Association
   as with `keep_association=True` and `update_attribute` touches no connector; at levels 0 and 1 renaming an element
-  leaves attribute type text alone. The session that replays such a file stays at its level and saves with it, so
+  leaves attribute type text alone, and at levels 0 to 2 it leaves operation and parameter types alone. The session that replays such a file stays at its level and saves with it, so
   its own later operations stay consistent with the file. Replaying a file into a session at another level that
   already has operations is refused, since one file cannot hold both behaviours. `keep_association=True` is the opt-out for
   `delete_attribute` only; renaming, retyping and changing the multiplicity have none.
@@ -643,8 +651,8 @@ out changes nothing; a stub line the model does not have is an error.
   both). The renderer writes that form itself; the planner reports an unknown or ambiguous name as an error at its
   position. Only classifiers are accepted as bases and as linked types. A bare type name that names no classifier
   and is no type text the model already uses (an attribute's type, a typedef's base) is kept as type text, with
-  the warning "type 'X' matches no classifier; kept as text" (a typo shows up that way); a typedef's base gets the
-  same warning.
+  the warning "type 'X' is not a class in the model; kept as plain text" (a typo shows up that way); a typedef's
+  base gets "unknown-base: 'X' is not a type in the model; kept as text".
 - **Missing classes are left alone.** A class the text leaves out stays in the model; only `del X` deletes one
   (`del X` of a name the package does not hold, or one that is also declared, is an error). **Missing attributes
   are deleted**, and so are missing enumeration literals.
@@ -742,17 +750,24 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   which includes the `mcp` package), so an agent and the browser work on the same session of a model.
   - Auth is `Authorization: Bearer <author token>` only. A cookie or `?token=` gets 401 (with
     `WWW-Authenticate: Bearer`), and the reviewer token gets 403 `read-only review link`. `/mcp` needs no `X-Eaedit`
-    header and sets no cookie.
+    header and sets no cookie. One ASGI gate applies these rules to every `/mcp` request (HTTP and WebSocket
+    alike; a WebSocket is closed with 1008).
   - A Host or Origin header must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (Origin: `http` only),
     or the request is refused.
   - `--no-mcp` turns it off, and `/mcp` then answers 404. A `--review` server has no `/mcp` either. The CLI prints
     the MCP URL under the others unless one of these applies.
   - The UI and the agents share one session per model, under one lock. Each agent operation records the actor
     `mcp:<clientInfo.name>`, which the review screen shows. The browser shows an "agent <name> edited N item(s)"
-    chip that opens the review screen, and the model list is refetched when the person opens the model switcher (it is not pushed).
+    chip that opens the review screen (N counts the items the edit touched; "edited the model" when it named no
+    item, "took back its last edit" when it cancelled the agent's previous one), and the model list is refetched when the person opens the model switcher (it is not pushed).
   - While an author browser has the model open, the agent's commit, discard, `close_model` (with or without a session) and
     resume that would rebase a stale session are refused with "awaiting review in the UI": the person in the
-    browser decides. Reviewer browsers do not count.
+    browser decides. Reviewer browsers do not count. A closed author stream still counts for 10 s (the author grace
+    period), so a reload or a short network drop does not let the agent in; a tab demoted to reviewer reconnects
+    its event stream with its new role.
+  - Generating IDL for an agent (`preview` with `idl=true`, `idl`, `idl_diff` and the IDL of the commit report) runs
+    off the lock on a copy of the session version, so the browser stays responsive meanwhile. Known limit:
+    `export_changes` still generates its IDL diffs under the lock.
   - stdio `eaedit-mcp` is unchanged and does not share the browser's session. See [MCP.md](./MCP.md#over-http).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. The author token also reaches `/mcp`, and
@@ -836,7 +851,8 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   restart of the server. A server that finds them offers "Resume N saved changes" and "Discard them" in the top bar;
   until you choose, an edit is refused with a pointer to those buttons (nothing is discarded on its own). A session
   resumed from a change file written at an older follow-on level keeps that level's behaviour, and a chip says so
-  ("old change file: follow-ons off" for level 0, "old change file: rename follow-on off" for level 1).
+  ("old change file: follow-ons off" for level 0, "old change file: rename follow-on off" for level 1, "old change
+  file: operation types don't follow" for level 2).
 - **Undo.** Ctrl/Cmd+Z outside text fields (which keep their own undo) undoes the last operation, but only your own:
   operations carry an actor, `ui` for the browser. If the last logged operation is an agent's or the CLI's, undo is
   refused with a message and nothing is taken back. Moving or resizing the same shape again right after is not
@@ -906,7 +922,8 @@ Ctrl/Cmd+Z undoes it.
   or one that already shows a Requirement; the toolbox is fetched again after each change), a Note, then the
   connector kinds
   (stereotyped ones in their own section). A tool whose EA storage is not verified yet is marked `?`, and warns as
-  its operation does. Pick an element tool and click the canvas: `create_and_place` in the diagram's package at the
+  its operation does. A tool whose connector has unusual ends (control flow, object flow, assembly, delegate, state
+  flow) carries an amber `!` whose title is the server's warning (`warns`). Pick an element tool and click the canvas: `create_and_place` in the diagram's package at the
   clicked point (`at`), named by eaedit (`NewClass1`, ...) and sized for its kind; pick a note tool: `add_note`
   with empty text. A Requirement's row is EA's (REQ-1 in `nafv4-probe5-before.qea`); its placement takes the GUI
   form eaedit writes for a Class, and its default size (90 x 70, a class's) is unverified: EA's API placed REQ-1 at
@@ -959,7 +976,9 @@ diagram's, each in a tab of its own (`<name> · text`).
   model still has gets **Compare**: a read-only side-by-side (Monaco's diff editor, in the text chunk) of the model's
   current version of the item and the text's. **Take model's** there replaces the item's lines in the editor with the
   model's as one undoable edit (it is offered while the text is as planned); the item then reads as the model and is
-  no longer a conflict.
+  no longer a conflict. Comments between items stay. In two rare layouts (a comment between a typedef and its
+  docstring, or between a class and its read-only stub after the body) the comment ends up just after the item;
+  comments between a class's members are replaced with the rest of the class.
 - A tab with edits not applied is marked with a dot, and closing it, or switching the model, asks first. So does
   reloading or closing the page (the browser's own "leave site?" prompt); leaving anyway discards the edits.
 
@@ -970,7 +989,8 @@ session the author is editing and refreshes with every change.
 
 - **Change list**, grouped by element: each group shows the element's name, icon and whether the session made it
   new, modified or deleted (a deleted element keeps its original name). Each change shows what it did, who and when,
-  and its comment count. **Revert** (author only) takes that one change back; if a later change depends on it, the server
+  and its comment count; a glyph gives the kind (`+` added, `−` deleted, `~` changed; `⊕ ⊖ ↔` in a layout group),
+  which the server decides. A change that names no item is in a "Model" group. **Revert** (author only) takes that one change back; if a later change depends on it, the server
   refuses and names that change. It sends the change's serial and the session id, so a serial of another session is refused.
 - **What it changed.** A change's row names, under its summary, what it wrote besides its own item's row ("+2 tags ·
   +1 placement", "~1 attribute elsewhere"). Picking it lists every row it wrote, its item's first: what (element,

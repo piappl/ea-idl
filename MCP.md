@@ -82,7 +82,13 @@ claude mcp add --transport http eaedit http://127.0.0.1:8765/mcp --header "Autho
   password, and use `--no-mcp` on shared hosts.
 - While an author browser has the model open, `commit`, `discard`, `close_model` (with or without a session) and
   `open_session(resume=true)` on a stale session (a rebase) answer `error: awaiting review in the UI`. Ask the person
-  to commit or discard in the browser.
+  to commit or discard in the browser. A closed author stream still counts for 10 s (the author grace period), so a
+  reload does not let the agent in, and a tab demoted to reviewer reconnects with its new role.
+- One ASGI gate applies the `/mcp` rules above (bearer author token only; the reviewer token gets 403) to every
+  request, HTTP and WebSocket alike.
+- `preview(idl=true)`, `idl`, `idl_diff` and the commit report's IDL are generated off the lock, so the browser stays
+  responsive meanwhile. The browser's agent chip counts what an edit touched ("edited N items", "took back its last
+  edit", "edited the model").
 - The stdio server above is a separate process with its own session; it does not share the browser's.
 
 ## XMI exports
@@ -144,8 +150,9 @@ Session:
   `delete_attribute` now also change the Association linked to the attribute (target role, target, an existing
   cardinality, deletion) within the same operation and report each as a `link-followed` warning (a deletion as
   `link-deleted`); `delete_attribute` takes `keep_association=true` to leave the Association. Unlinked attributes behave as before. Working files and
-  change packages carry the follow-on level they were recorded at (`follow_ons: 2` in new ones; level 1 files
-  predate the element-rename follow-on, files without the key predate both) and are resumed and applied with
+  change packages carry the follow-on level they were recorded at (`follow_ons: 3` in new ones; level 2 files
+  predate the operation follow-on, level 1 files predate the element-rename follow-on, files without the key predate
+  both) and are resumed and applied with
   exactly that level's rules, as recorded. See [EAEDIT.md](./EAEDIT.md).
 - Stereotypes: `edit` accepts `replace_stereotype` (`target`, `old`, `new`) to swap one stereotype for another in a
   single operation (one undo; nothing changes if either half fails). See [EAEDIT.md](./EAEDIT.md#operations).
@@ -161,7 +168,10 @@ Session:
 - `update_element` also takes `genlinks` (EA's `Parent=X;` / `Implements=X;` text, the aliased type of an IDL
   typedef). Renaming an element with it (`name=`) sets the type text of every attribute typed by it (its classifier)
   to the new name inside the same operation, with a `type-followed` warning in the reply; attributes typed by name
-  only are left as they are.
+  only are left as they are. At follow-on level 3 the same rename also follows into operation return and parameter
+  types (counted in the `type-followed` warning). On an XMI export it does not: each such operation or parameter gets
+  a `type-not-followed` warning. On an XMI export `genlinks` is refused for an element already in the file; an element
+  created in the session takes it.
 - `undo`: take back the last edit. `discard`: drop the session.
 - `preview`: what would change per package, warnings and new integrity issues; optionally changed diagrams as text
   (each diagram's first page; its `… N more` line names the `diagram(id=..., page=2)` call for the rest) and the IDL
@@ -171,7 +181,8 @@ Session:
 - `commit`: write the model and return the change report, paged: `commit(page=2)` shows the next page of the last
   commit's report and commits nothing.
 - `export_changes`: write a change package, leaving the model alone. The reply names the directory and gives one line
-  per changed package with counts; `preview` shows the details.
+  per changed package with counts; `preview` shows the details. Known limit: it generates its IDL diffs under the
+  server's lock, unlike `preview(idl=true)`, `idl`, `idl_diff` and `commit`, which generate off the lock.
 - `apply_changes`: replay a change package onto the model in a new session and preview it.
 
 Diagrams:
