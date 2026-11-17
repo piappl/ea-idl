@@ -63,7 +63,8 @@ EA_KINDS: dict[str, Kind] = {
     "Action": _element("Action"),
     "StateMachine": _element("StateMachine"),
     "Constraint": _element("Constraint"),
-    "Requirement": _element("Requirement"),
+    # nafv4-probe5-before.qea's REQ-1, made by EA through its API.
+    "Requirement": _element("Requirement", True),
     # EA stores a sequence-diagram lifeline as Object_Type "Sequence".
     "Lifeline": _element("Sequence"),
     "Association": _connector("Association", True),
@@ -301,6 +302,21 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
     ("t_object", "Part"): Defaults({**_OBJECT, "attr_ntype": 0, "attr_borderwidth": -1}, True),
     ("t_object", "Note"): Defaults(
         {**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1, "attr_gentype": "<none>"}, True
+    ),
+    # REQ-1 in nafv4-probe5-before.qea (EA-made through its API; nafv4.qea has no Requirement): no code generation
+    # language, and EA's Requirement status (PDATA1), difficulty (PDATA2) and priority (PDATA3).
+    ("t_object", "Requirement"): Defaults(
+        {
+            **_OBJECT,
+            "attr_ntype": 0,
+            "attr_parentid": 0,
+            "attr_borderwidth": -1,
+            "attr_gentype": "<none>",
+            "attr_pdata1": "Proposed",
+            "attr_pdata2": "Medium",
+            "attr_pdata3": "Medium",
+        },
+        True,
     ),
     ("t_object", "*"): Defaults({**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1}, False),
     ("t_connector", "Association"): Defaults({**_CONNECTOR, **_DIAGRAM_FREE, **_NAVIGABLE_STYLE}, True),

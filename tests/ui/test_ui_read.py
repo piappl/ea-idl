@@ -218,8 +218,22 @@ def test_logical_diagram_with_a_requirement_is_on_the_canvas(tmp_path):
     v = diagram(s, CANVAS)
     assert v.type == "Logical" and v.editable is True
     shapes = {o.name: (o.kind, o.shape) for o in v.objects}
-    assert shapes["REQ-1"] == ("Requirement", "box")
+    assert shapes["REQ-1"] == ("Requirement", "requirement")
     assert {shapes[n] for n in ("Alpha", "Zeta", "Mid")} == {("Class", "class")}
+
+
+def test_a_requirement_shows_its_notes_as_the_renderer_does(tmp_path):
+    copy = tmp_path / "probe5.qea"
+    shutil.copy(PROBE5, copy)
+    s = Session.open(copy, focus=[], policy="off")
+    # its placement does not show notes: a plain box at its stored size, like the server SVG's
+    req = next(o for o in diagram(s, CANVAS).objects if o.name == "REQ-1")
+    assert req.compartments == [] and req.parent_name is None
+    assert req.drawn_height == req.rect[3] - req.rect[1] == 70
+    # "notes on shapes": the renderer's notes compartment, cut to the box's width as the renderer cuts it
+    req = next(o for o in diagram(s, CANVAS, notes_on_shapes=True).objects if o.name == "REQ-1")
+    assert [(c.kind, [r.text for r in c.rows]) for c in req.compartments] == [("notes", ["external requirement\u2026"])]
+    assert req.drawn_height == 70
 
 
 def test_every_diagram_but_a_sequence_one_is_editable(s):

@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from eaedit.mcp.workspace import Config
 from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of
 from eaedit.ui.app import create_app
+from eaedit.ui.view import toolbox
 
 API = "/api/models/nafv4"
 DATA = Path(__file__).parent.parent / "data"
@@ -517,3 +519,76 @@ def test_default_name_counts_elements_only_not_sub_packages(s):
     s.create_package(DATA_PACKAGE, "NewStruct1")
     guid = s.create_and_place(IDENT, DATA_PACKAGE, type="Class", label="Struct", at=[400, 40]).guid
     assert _name(s, guid) == "NewStruct1"
+
+
+# --- Requirement on a Logical diagram (probe5) ---
+
+PROBE5 = DATA / "nafv4-probe5-before.qea"
+PROBE5_CANVAS = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"  # Logical: Alpha, Zeta, Mid, REQ-1
+PROBE5_REQ = "{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}"  # Requirement REQ-1, made by EA (through its API)
+#: Columns eaedit sets itself for each new element, or that the probe chose (REQ-1's notes).
+_OWN_COLUMNS = {
+    "attr_ea_guid",
+    "attr_name",
+    "attr_createddate",
+    "attr_modifieddate",
+    "attr_author",
+    "attr_note",
+}
+#: Columns where eaedit's new Requirement differs from EA's REQ-1, with the reason. None so far.
+_KNOWN_REQUIREMENT_DIFFERENCES: dict[str, str] = {}
+
+
+def _probe5_client(tmp_path) -> tuple[TestClient, Path]:
+    model = tmp_path / "nafv4.qea"
+    shutil.copy(PROBE5, model)
+    models = Models()
+    models.add(Config(model=model), name="nafv4", default=True)
+    app = create_app(models, "t")
+    c = TestClient(app, headers={"X-Eaedit": "1"})
+    c.cookies.set(app.state.cookie, "t")
+    return c, model
+
+
+def test_toolbox_of_a_logical_diagram_offers_a_verified_requirement(tmp_path):
+    c, model = _probe5_client(tmp_path)
+    tools = _tools(c.get(f"{API}/diagrams/{PROBE5_CANVAS}/toolbox").json())
+    tool = tools["plain:Requirement"]
+    assert tool["kind"] == "element" and tool["op"] == "create_and_place" and tool["label"] == "Requirement"
+    assert tool["args"]["type"] == "Requirement" and tool["args"]["stereotypes"] == []
+    assert tool["args"]["diagram"] == PROBE5_CANVAS
+    assert tool["verified"] is True
+
+
+def test_toolbox_of_a_diagram_without_requirements_offers_none(idl_client):
+    c, model = idl_client
+    # identifier is a Custom diagram showing no Requirement
+    tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
+    assert "plain:Requirement" not in tools
+
+
+def test_toolbox_offers_a_requirement_on_any_diagram_showing_one(tmp_path):
+    model = tmp_path / "m.qea"
+    shutil.copy(DATA / "nafv4.qea", model)
+    s = Session.open(model, focus=[], policy="off")
+    s.create_and_place(IDENT, DATA_PACKAGE, "REQ-9", type="Requirement")
+    workspace = SimpleNamespace(config=SimpleNamespace(idl_configs=[]))
+    diagram = guid_of(s.working.resolve(s.find(IDENT, kinds=("diagram",))))
+    tools = {t.id for section in toolbox(s, workspace, diagram).sections for t in section.items}
+    assert "plain:Requirement" in tools
+
+
+def test_create_and_place_requirement_matches_ea(tmp_path):
+    model = tmp_path / "probe5.qea"
+    shutil.copy(PROBE5, model)
+    s = Session.open(model, focus=[], policy="off")
+    ea = s.working.get("t_object", PROBE5_REQ).values
+    package = guid_of(s.working.resolve(ea["attr_package_id"]))
+    result = s.run("create_and_place", diagram=PROBE5_CANVAS, package=package, name="REQ-2", type="Requirement")
+    assert not [w for w in result.warnings if w.code in ("unverified-default", "unverified-kind")]
+    ours = s.working.get("t_object", result.guid).values
+    assert set(ours) == set(ea)
+    differ = {
+        column: (ours[column], ea[column]) for column in ea if column not in _OWN_COLUMNS and ours[column] != ea[column]
+    }
+    assert differ == {k: differ[k] for k in _KNOWN_REQUIREMENT_DIFFERENCES}, differ

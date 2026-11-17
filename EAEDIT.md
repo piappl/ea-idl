@@ -765,8 +765,9 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
 - Double-click a diagram in the tree, or click it in the list, to open it. Every diagram but a sequence one is drawn
   on a canvas; sequence diagrams show the server-rendered SVG instead. Classes, interfaces, enumerations, data types
-  and primitive types are class boxes, notes are notes, and any other kind (part, requirement, state, ...) is a
-  generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
+  and primitive types are class boxes, notes are notes, a requirement is a box with the «requirement» keyword above
+  its name and the renderer's notes compartment when its placement (or "notes on shapes") shows notes, and any other
+  kind (part, state, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
   type without an end marker of its own is a plain line; every line's tooltip names its type. "Server SVG" in the
   header of a canvas diagram's group shows that tab's diagram as the server draws it (read-only) until clicked
   again; it is not saved. The server builds each box's compartments (visibility signs, «stereotype»
@@ -881,7 +882,8 @@ Ctrl/Cmd+Z undoes it.
   diagram. Del never deletes from the model.
 - **Toolbox.** `GET /api/models/{model}/diagrams/{guid}/toolbox` builds the tools the canvas offers from the
   catalogues, eaedit's connector kinds and the IDL layer, so the client holds no modelling rule: the diagram's
-  viewpoint stereotypes, the IDL kinds, plain Class, Interface and Enumeration, a Note, then the connector kinds
+  viewpoint stereotypes, the IDL kinds, plain Class, Interface and Enumeration (and Requirement on a Logical diagram
+  or one that already shows a Requirement), a Note, then the connector kinds
   (stereotyped ones in their own section). A tool whose EA storage is not verified yet is marked `?`, and warns as
   its operation does. Pick an element tool and click the canvas: `create_and_place` in the diagram's package at the
   clicked point (`at`), named by eaedit (`NewClass1`, ...) and sized for its kind; pick a note tool: `add_note`

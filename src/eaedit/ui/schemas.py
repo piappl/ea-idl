@@ -164,9 +164,10 @@ class End(BaseModel):
     kind: EndKind = "none"
 
 
-#: How the canvas draws an object: a class box (header, compartments), a note, or a generic box (name,
-#: «stereotypes», kind) for every other kind.
-Shape = Literal["class", "note", "box"]
+#: How the canvas draws an object: a class box (header, compartments), a note, a requirement (the «requirement»
+#: keyword above its name, and its notes compartment when shown), or a generic box (name, «stereotypes», kind) for
+#: every other kind.
+Shape = Literal["class", "note", "requirement", "box"]
 
 
 class DiagramObject(BaseModel):

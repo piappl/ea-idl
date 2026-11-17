@@ -511,12 +511,13 @@ body {
   top: 50%;
 }
 
-.dg-class {
+.dg-class,
+.dg-requirement {
   background: var(--dg-node);
   border: 1px solid var(--dg-node-line);
 }
 
-/* any other kind (Part, Requirement, ...): a box with its «stereotypes» or kind above its name */
+/* any other kind (Part, State, ...): a box with its «stereotypes» or kind above its name */
 .dg-box {
   background: var(--dg-node);
   border: 1px solid var(--dg-node-line);

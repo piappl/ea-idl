@@ -24,6 +24,7 @@ from eaedit.defaults import EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind
 from eaedit.diagrams.svg import diagram_type
 from eaedit.diagrams.views import resolve_view
 from eaedit.errors import EaeditError
+from eaedit.ops.diagrams import diagram_objects, shown_element
 from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of
 from eaedit.ui.app import with_session
@@ -38,6 +39,8 @@ router = APIRouter(prefix="/api/models/{model}")
 SIDE_SUFFIX = ".eaedit-view.yaml"
 #: Element types a plain (stereotype-less) class diagram offers.
 _PLAIN = ("Class", "Interface", "Enumeration")
+#: Element types offered on a diagram of a given EA type, or that already shows one of them.
+_BY_DIAGRAM = {"Requirement": "Logical"}
 #: Spellings of one kind in ``EA_KINDS``: only the first is offered (EA stores a Transition as StateFlow).
 _ALIASES = {"Realization", "Transition"}
 
@@ -231,6 +234,17 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
     return sections
 
 
+def _by_diagram(session, record: Record) -> list[str]:
+    """The ``_BY_DIAGRAM`` types diagram ``record`` offers: by its EA type, or because it already shows one."""
+    shown = {
+        element.values.get("attr_object_type")
+        for element in (shown_element(session, obj) for obj in diagram_objects(session, Ref("t_diagram", record.key)))
+        if element is not None
+    }
+    kind = record.values.get("attr_diagram_type")
+    return [type for type, on in _BY_DIAGRAM.items() if kind == on or type in shown]
+
+
 def toolbox(session, workspace, guid: str) -> Toolbox:
     """What the canvas offers on diagram ``guid``."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
@@ -247,6 +261,10 @@ def toolbox(session, workspace, guid: str) -> Toolbox:
     if idl is not None:
         sections.append(idl)
     basic = [_element_tool(f"plain:{name}", name, TYPE_ICONS[name], guid, package, name, []) for name in _PLAIN]
+    basic += [
+        _element_tool(f"plain:{name}", name, TYPE_ICONS.get(name, "other"), guid, package, name, [])
+        for name in _by_diagram(session, record)
+    ]
     basic.append(
         Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
     )

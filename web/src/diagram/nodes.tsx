@@ -13,6 +13,7 @@ import {
   boxCaption,
   type Compartment,
   type DiagramObject,
+  requirementHead,
   splitSign,
   stereotypeLabel,
 } from "./labels";
@@ -20,7 +21,10 @@ import { plainNote } from "./note";
 
 export type { DiagramObject };
 
-export type ObjectNode = Node<{ obj: DiagramObject }, "cls" | "note" | "box" | "dangling">;
+export type ObjectNode = Node<
+  { obj: DiagramObject },
+  "cls" | "note" | "requirement" | "box" | "dangling"
+>;
 
 /** What the canvas lets its shapes do; without a provider (read-only) the shapes do nothing. */
 export type CanvasEdit = {
@@ -309,7 +313,7 @@ export function DanglingNode({ data, selected }: NodeProps<ObjectNode>) {
 }
 
 /**
- * Any other kind (Part, Requirement, State, ...): a box in the renderer's fill with its «stereotypes», or its
+ * Any other kind (Part, State, ...): a box in the renderer's fill with its «stereotypes», or its
  * kind in small text, above its name; no compartments; the same handles and menu as a class.
  */
 export function BoxNode({ id, data, selected }: NodeProps<ObjectNode>) {
@@ -354,9 +358,73 @@ export function BoxNode({ id, data, selected }: NodeProps<ObjectNode>) {
   );
 }
 
-export const nodeTypes = { cls: ClassNode, note: NoteNode, box: BoxNode, dangling: DanglingNode };
+/**
+ * A Requirement: the «requirement» keyword (and any «stereotypes») above its name, then the notes compartment the
+ * server SVG draws when the placement shows notes; the same handles and menu as a class.
+ */
+export function RequirementNode({ id, data, selected }: NodeProps<ObjectNode>) {
+  const { obj } = data;
+  const edit = useContext(CanvasEditContext);
+  const parts = obj.compartments;
+  return (
+    <div
+      className={`dg-node dg-requirement${obj.fill ? " ea-fill" : ""}${selected ? " selected" : ""}`}
+      style={obj.fill ? { background: obj.fill } : undefined}
+      data-guid={obj.element ?? ""}
+      data-rect={rectAttr(obj)}
+      data-kind={obj.kind}
+      title={obj.notes ?? obj.kind}
+    >
+      <Anchors />
+      <div className={`dg-head${parts.length ? "" : " bare"}`}>
+        {requirementHead(obj).map((line) => (
+          <div key={line} className="dg-stereo">
+            {line}
+          </div>
+        ))}
+        {edit?.renaming === id ? (
+          <RenameInput node={id} name={obj.name ?? ""} />
+        ) : (
+          // biome-ignore lint/a11y/noStaticElementInteractions: double-click to rename, as in EA; the properties pane has the field
+          <div
+            className="dg-name"
+            onDoubleClick={
+              edit && obj.element
+                ? (e) => {
+                    e.stopPropagation();
+                    edit.startRename(id);
+                  }
+                : undefined
+            }
+          >
+            {obj.display_name ?? obj.name}
+          </div>
+        )}
+      </div>
+      {parts.length > 0 && (
+        <div className="dg-rows">
+          {parts.map((c, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: compartments have no id of their own
+            <CompartmentView key={i} c={c} />
+          ))}
+        </div>
+      )}
+      <Badge node={id} count={obj.off_diagram} />
+      <ResizeHandles node={id} selected={selected} />
+      <LinkHandle node={id} selected={selected} />
+    </div>
+  );
+}
 
-const NODE_TYPES = { class: "cls", note: "note", box: "box" } as const;
+export const nodeTypes = {
+  cls: ClassNode,
+  note: NoteNode,
+  requirement: RequirementNode,
+  box: BoxNode,
+  dangling: DanglingNode,
+};
+
+const NODE_TYPES = { class: "cls", note: "note", requirement: "requirement", box: "box" } as const;
 
 /** The node for an object: the shape the server picked for its kind (a missing element: dangling). */
 export const nodeType = (obj: DiagramObject): ObjectNode["type"] =>

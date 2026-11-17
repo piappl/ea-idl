@@ -23,19 +23,19 @@ async function changes(request: APIRequestContext) {
   return ((await r.json()) as { op: string }[]).map((c) => c.op);
 }
 
-/** A Requirement (a kind the canvas has no shape of its own for) made in Model::core::data. */
-async function makeRequirement(request: APIRequestContext): Promise<string> {
+/** A Component (a kind the canvas has no shape of its own for) made in Model::core::data. */
+async function makeComponent(request: APIRequestContext): Promise<string> {
   await post(request, "/session", { focus: ["Model::core::data"], policy: "connected" });
   const made = await post(request, "/ops", {
     op: "create_element",
-    args: { package: "Model::core::data", name: "REQ-1", type: "Requirement" },
+    args: { package: "Model::core::data", name: "CMP-1", type: "Component" },
   });
   return made.guid as string;
 }
 
-/** The Requirement, made and placed on the identifier diagram. */
-async function placeRequirement(request: APIRequestContext): Promise<string> {
-  const guid = await makeRequirement(request);
+/** The Component, made and placed on the identifier diagram. */
+async function placeComponent(request: APIRequestContext): Promise<string> {
+  const guid = await makeComponent(request);
   await post(request, "/ops", {
     op: "place",
     args: { diagram: IDENT_DIAGRAM, element: guid, at: [480, 380] },
@@ -99,12 +99,12 @@ test("another kind is a generic box: it shows its name, moves and hides", async 
   page,
   request,
 }) => {
-  const req = await placeRequirement(request);
+  const cmp = await placeComponent(request);
   await openIdentifier(page);
-  const box = node(page, req).locator(".dg-box");
+  const box = node(page, cmp).locator(".dg-box");
   await expect(box).toBeVisible();
-  await expect(box.locator(".dg-name")).toHaveText("REQ-1");
-  await expect(box.locator(".dg-kind")).toHaveText("Requirement");
+  await expect(box.locator(".dg-name")).toHaveText("CMP-1");
+  await expect(box.locator(".dg-kind")).toHaveText("Component");
 
   const at = await box.boundingBox();
   if (!at) throw new Error("box not visible");
@@ -118,7 +118,7 @@ test("another kind is a generic box: it shows its name, moves and hides", async 
 
   await box.locator(".dg-name").click();
   await page.keyboard.press("Delete");
-  await expect(node(page, req)).toHaveCount(0);
+  await expect(node(page, cmp)).toHaveCount(0);
   await expect
     .poll(() => changes(request))
     .toEqual(["create_element", "place", "set_bounds", "remove_from_diagram"]);
@@ -145,15 +145,15 @@ test("a box resizes by a corner and is deleted from the model after asking", asy
   page,
   request,
 }) => {
-  const req = await placeRequirement(request);
+  const cmp = await placeComponent(request);
   await openIdentifier(page);
-  const shape = node(page, req);
+  const shape = node(page, cmp);
   await shape.locator(".dg-name").click();
-  const before = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === req)?.rect;
-  if (!before) throw new Error("REQ-1 is on the diagram");
+  const before = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === cmp)?.rect;
+  if (!before) throw new Error("CMP-1 is on the diagram");
   await dragBy(page, shape.locator('[data-handle="se"]'), 0.5, 0.5, 40, 24);
   await expect.poll(() => changes(request)).toEqual(["create_element", "place", "set_bounds"]);
-  const after = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === req)?.rect;
+  const after = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === cmp)?.rect;
   // the left and top stay; the box grew
   expect(after?.slice(0, 2)).toEqual(before.slice(0, 2));
   expect((after?.[2] ?? 0) - before[2]).toBeGreaterThan(30);
@@ -162,8 +162,8 @@ test("a box resizes by a corner and is deleted from the model after asking", asy
   await shape.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete from model…" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
-  await expect(node(page, req)).toHaveCount(0);
-  const gone = await request.get(`${API}/items/${encodeURIComponent(req)}?token=${TOKEN}`);
+  await expect(node(page, cmp)).toHaveCount(0);
+  const gone = await request.get(`${API}/items/${encodeURIComponent(cmp)}?token=${TOKEN}`);
   expect(gone.status()).toBe(404);
 });
 
@@ -171,7 +171,7 @@ test("a box dragged from the tree past the top edge: the diagram makes room and 
   page,
   request,
 }) => {
-  const req = await makeRequirement(request);
+  const cmp = await makeComponent(request);
   await openIdentifier(page);
   const before = await objects(request, IDENT_DIAGRAM);
   const ident = node(page, "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"); // Identifier, at (286, 387)
@@ -183,17 +183,17 @@ test("a box dragged from the tree past the top edge: the diagram makes room and 
   const at = { x: box.x + (300 - 286) * k - pane.x, y: box.y + (-24 - 387) * k - pane.y };
   await page
     .getByRole("treeitem")
-    .filter({ has: page.locator(".label", { hasText: /^REQ-1$/ }) })
+    .filter({ has: page.locator(".label", { hasText: /^CMP-1$/ }) })
     .first()
     .dragTo(page.locator(".react-flow__pane"), { targetPosition: at });
   await expect.poll(() => changes(request)).toEqual(["create_element", "batch"]);
   const after = await objects(request, IDENT_DIAGRAM);
-  const placed = after.find((o) => o.element === req)?.rect ?? [];
+  const placed = after.find((o) => o.element === cmp)?.rect ?? [];
   expect(placed[1]).toBe(8);
   const was = before.find((o) => o.name === "Identifier")?.rect ?? [];
   const now = after.find((o) => o.name === "Identifier")?.rect ?? [];
   expect(now[1] - was[1]).toBeGreaterThan(0);
-  await expect(node(page, req).locator(".dg-box .dg-name")).toHaveText("REQ-1");
+  await expect(node(page, cmp).locator(".dg-box .dg-name")).toHaveText("CMP-1");
 });
 
 test("moving a Part's owner on p2 moves its Parts with it, in one set_bounds", async ({
@@ -229,4 +229,44 @@ test("moving a Part's owner on p2 moves its Parts with it, in one set_bounds", a
       [l + dx, t + dy, r + dx, b + dy].join(","),
     );
   }
+});
+
+test("a Requirement shows «requirement» above its name; the toolbox makes another", async ({
+  page,
+  request,
+}) => {
+  await post(request, "/session", { focus: ["Model::core::data"], policy: "connected" });
+  const made = await post(request, "/ops", {
+    op: "create_element",
+    args: { package: "Model::core::data", name: "REQ-1", type: "Requirement" },
+  });
+  const req = made.guid as string;
+  await post(request, "/ops", {
+    op: "place",
+    args: { diagram: IDENT_DIAGRAM, element: req, at: [480, 380] },
+  });
+  await openIdentifier(page);
+  const shape = node(page, req).locator(".dg-requirement");
+  await expect(shape).toBeVisible();
+  await expect(shape.locator(".dg-stereo")).toHaveText(["«requirement»"]);
+  await expect(shape.locator(".dg-name")).toHaveText("REQ-1");
+
+  // the diagram shows a Requirement: its toolbox offers one, verified against EA's
+  const tool = page.locator("[data-tool='plain:Requirement']");
+  await expect(tool).toContainText("Requirement");
+  await expect(tool.locator(".dg-unverified")).toHaveCount(0);
+  await tool.click();
+  const rect = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === req)?.rect;
+  const box = await node(page, req).boundingBox();
+  if (!rect || !box) throw new Error("REQ-1 is on the diagram");
+  const k = await zoom(page);
+  await page.mouse.click(box.x + (480 - rect[0]) * k, box.y + (520 - rect[1]) * k);
+  await expect
+    .poll(() => changes(request))
+    .toEqual(["create_element", "place", "create_and_place"]);
+  const fresh = (await objects(request, IDENT_DIAGRAM)).find((o) => o.name === "NewRequirement1");
+  expect(fresh?.element).toBeTruthy();
+  await expect(
+    node(page, fresh?.element as string).locator(".dg-requirement .dg-stereo"),
+  ).toHaveText(["«requirement»"]);
 });

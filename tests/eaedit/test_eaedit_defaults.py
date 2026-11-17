@@ -11,6 +11,8 @@ from eaedit.defaults import DEFAULTS, EA_KINDS, TYPE_COLUMNS, apply_fields, defa
 
 #: Rows EA 16.x's API made in a connector probe (between two classes); nafv4.qea has none of these types.
 _PROBE = "EA connector probe (API-made rows)"
+#: REQ-1 in nafv4-probe5-before.qea, which EA made through its API; nafv4.qea has no Requirement.
+_PROBE5 = "nafv4-probe5-before.qea REQ-1 (API-made row)"
 
 #: Verified kinds whose type value nafv4.qea does not contain: name -> why they are verified anyway.
 VERIFIED_ELSEWHERE: dict[str, str] = {
@@ -33,7 +35,7 @@ VERIFIED_ELSEWHERE: dict[str, str] = {
         "Aggregation",
         "Composition",
     )
-}
+} | {"Requirement": _PROBE5}
 
 #: Verified connector defaults whose type nafv4.qea does not contain: their probe values are pinned in
 #: test_eaedit_connectors.py instead.
@@ -53,7 +55,7 @@ DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
         "Delegate",
         "StateFlow",
     )
-}
+} | {("t_object", "Requirement"): _PROBE5}
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.
 PROJECT_SETTINGS = {"attr_gentype"}
@@ -255,3 +257,19 @@ def test_verified_unset_values_seen_in_model(nafv4):
             continue
         seen = [r[column] for r in _rows(nafv4, table, type_value)]
         assert value in seen, f"{table}.{column} ({type_value}): EA-made rows never hold {value!r}"
+
+
+def test_requirement_defaults_match_eas_row_in_probe5():
+    from pathlib import Path
+
+    rs = load_file(Path(__file__).resolve().parents[1] / "data" / "nafv4-probe5-before.qea")
+    (row,) = _rows(rs, "t_object", "Requirement")
+    entry = defaults_for("t_object", "Requirement")
+    assert entry.verified and EA_KINDS["Requirement"].verified
+    for column, value in entry.values.items():
+        assert value == row[column], f"t_object/Requirement {column}: default {value!r}, EA {row[column]!r}"
+    # every constant non-NULL column EA wrote is a default (the rest an operation sets, or is a reference)
+    for column, value in row.items():
+        if value is None or column in SET_BY_OPERATION or isinstance(value, (Ref, TextRefs)):
+            continue
+        assert column in entry.values, f"t_object/Requirement {column}: EA wrote {value!r}, no default"

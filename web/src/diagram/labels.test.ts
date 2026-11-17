@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { boxCaption, splitSign, stereotypeLabel } from "./labels";
+import { boxCaption, requirementHead, splitSign, stereotypeLabel } from "./labels";
 
 test("stereotype label uses short names, comma-joined without spaces", () => {
   expect(stereotypeLabel(["NAFv4-Core::DataElement", "IDL::idlStruct", "collapse"])).toBe(
@@ -22,4 +22,12 @@ test("a generic box names its kind only when no stereotype names it", () => {
     text: "«Asset»",
     kind: false,
   });
+});
+
+test("a requirement shows the «requirement» keyword above its name, then any stereotypes", () => {
+  expect(requirementHead({ stereotypes: [] })).toEqual(["«requirement»"]);
+  expect(requirementHead({ stereotypes: ["P::Functional"] })).toEqual([
+    "«requirement»",
+    "«Functional»",
+  ]);
 });

@@ -1134,6 +1134,7 @@
             "enum": [
               "class",
               "note",
+              "requirement",
               "box"
             ],
             "title": "Shape",
