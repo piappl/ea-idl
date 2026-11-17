@@ -236,12 +236,11 @@ def test_a_requirement_shows_its_notes_as_the_renderer_does(tmp_path):
     assert req.drawn_height == 70
 
 
-def test_every_diagram_but_a_sequence_one_is_editable(s):
+def test_every_diagram_is_editable(s):
     by_name = {d.values.get("attr_name"): d for d in s.working.records("t_diagram")}
     for name, d in by_name.items():
-        v = diagram(s, guid_of(d))
-        assert v.editable is (d.values.get("attr_diagram_type") != "Sequence"), name
-    assert diagram(s, guid_of(by_name["p6"])).editable is False
+        assert diagram(s, guid_of(d)).editable is True, name
+    assert {o.shape for o in diagram(s, guid_of(by_name["p6"])).objects} == {"lifeline", "fragment", "note"}
     p2 = diagram(s, guid_of(by_name["p2"]))
     assert {o.kind: o.shape for o in p2.objects} == {"Class": "class", "Part": "box"}
     notes = [o for d in by_name.values() for o in diagram(s, guid_of(d)).objects if o.kind == "Note"]

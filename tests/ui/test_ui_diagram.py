@@ -87,12 +87,13 @@ def test_message_diagram_counts(s):
     assert len(diagram(s, _g(s, MESSAGE)).objects) == 14
 
 
-def test_sequence_diagram_not_editable(s):
+def test_sequence_diagram_draws_messages_not_lines(s):
     seq = [d for d in s.working.records("t_diagram") if d.values.get("attr_diagram_type") == "Sequence"]
     assert seq
     v = diagram(s, guid_of(seq[0]))
-    assert v.editable is False
+    assert v.editable is True
     assert all(line.type != "Sequence" for line in v.lines)
+    assert len(v.messages) == 3
 
 
 def test_hidden_link_not_drawn(s):
@@ -167,12 +168,17 @@ def test_matches_server_svg(s):
     for guid in editable:
         v = diagram(s, guid)
         svg = render_working(s, [guid])[guid].svg
-        rects = dict(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-rect="([^"]+)"', _group(svg, "nodes")))
+        # a sequence diagram has its shapes in their own groups, and its NoteLinks in "note-connectors"
+        sequence = v.type == "Sequence"
+        groups = ("fragments", "lifelines", "notes") if sequence else ("nodes",)
+        shapes = "".join(_group(svg, g) for g in groups)
+        rects = dict(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-rect="([^"]+)"', shapes))
         assert rects
         by_el = {o.element: o for o in v.objects if o.element}
         for g, r in rects.items():
             assert ",".join(map(str, by_el[g].rect)) == r
-        drawn = set(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-hidden="0"', _group(svg, "connectors")))
+        lines = _group(svg, "note-connectors" if sequence else "connectors")
+        drawn = set(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-hidden="0"', lines))
         assert drawn == {line.connector for line in v.lines}
 
 
@@ -236,12 +242,12 @@ def test_display_name_matches_svg(s, name):
 
 def test_editable_whatever_kinds_it_shows(s):
     assert diagram(s, _g(s, "Model::p2::p2")).editable is True  # holds Parts: generic boxes
-    assert diagram(s, _g(s, "Model::p6::p6")).editable is False  # a Sequence diagram
+    assert diagram(s, _g(s, "Model::p6::p6")).editable is True  # a Sequence diagram
     assert diagram(s, _g(s, IDENT)).editable is True
     assert diagram(s, _g(s, HEADER)).editable is True
 
 
-#: Every nafv4 diagram the canvas draws: all but the Sequence diagram (p6).
+#: Every nafv4 diagram the canvas draws: all of them, the Sequence diagram (p6) too.
 CANVAS_DIAGRAMS = {
     "identifier",
     "header",
@@ -253,6 +259,7 @@ CANVAS_DIAGRAMS = {
     "uuid",
     "recursion",
     "p2",
+    "p6",
 }
 
 
@@ -301,7 +308,9 @@ def _assert_parity(s, guid):
     svg = render_working(s, [guid])[guid].svg
     groups = {
         m.group(1): m.group(2)
-        for m in re.finditer(r'<g class="node-[^"]*"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)
+        for m in re.finditer(
+            r'<g class="(?:node-[^"]*|lifeline|fragment)"[^>]*data-ea-guid="([^"]+)"[^>]*>(.*?)</g>', svg, re.S
+        )
     }
     checked = 0
     for o in v.objects:
@@ -309,6 +318,11 @@ def _assert_parity(s, guid):
             assert o.compartments == []
             continue
         body = groups[o.element]
+        if o.shape in ("lifeline", "fragment"):  # the head's or the tab's text, no compartments
+            assert re.findall(r"<text[^>]*>([^<]*)</text>", body) == [o.display_name], o.name
+            assert o.compartments == []
+            checked += 1
+            continue
         texts = _merged(re.findall(r"<text[^>]*>([^<]*)</text>", body))
         rows = [t for c in o.compartments for t in ([c.title] if c.title else []) + [r.text for r in c.rows]]
         header = texts[: len(texts) - len(rows)]

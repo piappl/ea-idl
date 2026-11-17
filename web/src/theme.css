@@ -27,6 +27,7 @@
   --dg-note: #fffde7;
   --dg-note-border: #658a99;
   --dg-note-fold: #dcdcdc;
+  --dg-fragment-tab: #f1faed;
   --dg-note-text: #5d4037;
   --dg-desc: #808080;
   color-scheme: light;
@@ -59,6 +60,7 @@
   --dg-note: #34311f;
   --dg-note-border: #7e9aa6;
   --dg-note-fold: #4a4a4a;
+  --dg-fragment-tab: #2a3328;
   --dg-note-text: #e6d6c8;
   --dg-desc: #a8a8a8;
   color-scheme: dark;
@@ -640,8 +642,165 @@ body {
   border: 1px dashed var(--dg-node-line);
 }
 
+/* a sequence diagram: lifelines and combined fragments take the pointer only where they are drawn */
+.dg-lifeline,
+.dg-fragment {
+  pointer-events: none;
+}
+
+.dg-lifeline-head {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  padding: 3px 6px 0;
+  overflow: hidden;
+  text-align: center;
+  background: var(--dg-node);
+  border: 1px solid var(--dg-node-line);
+  pointer-events: all;
+}
+
+/* the head's text, as the renderer writes it on a lifeline's own fill */
+.dg-lifeline-head.ea-fill {
+  color: #595959;
+}
+
+.dg-lifeline-line,
+.dg-fragment-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.dg-lifeline-dash {
+  stroke: var(--dg-node-line);
+  stroke-dasharray: 6 3;
+}
+
+.dg-lifeline-hit,
+.dg-fragment-hit {
+  stroke: transparent;
+  stroke-width: 9;
+  fill: none;
+  pointer-events: stroke;
+}
+
+/* the head's and the tab's text as the renderer writes it: 10 px, the head's plain, the tab's bold from the left */
+.dg-name.dg-lifeline-name,
+.dg-name.dg-fragment-name {
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.dg-name.dg-fragment-name {
+  justify-content: flex-start;
+  font-weight: 700;
+}
+
+.dg-fragment-edge {
+  fill: none;
+  stroke: var(--dg-node-line);
+}
+
+.dg-fragment-tab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 40%;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 3px 18px 0 5px;
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--dg-fragment-tab);
+  border-right: 1px solid var(--dg-node-line);
+  border-bottom: 1px solid var(--dg-node-line);
+  clip-path: polygon(0 0, 100% 0, 100% 6px, calc(100% - 13px) 100%, 0 100%);
+  pointer-events: all;
+}
+
+/* sequence messages: over the lifelines, in diagram px (the viewport's own coordinates) */
+.dg-messages {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  z-index: 100000;
+  pointer-events: none;
+}
+
+.dg-message .dg-message-line {
+  fill: none;
+  stroke: var(--dg-line);
+}
+
+.dg-message.reply .dg-message-line {
+  stroke-dasharray: 6 3;
+}
+
+.dg-message-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 10;
+  pointer-events: stroke;
+  cursor: ns-resize;
+}
+
+.dg-message text {
+  font-family: Arial, sans-serif;
+  font-size: 11px;
+  fill: var(--dg-text);
+  paint-order: stroke;
+  stroke: var(--dg-canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.dg-message-head {
+  fill: var(--dg-line);
+}
+
+.dg-message.selected .dg-message-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.dg-message.selected .dg-message-head {
+  fill: var(--accent);
+}
+
+.dg-message.dragging {
+  opacity: 0.7;
+}
+
+.dg-message.rv-added .dg-message-line {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+}
+
+.dg-message.rv-changed .dg-message-line {
+  stroke: var(--warn);
+  stroke-width: 2.5;
+}
+
+.dg-message.rv-removed .dg-message-line {
+  stroke: var(--danger);
+  stroke-width: 2.5;
+}
+
+.dg-message.rv-ring .dg-message-line {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
 .dg-badge {
   position: absolute;
+  pointer-events: all;
   top: -8px;
   right: -8px;
   padding: 0 5px;
@@ -1533,6 +1692,8 @@ button.pending:hover {
 /* resize handles on a selected shape's corners and edges (the east one above the → handle) */
 .dg-resize {
   --dg-resize-size: 8px;
+  /* also on a lifeline or fragment, which takes the pointer only where it is drawn */
+  pointer-events: all;
   position: absolute;
   z-index: 1;
   width: var(--dg-resize-size);

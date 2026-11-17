@@ -1,0 +1,104 @@
+"""Sequence diagrams on the canvas: p6's lifelines, fragment, notes and messages, where the server renderer puts
+them, and the message order as eaedit's ``set_message_order`` leaves it."""
+
+import re
+
+import pytest
+
+from eaedit import Session
+from eaedit.diagrams.render import render_working
+from eaedit.ui.read import diagram
+
+API = "/api/models/nafv4"
+D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a sequence diagram: two Parts, a fragment, two notes, 3 messages
+ASSET1 = "{787820BD-43DC-424c-81C3-BA7A076C417C}"
+ASSET2 = "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
+FRAGMENT = "{1D767722-FAF4-4264-A66D-A8AED18CC004}"
+MSG_1 = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"
+MSG_2 = "{CC7B66A2-F6F1-4738-93D3-5AD79EFF2C39}"
+MSG_3 = "{D0DF914E-4850-404c-98F5-D518EDDF0EFF}"
+
+
+@pytest.fixture
+def s(model_copy):
+    return Session.open(model_copy, focus=[], policy="off")
+
+
+def _svg(s):
+    return render_working(s, [D_P6])[D_P6].svg
+
+
+def test_p6_is_on_the_canvas_with_lifelines_a_fragment_and_notes(s):
+    v = diagram(s, D_P6)
+    assert v.type == "Sequence" and v.editable is True
+    shapes = {o.element: (o.kind, o.shape) for o in v.objects}
+    assert shapes[ASSET1] == shapes[ASSET2] == ("Part", "lifeline")
+    assert shapes[FRAGMENT] == ("InteractionFragment", "fragment")
+    assert sorted(shape for kind, shape in shapes.values() if kind == "Note") == ["note", "note"]
+    by = {o.element: o for o in v.objects}
+    # the texts the renderer writes in a lifeline's head and a fragment's tab, its fill and no compartments
+    assert by[ASSET1].display_name == "Asset1"
+    assert by[FRAGMENT].display_name == "alt InteractionFragment1"
+    assert by[ASSET1].fill == "#4a7ab5" and by[FRAGMENT].fill is None
+    assert by[ASSET1].compartments == [] and by[ASSET1].drawn_height == 355
+
+
+def test_p6_shapes_are_where_the_renderer_puts_them(s):
+    rects = dict(re.findall(r'data-ea-guid="([^"]+)"[^>]*?data-ea-rect="([^"]+)"', _svg(s)))
+    v = diagram(s, D_P6)
+    assert {o.element for o in v.objects} == set(rects)
+    for o in v.objects:
+        assert ",".join(map(str, o.rect)) == rects[o.element], o.name
+
+
+def _drawn_messages(svg):
+    """(order, y, label) of each message as the renderer draws it."""
+    found = re.findall(
+        r'<g class="seq-message" data-seq="(\d+)">\s*<path d="M [\d.]+,([\d.]+) [^"]*"[^>]*/>\s*<text[^>]*>([^<]*)<',
+        svg,
+    )
+    return [(int(seq), round(float(y)), label) for seq, y, label in found]
+
+
+def test_p6_messages_are_where_the_renderer_draws_them(s):
+    v = diagram(s, D_P6)
+    assert [(m.order, m.y, m.label) for m in v.messages] == _drawn_messages(_svg(s))
+    assert [(m.guid, m.name, m.source, m.target, m.kind) for m in v.messages] == [
+        (MSG_1, "Message1", ASSET1, ASSET2, "async"),
+        (MSG_2, "Message2", ASSET2, ASSET1, "async"),
+        (MSG_3, "AlternativeMessage", ASSET1, ASSET2, "async"),
+    ]
+    assert [m.returns for m in v.messages] == [None, "return_value", None]
+    # messages are not lines
+    assert {line.connector for line in v.lines}.isdisjoint({MSG_1, MSG_2, MSG_3})
+
+
+def test_reordered_messages_take_the_places_in_their_new_order(s):
+    s.run("set_message_order", diagram=D_P6, connectors=[MSG_3, MSG_1])
+    v = diagram(s, D_P6)
+    assert [(m.guid, m.order, m.y) for m in v.messages] == [(MSG_3, 1, 174), (MSG_1, 2, 286), (MSG_2, 3, 374)]
+
+
+def test_message_kinds_as_the_renderer_reads_them(s, monkeypatch):
+    from eaedit.ui.read import message_kind
+
+    assert message_kind("Synchronous") == "sync"
+    assert message_kind("Asynchronous") == "async"
+    assert message_kind("Reply") == message_kind("reply") == "reply"
+    assert message_kind(None) == "sync"
+
+
+def test_message_order_from_the_api_and_its_review(client):
+    r = client.post(f"{API}/session", json={"focus": [], "policy": "off"})
+    assert r.status_code == 200, r.text
+    r = client.post(f"{API}/ops", json={"op": "set_message_order", "args": {"diagram": D_P6, "connectors": [MSG_2]}})
+    assert r.status_code == 200, r.text
+    view = client.get(f"{API}/diagrams/{D_P6}").json()
+    assert [m["guid"] for m in view["messages"]] == [MSG_2, MSG_1, MSG_3]
+    (group,) = client.get(f"{API}/review").json()["groups"]
+    (change,) = group["changes"]
+    assert change["op"] == "set_message_order" and change["diagrams"] == [D_P6]
+    after = client.get(f"{API}/review/diagrams/{D_P6}", params={"side": "after"}).json()
+    assert [m["guid"] for m in after["view"]["messages"]] == [MSG_2, MSG_1, MSG_3]
+    before = client.get(f"{API}/review/diagrams/{D_P6}", params={"side": "before"}).json()
+    assert [m["guid"] for m in before["view"]["messages"]] == [MSG_1, MSG_2, MSG_3]

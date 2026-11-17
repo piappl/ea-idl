@@ -1134,7 +1134,9 @@
             "enum": [
               "class",
               "note",
-              "box"
+              "box",
+              "lifeline",
+              "fragment"
             ],
             "title": "Shape",
             "type": "string"
@@ -1178,6 +1180,14 @@
               "$ref": "#/components/schemas/DiagramLine"
             },
             "title": "Lines",
+            "type": "array"
+          },
+          "messages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SequenceMessage"
+            },
+            "title": "Messages",
             "type": "array"
           },
           "name": {
@@ -2396,6 +2406,78 @@
           "text"
         ],
         "title": "Row",
+        "type": "object"
+      },
+      "SequenceMessage": {
+        "description": "A message on a sequence diagram, in its order (``SeqNo``).",
+        "properties": {
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "sync",
+              "async",
+              "reply"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "order": {
+            "title": "Order",
+            "type": "integer"
+          },
+          "returns": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "y": {
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "guid",
+          "name",
+          "label",
+          "source",
+          "target",
+          "y",
+          "order",
+          "kind"
+        ],
+        "title": "SequenceMessage",
         "type": "object"
       },
       "SessionInfo": {

@@ -47,6 +47,7 @@ import {
   dragMove,
   dragShown,
   dragStart,
+  GRID,
   type HandleDir,
   hideOps,
   newName,
@@ -60,7 +61,9 @@ import {
   resizeStart,
   withRoom,
 } from "./edit";
+import { type MessageEdit, SequenceMessages } from "./messages";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
+import { drawMessages, droppedOrder } from "./sequence";
 import { Hint, Toolbox } from "./Toolbox";
 import { useViewSettings } from "./viewSettings";
 
@@ -86,8 +89,12 @@ export function build(
   source: string | null,
   /** An extra CSS class per element or connector GUID: the review's change marks and ring. */
   marks: Record<string, string> = {},
+  /** A sequence message being dragged, and where the pointer has it now (diagram px). */
+  dragged: { guid: string; y: number } | null = null,
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
+  // a sequence diagram draws its fragments under everything, as the renderer does
+  const layer = (o: (typeof view.objects)[number]) => (o.shape === "fragment" ? -(maxZ + 1) : 0);
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
     let id = obj.element ?? `dangling:${i}`;
@@ -107,7 +114,12 @@ export function build(
       width: r - l,
       height,
       // EA draws a lower sequence on top
-      zIndex: maxZ - obj.z,
+      zIndex: maxZ - obj.z + layer(obj),
+      // a lifeline or fragment takes the pointer only where it is drawn (its head, line, frame or tab)
+      style:
+        obj.shape === "lifeline" || obj.shape === "fragment"
+          ? { pointerEvents: "none" }
+          : undefined,
       data: { obj },
       selected: obj.element !== null && selection?.guid === obj.element,
       draggable: editable && obj.element !== null,
@@ -155,7 +167,14 @@ export function build(
       className: line.connectors.map((c) => marks[c]).find(Boolean),
     });
   }
-  return { nodes, edges, perPair };
+  const messages = drawMessages(
+    view.messages ?? [],
+    rects,
+    selection?.kind === "connector" ? selection.guid : null,
+    marks,
+    dragged,
+  );
+  return { nodes, edges, perPair, messages };
 }
 
 const lastSegment = (q: string) => q.split("::").pop() ?? q;
@@ -180,7 +199,12 @@ type Menu = {
   remove: { kind: "element" | "connector"; guid: string; what: string } | null;
   /** A diagram note: "Hide" deletes it unless another diagram shows it. */
   note: boolean;
+  /** Whether it can be hidden (a sequence message cannot: only deleted from the model). */
+  hide: boolean;
 };
+
+/** A sequence message being dragged up or down: where it was pressed and where the pointer is (diagram y). */
+type MessageDrag = { guid: string; from: number; y: number; at: number };
 
 /** A connector being drawn from a → handle: its source, and the line's ends in canvas px. */
 type Link = { source: Hit; x0: number; y0: number; x: number; y: number };
@@ -258,9 +282,21 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const source = tool.step === "source" ? tool.source.element : null;
   // the items of the change picked on the review screen, ringed
   const ringed = useMemo(() => Object.fromEntries(ring.map((g) => [g, "rv-ring"])), [ring]);
-  const { nodes, edges, perPair } = useMemo(
-    () => build(view, settings.separate, selection, moved, sized, editable, source, ringed),
-    [view, settings, selection, moved, sized, editable, source, ringed],
+  // a message being dragged in the order (a ref too, as for the drag)
+  const msgDragRef = useRef<MessageDrag | null>(null);
+  const [msgDrag, setMsgDragState] = useState<MessageDrag | null>(null);
+  const setMsgDrag = useCallback((d: MessageDrag | null) => {
+    msgDragRef.current = d;
+    setMsgDragState(d);
+  }, []);
+  const dragged = useMemo(
+    () => (msgDrag ? { guid: msgDrag.guid, y: msgDrag.y + msgDrag.at - msgDrag.from } : null),
+    [msgDrag],
+  );
+  const { nodes, edges, perPair, messages } = useMemo(
+    () =>
+      build(view, settings.separate, selection, moved, sized, editable, source, ringed, dragged),
+    [view, settings, selection, moved, sized, editable, source, ringed, dragged],
   );
   const objOf = useCallback(
     (id: string) => nodes.find((n) => n.id === id)?.data.obj ?? null,
@@ -598,6 +634,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     sel: Selection | null,
     remove: Menu["remove"],
     note = false,
+    hide = true,
   ) => {
     e.preventDefault();
     if (!sel || !editable) return;
@@ -607,7 +644,76 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     // inside the canvas (which clips), whichever corner was clicked
     const x = Math.max(0, Math.min(e.clientX - box.left, box.width - MENU_W));
     const y = Math.max(0, Math.min(e.clientY - box.top, box.height - MENU_H));
-    setMenu({ x, y, sel, remove, note });
+    setMenu({ x, y, sel, remove, note, hide });
+  };
+
+  // a message dragged up or down: it follows the pointer; Esc puts it back; the release puts it in its new place
+  // in the order with one set_message_order (dropped where it already is: nothing)
+  const draggingMessage = msgDrag !== null;
+  useEffect(() => {
+    if (!draggingMessage) return;
+    const move = (e: PointerEvent) => {
+      const d = msgDragRef.current;
+      const p = flow.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      if (d && p) setMsgDrag({ ...d, at: p.y });
+    };
+    const up = () => {
+      const d = msgDragRef.current;
+      if (!d) return;
+      const y = d.y + d.at - d.from;
+      const order = Math.abs(d.at - d.from) < GRID ? null : droppedOrder(view.messages, d.guid, y);
+      if (!order) {
+        setMsgDrag(null);
+        return;
+      }
+      void (async () => {
+        if (
+          await runAll([
+            { op: "set_message_order", args: { diagram: view.guid, connectors: order } },
+          ])
+        )
+          await refresh();
+        // the server's place wins now
+        setMsgDrag(null);
+      })();
+    };
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || !msgDragRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMsgDrag(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [draggingMessage, setMsgDrag, view.messages, view.guid, runAll, refresh]);
+
+  const messageByGuid = (guid: string) => view.messages.find((m) => m.guid === guid);
+  const messageEdit: MessageEdit = {
+    dragging: msgDrag?.guid ?? null,
+    pick: (guid) => select({ guid, kind: "connector", diagram: view.guid }),
+    menu: (guid, e) => {
+      const m = messageByGuid(guid);
+      openMenu(
+        e,
+        { guid, kind: "connector", diagram: view.guid },
+        { kind: "connector", guid, what: `the message ${m?.name ?? ""}`.trim() },
+        false,
+        false,
+      );
+    },
+    startDrag: (guid, e) => {
+      const m = messageByGuid(guid);
+      const p = flow.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      if (!editable || tool.step !== "idle" || !m || !p) return;
+      select({ guid, kind: "connector", diagram: view.guid });
+      setMsgDrag({ guid, from: p.y, y: m.y, at: p.y });
+    },
   };
 
   const nameOf = (guid: string) => view.objects.find((o) => o.element === guid)?.name ?? "?";
@@ -748,6 +854,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           onPaneContextMenu={(e) => e.preventDefault()}
         >
           <Controls showInteractive={false} />
+          <SequenceMessages messages={messages} edit={messageEdit} />
         </ReactFlow>
         {editable && toolbox.data && (
           <Toolbox
@@ -777,16 +884,18 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
         )}
         {menu && (
           <div className="dg-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenu(null);
-                void hide(menu.sel);
-              }}
-            >
-              {menu.note ? "Delete note" : "Hide from diagram"} <kbd>Del</kbd>
-            </button>
+            {menu.hide && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void hide(menu.sel);
+                }}
+              >
+                {menu.note ? "Delete note" : "Hide from diagram"} <kbd>Del</kbd>
+              </button>
+            )}
             {menu.remove && (
               <button
                 type="button"

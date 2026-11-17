@@ -9,11 +9,16 @@ from eaedit.ops.common import stereotype_names
 from eaedit.resolve import guid_of, is_package_twin, qualified_name
 from eaedit.diagrams.geometry import from_ea
 from eaedit.diagrams.render import (
+    SEQUENCE_LIFELINE_KINDS,
     CompartmentAttribute,
     CompartmentText,
     colorref_css,
     connector_ends,
     connector_stereotype_label,
+    fragment_label,
+    lifeline_head_fill,
+    lifeline_label,
+    message_texts,
     line_dash,
     hides_attributes,
     label_slots,
@@ -43,6 +48,7 @@ from eaedit.ui.schemas import (
     KindOption,
     LiteralRow,
     Row,
+    SequenceMessage,
     Shape,
     TreeNode,
 )
@@ -56,9 +62,18 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 #: Requirement as it draws a class (no keyword; its notes compartment when shown; it carries no attributes).
 CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Requirement"})
 
+#: Object kinds a sequence diagram shows as lifelines: those the server renderer draws as lifelines, and an Actor
+#: or Object (EA shows them as lifelines; the renderer leaves them out).
+LIFELINE_KINDS = frozenset({*SEQUENCE_LIFELINE_KINDS, "Actor", "Object"})
 
-def shape_of(kind: str) -> Shape:
-    """The canvas shape for an object of EA kind ``kind``."""
+
+def shape_of(kind: str, sequence: bool = False) -> Shape:
+    """The canvas shape for an object of EA kind ``kind``; ``sequence``: on a sequence diagram, where lifelines and
+    combined fragments have their own shapes."""
+    if sequence and kind in LIFELINE_KINDS:
+        return "lifeline"
+    if sequence and kind == "InteractionFragment":
+        return "fragment"
     return "class" if kind in CLASS_KINDS else "note" if kind == "Note" else "box"
 
 
@@ -821,12 +836,18 @@ def _diagram_object(
         hide_attributes=hides_attributes(diagram.values.get("attr_pdata")),
         style=style,
     )
-    shape = shape_of(kind)
-    # notes and generic boxes have no compartments: drawn at their stored size
+    shape = shape_of(kind, diagram.values.get("attr_diagram_type") == "Sequence")
+    # notes, generic boxes, lifelines and fragments have no compartments: drawn at their stored size
     boxed = shape == "class"
     shown = f"{context}::{name}" if context else name
     if shape == "box" and not name:  # an EA Text element, say: its content is its notes
         shown = _box_text(kind, values.get("attr_note"))
+    elif shape == "lifeline":  # the head's text and fill, as the renderer draws them
+        shown = lifeline_label(name, _classifier_name(session, element))
+        fill = lifeline_head_fill(background, style)
+    elif shape == "fragment":  # its operator and name in the tab; the frame is not filled
+        shown = fragment_label(_int(element, "attr_ntype"), values.get("attr_stereotype"), name)
+        fill = None
     return DiagramObject(
         element=guid_of(element),
         kind=kind,
@@ -871,6 +892,65 @@ def _mid_labels(
     return None, None
 
 
+def _classifier_name(session, element: Record) -> str | None:
+    """A Part's classifier, as the renderer names it in its lifeline head (``Classifier``, else the GUID in
+    ``PDATA1``); None for other kinds."""
+    if element.values.get("attr_object_type") != "Part":
+        return None
+    ref = element.values.get("attr_classifier")
+    classifier = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    pdata1 = element.values.get("attr_pdata1")
+    if classifier is None and isinstance(pdata1, str) and pdata1.startswith("{"):
+        classifier = session.working.get("t_object", pdata1)
+    return classifier.values.get("attr_name") if classifier is not None else None
+
+
+def message_kind(call_type: str | None) -> str:
+    """A message's kind from its ``PDATA1``: ``Reply`` (as the renderer reads it, any case), ``Asynchronous``, else
+    synchronous."""
+    kind = (call_type or "").lower()
+    return "reply" if kind == "reply" else "async" if kind == "asynchronous" else "sync"
+
+
+#: Down from the last message, where one past the renderer's places goes (a message EA has not laid out).
+_MESSAGE_STEP = 40
+
+
+def _sequence_messages(session, record: Record) -> list[SequenceMessage]:
+    """The messages of sequence diagram ``record`` in their order (``SeqNo``).
+
+    The renderer draws each at its stored ``PtStartY``, which ``set_message_order`` does not rewrite. So the
+    messages take the renderer's places top to bottom in their order: as stored, each is where the renderer draws
+    it; reordered, each moves to its new place (EA lays a diagram out again by the order)."""
+    this = Ref("t_diagram", record.key)
+    rows = [
+        c
+        for c in session.working.records("t_connector")
+        if c.values.get("attr_connector_type") == "Sequence" and c.values.get("attr_diagramid") == this
+    ]
+    rows.sort(key=lambda c: (_int(c, "attr_seqno"), str(c.key)))
+    places = sorted(-_int(c, "attr_ptstarty") for c in rows if _int(c, "attr_ptstarty"))
+    messages: list[SequenceMessage] = []
+    for i, c in enumerate(rows):
+        v = c.values
+        label, returns = message_texts(v.get("attr_name"), v.get("attr_pdata2"), v.get("attr_styleex"))
+        y = places[i] if i < len(places) else (messages[-1].y if messages else 0) + _MESSAGE_STEP
+        messages.append(
+            SequenceMessage(
+                guid=guid_of(c),
+                name=v.get("attr_name"),
+                label=label,
+                returns=returns,
+                source=_end_guid(session, v.get("attr_start_object_id")),
+                target=_end_guid(session, v.get("attr_end_object_id")),
+                y=y,
+                order=_int(c, "attr_seqno"),
+                kind=message_kind(v.get("attr_pdata1")),
+            )
+        )
+    return messages
+
+
 def _box_text(kind: str, note: str | None) -> str:
     """What a generic box without a name shows in its place (an EA Text element's content is its notes): its notes'
     first line, else its kind."""
@@ -878,8 +958,8 @@ def _box_text(kind: str, note: str | None) -> str:
 
 
 def _editable(record: Record) -> bool:
-    """Whether the canvas draws the diagram: any but a Sequence one (the client shows the server SVG for those)."""
-    return record.values.get("attr_diagram_type") != "Sequence"
+    """Whether the canvas draws the diagram: every one now (a sequence diagram with its lifelines and messages)."""
+    return True
 
 
 def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
@@ -957,6 +1037,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
+        messages=_sequence_messages(session, record) if kind == "Sequence" else [],
         editable=_editable(record),
     )
 

@@ -116,6 +116,13 @@ def test_toolbox_without_idl_layer_has_no_idl_kinds(tmp_path):
     assert "plain:Class" in tools and "note" in tools
 
 
+def test_toolbox_of_a_sequence_diagram_offers_only_a_note(tmp_path):
+    """No EA ground truth yet for creating lifelines or messages: a sequence diagram's toolbox has the Note only."""
+    c, model = _client(tmp_path, idl_configs=[DATA / "config.yaml"])
+    body = c.get(f"{API}/diagrams/{_guid(model, 'Model::p6::p6')}/toolbox").json()
+    assert list(_tools(body)) == ["note"]
+
+
 def test_toolbox_unknown_diagram_is_404(tmp_path):
     c, _ = _client(tmp_path)
     assert c.get(f"{API}/diagrams/{NOWHERE}/toolbox").status_code == 404

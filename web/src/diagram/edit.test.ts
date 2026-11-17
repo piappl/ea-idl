@@ -176,6 +176,12 @@ describe("hideOps", () => {
     ]);
   });
 
+  test("a sequence message has no hide (it has no link row): Del does nothing to it", () => {
+    const seq = { ...view, messages: [{ guid: "{M}" }] } as DiagramView;
+    expect(hideOps({ guid: "{M}", kind: "connector", diagram: "{D}" }, seq)).toEqual([]);
+    expect(hideOps({ guid: "{C}", kind: "connector", diagram: "{D}" }, seq)).toHaveLength(1);
+  });
+
   test("nothing for another diagram's pick, an attribute, the diagram itself, or nothing picked", () => {
     expect(hideOps({ guid: "{A}", kind: "element", diagram: "{OTHER}" }, view)).toEqual([]);
     expect(hideOps({ guid: "{A}", kind: "element" }, view)).toEqual([]);

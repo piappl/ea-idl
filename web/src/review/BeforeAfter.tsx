@@ -10,6 +10,7 @@ import {
 } from "../api/client";
 import { build } from "../diagram/DiagramPanel";
 import { edgeTypes, type LineEdge, Markers } from "../diagram/edges";
+import { SequenceMessages } from "../diagram/messages";
 import { nodeTypes } from "../diagram/nodes";
 import { useViewSettings } from "../diagram/viewSettings";
 import { useUi } from "../state";
@@ -115,8 +116,8 @@ function SideCanvas({
 }) {
   const { settings } = useViewSettings(view?.guid);
   const classes = useMemo(() => markClasses(marks, side), [marks, side]);
-  const { nodes, edges } = useMemo(() => {
-    if (!view) return { nodes: [] as Node[], edges: [] as LineEdge[] };
+  const { nodes, edges, messages } = useMemo(() => {
+    if (!view) return { nodes: [] as Node[], edges: [] as LineEdge[], messages: [] };
     const drawn = build(view, settings.separate, null, {}, {}, false, null, classes);
     const all: Node[] = [...drawn.nodes];
     if (box) {
@@ -132,7 +133,7 @@ function SideCanvas({
         style: { pointerEvents: "none" },
       });
     }
-    return { nodes: all, edges: drawn.edges };
+    return { nodes: all, edges: drawn.edges, messages: drawn.messages };
   }, [view, settings, classes, box]);
   if (!view) {
     return (
@@ -168,7 +169,9 @@ function SideCanvas({
           // only the user's pan or zoom is passed on (the other side's own move must not echo back)
           if (event) onMove(v);
         }}
-      />
+      >
+        <SequenceMessages messages={messages} />
+      </ReactFlow>
     </div>
   );
 }

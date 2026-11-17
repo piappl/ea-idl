@@ -57,9 +57,10 @@ def _compare_with_oracle(s):
             ), guid
             assert {k: mine[k] for k in ("refs", "used_by", "related")} == ui_edit_refs_oracle.edit_refs(s, guid), guid
             assert mine["literal_rows"] == ui_edit_refs_oracle.literal_rows(s, guid), guid
-    # The oracle predates the generic box: every diagram but a Sequence one is editable now, and each object
-    # carries its canvas shape (test_ui_read and test_ui_diagram check both).
-    newer = {"editable": True, "objects": {"__all__": {"shape"}}}
+    # The oracle predates the generic box and sequence diagrams on the canvas: every diagram is editable now, each
+    # object carries its canvas shape, and a sequence diagram its messages and its lifelines' head texts and fills
+    # (test_ui_read, test_ui_diagram and test_ui_sequence check them).
+    newer = {"editable": True, "messages": True, "objects": {"__all__": {"shape", "display_name", "fill"}}}
     for guid in _guids(s, "t_diagram"):
         assert read.diagram(s, guid).model_dump(exclude=newer) == oracle.diagram(s, guid).model_dump(
             exclude=newer

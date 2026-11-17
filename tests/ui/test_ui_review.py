@@ -299,7 +299,7 @@ def test_review_after_revert(client):
     assert _side(client, D_SEQUENCES, "after")["marks"] == {"added": [], "changed": [], "removed": []}
 
 
-D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a Sequence diagram: the canvas falls back on the SVG (not editable)
+D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a Sequence diagram
 ASSET2 = "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
 
 
@@ -308,8 +308,6 @@ def _svg(client, guid, side):
 
 
 def test_server_svg_before_and_after(client):
-    entry = next(d for d in client.get(f"{API}/diagrams").json() if d["guid"] == D_P6)
-    assert entry["editable"] is False
     _open(client, focus=("Model",))
     _op(client, "update_element", el=ASSET2, name="Renamed2")
     before, after = _svg(client, D_P6, "before"), _svg(client, D_P6, "after")

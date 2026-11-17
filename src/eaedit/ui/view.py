@@ -251,6 +251,10 @@ def toolbox(session, workspace, guid: str) -> Toolbox:
     package_ref = record.values.get("attr_package_id")
     owner = session.working.resolve(package_ref) if isinstance(package_ref, Ref) else None
     package = guid_of(owner) if owner is not None else ""
+    note = Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
+    if record.values.get("attr_diagram_type") == "Sequence":
+        # no EA ground truth yet for making lifelines or messages: a note is all a sequence diagram offers
+        return Toolbox(sections=[ToolSection(title="Basic", items=[note])], warnings=[])
     sections: list[ToolSection] = []
     viewpoint, held = _viewpoint(session, record, guid, package)
     if viewpoint is not None:
@@ -265,9 +269,7 @@ def toolbox(session, workspace, guid: str) -> Toolbox:
         _element_tool(f"plain:{name}", name, TYPE_ICONS.get(name, "other"), guid, package, name, [])
         for name in _by_diagram(session, record)
     ]
-    basic.append(
-        Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
-    )
+    basic.append(note)
     sections.append(ToolSection(title="Basic", items=basic))
     sections.extend(_connectors(session, held))
     return Toolbox(sections=sections, warnings=warnings)

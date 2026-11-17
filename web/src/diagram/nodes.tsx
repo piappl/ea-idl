@@ -17,10 +17,14 @@ import {
   stereotypeLabel,
 } from "./labels";
 import { plainNote } from "./note";
+import { LIFELINE_HEAD } from "./sequence";
 
 export type { DiagramObject };
 
-export type ObjectNode = Node<{ obj: DiagramObject }, "cls" | "note" | "box" | "dangling">;
+export type ObjectNode = Node<
+  { obj: DiagramObject },
+  "cls" | "note" | "box" | "lifeline" | "fragment" | "dangling"
+>;
 
 /** What the canvas lets its shapes do; without a provider (read-only) the shapes do nothing. */
 export type CanvasEdit = {
@@ -354,9 +358,113 @@ export function BoxNode({ id, data, selected }: NodeProps<ObjectNode>) {
   );
 }
 
-export const nodeTypes = { cls: ClassNode, note: NoteNode, box: BoxNode, dangling: DanglingNode };
+/** The name, double-click to rename it in place (as in EA); `shown` is the text drawn there. */
+function RenameableName({
+  id,
+  obj,
+  className,
+}: {
+  id: string;
+  obj: DiagramObject;
+  className: string;
+}) {
+  const edit = useContext(CanvasEditContext);
+  if (edit?.renaming === id) return <RenameInput node={id} name={obj.name ?? ""} />;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: double-click to rename, as in EA; the properties pane has the field
+    <div
+      className={className}
+      onDoubleClick={
+        edit && obj.element
+          ? (e) => {
+              e.stopPropagation();
+              edit.startRename(id);
+            }
+          : undefined
+      }
+    >
+      {obj.display_name ?? obj.name}
+    </div>
+  );
+}
 
-const NODE_TYPES = { class: "cls", note: "note", box: "box" } as const;
+/**
+ * A sequence diagram's lifeline, as the server renderer draws it: a head box with the role (and classifier), then
+ * a dashed line down the middle to the bottom of its rect. Only the head and the line take the pointer.
+ */
+export function LifelineNode({ id, data, selected, height }: NodeProps<ObjectNode>) {
+  const { obj } = data;
+  const head = Math.min(LIFELINE_HEAD, height ?? obj.rect[3] - obj.rect[1]);
+  return (
+    <div
+      className={`dg-node dg-lifeline${selected ? " selected" : ""}`}
+      data-guid={obj.element ?? ""}
+      data-rect={rectAttr(obj)}
+      data-kind={obj.kind}
+      title={obj.notes ?? obj.kind}
+    >
+      <Anchors />
+      <div
+        className={`dg-lifeline-head${obj.fill ? " ea-fill" : ""}`}
+        style={{ height: head, ...(obj.fill ? { background: obj.fill } : {}) }}
+      >
+        <RenameableName id={id} obj={obj} className="dg-name dg-lifeline-name" />
+      </div>
+      <svg className="dg-lifeline-line" aria-hidden="true">
+        <line className="dg-lifeline-hit" x1="50%" y1={head} x2="50%" y2="100%" />
+        <line className="dg-lifeline-dash" x1="50%" y1={head} x2="50%" y2="100%" />
+      </svg>
+      <Badge node={id} count={obj.off_diagram} />
+      <ResizeHandles node={id} selected={selected} />
+    </div>
+  );
+}
+
+/**
+ * A combined fragment (alt, opt, loop, ...), as the server renderer draws it: an unfilled frame with its operator
+ * and name in a tab at the top left. Only the frame's edge and the tab take the pointer, so what is inside stays
+ * reachable.
+ */
+export function FragmentNode({ id, data, selected }: NodeProps<ObjectNode>) {
+  const { obj } = data;
+  return (
+    <div
+      className={`dg-node dg-fragment${selected ? " selected" : ""}`}
+      data-guid={obj.element ?? ""}
+      data-rect={rectAttr(obj)}
+      data-kind={obj.kind}
+      title={obj.notes ?? obj.kind}
+    >
+      <Anchors />
+      <svg className="dg-fragment-frame" aria-hidden="true">
+        <rect className="dg-fragment-hit" x="0" y="0" width="100%" height="100%" />
+        <rect className="dg-fragment-edge" x="0.5" y="0.5" width="100%" height="100%" />
+      </svg>
+      <div className="dg-fragment-tab">
+        <RenameableName id={id} obj={obj} className="dg-name dg-fragment-name" />
+      </div>
+      <Badge node={id} count={obj.off_diagram} />
+      <ResizeHandles node={id} selected={selected} />
+    </div>
+  );
+}
+
+export const nodeTypes = {
+  cls: ClassNode,
+  note: NoteNode,
+  box: BoxNode,
+  lifeline: LifelineNode,
+  fragment: FragmentNode,
+  dangling: DanglingNode,
+};
+
+const NODE_TYPES = {
+  class: "cls",
+  note: "note",
+  box: "box",
+  lifeline: "lifeline",
+  fragment: "fragment",
+} as const;
 
 /** The node for an object: the shape the server picked for its kind (a missing element: dangling). */
 export const nodeType = (obj: DiagramObject): ObjectNode["type"] =>

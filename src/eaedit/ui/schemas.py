@@ -166,7 +166,9 @@ class End(BaseModel):
 
 #: How the canvas draws an object: a class box (header, compartments), a note, or a generic box (name,
 #: «stereotypes», kind) for every other kind.
-Shape = Literal["class", "note", "box"]
+#: How the canvas draws an object: a class box, a note, a generic box, or on a sequence diagram a lifeline (a head
+#: box and a dashed line down to the bottom of its rect) or a combined fragment (a frame with its operator in a tab).
+Shape = Literal["class", "note", "box", "lifeline", "fragment"]
 
 
 class DiagramObject(BaseModel):
@@ -237,6 +239,27 @@ class DiagramLine(BaseModel):
     dash: str | None = None
 
 
+class SequenceMessage(BaseModel):
+    """A message on a sequence diagram, in its order (``SeqNo``)."""
+
+    guid: str
+    name: str | None
+    #: The text the server renderer writes above the arrow: the name and its arguments, ``name(args)``.
+    label: str
+    #: The return value the renderer writes below the arrow; None for none.
+    returns: str | None = None
+    #: GUIDs of the elements whose lifelines it goes from and to (the same for a self message).
+    source: str
+    target: str
+    #: Where it is drawn (px down the diagram). On the model as stored, where the renderer draws it; the messages
+    #: take those places in their order, so a reordered message moves to its new place.
+    y: int
+    #: Its number on the diagram (``SeqNo``).
+    order: int
+    #: From ``PDATA1`` as the renderer reads it: a reply is drawn dashed.
+    kind: Literal["sync", "async", "reply"]
+
+
 class DiagramView(BaseModel):
     guid: str
     name: str | None
@@ -249,6 +272,8 @@ class DiagramView(BaseModel):
     notes: str | None
     objects: list[DiagramObject]
     lines: list[DiagramLine]
+    #: A sequence diagram's messages, in their order (empty on other diagrams).
+    messages: list[SequenceMessage] = []
     editable: bool
     #: Something the user should know about how the diagram is shown (its view settings file is unreadable, so the
     #: defaults apply); None normally.

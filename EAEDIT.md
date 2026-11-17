@@ -763,8 +763,11 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 
 - The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
   legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
-- Double-click a diagram in the tree, or click it in the list, to open it. Every diagram but a sequence one is drawn
-  on a canvas; sequence diagrams show the server-rendered SVG instead. Classes, interfaces, enumerations, data types
+- Double-click a diagram in the tree, or click it in the list, to open it. Every diagram is drawn on a canvas. On a
+  sequence diagram, parts, classes, actors and objects are lifelines (a head, then a dashed line to the bottom of the
+  placement), combined fragments are frames with their operator and name in a tab (behind the lifelines), and the
+  messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them; as
+  stored, each is where the renderer draws it, and reordered messages take those places in their new order. Classes, interfaces, enumerations, data types
   and primitive types are class boxes, and so are requirements, which the renderer draws like a class (no keyword;
   their notes compartment when shown). Notes are notes, and any other kind (part, state, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
   type without an end marker of its own is a plain line; every line's tooltip names its type. "Server SVG" in the
@@ -772,7 +775,10 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   again; it is not saved. The server builds each box's compartments (visibility signs, «stereotype»
   groups, inherited attributes, hidden or filtered attributes, the notes compartment) and each connector end
   (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
-  drawn on the canvas are edited there (see Diagram editing below); the server-rendered SVG ones are read-only.
+  drawn on the canvas are edited there (see Diagram editing below). On a sequence diagram, a message dragged up or
+  down and dropped between two others runs one `set_message_order`; it has no "Hide" (it is not shown through a
+  link row), only "Delete from model…". The toolbox offers the Note only: making lifelines and messages waits for
+  EA ground truth.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 - An element's properties list its connectors right under its attributes. The Connectors list names the class at

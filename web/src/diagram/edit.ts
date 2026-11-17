@@ -207,11 +207,12 @@ export type PlannedOp = { op: string; args: Record<string, unknown> };
 /**
  * What Del does to the pick on diagram `view`: an element (or diagram note) leaves the diagram
  * (`remove_from_diagram`; eaedit deletes a note shown nowhere else), a connector is hidden (`hide_connector`),
- * a bundle hides each of its connectors in one `batch` (one change). Nothing is ever deleted from the model here. Empty for anything else.
+ * a bundle hides each of its connectors in one `batch` (one change). Nothing is ever deleted from the model here. Empty for anything else,
+ * a sequence message too (it is on its diagram through its own row, not a link row `hide_connector` could hide).
  */
 export function hideOps(
   sel: Selection | null,
-  view: Pick<DiagramView, "guid" | "objects">,
+  view: Pick<DiagramView, "guid" | "objects"> & { messages?: { guid: string }[] },
 ): PlannedOp[] {
   if (!sel || sel.diagram !== view.guid) return [];
   const diagram = view.guid;
@@ -222,6 +223,7 @@ export function hideOps(
     return [{ op: "remove_from_diagram", args: { diagram, element: obj.duid ?? obj.element } }];
   }
   if (sel.kind === "connector") {
+    if (view.messages?.some((m) => m.guid === sel.guid)) return [];
     return [{ op: "hide_connector", args: { diagram, connector: sel.guid } }];
   }
   if (sel.kind === "bundle") {

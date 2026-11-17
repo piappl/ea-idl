@@ -831,6 +831,36 @@ def _polyline_midpoint(points: List[Tuple[float, float]]) -> Tuple[float, float]
 # ---------------------------------------------------------------------------
 
 
+#: Object types a sequence diagram draws as lifelines (unnamed stubs are left out).
+SEQUENCE_LIFELINE_KINDS = ("Part", "Class")
+
+
+def lifeline_fill(background_color: int, style) -> Optional[str]:
+    """A lifeline head's fill: its EA fill (``BCol``), else the header colour."""
+    return _colorref_to_css(background_color, style.node_header_color)
+
+
+def lifeline_label(name: Optional[str], classifier: Optional[str]) -> str:
+    """The text in a lifeline's head as EA shows it: the role, then ``: Classifier`` when it has one."""
+    return (name or "") + (f": {classifier}" if classifier else "")
+
+
+def fragment_label(ntype: int, stereotype: Optional[str], name: Optional[str]) -> str:
+    """The text in a combined fragment's tab: its operator (``alt``, ``opt``, ``loop`` from ``NType``), then its
+    name."""
+    keyword = {0: "alt", 1: "opt", 4: "loop"}.get(ntype, stereotype or "alt")
+    return f"{keyword} {name or ''}".strip()
+
+
+def message_label(name: Optional[str], param_values: Optional[str], ea_detail_nodes: bool = True) -> str:
+    """The text above a sequence message: its name with its arguments, ``name(args)`` (EA detail: always the
+    brackets)."""
+    label = name or ""
+    if label and (param_values or ea_detail_nodes):
+        label += f"({param_values or ''})"
+    return label
+
+
 def _render_lifeline(
     parent: ET.Element,
     node: NativeDiagramNode,
@@ -847,7 +877,7 @@ def _render_lifeline(
         _, parent_y, _, _ = _ea_to_svg(parent_node)
         y = parent_y + LIFELINE_HEAD_H
         head_h = min(25, line_bot - y)
-    bg = _colorref_to_css(node.style.background_color, style.node_header_color)
+    bg = lifeline_fill(node.style.background_color, style)
     border = _colorref_to_css(
         node.style.line_color,
         "#9a8484" if style.ea_detail_nodes and style.respect_ea_colors else style.node_border_color,
@@ -871,7 +901,7 @@ def _render_lifeline(
     # EA sequence heads display the role and classifier as one grey label.
     name_y = y + head_h - PADDING_Y
     if style.ea_detail_nodes:
-        label = node.name + (f": {node.classifier_name}" if node.classifier_name else "")
+        label = lifeline_label(node.name, node.classifier_name)
         for index, line in enumerate(_wrap_ea_text(label, w - 12, 10)):
             # EA positions a run from its estimated width.  Centring with SVG
             # text-anchor shifts it when the viewer has different font metrics.
@@ -952,8 +982,7 @@ def _render_interaction_fragment(parent: ET.Element, node: NativeDiagramNode, st
         g, "rect", x=str(x), y=str(y), width=str(w), height=str(h), fill="none", stroke=border, **{"stroke-width": "1"}
     )
 
-    keyword = {0: "alt", 1: "opt", 4: "loop"}.get(node.ntype, node.stereotype or "alt")
-    label = f"{keyword} {node.name}".strip()
+    label = fragment_label(node.ntype, node.stereotype, node.name)
     tw = min(w * 0.4, _ea_text_width(label, 10) + 22)
     tab_pts = f"{x},{y} {x},{y + 20} {x + tw - 13},{y + 20} {x + tw},{y + 6} {x + tw},{y}"
     ET.SubElement(
@@ -1047,9 +1076,7 @@ def _render_sequence_message(
     # The actual rectangles are rendered by _render_activation_bars; nothing here.
 
     # Build label: Name(params) / Name(params): retval
-    label = msg.name or ""
-    if label and (msg.param_values or style.ea_detail_nodes):
-        label += f"({msg.param_values or ''})"
+    label = message_label(msg.name, msg.param_values, style.ea_detail_nodes)
     ret_label = ""
     if msg.return_value:
         ret_label = msg.return_value
@@ -3128,7 +3155,7 @@ def _render_sequence_content(
     lifelines = [
         n
         for n in diagram.nodes
-        if n.object_type in ("Part", "Class") and n.name  # exclude unnamed stubs
+        if n.object_type in SEQUENCE_LIFELINE_KINDS and n.name  # exclude unnamed stubs
     ]
     fragments = [n for n in diagram.nodes if n.object_type == "InteractionFragment"]
     notes = [n for n in diagram.nodes if n.object_type == "Note"]

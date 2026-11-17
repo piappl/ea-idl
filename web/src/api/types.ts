@@ -926,7 +926,7 @@ export interface components {
              * @default box
              * @enum {string}
              */
-            shape: "class" | "note" | "box";
+            shape: "class" | "note" | "box" | "lifeline" | "fragment";
             /** Stereotypes */
             stereotypes: string[];
             /** Z */
@@ -940,6 +940,11 @@ export interface components {
             guid: string;
             /** Lines */
             lines: components["schemas"]["DiagramLine"][];
+            /**
+             * Messages
+             * @default []
+             */
+            messages: components["schemas"]["SequenceMessage"][];
             /** Name */
             name: string | null;
             /** Notes */
@@ -1391,6 +1396,33 @@ export interface components {
             attribute?: string | null;
             /** Text */
             text: string;
+        };
+        /**
+         * SequenceMessage
+         * @description A message on a sequence diagram, in its order (``SeqNo``).
+         */
+        SequenceMessage: {
+            /** Guid */
+            guid: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sync" | "async" | "reply";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string | null;
+            /** Order */
+            order: number;
+            /** Returns */
+            returns?: string | null;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Y */
+            y: number;
         };
         /** SessionInfo */
         SessionInfo: {

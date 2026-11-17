@@ -35,8 +35,13 @@ from eaidl.native_diagram_svg import (  # the renderer's own node types: eaedit 
     ea_compartment_texts,
     ea_drawn_node,
     ea_text_width,
+    fragment_label,  # noqa: F401 - for ui/read.py, which may not import eaidl
+    lifeline_fill,
+    lifeline_label,  # noqa: F401 - for ui/read.py
+    message_label,
     node_fill,
     render_svg,
+    SEQUENCE_LIFELINE_KINDS,  # noqa: F401 - for ui/read.py
 )
 from eaidl.native_diagram_svg import _plain_note_lines
 
@@ -90,6 +95,18 @@ def object_fill(kind: str, stereotype: str | None, bcol: int, style: NativeDiagr
     if kind == "Note":
         return colorref_css(bcol) or style.note_bg_color
     return node_fill(stereotype, bcol, style)
+
+
+def lifeline_head_fill(bcol: int, style: NativeDiagramStyleConfig) -> str | None:
+    """The fill the renderer gives a lifeline's head: its ``BCol``, else the header colour."""
+    return lifeline_fill(bcol, style)
+
+
+def message_texts(name: str | None, pdata2: str | None, styleex: str | None) -> tuple[str, str | None]:
+    """What the renderer writes at a sequence message, read from its row as the renderer reads it: the text above
+    the arrow (``name(args)``) and the return value below it (None for none or ``void``)."""
+    params = NativeDiagramExtractor._parse_styleex_params(styleex)
+    return message_label(name, params), NativeDiagramExtractor._parse_pdata2_retval(pdata2)
 
 
 def note_lines(raw: str | None) -> list[str]:
