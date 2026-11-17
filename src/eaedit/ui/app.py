@@ -31,6 +31,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.routing import Match
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from eaedit.errors import EaeditError, NotFoundError
 from eaedit.mcp.models import Models
@@ -189,6 +191,7 @@ def create_app(
     app.state.review_token = review_token
     app.state.review_only = review_only
     app.state.mcp = None
+    app.state.mcp_mount = None
     cookie = app.state.cookie = cookie_name(token)
     review_cookie = app.state.review_cookie = cookie_name(review_token)
     # each role's cookie and token; a cookie is that role's only when its value is that role's token
@@ -196,20 +199,7 @@ def create_app(
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
-        if is_mcp_path(request.url.path):
-            if app.state.mcp is None:
-                return JSONResponse({"detail": "MCP is not served here"}, status_code=404)
-            # only the bearer header: no cookie (sent cross-site), no query token, no reviewer
-            given = _bearer(request)
-            if _valid(given, review_token):
-                return JSONResponse({"detail": READ_ONLY}, status_code=403)
-            if not _valid(given, token):
-                return JSONResponse(
-                    {"detail": "missing or wrong bearer token"},
-                    status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            return await call_next(request)
+        # /mcp never gets here: McpGate (outermost) answers it
         given = request.query_params.get("token")
         via_query = next((role for role, (_, t) in roles.items() if _valid(given, t)), None)
         role = via_query or next(
@@ -285,7 +275,47 @@ def create_app(
 
         mount_mcp(app, models, hosts)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+    app.add_middleware(McpGate, token=token, review_token=review_token)  # added last: the outermost
     return app
+
+
+class McpGate:
+    """The gate of ``/mcp``, a plain ASGI middleware (a ``BaseHTTPMiddleware`` would sit between the MCP app's
+    streams and the server): only ``Authorization: Bearer <author token>`` passes (401 without it or with a wrong
+    one, 403 with the reviewer's), on to the MCP mount (``app.state.mcp_mount``) directly, so no other middleware
+    sees it; 404 where MCP is not served; a websocket is closed unanswered. Every other path goes on to the app."""
+
+    def __init__(self, app: ASGIApp, token: str, review_token: str) -> None:
+        self.app, self.token, self.review_token = app, token, review_token
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket") or not is_mcp_path(scope["path"]):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        mount = scope["app"].state.mcp_mount
+        if mount is None:
+            await JSONResponse({"detail": "MCP is not served here"}, status_code=404)(scope, receive, send)
+            return
+        # only the bearer header: no cookie (sent cross-site), no query token, no reviewer
+        given = _bearer(Request(scope))
+        if _valid(given, self.review_token):
+            await JSONResponse({"detail": READ_ONLY}, status_code=403)(scope, receive, send)
+            return
+        if not _valid(given, self.token):
+            response = JSONResponse(
+                {"detail": "missing or wrong bearer token"}, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+            )
+            await response(scope, receive, send)
+            return
+        match, child = mount.matches(scope)
+        if match is not Match.FULL:  # never: the mount takes /mcp and everything under it
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+            return
+        scope.update(child)
+        await mount.handle(scope, receive, send)
 
 
 def is_mcp_path(path: str) -> bool:

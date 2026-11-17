@@ -179,3 +179,28 @@ def test_stale_event_without_session(app, model_copy):
             assert http.get(f"{API}/items/{store}").json()["notes"] == "changed elsewhere"
         finally:
             listener.close()
+
+
+def test_dropped_author_counts_for_the_grace_period(monkeypatch):
+    """An author stream that closed keeps counting as attached for ``AUTHOR_GRACE_S``: a reconnect gap never lets an
+    agent end the session. A reviewer's closed stream does not count."""
+    import asyncio
+
+    from eaedit.ui import events
+
+    async def go():
+        bus = events.EventBus()
+        author = bus.subscribe("m", role="author")
+        reviewer = bus.subscribe("m", role="reviewer")
+        assert bus.author_subscribers("m") == 1
+        author.close()
+        reviewer.close()
+        author.close()  # idempotent: counted once
+        assert bus.subscribers("m") == 0
+        assert bus.author_subscribers("m") == 1
+        assert bus.author_subscribers("other") == 0
+        monkeypatch.setattr(events, "AUTHOR_GRACE_S", 0.2)
+        await asyncio.sleep(0.3)
+        assert bus.author_subscribers("m") == 0
+
+    asyncio.run(go())

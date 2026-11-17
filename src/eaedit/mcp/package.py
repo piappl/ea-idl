@@ -14,8 +14,8 @@ from pathlib import Path
 from eaedit import changefile
 from eaedit.diagrams.svg import export_svg
 from eaedit.errors import EaeditError
-from eaedit.mcp.idl import idl_diff
-from eaedit.mcp.report import change_report, diagram_file_stems
+from eaedit.mcp.idl import PreparedDiffs, idl_diff
+from eaedit.mcp.report import change_report, diagram_file_stems, with_idl
 from eaedit.mcp.words import agent_words
 from eaedit.mcp.workspace import CHANGES_FILE, REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
 
@@ -129,15 +129,55 @@ def apply_changes(workspace: Workspace, path: Path, actor: str | None = None) ->
     return OpenResult(f"replayed {len(ops)} of {len(ops)}", len(ops), len(ops))
 
 
-def commit_with_report(workspace: Workspace) -> str:
+class Committed:
+    """A commit made, its report not yet finished: ``idl_diffs`` generates the report's IDL diffs from a copy taken
+    before the commit (it needs neither the session nor the workspace, so a caller may run it without its lock),
+    ``finish`` completes the report and writes it to the output directory. Call ``idl_diffs`` once, then
+    ``finish``."""
+
+    def __init__(self, report: str, stamp: str, out_dir: Path, configs: list[Path], diffs: PreparedDiffs) -> None:
+        self.report, self.stamp, self.out_dir = report, stamp, out_dir
+        self._configs, self._diffs = configs, diffs
+
+    def idl_diffs(self) -> dict[str, str]:
+        """Config stem -> diff text (a stem used twice gets a number), as ``_idl_diffs`` names them."""
+        diffs: dict[str, str] = {}
+        for path, diff in zip(self._configs, self._diffs.generate(), strict=True):
+            stem, count = path.stem, 1
+            while stem in diffs:
+                count += 1
+                stem = f"{path.stem}-{count}"
+            diffs[stem] = diff.text()
+        return diffs
+
+    def finish(self, idl_diffs: dict[str, str] | None = None) -> str:
+        """The report with ``idl_diffs``, written to the output directory (a failure to write is noted in it)."""
+        report = with_idl(self.report, idl_diffs)
+        try:
+            reports = self.out_dir / REPORTS_DIR
+            reports.mkdir(parents=True, exist_ok=True)
+            (reports / f"{self.stamp}.md").write_text(report, encoding="utf-8")
+        except OSError as exc:  # the model is already committed: hand the report back anyway
+            report += f"\n(The report could not be written to the output directory: {exc})\n"
+        return report
+
+
+def commit_started(workspace: Workspace) -> Committed:
+    """Commit the session, keeping what its report needs: the report without IDL, and what its IDL diffs need
+    (``Committed``), taken before the commit."""
     session = workspace.require_session()
-    report = change_report(session, idl_diffs=_idl_diffs(session, workspace.config.idl_configs) or None)
+    report = change_report(session)
     stamp = session.clock().strftime("%Y-%m-%dT%H-%M-%S")
-    workspace.commit()
+    configs = list(workspace.config.idl_configs)
+    diffs = PreparedDiffs(session, list(configs))
     try:
-        reports = workspace.config.out_dir / REPORTS_DIR
-        reports.mkdir(parents=True, exist_ok=True)
-        (reports / f"{stamp}.md").write_text(report, encoding="utf-8")
-    except OSError as exc:  # the model is already committed: hand the report back anyway
-        report += f"\n(The report could not be written to the output directory: {exc})\n"
-    return report
+        workspace.commit()
+    except BaseException:
+        diffs.close()
+        raise
+    return Committed(report, stamp, workspace.config.out_dir, configs, diffs)
+
+
+def commit_with_report(workspace: Workspace) -> str:
+    committed = commit_started(workspace)
+    return committed.finish(committed.idl_diffs())

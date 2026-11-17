@@ -1,5 +1,5 @@
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useUi } from "../state";
 import { errorMessage } from "./client";
 import { undo } from "./edit";
@@ -160,9 +160,36 @@ export function connectLive(model: string, qc: QueryClient): () => void {
   };
 }
 
-export function useLiveEvents(model: string | null) {
+/**
+ * The model's event stream, kept open for the viewer's current role (`GET /api/me`): the server registers a stream
+ * with the role its request had, so a change of role (the review link opened in this browser demotes an author
+ * tab) closes the stream and opens another. No stream while the model or the role is not known.
+ */
+export class LiveFollower {
+  private key: string | null = null;
+  private dispose: (() => void) | null = null;
+
+  constructor(private readonly qc: QueryClient) {}
+
+  follow(model: string | null, role: string | null) {
+    const key = model === null || role === null ? null : JSON.stringify([model, role]);
+    if (key === this.key) return;
+    this.dispose?.();
+    this.dispose = null;
+    this.key = key;
+    if (model !== null && key !== null) this.dispose = connectLive(model, this.qc);
+  }
+
+  close() {
+    this.follow(null, null);
+  }
+}
+
+export function useLiveEvents(model: string | null, role: string | null) {
   const qc = useQueryClient();
-  useEffect(() => (model === null ? undefined : connectLive(model, qc)), [model, qc]);
+  const [live] = useState(() => new LiveFollower(qc));
+  useEffect(() => live.follow(model, role), [live, model, role]);
+  useEffect(() => () => live.close(), [live]);
 }
 
 /** Text fields, and the text editor (Monaco: its input element varies by browser), keep their own Ctrl+Z. */

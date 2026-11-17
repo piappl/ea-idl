@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,8 @@ log = logging.getLogger(__name__)
 QUEUE_LIMIT = 1000
 #: Seconds between two looks at each model file.
 STALE_INTERVAL = 2.0
+#: Seconds a dropped author stream still counts as attached: a browser reconnecting is never seen as gone.
+AUTHOR_GRACE_S = 10.0
 
 
 @dataclass(eq=False)
@@ -42,6 +45,8 @@ class EventBus:
         self._lock = threading.Lock()
         self._seq: dict[str, int] = {}
         self._subscribers: dict[str, set[_Subscriber]] = {}
+        #: When each model's author streams were dropped (``time.monotonic``), oldest first.
+        self._dropped: dict[str, list[float]] = {}
 
     def publish(self, event: Event) -> Event:
         """Number ``event`` (``seq`` is the model's next) and queue it for every subscriber of its model."""
@@ -62,9 +67,16 @@ class EventBus:
             return len(self._subscribers.get(model, ()))
 
     def author_subscribers(self, model: str) -> int:
-        """Subscribers of ``model`` that subscribed as the author: the browsers that can commit or discard."""
+        """Subscribers of ``model`` that subscribed as the author (the browsers that can commit or discard), and
+        author streams dropped less than ``AUTHOR_GRACE_S`` ago: a stream that drops and reconnects is attached
+        throughout."""
         with self._lock:
-            return sum(1 for sub in self._subscribers.get(model, ()) if sub.role == "author")
+            live = sum(1 for sub in self._subscribers.get(model, ()) if sub.role == "author")
+            dropped = self._dropped.get(model)
+            if dropped:
+                cutoff = time.monotonic() - AUTHOR_GRACE_S
+                dropped[:] = [at for at in dropped if at > cutoff]
+            return live + len(dropped or ())
 
     def subscribe(self, model: str, role: str | None = None) -> Subscription:
         """``model``'s events from this call on: registered before it returns (call it on the event loop that
@@ -77,7 +89,10 @@ class EventBus:
 
     def _unsubscribe(self, model: str, sub: _Subscriber) -> None:
         with self._lock:
-            self._subscribers.get(model, set()).discard(sub)
+            subscribers = self._subscribers.get(model, set())
+            if sub in subscribers and sub.role == "author":
+                self._dropped.setdefault(model, []).append(time.monotonic())
+            subscribers.discard(sub)
 
 
 class Subscription:

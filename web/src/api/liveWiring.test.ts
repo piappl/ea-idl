@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../state";
-import { allKeys, attachUndoKey, connectLive } from "./live";
+import { allKeys, attachUndoKey, connectLive, LiveFollower } from "./live";
 
 class FakeSource {
   static all: FakeSource[] = [];
@@ -263,5 +263,39 @@ describe("agent activity", () => {
     last().emit({ ...event("commit"), actor: "mcp:x" });
     expect(keys()).toContainEqual(["session", "m"]);
     expect(keys()).toContainEqual(["tree", "m"]);
+  });
+});
+
+describe("LiveFollower", () => {
+  it("opens the stream once the role is known, and reopens it when /api/me's role changes", () => {
+    const { qc } = spyClient();
+    const live = new LiveFollower(qc);
+    live.follow("m", null);
+    expect(FakeSource.all).toHaveLength(0);
+    live.follow("m", "author");
+    expect(FakeSource.all).toHaveLength(1);
+    // the same role asked again: the stream stays
+    live.follow("m", "author");
+    expect(FakeSource.all).toHaveLength(1);
+    // the review link opened in this browser: the server registers the stream anew, with the reviewer's role
+    live.follow("m", "reviewer");
+    expect(FakeSource.all.map((s) => [s.url, s.closed])).toEqual([
+      ["/api/models/m/events", true],
+      ["/api/models/m/events", false],
+    ]);
+    live.close();
+    expect(last().closed).toBe(true);
+  });
+
+  it("a model switch closes the old model's stream and opens the new one's", () => {
+    const { qc } = spyClient();
+    const live = new LiveFollower(qc);
+    live.follow("a", "author");
+    live.follow("b", "author");
+    live.follow(null, "author");
+    expect(FakeSource.all.map((s) => [s.url, s.closed])).toEqual([
+      ["/api/models/a/events", true],
+      ["/api/models/b/events", true],
+    ]);
   });
 });

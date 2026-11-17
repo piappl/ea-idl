@@ -3,7 +3,7 @@
 The server shares the app's model registry, its lock (tools and routes run one at a time) and its event bus: every
 tool call that changes a session is announced to the browsers like a UI edit, with the actor ``mcp:<client>``, and
 while an author's browser watches a model, ending its session (commit, discard, replace) is left to that person.
-Access is the gate's (``eaedit.ui.app``): the author token as ``Authorization: Bearer``, nothing else.
+Access is the gate's (``eaedit.ui.app.McpGate``): the author token as ``Authorization: Bearer``, nothing else.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class McpApp:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
-            # the gate (an http middleware) never sees a websocket: none may reach the manager
+            # the gate refuses a websocket already: none may reach the manager either way
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
             return
@@ -135,4 +135,6 @@ def mount_mcp(app: FastAPI, models: Models, hosts: Iterable[str | None] = ()) ->
     logging.getLogger("mcp").setLevel(logging.WARNING)  # the SDK logs each request at INFO
     server = build_server(models, lock=state.lock, on_change=on_change, may_end_session=may_end_session)
     mcp = state.mcp = McpApp(server, security(hosts))
-    app.router.routes.insert(0, _Mount(PATH, app=mcp, name="mcp"))
+    # the gate (``McpGate``) hands /mcp requests to this mount itself; in the routes too, as the app's one MCP entry
+    mount = state.mcp_mount = _Mount(PATH, app=mcp, name="mcp")
+    app.router.routes.insert(0, mount)

@@ -209,10 +209,24 @@ def prepared_text(prepared: Prepared, config: Configuration) -> str:
         return _generate(config, copy)
 
 
-def prepared_diff(prepared: Prepared, config: Configuration | Path, after: str | None = None) -> IdlDiff:
+def roots_outside(session, config: Configuration | Path) -> tuple[Configuration | Path, list[str]]:
+    """``config`` loaded, and the packages the session's changes touch outside its roots (``IdlDiff.outside_roots``),
+    for ``prepared_diff``; needs the session, so call it where the session is safe to read. Never raises: a config
+    that does not load comes back as given, for ``prepared_diff`` to report, and a failure leaves the list empty."""
+    try:
+        if isinstance(config, Path):
+            config = load_config(config)
+        return config, _outside_roots(session, session.changes(), list(config.root_packages))
+    except Exception:  # prepared_diff reports a config that does not load
+        return config, []
+
+
+def prepared_diff(
+    prepared: Prepared, config: Configuration | Path, after: str | None = None, outside_roots: list[str] | None = None
+) -> IdlDiff:
     """The IDL diff of the prepared changes (``after``: the working state's IDL when already generated). Never raises:
-    every failure comes back as ``error``; ``outside_roots`` is left empty."""
-    result = IdlDiff(prepared.name)
+    every failure comes back as ``error``; ``outside_roots`` (see ``roots_outside``) is passed through."""
+    result = IdlDiff(prepared.name, outside_roots=list(outside_roots or []))
     try:
         if isinstance(config, Path):
             config = load_config(config)
@@ -225,6 +239,41 @@ def prepared_diff(prepared: Prepared, config: Configuration | Path, after: str |
         return result
     result.diff = _unified(prepared.name, before, after)
     return result
+
+
+class PreparedDiffs:
+    """The IDL diffs of a session's changes for several configs, as ``idl_diff`` makes each: what they need is taken
+    from the session when made (under a lock, see ``Prepared``), ``generate`` runs without the session. Never
+    raises: a model that cannot be copied, like a config that does not load, is each diff's ``error``."""
+
+    def __init__(self, session, configs: list[Configuration | Path]) -> None:
+        self.name = Path(session.path).stem
+        self._started = [roots_outside(session, config) for config in configs]
+        self._prepared: Prepared | None = None
+        self._error: str | None = None
+        if not configs:
+            return  # nothing to generate: no copy
+        try:
+            self._prepared = Prepared(session)
+        except Exception as error:  # an XMI export that cannot be materialised, a file that cannot be copied
+            self._error = f"{type(error).__name__}: {error_text(error)}"
+
+    def generate(self) -> list[IdlDiff]:
+        """One diff per config, in order; call it once (it removes the copy)."""
+        prepared, self._prepared = self._prepared, None
+        if prepared is None:
+            error = self._error or "the IDL diffs were generated already"
+            return [IdlDiff(self.name, error=error, outside_roots=outside) for _, outside in self._started]
+        try:
+            return [prepared_diff(prepared, config, outside_roots=outside) for config, outside in self._started]
+        finally:
+            prepared.close()
+
+    def close(self) -> None:
+        """Remove the copy without generating (``generate`` removes it too)."""
+        prepared, self._prepared = self._prepared, None
+        if prepared is not None:
+            prepared.close()
 
 
 def _unified(name: str, before: str, after: str) -> str:

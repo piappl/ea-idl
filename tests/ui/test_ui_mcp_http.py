@@ -10,6 +10,7 @@ import shutil
 import socket
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -45,6 +46,7 @@ INIT = {
     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}},
 }
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+CONFIG = Path(__file__).parent.parent / "data" / "config.yaml"
 
 
 @pytest.fixture
@@ -183,7 +185,10 @@ def test_ui_edit_reaches_agent(mcp_app, model_copy):
         assert STALE not in text
 
 
-def test_commit_refused_while_author_ui_attached(mcp_app, model_copy):
+def test_commit_refused_while_author_ui_attached(mcp_app, model_copy, monkeypatch):
+    from eaedit.ui import events
+
+    monkeypatch.setattr(events, "AUTHOR_GRACE_S", 0)  # the grace period has its own test
     store = _guid(model_copy, STORE)
     with serve(mcp_app) as base:
         before = model_copy.read_bytes()
@@ -212,6 +217,128 @@ def test_commit_refused_while_author_ui_attached(mcp_app, model_copy):
             assert not err, text
         finally:
             reviewer.close()
+
+
+def test_commit_refused_in_the_author_grace_period(mcp_app, model_copy, monkeypatch):
+    """A dropped author stream counts as attached for ``AUTHOR_GRACE_S``: a reconnect gap lets no commit through."""
+    from eaedit.ui import events
+
+    store = _guid(model_copy, STORE)
+    with serve(mcp_app) as base:
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")]))
+        listener = Listener(base)
+        _wait_subscribers(mcp_app, 1, "author")
+        listener.close()
+        _wait_subscribers(mcp_app, 0)
+        [(err, text)] = _agent(base, [("commit", {})])
+        assert err and "awaiting review in the UI" in text
+        assert mcp_app.state.models.get("nafv4").session is not None
+        monkeypatch.setattr(events, "AUTHOR_GRACE_S", 0.2)
+        time.sleep(0.3)
+        [(err, text)] = _agent(base, [("commit", {})])
+        assert not err, text
+        assert mcp_app.state.models.get("nafv4").session is None
+
+
+@pytest.fixture
+def idl_app(model_copy):
+    models = Models()
+    models.add(Config(model=model_copy, idl_configs=[CONFIG]), name="nafv4", default=True)
+    return create_app(models, AUTHOR, review_token=REVIEWER)
+
+
+def _slow_generate(monkeypatch) -> threading.Event:
+    """Each eaidl generation takes 2 s longer; the event is set when the first starts."""
+    from eaedit.mcp import idl as gen
+
+    real, entered = gen._generate, threading.Event()
+
+    def slow(*args, **kwargs):
+        entered.set()
+        time.sleep(2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(gen, "_generate", slow)
+    return entered
+
+
+@pytest.mark.parametrize("call", [("preview", {"idl": True}), ("idl_diff", {}), ("idl", {})])
+def test_agent_idl_does_not_hold_the_lock(idl_app, model_copy, monkeypatch, call):
+    """While a tool generates IDL, a UI write goes through; the reply is of the version taken before it."""
+    store = _guid(model_copy, STORE)
+    with serve(idl_app) as base:
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")]))
+        entered = _slow_generate(monkeypatch)
+        got: dict = {}
+        agent = threading.Thread(target=lambda: got.setdefault("reply", _agent(base, [call])), daemon=True)
+        agent.start()
+        try:
+            assert entered.wait(15)
+            with _ui(base) as ui:
+                start = time.monotonic()
+                r = ui.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "name": "Shed"}})
+                assert r.status_code == 200, r.text
+                assert time.monotonic() - start < 1
+        finally:
+            agent.join(60)
+        [(err, text)] = got["reply"]
+        assert not err, text
+        assert "Depot" in text and "Shed" not in text
+
+
+def test_agent_commit_report_idl_off_the_lock(idl_app, model_copy, monkeypatch):
+    """The commit is atomic under the lock; its report's IDL diff is generated without it, then the report is
+    written."""
+    store = _guid(model_copy, STORE)
+    with serve(idl_app) as base:
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")]))
+        entered = _slow_generate(monkeypatch)
+        got: dict = {}
+        agent = threading.Thread(target=lambda: got.setdefault("reply", _agent(base, [("commit", {})])), daemon=True)
+        agent.start()
+        try:
+            assert entered.wait(15)
+            # committed before generation started
+            assert idl_app.state.models.get("nafv4").session is None
+            with _ui(base) as ui:
+                start = time.monotonic()
+                assert ui.get("/api/models").status_code == 200  # takes the lock
+                assert time.monotonic() - start < 1
+        finally:
+            agent.join(60)
+        [(err, text)] = got["reply"]
+        assert not err, text
+        assert "## IDL" in text and "+" in text and "Depot" in text.split("## IDL", 1)[1]
+        reports = list((idl_app.state.models.get("nafv4").config.out_dir / "reports").glob("*.md"))
+        assert len(reports) == 1
+        written = reports[0].read_text(encoding="utf-8")
+        assert "## IDL" in written and "Depot" in written.split("## IDL", 1)[1]
+
+
+def test_mcp_gate_is_pure_asgi(mcp_app):
+    """The /mcp gate is a plain ASGI middleware, outermost: /mcp never passes the http (BaseHTTPMiddleware) gate."""
+    from eaedit.ui.app import McpGate
+
+    assert mcp_app.user_middleware[0].cls is McpGate
+
+
+def test_mcp_get_stream_headers_arrive_before_any_event(mcp_app):
+    """GET /mcp (the server's own SSE stream) answers its headers at once, with no event to send."""
+    with serve(mcp_app) as base, httpx.Client(timeout=5) as http:
+        auth = {**MCP_HEADERS, "Authorization": f"Bearer {AUTHOR}"}
+        r = http.post(f"{base}/mcp", json=INIT, headers=auth)
+        assert r.status_code == 200, r.text
+        session = {"mcp-session-id": r.headers["mcp-session-id"], "mcp-protocol-version": "2025-06-18"}
+        done = http.post(
+            f"{base}/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers={**auth, **session}
+        )
+        assert done.status_code == 202, done.text
+        headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {AUTHOR}", **session}
+        start = time.monotonic()
+        with http.stream("GET", f"{base}/mcp", headers=headers) as stream:
+            assert stream.status_code == 200
+            assert stream.headers["content-type"].startswith("text/event-stream")
+            assert time.monotonic() - start < 2
 
 
 def test_mcp_auth(mcp_app):
@@ -263,7 +390,7 @@ def test_mcp_origin_check(mcp_app):
 
 
 def test_websocket_never_reaches_the_manager(mcp_app, monkeypatch):
-    """The gate is an http middleware: a websocket on /mcp skips it, so the MCP app itself refuses it."""
+    """A websocket on /mcp is refused before the MCP app (and the app itself refuses one too)."""
     calls = []
 
     async def handle(self, scope, receive, send):  # pragma: no cover - must not run

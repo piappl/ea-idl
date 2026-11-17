@@ -264,7 +264,7 @@ export function App() {
   useEffect(() => {
     if (me) useUi.getState().setAuthor(me.role === "author");
   }, [me]);
-  useLiveEvents(model);
+  useLiveEvents(model, me?.role ?? null);
   useUndoKey(author ? model : null);
   // reloading or closing the page with a text tab edited asks first, as closing the tab does
   useEffect(() => guardUnload(() => useUi.getState().editedTexts.length > 0), []);

@@ -213,15 +213,29 @@ def change_report(
     if preview.new_issues:
         out += ["## Integrity", ""]
         out += [f"- {i.severity}: {agent_words(i.message, working, original)}" for i in preview.new_issues] + [""]
-    if idl_diffs:
-        out += ["## IDL", ""]
-        for name, diff in idl_diffs.items():
-            if idl_files:
-                out += [f"- {name}: see idl-{name}.diff", ""]
-                continue
-            fence = _fence(diff)
-            out += [f"### {name}", "", f"{fence}diff", diff.rstrip("\n"), fence, ""]
+    out += _idl_section(idl_diffs, idl_files)
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _idl_section(idl_diffs: dict[str, str] | None, idl_files: bool = False) -> list[str]:
+    if not idl_diffs:
+        return []
+    out = ["## IDL", ""]
+    for name, diff in idl_diffs.items():
+        if idl_files:
+            out += [f"- {name}: see idl-{name}.diff", ""]
+            continue
+        fence = _fence(diff)
+        out += [f"### {name}", "", f"{fence}diff", diff.rstrip("\n"), fence, ""]
+    return out
+
+
+def with_idl(report: str, idl_diffs: dict[str, str] | None) -> str:
+    """``report`` (as ``change_report`` made it without ``idl_diffs``) with the IDL section it would have had."""
+    section = _idl_section(idl_diffs)
+    if not section:
+        return report
+    return report.rstrip("\n") + "\n\n" + "\n".join(section).rstrip("\n") + "\n"
 
 
 def change_summary(session) -> list[str]:

@@ -2,8 +2,9 @@
 
 Annotations are evaluated (no ``from __future__ import annotations``): the SDK reads them to build tool schemas.
 Tools run one at a time (a lock, which a host can share with its own routes), each in a worker thread, so the event
-loop keeps answering while one works. A host can also watch what each call changed (``on_change``) and veto ending a
-session (``may_end_session``); every operation records the actor ``mcp:<client>``.
+loop keeps answering while one works; IDL is generated without the lock, from a copy taken under it (``unlocked``).
+A host can also watch what each call changed (``on_change``) and veto ending a session (``may_end_session``); every
+operation records the actor ``mcp:<client>``.
 """
 
 import contextvars
@@ -229,6 +230,22 @@ def _argument_error(fn: Callable[..., str], exc: ValidationError) -> str:
     return f"error: {fn.__name__}: {'; '.join(problems.values())}; parameters: {fn.__name__}({shown})"
 
 
+@dataclass
+class _Unlocked:
+    """A tool's reply that ends off the lock (``unlocked``)."""
+
+    work: Callable[[], Any]
+    finish: Callable[[Any], str]
+
+
+def unlocked(work: Callable[[], Any], finish: Callable[[Any], str]) -> _Unlocked:
+    """What a tool returns to finish its reply off the lock: once the body returns (and ``on_change`` has heard what
+    it changed), the lock is released for ``work()`` (long work, e.g. generating IDL from an ``idl.Prepared``
+    copy: it must not touch a session or a workspace), then retaken for ``finish(result)``, which makes the reply
+    text. Neither may change a session: ``on_change`` is not told again. A failure in either is the tool's error."""
+    return _Unlocked(work, finish)
+
+
 def _register(
     server: _Server,
     lock: threading.Lock,
@@ -241,22 +258,42 @@ def _register(
 
     The tool runs ``fn`` in a worker thread (never on the event loop) holding ``lock``; then, still holding it,
     ``on_change`` hears once about every model whose session the call changed (``states``: each model's before and
-    after), whether the call succeeded or failed."""
+    after), whether the call succeeded or failed. A body that returns ``unlocked(work, finish)`` has ``work`` run
+    without the lock and ``finish`` under it again."""
 
     def register(fn: Callable[..., str]) -> Callable[..., str]:
+        def failed(exc: Exception, kwargs: dict) -> CallToolResult:
+            # A _Reply is finished text (it may list model names); eaedit and eacore messages get agent words.
+            text = error_text(exc)
+            return _text(text if isinstance(exc, _Reply) else words(text, kwargs.get("model")), is_error=True)
+
         def call(*args, **kwargs) -> CallToolResult:
+            pending: _Unlocked | None = None
             with lock:
                 before = states() if on_change is not None else {}
                 try:
-                    result = _text(fn(*args, **kwargs))
+                    reply = fn(*args, **kwargs)
+                    if isinstance(reply, _Unlocked):
+                        pending, result = reply, None
+                    else:
+                        result = _text(reply)
                 except Exception as exc:
-                    # A _Reply is finished text (it may list model names); eaedit and eacore messages get agent words.
-                    text = error_text(exc)
-                    model = kwargs.get("model")
-                    result = _text(text if isinstance(exc, _Reply) else words(text, model), is_error=True)
+                    result = failed(exc, kwargs)
                 if on_change is not None:
                     _notify(fn.__name__, before, states(), on_change)
-                return result
+                if pending is None:
+                    assert result is not None
+                    return result
+            try:
+                outcome = pending.work()
+            except Exception as exc:
+                with lock:
+                    return failed(exc, kwargs)
+            with lock:
+                try:
+                    return _text(pending.finish(outcome))
+                except Exception as exc:
+                    return failed(exc, kwargs)
 
         @functools.wraps(fn)
         async def tool(*args, **kwargs) -> CallToolResult:
@@ -343,11 +380,15 @@ def _listed(value: list[str] | str | None) -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
-def _idl_texts(workspace: Workspace, session) -> list[str]:
-    configs = workspace.config.idl_configs
-    if not configs:
-        return ["IDL diff: no eaidl config (start the server with --idl-config)"]
-    return [f"IDL diff ({path.name}):\n{idl_gen.idl_diff(session, path).text()}" for path in configs]
+def _idl_diffs_unlocked(session, configs: list, finish: Callable[[list[str]], str]) -> _Unlocked:
+    """The reply ``finish(texts)`` with one ``IDL diff (<name>):`` text per ``(name, config)``, generated off the
+    lock from what ``idl.PreparedDiffs`` takes of the session now (call under the lock)."""
+    diffs = idl_gen.PreparedDiffs(session, [config for _, config in configs])
+
+    def work() -> list[str]:
+        return [f"IDL diff ({name}):\n{diff.text()}" for (name, _), diff in zip(configs, diffs.generate(), strict=True)]
+
+    return unlocked(work, finish)
 
 
 _NO_IDL_CONFIG = "error: no eaidl config: pass config=PATH or start the server with --idl-config"
@@ -412,16 +453,18 @@ def focus_lines(preview) -> list[str]:
     return lines
 
 
-def _preview_text(workspace: Workspace, diagrams: bool = False, idl: bool = False, page: int = 1) -> str:
+def _preview_parts(workspace: Workspace, diagrams: bool = False) -> list[str]:
     session = workspace.require_session()
     parts = [change_report(session, title="Preview").rstrip("\n")]
     parts += focus_lines(session.preview(render=False))
     if diagrams:
         changed = session.changed_diagrams()
         parts += [_diagram_part(session, guid) for guid in changed] or ["no diagrams changed"]
-    if idl:
-        parts += _idl_texts(workspace, session)
-    return _paged("\n\n".join(parts), page, workspace.stale())
+    return parts
+
+
+def _preview_text(workspace: Workspace, diagrams: bool = False, page: int = 1) -> str:
+    return _paged("\n\n".join(_preview_parts(workspace, diagrams)), page, workspace.stale())
 
 
 # --- the server -----------------------------------------------------------------------------------------------
@@ -759,16 +802,27 @@ def build_server(
         return "session discarded" if had else "no session to discard"
 
     @tool
-    def preview(diagrams: bool = False, idl: bool = False, page: int = 1, model: str | None = None) -> str:
+    def preview(diagrams: bool = False, idl: bool = False, page: int = 1, model: str | None = None) -> str | _Unlocked:
         """What the open session would change, per package (added, changed, removed), with warnings and new
         integrity issues. `diagrams=true` adds the text form of each changed diagram (its first page; the
         `… N more` line names the diagram call for the rest); `idl=true` adds the IDL diff (when the server has an
         eaidl config). Paged (`page`). Example: preview(diagrams=true)"""
         workspace = ws(model)
-        return _preview_text(workspace, diagrams, idl, page)
+        if not idl:
+            return _preview_text(workspace, diagrams, page)
+        parts = _preview_parts(workspace, diagrams)
+        configs = workspace.config.idl_configs
+        if not configs:
+            parts.append("IDL diff: no eaidl config (start the server with --idl-config)")
+            return _paged("\n\n".join(parts), page, workspace.stale())
+        return _idl_diffs_unlocked(
+            workspace.require_session(),
+            [(path.name, path) for path in configs],
+            lambda texts: _paged("\n\n".join(parts + texts), page, workspace.stale()),
+        )
 
     @tool
-    def commit(page: int = 1, model: str | None = None) -> str:
+    def commit(page: int = 1, model: str | None = None) -> str | _Unlocked:
         """Write the open session's edits to the model file and close the session. Refused (with the reasons) when
         it would add integrity errors, leave the focus, or when the file changed since the session opened. Replies
         with the change report, which is also saved in the output directory. The report is paged: `page` above 1
@@ -780,9 +834,13 @@ def build_server(
             return _paged(committed[workspace.config.model], page, False)
         workspace.require_session()  # no session: that error, not the guard's
         end_session(model)
-        report = package.commit_with_report(workspace)
-        committed[workspace.config.model] = report.rstrip("\n")
-        return _paged(committed[workspace.config.model], 1, False)
+        started = package.commit_started(workspace)  # committed here; the report's IDL diffs off the lock
+
+        def finish(idl_diffs: dict[str, str]) -> str:
+            committed[workspace.config.model] = started.finish(idl_diffs).rstrip("\n")
+            return _paged(committed[workspace.config.model], 1, False)
+
+        return unlocked(started.idl_diffs, finish)
 
     @tool
     def export_changes(name: str, overwrite: bool = False, model: str | None = None) -> str:
@@ -865,7 +923,7 @@ def build_server(
     @tool
     def idl_diff(
         config: str | None = None, overrides: dict[str, Any] | str | None = None, model: str | None = None
-    ) -> str:
+    ) -> str | _Unlocked:
         """The IDL the open session's edits would change, as a unified diff per eaidl config; it also names changed
         packages outside the IDL roots, so an empty diff is not mistaken for no effect. `config` is an eaidl config
         file (relative to the model's folder); without it, the configs the server was started with. `overrides` is a
@@ -873,10 +931,7 @@ def build_server(
         Example: idl_diff(config="idl.yaml", overrides={"root_packages": ["Messages"]})"""
         workspace = ws(model)
         session = workspace.require_session()
-        return "\n\n".join(
-            f"IDL diff ({name}):\n{idl_gen.idl_diff(session, loaded).text()}"
-            for name, loaded in _idl_configs(workspace, config, overrides)
-        )
+        return _idl_diffs_unlocked(session, _idl_configs(workspace, config, overrides), "\n\n".join)
 
     @tool
     def idl(
@@ -884,25 +939,43 @@ def build_server(
         overrides: dict[str, Any] | str | None = None,
         page: int = 1,
         model: str | None = None,
-    ) -> str:
+    ) -> str | _Unlocked:
         """The IDL eaidl generates, from the open session's working copy (staged edits included) or, with no session,
         from the model. `config` and `overrides` as for idl_diff. Paged (`page`).
         Example: idl(config="idl.yaml", overrides={"template": "idl.jinja2"})"""
         workspace = ws(model)
+        in_session = workspace.session is not None
         session = workspace.session or workspace.snapshot()
-        parts = []
         formats = idl_gen.format_lines(session)  # the generated IDL says nothing of a lossy export
-        if formats:
-            parts.append("\n".join(formats))
-        for name, loaded in _idl_configs(workspace, config, overrides):
+        configs = _idl_configs(workspace, config, overrides)
+
+        def failed(name: str, exc: Exception) -> _Reply:
+            text = f"error: {name}: eaidl failed: {type(exc).__name__}: {idl_gen.error_text(exc)}"
+            return _Reply("\n".join([text, *formats]))
+
+        try:
+            prepared = idl_gen.Prepared(session)  # generated off the lock, from this copy
+        except Exception as exc:  # e.g. an XMI export that cannot be materialised: the first config's failure
+            raise failed(configs[0][0], exc) from None
+
+        def work() -> list[str]:
+            parts = ["\n".join(formats)] if formats else []
             try:
-                text = idl_gen.idl_text(session, loaded)
-            except Exception as exc:  # eaidl raises whatever it likes on a model it cannot generate from
-                failed = f"error: {name}: eaidl failed: {type(exc).__name__}: {idl_gen.error_text(exc)}"
-                raise _Reply("\n".join([failed, *formats])) from None
-            parts.append(f"IDL ({name}):\n{text.rstrip(chr(10))}")
-        paged = explore.page_lines("\n\n".join(parts).split("\n"), page, IDL_PAGE_SIZE, clip=False)
-        return paged + "\n\n" + STALE if workspace.session is not None and workspace.stale() else paged
+                for name, loaded in configs:
+                    try:
+                        text = idl_gen.prepared_text(prepared, loaded)
+                    except Exception as exc:  # eaidl raises whatever it likes on a model it cannot generate from
+                        raise failed(name, exc) from None
+                    parts.append(f"IDL ({name}):\n{text.rstrip(chr(10))}")
+            finally:
+                prepared.close()
+            return parts
+
+        def finish(parts: list[str]) -> str:
+            paged = explore.page_lines("\n\n".join(parts).split("\n"), page, IDL_PAGE_SIZE, clip=False)
+            return paged + "\n\n" + STALE if in_session and workspace.stale() else paged
+
+        return unlocked(work, finish)
 
     return server
 
