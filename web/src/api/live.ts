@@ -37,6 +37,8 @@ export function keysFor(
   return [
     ["tree", model],
     ["diagram", model],
+    // the toolbox follows what a diagram shows (a Requirement tool once a Requirement is on it)
+    ["toolbox", model],
     ["diagrams", model],
     ["session", model],
     ["changes", model],

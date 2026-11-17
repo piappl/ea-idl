@@ -231,11 +231,17 @@ test("moving a Part's owner on p2 moves its Parts with it, in one set_bounds", a
   }
 });
 
-test("a Requirement shows «requirement» above its name; the toolbox makes another", async ({
+test("a Requirement is drawn like the server draws it; the toolbox offers one once it is shown", async ({
   page,
   request,
 }) => {
   await post(request, "/session", { focus: ["Model::core::data"], policy: "connected" });
+  await openIdentifier(page);
+  // identifier is a Custom diagram showing no Requirement: no Requirement tool yet
+  await expect(page.locator("[data-tool='plain:Class']")).toBeVisible();
+  const tool = page.locator("[data-tool='plain:Requirement']");
+  await expect(tool).toHaveCount(0);
+
   const made = await post(request, "/ops", {
     op: "create_element",
     args: { package: "Model::core::data", name: "REQ-1", type: "Requirement" },
@@ -245,14 +251,13 @@ test("a Requirement shows «requirement» above its name; the toolbox makes anot
     op: "place",
     args: { diagram: IDENT_DIAGRAM, element: req, at: [480, 380] },
   });
-  await openIdentifier(page);
-  const shape = node(page, req).locator(".dg-requirement");
+  // as the server SVG draws it: a class box with its name, no keyword
+  const shape = node(page, req).locator(".dg-class");
   await expect(shape).toBeVisible();
-  await expect(shape.locator(".dg-stereo")).toHaveText(["«requirement»"]);
   await expect(shape.locator(".dg-name")).toHaveText("REQ-1");
+  await expect(shape.locator(".dg-stereo")).toHaveCount(0);
 
-  // the diagram shows a Requirement: its toolbox offers one, verified against EA's
-  const tool = page.locator("[data-tool='plain:Requirement']");
+  // the diagram now shows a Requirement: the toolbox offers one without reopening, verified against EA's
   await expect(tool).toContainText("Requirement");
   await expect(tool.locator(".dg-unverified")).toHaveCount(0);
   await tool.click();
@@ -266,7 +271,7 @@ test("a Requirement shows «requirement» above its name; the toolbox makes anot
     .toEqual(["create_element", "place", "create_and_place"]);
   const fresh = (await objects(request, IDENT_DIAGRAM)).find((o) => o.name === "NewRequirement1");
   expect(fresh?.element).toBeTruthy();
-  await expect(
-    node(page, fresh?.element as string).locator(".dg-requirement .dg-stereo"),
-  ).toHaveText(["«requirement»"]);
+  await expect(node(page, fresh?.element as string).locator(".dg-class .dg-name")).toHaveText(
+    "NewRequirement1",
+  );
 });

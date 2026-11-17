@@ -218,7 +218,7 @@ def test_logical_diagram_with_a_requirement_is_on_the_canvas(tmp_path):
     v = diagram(s, CANVAS)
     assert v.type == "Logical" and v.editable is True
     shapes = {o.name: (o.kind, o.shape) for o in v.objects}
-    assert shapes["REQ-1"] == ("Requirement", "requirement")
+    assert shapes["REQ-1"] == ("Requirement", "class")
     assert {shapes[n] for n in ("Alpha", "Zeta", "Mid")} == {("Class", "class")}
 
 

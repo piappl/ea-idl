@@ -926,7 +926,7 @@ export interface components {
              * @default box
              * @enum {string}
              */
-            shape: "class" | "note" | "requirement" | "box";
+            shape: "class" | "note" | "box";
             /** Stereotypes */
             stereotypes: string[];
             /** Z */

@@ -51,15 +51,15 @@ from eaedit.ui.schemas import (
 _OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
 _KINDS = ("package", "element", "attribute", "connector", "diagram")
 
-#: Object kinds the browser canvas draws as a class box (header and compartments). A Note is a note, a Requirement a
-#: requirement; every other kind (Part, State, ...) a generic box with its name, «stereotypes» and kind.
-CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType"})
-_OWN_SHAPES: dict[str, Shape] = {"Note": "note", "Requirement": "requirement"}
+#: Object kinds the browser canvas draws as a class box (header and compartments). A Note is a note; every other
+#: kind (Part, State, ...) a generic box with its name, «stereotypes» and kind. The server renderer draws a
+#: Requirement as it draws a class (no keyword; its notes compartment when shown; it carries no attributes).
+CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Requirement"})
 
 
 def shape_of(kind: str) -> Shape:
     """The canvas shape for an object of EA kind ``kind``."""
-    return "class" if kind in CLASS_KINDS else _OWN_SHAPES.get(kind, "box")
+    return "class" if kind in CLASS_KINDS else "note" if kind == "Note" else "box"
 
 
 #: First stereotype that names an IDL kind wins; else the EA object type decides.
@@ -822,9 +822,8 @@ def _diagram_object(
         style=style,
     )
     shape = shape_of(kind)
-    # notes and generic boxes have no compartments: drawn at their stored size; a requirement has the renderer's
-    # notes compartment (it carries no attributes, so it is never grown)
-    boxed = shape in ("class", "requirement")
+    # notes and generic boxes have no compartments: drawn at their stored size
+    boxed = shape == "class"
     shown = f"{context}::{name}" if context else name
     if shape == "box" and not name:  # an EA Text element, say: its content is its notes
         shown = _box_text(kind, values.get("attr_note"))
@@ -836,7 +835,7 @@ def _diagram_object(
         stereotypes=[fq or name for name, fq in stereotype_names(session, element, index_for(session))],
         notes=values.get("attr_note"),
         compartments=_compartments(drawn.texts) if boxed else [],
-        parent_name=parent_name if shape == "class" else None,
+        parent_name=parent_name if boxed else None,
         drawn_height=drawn.height if boxed else bottom - top,
         off_diagram=off.get(_ref(element), 0),
         fill=fill,

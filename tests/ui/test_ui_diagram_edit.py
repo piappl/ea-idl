@@ -526,6 +526,11 @@ def test_default_name_counts_elements_only_not_sub_packages(s):
 PROBE5 = DATA / "nafv4-probe5-before.qea"
 PROBE5_CANVAS = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"  # Logical: Alpha, Zeta, Mid, REQ-1
 PROBE5_REQ = "{BBBBFB98-B48F-4b99-B9EE-826BF07A8EB5}"  # Requirement REQ-1, made by EA (through its API)
+PROBE5_CLASSES = {  # the classes EA's API placed beside REQ-1
+    "Alpha": "{E56D4E40-2434-4220-9F64-EB3D947560B1}",
+    "Zeta": "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}",
+    "Mid": "{06207E99-C2A1-4789-B474-745918A41194}",
+}
 #: Columns eaedit sets itself for each new element, or that the probe chose (REQ-1's notes).
 _OWN_COLUMNS = {
     "attr_ea_guid",
@@ -537,6 +542,14 @@ _OWN_COLUMNS = {
 }
 #: Columns where eaedit's new Requirement differs from EA's REQ-1, with the reason. None so far.
 _KNOWN_REQUIREMENT_DIFFERENCES: dict[str, str] = {}
+_API_PLACEMENT = "EA's API placed REQ-1; eaedit writes the GUI placement form it writes for a Class (nafv4.qea)"
+#: Where eaedit's placement of a new Requirement differs from EA's placement of REQ-1 (``size`` is width x height).
+#: The GUI's default size for a Requirement is unverified: eaedit uses its default 90 x 70.
+_KNOWN_PLACEMENT_DIFFERENCES = {
+    "attr_sequence": _API_PLACEMENT,
+    "attr_objectstyle": _API_PLACEMENT,
+    "size": _API_PLACEMENT,
+}
 
 
 def _probe5_client(tmp_path) -> tuple[TestClient, Path]:
@@ -592,3 +605,35 @@ def test_create_and_place_requirement_matches_ea(tmp_path):
         column: (ours[column], ea[column]) for column in ea if column not in _OWN_COLUMNS and ours[column] != ea[column]
     }
     assert differ == {k: differ[k] for k in _KNOWN_REQUIREMENT_DIFFERENCES}, differ
+
+
+def _placement(s, diagram: str, element: str) -> dict:
+    """The element's t_diagramobjects row on ``diagram`` with its size, without what a placement sets itself."""
+    (row,) = [
+        o.values
+        for o in s.working.records("t_diagramobjects")
+        if o.values["attr_diagram_id"].key == diagram and o.values["attr_object_id"].key == element
+    ]
+    left, top, right, bottom = from_ea(row)
+    own = {"attr_object_id", "attr_rectleft", "attr_recttop", "attr_rectright", "attr_rectbottom"}
+    return {**{k: v for k, v in row.items() if k not in own}, "size": (right - left, bottom - top)}
+
+
+def test_placed_requirement_matches_eas_placement_but_for_the_api_form(tmp_path):
+    model = tmp_path / "probe5.qea"
+    shutil.copy(PROBE5, model)
+    s = Session.open(model, focus=[], policy="off")
+    ea = _placement(s, PROBE5_CANVAS, PROBE5_REQ)
+    assert (ea["attr_sequence"], ea["attr_objectstyle"], ea["size"]) == (999999, None, (120, 70))
+    # EA's API placed the classes beside it the same way: the differences come from the placement, not the kind
+    for name, element in PROBE5_CLASSES.items():
+        assert _placement(s, PROBE5_CANVAS, element) == ea, name
+    package = guid_of(s.working.resolve(s.working.get("t_object", PROBE5_REQ).values["attr_package_id"]))
+    guid = s.create_and_place(PROBE5_CANVAS, package, "REQ-2", type="Requirement").guid
+    ours = _placement(s, PROBE5_CANVAS, guid)
+    assert set(ours) == set(ea)
+    differ = {column: (ours[column], ea[column]) for column in ea if ours[column] != ea[column]}
+    assert set(differ) == set(_KNOWN_PLACEMENT_DIFFERENCES), differ
+    # the GUI form, as for a Class
+    assert ours["attr_objectstyle"] == f"DUID={ours['attr_objectstyle'][5:13]};HideIcon=0;"
+    assert ours["size"] == (90, 70)

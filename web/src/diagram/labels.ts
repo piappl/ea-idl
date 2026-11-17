@@ -19,12 +19,6 @@ export const stereotypeLabel = (names: string[]) =>
  */
 export const splitSign = (text: string): [string, string] => [text.slice(0, 1), text.slice(2)];
 
-/** The lines a requirement writes above its name: the «requirement» keyword, then its «stereotypes». */
-export const requirementHead = (obj: Pick<DiagramObject, "stereotypes">) => {
-  const stereo = stereotypeLabel(obj.stereotypes);
-  return stereo ? ["«requirement»", stereo] : ["«requirement»"];
-};
-
 /**
  * The line a generic box writes above its name: its «stereotypes», else its kind (`kind`: drawn small).
  */

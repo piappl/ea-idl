@@ -25,10 +25,12 @@ const ev = (type: string, touched: string[] = []) =>
   ({ seq: 1, type, model: "m", touched, actor: null }) as never;
 
 describe("keysFor", () => {
+  // the toolbox follows what a diagram shows (a Requirement tool once a Requirement is on it)
   it("invalidates broad keys plus one item key per touched guid", () => {
     expect(keysFor(ev("op", ["{A}", "{B}"]))).toEqual([
       ["tree", "m"],
       ["diagram", "m"],
+      ["toolbox", "m"],
       ["diagrams", "m"],
       ["session", "m"],
       ["changes", "m"],
