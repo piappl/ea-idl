@@ -300,36 +300,6 @@ def test_review_after_revert(client):
 
 
 D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a Sequence diagram
-ASSET2 = "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
-
-
-def _svg(client, guid, side):
-    return client.get(f"{API}/review/diagrams/{guid}/svg", params={"side": side})
-
-
-def test_server_svg_before_and_after(client):
-    _open(client, focus=("Model",))
-    _op(client, "update_element", el=ASSET2, name="Renamed2")
-    before, after = _svg(client, D_P6, "before"), _svg(client, D_P6, "after")
-    assert before.status_code == after.status_code == 200
-    assert before.headers["content-type"].startswith("image/svg+xml")
-    assert "Asset2" in before.text and "Renamed2" not in before.text
-    assert "Renamed2" in after.text and "Asset2" not in after.text
-    assert _svg(client, D_P6, "after").text == after.text  # cached per version
-
-
-def test_server_svg_missing_sides(client):
-    _open(client, focus=("Model",))
-    made = _op(client, "create_diagram", owner="Model::core", name="Fresh")
-    guid = made["result"] if isinstance(made, dict) and "result" in made else made
-    if not isinstance(guid, str):
-        guid = next(d["guid"] for d in client.get(f"{API}/diagrams").json() if d["name"] == "Fresh")
-    r = _svg(client, guid, "before")
-    assert r.status_code == 404 and r.json()["detail"] == "Not in the model before the session."
-    assert _svg(client, guid, "after").status_code == 200
-    _op(client, "delete_diagram", diagram=guid)
-    r = _svg(client, guid, "after")
-    assert r.status_code == 404 and r.json()["detail"] == "Deleted by the session."
 
 
 def test_layout_changes_fold_into_one_group_per_diagram(client):

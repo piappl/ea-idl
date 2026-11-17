@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BeforeAfterLayout, bounds, markClasses, ServerSvgBeforeAfter } from "./BeforeAfter";
+import { BeforeAfterLayout, bounds, markClasses } from "./BeforeAfter";
 import { IdlDiffView } from "./IdlDiff";
 import {
   ChangeList,
@@ -220,40 +220,6 @@ describe("revertChange", () => {
     expect(calls).toEqual([
       { url: "/api/models/m/ops/3/revert", method: "POST", body: { serial: 7, session_id: "s1" } },
     ]);
-  });
-});
-
-describe("server-drawn before/after", () => {
-  const html = (initialMode?: "side" | "overlay") =>
-    renderToStaticMarkup(
-      <ServerSvgBeforeAfter
-        model="nafv4"
-        diagram="{D}"
-        missing={{ before: false, after: false }}
-        initialMode={initialMode}
-      />,
-    );
-
-  it("shows two server SVG panes and says changes are not marked", () => {
-    const out = html();
-    expect(out).toContain("/api/models/nafv4/review/diagrams/%7BD%7D/svg?side=before");
-    expect(out).toContain("/api/models/nafv4/review/diagrams/%7BD%7D/svg?side=after");
-    expect(out.match(/<img /g)).toHaveLength(2);
-    expect(out).toContain("server-drawn: changes are not marked");
-  });
-
-  it("overlays with the after layer at the slider's opacity", () => {
-    const out = html("overlay");
-    expect(out).toContain('aria-label="After opacity"');
-    expect(out).toContain("opacity:0.5");
-  });
-
-  it("notes a side the diagram is not on", () => {
-    const out = renderToStaticMarkup(
-      <ServerSvgBeforeAfter model="m" diagram="{D}" missing={{ before: true, after: false }} />,
-    );
-    expect(out).toContain("Not in the model before the session.");
-    expect(out.match(/<img /g)).toHaveLength(1);
   });
 });
 

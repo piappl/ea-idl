@@ -985,8 +985,8 @@ session the author is editing and refreshes with every change.
   journal, not a scan): click one to see it in **Before / After**, or Open it. Before is the session's own start, not
   the file on disk. Side by side, or overlay (after over before, with an opacity slider); both sides pan and zoom
   together. The server marks added (green), changed (amber) and removed (red) shapes and lines; with a change picked
-  only that change's items are marked. A diagram missing on one side says so. Sequence messages are drawn
-  and marked like the other lines.
+  only that change's items are marked. A diagram missing on one side says so. Every diagram type is drawn on the canvas, sequence diagrams included: their
+  lifelines are shapes and their messages lines, marked like the others.
 - **Generated IDL** (with `--idl-config`): the properties of an element or attribute show the IDL eaidl generates for
   it (from the first config only; the response names that config), and the review shows an IDL diff per config. Its "before" is the model file as it is on disk, not the session start as in the diagram review, so if the file changed on disk during the session the IDL diff can include those changes. The server caches each result per
   session version and generates outside the app lock, so editing and reading go on while it runs; concurrent asks

@@ -2314,13 +2314,6 @@ button.dg-badge {
   background: transparent;
 }
 
-.rv-svg {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
 .rv-missing {
   display: flex;
   align-items: center;
