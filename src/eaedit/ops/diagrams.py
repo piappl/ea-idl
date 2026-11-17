@@ -426,9 +426,34 @@ def set_bounds(session, diagram: str, element: str, rect: Sequence[int]) -> str:
     target = shown_element(session, obj)
     if target is not None:
         wanted = _keep_in_owner(session, this, target, wanted)
+    old = from_ea(obj.values)
     # Link rows are left alone: EA routes them from the stored geometry, which a move does not rewrite.
     session.put(Record("t_diagramobjects", obj.key, {**obj.values, **to_ea(wanted)}, obj.rid))
+    dx, dy = wanted[0] - old[0], wanted[1] - old[1]
+    same_size = (wanted[2] - wanted[0], wanted[3] - wanted[1]) == (old[2] - old[0], old[3] - old[1])
+    if same_size and (dx or dy):
+        _move_parts(session, this, obj, dx, dy)
     return duid(obj.values.get("attr_objectstyle")) or ""
+
+
+def _move_parts(session, diagram: Ref, owner: Record, dx: int, dy: int) -> None:
+    """The Parts embedded in ``owner`` on ``diagram`` (by ``_owner_object``, as ``_keep_in_owner`` sees them), and
+    theirs in turn, moved by (dx, dy): EA moves embedded elements with their owner. A resize leaves them."""
+    owners, seen = [owner.key], {owner.key}
+    while owners:
+        current = owners.pop()
+        for obj in diagram_objects(session, diagram):
+            if obj.key in seen:
+                continue
+            element = shown_element(session, obj)
+            holder = _owner_object(session, diagram, element) if element is not None else None
+            if holder is None or holder.key != current:
+                continue
+            seen.add(obj.key)
+            owners.append(obj.key)
+            left, top, right, bottom = from_ea(obj.values)
+            moved = to_ea((left + dx, top + dy, right + dx, bottom + dy))
+            session.put(Record("t_diagramobjects", obj.key, {**obj.values, **moved}, obj.rid))
 
 
 def _shift_path(path: str, dx: int, dy: int) -> str:

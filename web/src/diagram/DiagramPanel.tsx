@@ -305,7 +305,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const hitOf = useCallback(
     (id: string | null | undefined): Hit | null => {
       const obj = id ? objOf(id) : null;
-      return obj?.element ? { element: obj.element, note: obj.kind === "Note" } : null;
+      return obj?.element ? { element: obj.element, note: obj.shape === "note" } : null;
     },
     [objOf],
   );
@@ -724,10 +724,10 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
             openMenu(
               e,
               pickNode(node),
-              obj.element && obj.kind !== "Note"
+              obj.element && obj.shape !== "note"
                 ? { kind: "element", guid: obj.element, what: obj.name || "this element" }
                 : null,
-              obj.kind === "Note",
+              obj.shape === "note",
             );
           }}
           onEdgeContextMenu={(e, edge) => {
@@ -827,13 +827,18 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   );
 }
 
-/** The server-rendered SVG; when it fails to load, the server's error in its place. */
+/** The server-rendered SVG; when it fails to load, the server's error in its place (until the URL changes). */
 function ServerSvg({ src, alt }: { src: string; alt: string }) {
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ src: string; error: string } | null>(null);
+  const error = failed?.src === src ? failed.error : null;
   if (error) return <div className="panel error">{error}</div>;
   return (
     <div className="panel dg-svg">
-      <img src={src} alt={alt} onError={() => void loadError(src).then(setError)} />
+      <img
+        src={src}
+        alt={alt}
+        onError={() => void loadError(src).then((e) => setFailed({ src, error: e }))}
+      />
     </div>
   );
 }

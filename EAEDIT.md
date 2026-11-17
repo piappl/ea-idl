@@ -296,7 +296,9 @@ byte for byte.
   and moving does in EA). A sequence diagram is refused. Moving the bend points is EA's behaviour when a connector's
   ends move together, not yet checked on a sample EA wrote.
 - Elements go on a diagram wherever you place them; `place` without `rect` finds a free spot. A Part is kept inside its
-  owner's rectangle (`moved-inside-owner`). When both ends of a connector are on the diagram its link row is written,
+  owner's rectangle (`moved-inside-owner`). `set_bounds` that moves an owner (same size, new position) moves the
+  Parts embedded in it on that diagram, and theirs, by the same offset in the same operation, as EA moves embedded
+  elements; a resize leaves them where they are (a Part left outside is put back inside on its own next move). When both ends of a connector are on the diagram its link row is written,
   as the GUI does. A note on a connector is stored as EA does (the note refers to the connector in `PDATA4`, `NType`
   1); `NType` 1 comes from the single hand-made sample, so it warns `unverified-default`. A note on an element gets a
   `NoteLink` from the element to the note. Linking it again returns the existing link (`already-linked`) and writes
@@ -396,7 +398,7 @@ Rules:
   `data-ea-z` changed to below 1, a `data-ea-hidden` other than 0 or 1; `data-ea-id` or `data-ea-duid` used twice; a connector whose ends
   are not both shown; a note link whose ends are not both shown or that has no note at an end; a Part outside its
   owner's rectangle when the file changed the Part's or the owner's rectangle (a Part already outside, e.g. placed
-  before its owner or left behind by `set_bounds` on the owner, is carried as it is).
+  before its owner or left behind by `set_bounds` resizing the owner, is carried as it is).
 - `data-ea-kind="readonly"` marks objects eaedit has no operation for (interaction fragments, boundaries, text), and
   dangling objects, whose element is gone: those have no `data-ea-guid` and are named by `data-ea-duid`. They are
   kept where they are; moving or dropping one only warns `readonly-kept`.

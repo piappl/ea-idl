@@ -572,3 +572,22 @@ def test_non_numeric_sequence_is_z_zero(s, monkeypatch):
     _replace(s, monkeypatch, row, attr_sequence="top")
     by_name = {o.name: o for o in diagram(s, _g(s, IDENT)).objects}
     assert by_name["IdentifierOrName"].z == 0
+
+
+def _rename_part(s, monkeypatch, name, note):
+    part = next(r for r in s.working.records("t_object") if r.values.get("attr_name") == "Asset1")
+    changed = Record(part.table, part.key, {**part.values, "attr_name": name, "attr_note": note}, part.rid)
+    _tamper(s, monkeypatch, lambda session: session.put(changed))
+
+
+def test_a_box_without_a_name_shows_its_first_note_line(s, monkeypatch):
+    """An element with no name (an EA Text element, say) shows its notes' first line, as plain text."""
+    _rename_part(s, monkeypatch, "", "<b>Read me</b> first\r\nsecond line")
+    (box,) = [o for o in diagram(s, _g(s, "Model::p2::p2")).objects if o.kind == "Part" and not o.name]
+    assert box.display_name == "Read me first"
+
+
+def test_a_box_without_a_name_or_notes_shows_its_kind(s, monkeypatch):
+    _rename_part(s, monkeypatch, None, None)
+    (box,) = [o for o in diagram(s, _g(s, "Model::p2::p2")).objects if o.kind == "Part" and not o.name]
+    assert box.display_name == "Part"

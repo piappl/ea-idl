@@ -18,6 +18,7 @@ from eaedit.diagrams.render import (
     hides_attributes,
     label_slots,
     node_compartments,
+    note_lines,
     object_fill,
     render_style,
     shows_inherited,
@@ -822,6 +823,9 @@ def _diagram_object(
     shape = shape_of(kind)
     # notes and generic boxes have no compartments: drawn at their stored size
     boxed = shape == "class"
+    shown = f"{context}::{name}" if context else name
+    if shape == "box" and not name:  # an EA Text element, say: its content is its notes
+        shown = _box_text(kind, values.get("attr_note"))
     return DiagramObject(
         element=guid_of(element),
         kind=kind,
@@ -834,7 +838,7 @@ def _diagram_object(
         drawn_height=drawn.height if boxed else bottom - top,
         off_diagram=off.get(_ref(element), 0),
         fill=fill,
-        display_name=f"{context}::{name}" if context else name,
+        display_name=shown,
         change=marks_for(session).get(guid_of(element)),
         icon=icon_of(session, element),
         **base,
@@ -864,6 +868,12 @@ def _mid_labels(
     if kind in _STEREOTYPE_LABELLED and stereo and not slots.get("LMB", False):
         return None, stereo
     return None, None
+
+
+def _box_text(kind: str, note: str | None) -> str:
+    """What a generic box without a name shows in its place (an EA Text element's content is its notes): its notes'
+    first line, else its kind."""
+    return next((line for line in note_lines(note) if line.strip()), kind)
 
 
 def _editable(record: Record) -> bool:

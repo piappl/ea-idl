@@ -38,6 +38,7 @@ from eaidl.native_diagram_svg import (  # the renderer's own node types: eaedit 
     node_fill,
     render_svg,
 )
+from eaidl.native_diagram_svg import _plain_note_lines
 
 
 @dataclass
@@ -89,6 +90,11 @@ def object_fill(kind: str, stereotype: str | None, bcol: int, style: NativeDiagr
     if kind == "Note":
         return colorref_css(bcol) or style.note_bg_color
     return node_fill(stereotype, bcol, style)
+
+
+def note_lines(raw: str | None) -> list[str]:
+    """EA note text (HTML-ish) as the plain lines the renderer draws in a note."""
+    return _plain_note_lines(raw) if raw else []
 
 
 def label_slots(geometry: str | None) -> dict[str, bool]:

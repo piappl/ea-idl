@@ -1,8 +1,11 @@
-import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN, WRITE } from "./constants";
 
 const API = "/api/models/nafv4";
 const IDENT_DIAGRAM = "{7306E1C6-9918-4bfd-8CED-195E4F5AE8DC}";
+const P2 = "{E140E9F6-5A96-4f95-8B54-191D9EECD399}";
+
+type Obj = { element: string | null; name: string | null; rect: number[] };
 
 async function post(request: APIRequestContext, path: string, data: unknown) {
   const r = await request.post(`${API}${path}?token=${TOKEN}`, { headers: WRITE, data });
@@ -20,18 +23,48 @@ async function changes(request: APIRequestContext) {
   return ((await r.json()) as { op: string }[]).map((c) => c.op);
 }
 
-/** A Requirement (a kind the canvas has no shape of its own for) made and placed on the identifier diagram. */
-async function placeRequirement(request: APIRequestContext): Promise<string> {
+/** A Requirement (a kind the canvas has no shape of its own for) made in Model::core::data. */
+async function makeRequirement(request: APIRequestContext): Promise<string> {
   await post(request, "/session", { focus: ["Model::core::data"], policy: "connected" });
   const made = await post(request, "/ops", {
     op: "create_element",
     args: { package: "Model::core::data", name: "REQ-1", type: "Requirement" },
   });
+  return made.guid as string;
+}
+
+/** The Requirement, made and placed on the identifier diagram. */
+async function placeRequirement(request: APIRequestContext): Promise<string> {
+  const guid = await makeRequirement(request);
   await post(request, "/ops", {
     op: "place",
-    args: { diagram: IDENT_DIAGRAM, element: made.guid, at: [480, 380] },
+    args: { diagram: IDENT_DIAGRAM, element: guid, at: [480, 380] },
   });
-  return made.guid as string;
+  return guid;
+}
+
+async function objects(request: APIRequestContext, diagram: string): Promise<Obj[]> {
+  const r = await request.get(`${API}/diagrams/${encodeURIComponent(diagram)}?token=${TOKEN}`);
+  return ((await r.json()) as { objects: Obj[] }).objects;
+}
+
+/** The canvas zoom: screen px per model px. */
+const zoom = (page: Page) =>
+  page
+    .locator(".react-flow__viewport")
+    .evaluate((e) => new DOMMatrix(getComputedStyle(e).transform).a);
+
+/** Press at (fx, fy) of the locator's box (fractions), move by (dx, dy) model px, release. */
+async function dragBy(page: Page, target: Locator, fx: number, fy: number, dx: number, dy: number) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("not visible");
+  const k = await zoom(page);
+  const x = box.x + box.width * fx;
+  const y = box.y + box.height * fy;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++) await page.mouse.move(x + (dx * k * i) / 5, y + (dy * k * i) / 5);
+  await page.mouse.up();
 }
 
 const row = (page: Page, name: string, kind = "package") =>
@@ -106,4 +139,94 @@ test("the Server SVG toggle shows the server's drawing and comes back", async ({
   await toggle.click();
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
   await expect(img).toHaveCount(0);
+});
+
+test("a box resizes by a corner and is deleted from the model after asking", async ({
+  page,
+  request,
+}) => {
+  const req = await placeRequirement(request);
+  await openIdentifier(page);
+  const shape = node(page, req);
+  await shape.locator(".dg-name").click();
+  const before = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === req)?.rect;
+  if (!before) throw new Error("REQ-1 is on the diagram");
+  await dragBy(page, shape.locator('[data-handle="se"]'), 0.5, 0.5, 40, 24);
+  await expect.poll(() => changes(request)).toEqual(["create_element", "place", "set_bounds"]);
+  const after = (await objects(request, IDENT_DIAGRAM)).find((o) => o.element === req)?.rect;
+  // the left and top stay; the box grew
+  expect(after?.slice(0, 2)).toEqual(before.slice(0, 2));
+  expect((after?.[2] ?? 0) - before[2]).toBeGreaterThan(30);
+  expect((after?.[3] ?? 0) - before[3]).toBeGreaterThan(15);
+
+  await shape.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete from model…" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(node(page, req)).toHaveCount(0);
+  const gone = await request.get(`${API}/items/${encodeURIComponent(req)}?token=${TOKEN}`);
+  expect(gone.status()).toBe(404);
+});
+
+test("a box dragged from the tree past the top edge: the diagram makes room and places it", async ({
+  page,
+  request,
+}) => {
+  const req = await makeRequirement(request);
+  await openIdentifier(page);
+  const before = await objects(request, IDENT_DIAGRAM);
+  const ident = node(page, "{EC587696-C9DF-4034-A8AC-17DB9476DDA3}"); // Identifier, at (286, 387)
+  const box = await ident.boundingBox();
+  const pane = await page.locator(".react-flow__pane").boundingBox();
+  if (!box || !pane) throw new Error("not visible");
+  const k = await zoom(page);
+  // diagram point (300, -24): above the top edge
+  const at = { x: box.x + (300 - 286) * k - pane.x, y: box.y + (-24 - 387) * k - pane.y };
+  await page
+    .getByRole("treeitem")
+    .filter({ has: page.locator(".label", { hasText: /^REQ-1$/ }) })
+    .first()
+    .dragTo(page.locator(".react-flow__pane"), { targetPosition: at });
+  await expect.poll(() => changes(request)).toEqual(["create_element", "batch"]);
+  const after = await objects(request, IDENT_DIAGRAM);
+  const placed = after.find((o) => o.element === req)?.rect ?? [];
+  expect(placed[1]).toBe(8);
+  const was = before.find((o) => o.name === "Identifier")?.rect ?? [];
+  const now = after.find((o) => o.name === "Identifier")?.rect ?? [];
+  expect(now[1] - was[1]).toBeGreaterThan(0);
+  await expect(node(page, req).locator(".dg-box .dg-name")).toHaveText("REQ-1");
+});
+
+test("moving a Part's owner on p2 moves its Parts with it, in one set_bounds", async ({
+  page,
+  request,
+}) => {
+  const before = await objects(request, P2);
+  const by = (list: Obj[], name: string) => list.find((o) => o.name === name)?.rect ?? [];
+  const owner = before.find((o) => o.name === "ResourceArchitecture");
+  if (!owner?.element) throw new Error("ResourceArchitecture is on p2");
+  await page.goto(`/?token=${TOKEN}`);
+  await page
+    .locator(".dlist .dl-row", { has: page.locator(".label", { hasText: /^p2$/ }) })
+    .click();
+  const shape = node(page, owner.element);
+  await expect(shape.locator(".dg-class")).toBeVisible();
+  // pressed on the owner's lower left, clear of its Parts
+  await dragBy(page, shape, 0.1, 0.9, 60, 40);
+  await expect.poll(() => changes(request)).toEqual(["set_bounds"]);
+  const after = await objects(request, P2);
+  const [dx, dy] = [
+    by(after, "ResourceArchitecture")[0] - owner.rect[0],
+    by(after, "ResourceArchitecture")[1] - owner.rect[1],
+  ];
+  expect(dx).toBeGreaterThan(40);
+  expect(dy).toBeGreaterThan(20);
+  for (const part of ["Asset1", "Asset2"]) {
+    const [l, t, r, b] = by(before, part);
+    expect(by(after, part), part).toEqual([l + dx, t + dy, r + dx, b + dy]);
+    const guid = after.find((o) => o.name === part)?.element ?? "";
+    await expect(node(page, guid).locator(".dg-node")).toHaveAttribute(
+      "data-rect",
+      [l + dx, t + dy, r + dx, b + dy].join(","),
+    );
+  }
 });

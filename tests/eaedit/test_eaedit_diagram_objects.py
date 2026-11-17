@@ -111,6 +111,44 @@ def test_part_kept_inside_owner(nafv4_path, qea_copy):
     )
 
 
+P2 = "{E140E9F6-5A96-4f95-8B54-191D9EECD399}"  # Model::p2::p2: ResourceArchitecture holding Parts Asset1, Asset2
+
+
+def _p2_rects(session):
+    """Per element name, its rect on p2."""
+    diagram = session.working.resolve(Ref("t_diagram", P2))
+    out = {}
+    for r in _objects(session, diagram.key):
+        el = session.working.resolve(r.values["attr_object_id"])
+        out[el.values["attr_name"]] = from_ea(r.values)
+    return out
+
+
+def test_moving_an_owner_moves_its_parts(nafv4_path, qea_copy):
+    """As EA moves embedded elements with their owner: one set_bounds, every Part by the same delta."""
+    session = _open(qea_copy(nafv4_path))
+    before = _p2_rects(session)
+    owner = before["ResourceArchitecture"]
+    result = session.set_bounds(
+        P2, "Model::p2::ResourceArchitecture", [owner[0] + 300, owner[1] + 40, owner[2] + 300, owner[3] + 40]
+    )
+    after = _p2_rects(session)
+    for name in ("Asset1", "Asset2"):
+        left, t, r, b = before[name]
+        assert after[name] == (left + 300, t + 40, r + 300, b + 40), name
+    assert "moved-inside-owner" not in [w.code for w in result.warnings]
+    assert len(session.log) == 1
+
+
+def test_resizing_an_owner_leaves_its_parts(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    before = _p2_rects(session)
+    left, t, r, b = before["ResourceArchitecture"]
+    session.set_bounds(P2, "Model::p2::ResourceArchitecture", [left - 20, t, r + 40, b + 20])
+    after = _p2_rects(session)
+    assert after["Asset1"] == before["Asset1"] and after["Asset2"] == before["Asset2"]
+
+
 def _owner_and_part(session):
     part = next(r for r in session.working.records("t_object") if r.values["attr_object_type"] == "Part")
     return session.working.resolve(part.values["attr_parentid"]).key, part.key
