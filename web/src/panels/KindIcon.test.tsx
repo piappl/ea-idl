@@ -55,10 +55,9 @@ describe("legend", () => {
       "green label",
       "amber label",
       "dashed green box",
-      "drawn by the server; editing on canvas comes later",
     ]) {
       expect(html).toContain(phrase);
     }
-    expect(MARKERS.length).toBeGreaterThanOrEqual(12);
+    expect(MARKERS.length).toBeGreaterThanOrEqual(11);
   });
 });

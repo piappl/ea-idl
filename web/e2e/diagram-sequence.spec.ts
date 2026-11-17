@@ -213,6 +213,27 @@ test("a lifeline moves with set_bounds by its head; its messages follow it", asy
   expect(before).toBe("M 136,174 L 398,174");
 });
 
+test("the fragment moves with one set_bounds when dragged by its tab", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  const before = (await view(request)).objects.find((o) => o.element === FRAGMENT)?.rect;
+  if (!before) throw new Error("no fragment on p6");
+  const tab = page.locator(`.react-flow__node[data-id="${FRAGMENT}"] .dg-fragment-tab`);
+  await dragBy(page, tab, 40, 30);
+  await expect.poll(() => changes(request)).toEqual(["set_bounds"]);
+  const after = (await view(request)).objects.find((o) => o.element === FRAGMENT)?.rect;
+  if (!after) throw new Error("the fragment left p6");
+  // moved by about (40, 30), within the grid the left and top land on; its size kept
+  expect(Math.abs(after[0] - before[0] - 40)).toBeLessThanOrEqual(10);
+  expect(Math.abs(after[1] - before[1] - 30)).toBeLessThanOrEqual(10);
+  expect([after[2] - after[0], after[3] - after[1]]).toEqual([
+    before[2] - before[0],
+    before[3] - before[1],
+  ]);
+});
+
 test("a released message stays where it was dropped while the server answers; the reorder says the SVG lags", async ({
   page,
   request,

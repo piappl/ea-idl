@@ -35,11 +35,6 @@ export const MARKERS: Marker[] = [
     className: "newbox",
     meaning: "dashed green box: a class added to the diagram in this session",
   },
-  {
-    sample: "SVG",
-    className: "badge-demo",
-    meaning: "drawn by the server; editing on canvas comes later",
-  },
 ];
 
 export function LegendList() {

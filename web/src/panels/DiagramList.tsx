@@ -36,16 +36,6 @@ export function DiagramList() {
             >
               <KindIcon icon="diagram" />
               <span className="label">{d.name ?? "(unnamed)"}</span>
-              <span
-                className="badge-demo"
-                title={
-                  d.editable
-                    ? "drawn on the canvas"
-                    : "drawn by the server; editing on canvas comes later"
-                }
-              >
-                {d.editable ? "canvas" : "SVG"}
-              </span>
             </button>
           ))}
         </section>

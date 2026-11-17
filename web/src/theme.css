@@ -1108,10 +1108,6 @@ button.pending:hover {
   background: var(--panel-alt);
 }
 
-.dl-row .badge-demo {
-  margin-left: auto;
-}
-
 .dl-row.new .label {
   color: var(--ok);
 }

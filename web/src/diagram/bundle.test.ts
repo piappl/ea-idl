@@ -24,6 +24,7 @@ const line = (
   direction: "Source -> Destination",
   source_end: { kind: "none" },
   target_end: { kind: "arrow" },
+  stereotypes: [],
 });
 
 const lines = [
@@ -47,6 +48,7 @@ test("same-type lines between one pair bundle into one with a count label", () =
     midTop: null,
     midBottom: null,
     dash: null,
+    title: "Association",
   });
   expect(drawn[1]).toMatchObject({ type: "Generalization", connectors: ["{g1}"] });
 });
@@ -138,4 +140,18 @@ test("the server's dash goes with a single line and with a bundle", () => {
   expect(bundleLines([flow], new Set())[0].dash).toBe("6,3");
   expect(bundleLines([flow, { ...flow, connector: "{g}" }], new Set())[0].dash).toBe("6,3");
   expect(bundleLines([line("{a}", "Association", "{A}", "{B}")], new Set())[0].dash).toBeNull();
+});
+
+test("a line's tooltip names its stereotypes with its type", () => {
+  const traced = { ...line("{t1}", "Abstraction", "{A}", "{B}"), stereotypes: ["trace"] };
+  const both = { ...line("{t2}", "Abstraction", "{C}", "{D}"), stereotypes: ["trace", "refine"] };
+  const plain = line("{p1}", "Dependency", "{A}", "{B}");
+  const titles = bundleLines([traced, both, plain], new Set()).map((l) => l.title);
+  expect(titles).toEqual(["«trace» Abstraction", "«trace, refine» Abstraction", "Dependency"]);
+  // a bundle: the stereotypes its connectors have, each once
+  const bundled = bundleLines(
+    [traced, { ...traced, connector: "{t3}", stereotypes: ["trace", "refine"] }],
+    new Set(),
+  );
+  expect(bundled.map((l) => l.title)).toEqual(["«trace, refine» Abstraction"]);
 });

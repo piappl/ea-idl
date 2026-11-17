@@ -9,7 +9,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { getDiagram, getItem, getMe } from "./api/client";
+import { getItem, getMe } from "./api/client";
 import { useLiveEvents, useUndoKey } from "./api/live";
 import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
@@ -96,19 +96,10 @@ function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
   );
 }
 
-/** "Server SVG": this tab shows the server's drawing (read-only) instead of the canvas, or back. Only for a
- * diagram the canvas draws (the others show the SVG anyway). */
+/** "Server SVG": this tab shows the server's drawing (read-only) instead of the canvas, or back. */
 function SvgToggle({ guid }: { guid: string }) {
-  const model = useUi((s) => s.model);
   const on = useUi((s) => s.svgDiagrams.includes(guid));
   const toggle = useUi((s) => s.toggleSvg);
-  // the diagram tab's own query: read from its cache
-  const { data } = useQuery({
-    queryKey: ["diagram", model, guid],
-    queryFn: ({ signal }) => getDiagram(model as string, guid, signal),
-    enabled: model !== null,
-  });
-  if (!data?.editable) return null;
   return (
     <button
       type="button"

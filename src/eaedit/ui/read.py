@@ -62,9 +62,10 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 #: Requirement as it draws a class (no keyword; its notes compartment when shown; it carries no attributes).
 CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Requirement"})
 
-#: Object kinds a sequence diagram shows as lifelines: those the server renderer draws as lifelines, and an Actor
-#: or Object (EA shows them as lifelines; the renderer leaves them out).
-LIFELINE_KINDS = frozenset({*SEQUENCE_LIFELINE_KINDS, "Actor", "Object"})
+#: Object kinds a sequence diagram shows as lifelines: those the server renderer draws as lifelines, and an Actor,
+#: Object or EA's own Lifeline element (stored as Object_Type "Sequence"): EA shows them as lifelines; the renderer
+#: leaves them out.
+LIFELINE_KINDS = frozenset({*SEQUENCE_LIFELINE_KINDS, "Actor", "Object", "Sequence"})
 
 
 def shape_of(kind: str, sequence: bool = False) -> Shape:
@@ -1048,6 +1049,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
                 name=ref.name,
                 direction=v.get("attr_direction"),
                 stereotype=stereotype,
+                stereotypes=[name for name, _ in stereotype_names(session, c, index)],
                 mid_top=mid_top,
                 mid_bottom=mid_bottom,
                 source_end=End(kind=source_end),

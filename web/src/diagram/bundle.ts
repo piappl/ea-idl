@@ -21,6 +21,8 @@ export type DrawnLine = {
   midBottom: string | null;
   /** The SVG dash array the server draws the line with (a bundle: its one type's); null for solid. */
   dash: string | null;
+  /** Its tooltip: the type after the stereotypes (a bundle: those of all its connectors, each once). */
+  title: string;
 };
 
 export type Ends = { source: EndKind; target: EndKind };
@@ -49,6 +51,12 @@ export const pairKey = (l: Pick<DiagramLine, "type" | "source" | "target">) => {
   return `${l.type}|${a}|${b}`;
 };
 
+/** `«a, b» Type`, or the type alone without stereotypes. */
+const lineTitle = (type: string, stereotypes: string[]) => {
+  const names = [...new Set(stereotypes)];
+  return names.length ? `«${names.join(", ")}» ${type}` : type;
+};
+
 const single = (l: DiagramLine): DrawnLine => ({
   id: l.connector,
   type: l.type,
@@ -60,6 +68,7 @@ const single = (l: DiagramLine): DrawnLine => ({
   midTop: l.mid_top ?? null,
   midBottom: l.mid_bottom ?? null,
   dash: l.dash ?? null,
+  title: lineTitle(l.type, l.stereotypes),
 });
 
 /**
@@ -95,6 +104,10 @@ export function bundleLines(lines: DiagramLine[], separate: Set<string>): DrawnL
       midTop: null,
       midBottom: null,
       dash: group[0].dash ?? null,
+      title: lineTitle(
+        group[0].type,
+        group.flatMap((l) => l.stereotypes),
+      ),
     });
   }
   return drawn;

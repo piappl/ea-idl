@@ -921,6 +921,14 @@
             ],
             "title": "Stereotype"
           },
+          "stereotypes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Stereotypes",
+            "type": "array"
+          },
           "target": {
             "title": "Target",
             "type": "string"

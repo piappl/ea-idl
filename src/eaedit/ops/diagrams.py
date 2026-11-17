@@ -224,22 +224,28 @@ def _clamp(rect: Rect, outer: Rect) -> Rect:
     return left, top, left + width, top + height
 
 
-def _owner_object(session, diagram: Ref, element: Record) -> Record | None:
-    """The diagram object of a Part's owner, if the owner is on the diagram."""
+def _owner_object(session, diagram: Ref, element: Record, rect: Rect | None = None) -> Record | None:
+    """The diagram object of a Part's owner, if the owner is on the diagram: of several, the first whose rectangle
+    holds ``rect`` (the Part's), else the first. None on a sequence diagram: EA does not embed lifelines."""
     if element.values.get("attr_object_type") != "Part":
         return None
     parent = element.values.get("attr_parentid")
     if not isinstance(parent, Ref):
         return None
-    for obj in diagram_objects(session, diagram):
-        if obj.values.get("attr_object_id") == parent:
-            return obj
-    return None
+    record = session.working.get("t_diagram", diagram.key)
+    if record is not None and record.values.get("attr_diagram_type") == "Sequence":
+        return None
+    shown = [obj for obj in diagram_objects(session, diagram) if obj.values.get("attr_object_id") == parent]
+    if rect is not None:
+        for obj in shown:
+            if _inside(rect, from_ea(obj.values)):
+                return obj
+    return shown[0] if shown else None
 
 
 def _keep_in_owner(session, diagram: Ref, element: Record, rect: Rect) -> Rect:
     """A Part stays inside its owner's rectangle when the owner is shown (Review Focus 1)."""
-    owner = _owner_object(session, diagram, element)
+    owner = _owner_object(session, diagram, element, rect)
     if owner is None:
         return rect
     outer = from_ea(owner.values)
@@ -344,6 +350,7 @@ def place(
             "already-on-diagram", f"{target.values.get('attr_name')!r} is already on the diagram", guid_of(target)
         )
     wanted = _keep_in_owner(session, this, target, wanted)
+    owner = _owner_object(session, this, target, wanted)
     if free:
         session.resolved("rect", list(wanted))
     # Lower Sequence is in front: a new object gets 1, one that contains others goes behind them all.
@@ -427,33 +434,36 @@ def set_bounds(session, diagram: str, element: str, rect: Sequence[int]) -> str:
     if target is not None:
         wanted = _keep_in_owner(session, this, target, wanted)
     old = from_ea(obj.values)
-    # Link rows are left alone: EA routes them from the stored geometry, which a move does not rewrite.
-    session.put(Record("t_diagramobjects", obj.key, {**obj.values, **to_ea(wanted)}, obj.rid))
     dx, dy = wanted[0] - old[0], wanted[1] - old[1]
     same_size = (wanted[2] - wanted[0], wanted[3] - wanted[1]) == (old[2] - old[0], old[3] - old[1])
-    if same_size and (dx or dy):
-        _move_parts(session, this, obj, dx, dy)
+    parts = _parts_of(session, this, obj) if same_size and (dx or dy) else []
+    # Link rows are left alone: EA routes them from the stored geometry, which a move does not rewrite.
+    session.put(Record("t_diagramobjects", obj.key, {**obj.values, **to_ea(wanted)}, obj.rid))
+    for part in parts:
+        left, top, right, bottom = from_ea(part.values)
+        moved = to_ea((left + dx, top + dy, right + dx, bottom + dy))
+        session.put(Record("t_diagramobjects", part.key, {**part.values, **moved}, part.rid))
     return duid(obj.values.get("attr_objectstyle")) or ""
 
 
-def _move_parts(session, diagram: Ref, owner: Record, dx: int, dy: int) -> None:
+def _parts_of(session, diagram: Ref, owner: Record) -> list[Record]:
     """The Parts embedded in ``owner`` on ``diagram`` (by ``_owner_object``, as ``_keep_in_owner`` sees them), and
-    theirs in turn, moved by (dx, dy): EA moves embedded elements with their owner. A resize leaves them."""
-    owners, seen = [owner.key], {owner.key}
+    theirs in turn, taken before the owner moves: EA moves embedded elements with their owner. A resize leaves
+    them. None on a sequence diagram (``_owner_object``)."""
+    owners, seen, parts = [owner.key], {owner.key}, []
     while owners:
         current = owners.pop()
         for obj in diagram_objects(session, diagram):
             if obj.key in seen:
                 continue
             element = shown_element(session, obj)
-            holder = _owner_object(session, diagram, element) if element is not None else None
+            holder = _owner_object(session, diagram, element, from_ea(obj.values)) if element is not None else None
             if holder is None or holder.key != current:
                 continue
             seen.add(obj.key)
             owners.append(obj.key)
-            left, top, right, bottom = from_ea(obj.values)
-            moved = to_ea((left + dx, top + dy, right + dx, bottom + dy))
-            session.put(Record("t_diagramobjects", obj.key, {**obj.values, **moved}, obj.rid))
+            parts.append(obj)
+    return parts
 
 
 def _shift_path(path: str, dx: int, dy: int) -> str:

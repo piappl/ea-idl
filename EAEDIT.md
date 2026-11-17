@@ -298,7 +298,10 @@ byte for byte.
 - Elements go on a diagram wherever you place them; `place` without `rect` finds a free spot. A Part is kept inside its
   owner's rectangle (`moved-inside-owner`). `set_bounds` that moves an owner (same size, new position) moves the
   Parts embedded in it on that diagram, and theirs, by the same offset in the same operation, as EA moves embedded
-  elements; a resize leaves them where they are (a Part left outside is put back inside on its own next move). When both ends of a connector are on the diagram its link row is written,
+  elements; a resize leaves them where they are (a Part left outside is put back inside on its own next move). An
+  owner shown twice holds the Parts inside its rectangle (a Part inside neither belongs to the first). None of this
+  applies on a sequence diagram: EA does not embed lifelines, so there a Part's owner neither holds nor moves it, and
+  `place` without `rect` does not look for a slot inside the owner. When both ends of a connector are on the diagram its link row is written,
   as the GUI does. A note on a connector is stored as EA does (the note refers to the connector in `PDATA4`, `NType`
   1); `NType` 1 comes from the single hand-made sample, so it warns `unverified-default`. A note on an element gets a
   `NoteLink` from the element to the note. Linking it again returns the existing link (`already-linked`) and writes
@@ -767,14 +770,16 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   header's "Server SVG" toggle shows that tab's diagram as the server draws it (read-only) until clicked again; it is
   not saved. The server builds each box's compartments (visibility signs, «stereotype» groups, inherited attributes,
   hidden or filtered attributes, the notes compartment) and each connector end (arrowheads, triangles, diamonds) with
-  the renderer's own code, so the canvas shows what the SVG shows. Diagrams are edited on the canvas (see Diagram
+  the renderer's own code, so on any diagram but a sequence diagram the canvas shows what the SVG shows (for
+  sequence diagrams, see below: some lifelines and reordered messages differ). Diagrams are edited on the canvas (see Diagram
   editing below).
   - Classes, interfaces, enumerations, data types and primitive types are class boxes, and so are requirements, which
     the renderer draws like a class (no keyword; their notes compartment when shown). Notes are notes. Any other kind
     (part, state, text, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the
     renderer's fill; a box with no name shows the first line of its notes instead. A connector type without an end
-    marker of its own is a plain line; every line's tooltip names its type.
-  - A sequence diagram: parts, classes, actors and objects are lifelines (a head, then a dashed line to the bottom of
+    marker of its own is a plain line; every line's tooltip names its stereotypes and type (`«trace» Abstraction`).
+  - A sequence diagram: parts, classes, actors, objects and EA's own Lifeline elements (stored as Object_Type
+    `Sequence`) are lifelines (a head, then a dashed line to the bottom of
     the placement), combined fragments are frames with their operator and name in a tab (behind the lifelines), and
     the messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them. The
     canvas lays them out in their order using the renderer's positions: as stored, each is where the renderer draws
@@ -905,7 +910,9 @@ Ctrl/Cmd+Z undoes it.
   clicked point (`at`), named by eaedit (`NewClass1`, ...) and sized for its kind; pick a note tool: `add_note`
   with empty text. A Requirement's row is EA's (REQ-1 in `nafv4-probe5-before.qea`); its placement takes the GUI
   form eaedit writes for a Class, and its default size (90 x 70, a class's) is unverified: EA's API placed REQ-1 at
-  120 x 70, and EA's GUI default for a Requirement has not been observed. The tool is put down after one use; Esc cancels it.
+  120 x 70, and EA's GUI default for a Requirement has not been observed. Default sizes are not warned as
+  unverified, a Requirement's included; only storage that is (see `?` above). The tool is put down after one use; Esc
+  cancels it.
 - **Connect.** Pick a connector tool, click the source then the target: `connect` (a note at either end makes it
   a `link_note`; two notes do nothing). Faster: select a class and drag its arrow handle onto another class for an
   Association, with Shift for a Generalization. Connect never creates an attribute (see `add_attribute_for`).

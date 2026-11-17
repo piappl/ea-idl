@@ -605,3 +605,14 @@ def test_a_box_without_a_name_or_notes_shows_its_kind(s, monkeypatch):
     _rename_part(s, monkeypatch, None, None)
     (box,) = [o for o in diagram(s, _g(s, "Model::p2::p2")).objects if o.kind == "Part" and not o.name]
     assert box.display_name == "Part"
+
+
+def test_a_line_carries_all_its_stereotypes(s):
+    """For the line's tooltip («Implements» Abstraction): every stereotype, primary first, by its short name."""
+    l7, implements = "{0BA44FD3-F22C-4f9a-AC35-3BDB736B3C80}", "{F610F724-B54B-493b-B763-ED4BD6079B71}"
+    line = next(line for line in diagram(s, l7).lines if line.connector == implements)
+    assert (line.type, line.stereotypes) == ("Abstraction", ["Implements"])
+    s.add_stereotype(implements, "trace")
+    line = next(line for line in diagram(s, l7).lines if line.connector == implements)
+    assert line.stereotypes == ["Implements", "trace"]
+    assert all(line.stereotypes == [] for line in diagram(s, l7).lines if not line.stereotype)

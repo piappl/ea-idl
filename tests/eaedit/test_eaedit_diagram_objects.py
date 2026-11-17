@@ -494,3 +494,24 @@ def test_without_join_every_operation_is_logged(nafv4_path, qea_copy):
     )
     session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect)
     assert [op.name for op in session.log] == ["place", "remove_from_diagram", "set_bounds", "set_bounds"]
+
+
+def test_owner_placed_twice_holds_the_part_it_contains(nafv4_path, qea_copy):
+    """With the owner shown twice, the Part belongs to the placement around it, else the first one."""
+    session = _open(qea_copy(nafv4_path))
+    owner, part = _owner_and_part(session)
+    diagram = session.create_diagram("Model::p2", "D").guid
+    first = session.place(diagram, owner, rect=(100, 100, 400, 400)).guid
+    second = session.place(diagram, owner, rect=(600, 100, 900, 400)).guid
+    result = session.place(diagram, part, rect=(650, 150, 720, 204))
+    assert "moved-inside-owner" not in [w.code for w in result.warnings]
+    assert from_ea(_on(session, diagram, part)[0].values) == (650, 150, 720, 204)
+    rows = {duid(r.values["attr_objectstyle"]): r for r in _on(session, diagram, owner)}
+    assert rows[second].values["attr_sequence"] > _on(session, diagram, part)[0].values["attr_sequence"]
+    session.set_bounds(diagram, first, [100, 500, 400, 800])  # the other placement: the Part stays
+    assert from_ea(_on(session, diagram, part)[0].values) == (650, 150, 720, 204)
+    session.set_bounds(diagram, second, [650, 100, 950, 400])
+    assert from_ea(_on(session, diagram, part)[0].values) == (700, 150, 770, 204)
+    session.set_bounds(diagram, part, [100, 150, 170, 204])  # outside both: clamped into the first
+    left, top, right, bottom = from_ea(_on(session, diagram, part)[0].values)
+    assert 100 <= left and right <= 400 and 500 <= top and bottom <= 800

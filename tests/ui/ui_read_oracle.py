@@ -25,7 +25,7 @@ from eaedit.diagrams.render import (
 )
 from eacore.embedded import duid, parse_kv
 from eaedit.ops.diagrams import diagram_objects, shown_element
-from eaedit.ui.read import _compartment_attribute, _compartments  # pure: texts and records to schema values
+from eaedit.ui.read import _compartment_attribute, _compartments, shape_of  # pure: texts and records to schema values
 from eaedit.ui.schemas import (
     AttributeRow,
     ConnectorRef,
@@ -40,10 +40,6 @@ from eaedit.ui.schemas import (
 #: Summary keys that Details carries as their own members rather than under ``fields``.
 _OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
 _KINDS = ("package", "element", "attribute", "connector", "diagram")
-
-#: Object kinds the browser canvas draws the way EA does. A diagram holding any other kind (Part, State,
-#: Activity, Lifeline, ...) is not ``editable``: the client shows the server SVG for it instead. Plan 2 widens this.
-CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note"})
 
 
 _IDL = {"idlStruct": "struct", "idlEnum": "enum", "idlTypedef": "typedef", "idlUnion": "union", "idlMap": "map"}
@@ -498,6 +494,7 @@ def _diagram_object(session, row: Record, off: dict[Ref, int], diagram: Record, 
         fill=fill,
         display_name=_display_name(session, element, diagram),
         icon=_icon(session, element),
+        shape=shape_of(kind, diagram.values.get("attr_diagram_type") == "Sequence"),
         **base,
     )
 
@@ -587,6 +584,7 @@ def diagram(session, guid: str) -> DiagramView:
                 name=ref.name,
                 direction=v.get("attr_direction"),
                 stereotype=stereotype,
+                stereotypes=[name for name, _ in stereotype_names(session, c)],
                 mid_top=mid_top,
                 mid_bottom=mid_bottom,
                 source_end=End(kind=source_end),
@@ -605,6 +603,5 @@ def diagram(session, guid: str) -> DiagramView:
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
-        # dangling objects (element None) have their own empty box on the canvas
-        editable=kind != "Sequence" and all(o.element is None or o.kind in CANVAS_KINDS for o in objects),
+        editable=True,  # the canvas draws every diagram
     )

@@ -197,7 +197,8 @@ function SvgSide({ url, side, missing }: { url: string; side: Side; missing: boo
   );
 }
 
-/** A diagram the canvas cannot draw: the server's SVG before and after, side by side or overlaid. */
+/** The server's SVG of a diagram before and after, side by side or overlaid. Not shown by BeforeAfter, now that the
+ * canvas draws every diagram; kept with its route (review/diagrams/{guid}/svg) for a server-drawn review view. */
 export function ServerSvgBeforeAfter({
   model,
   diagram,
@@ -293,16 +294,6 @@ export function BeforeAfter({ diagram, change }: { diagram: string; change: numb
   const failed = before.error ?? after.error;
   if (failed) return <div className="error">{errorMessage(failed)}</div>;
   if (!before.data || !after.data) return <div className="rv-ba-wait muted">Loading…</div>;
-  const view = after.data.view ?? before.data.view;
-  if (view && !view.editable) {
-    return (
-      <ServerSvgBeforeAfter
-        model={model as string}
-        diagram={diagram}
-        missing={{ before: before.data.view === null, after: after.data.view === null }}
-      />
-    );
-  }
   const canvas = (s: Side, d: ReviewDiagram) => (
     <SideCanvas
       // another diagram, change or mode is a new canvas, fitted again (React Flow fits only when it starts);

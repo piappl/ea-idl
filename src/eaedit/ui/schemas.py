@@ -164,8 +164,6 @@ class End(BaseModel):
     kind: EndKind = "none"
 
 
-#: How the canvas draws an object: a class box (header, compartments), a note, or a generic box (name,
-#: «stereotypes», kind) for every other kind.
 #: How the canvas draws an object: a class box, a note, a generic box, or on a sequence diagram a lifeline (a head
 #: box and a dashed line down to the bottom of its rect) or a combined fragment (a frame with its operator in a tab).
 Shape = Literal["class", "note", "box", "lifeline", "fragment"]
@@ -229,6 +227,8 @@ class DiagramLine(BaseModel):
     direction: str | None = None
     #: The connector's stereotype, as EA stores it (the short name the server SVG writes).
     stereotype: str | None = None
+    #: Every stereotype on the connector, primary first, by its short name (the canvas's tooltip: «a, b» Type).
+    stereotypes: list[str] = []
     #: Texts the server SVG draws at the line's middle: the name above it, «stereotype» below it.
     mid_top: str | None = None
     mid_bottom: str | None = None

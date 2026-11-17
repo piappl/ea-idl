@@ -858,6 +858,11 @@ export interface components {
             source_role: string | null;
             /** Stereotype */
             stereotype?: string | null;
+            /**
+             * Stereotypes
+             * @default []
+             */
+            stereotypes: string[];
             /** Target */
             target: string;
             /** Target Card */

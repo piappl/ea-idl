@@ -155,3 +155,14 @@ def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
     # a note still goes on it
     r = _post_op(client, "add_note", diagram=D_P6, text="hello", at=[600, 200])
     assert r.status_code == 200, r.text
+
+
+def test_ea_lifeline_element_is_drawn_as_a_lifeline(s):
+    """EA's own Lifeline element is stored as Object_Type "Sequence"."""
+    from eaedit.ui.read import shape_of
+
+    assert shape_of("Sequence", True) == "lifeline"
+    assert shape_of("Sequence") == "box"  # off a sequence diagram: a generic box
+    guid = s.create_and_place(D_P6, "Model", name="L", type="Lifeline", rect=[500, 50, 590, 405]).guid
+    drawn = {o.element: (o.kind, o.shape) for o in diagram(s, D_P6).objects}
+    assert drawn[guid] == ("Sequence", "lifeline")

@@ -97,9 +97,10 @@ export function build(
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
   // a sequence diagram draws its fragments under everything and its notes over its messages, as the renderer does
-  const sequence = view.messages.length > 0;
+  const sequence = view.type === "Sequence";
+  // a note's zIndex is maxZ - z + layer >= layer: +1 keeps the backmost note above the messages' layer too
   const layer = (o: (typeof view.objects)[number]) =>
-    o.shape === "fragment" ? -(maxZ + 1) : sequence && o.shape === "note" ? MESSAGES_Z : 0;
+    o.shape === "fragment" ? -(maxZ + 1) : sequence && o.shape === "note" ? MESSAGES_Z + 1 : 0;
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
     let id = obj.element ?? `dangling:${i}`;
@@ -975,7 +976,6 @@ export function DiagramPanel({ api, params }: IDockviewPanelProps<{ guid: string
   if (error) return <div className="panel error">{errorMessage(error)}</div>;
   if (!data || model === null) return <div className="panel pad muted">Loading...</div>;
   const alt = data.name ?? "diagram";
-  if (!data.editable) return <ServerSvg src={diagramSvgPath(model, data.guid)} alt={alt} />;
   // the diagram as it is now: a new URL whenever the diagram's view is read again
   if (svg)
     return <ServerSvg src={`${diagramSvgPath(model, data.guid)}?at=${dataUpdatedAt}`} alt={alt} />;

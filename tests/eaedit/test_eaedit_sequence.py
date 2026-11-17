@@ -111,3 +111,44 @@ def test_set_message_order_partial_list_keeps_numbers_unique(nafv4_path, qea_cop
     session.set_message_order(P6, [MSG3, MSG2])
     # the listed ones take 1..k; the one left out follows in its stored order
     assert [_conn(session, g).values["attr_seqno"] for g in (MSG3, MSG2, MSG1)] == [1, 2, 3]
+
+
+def _rect_on(session, diagram, guid):
+    from eacore.records import Ref
+    from eaedit.diagrams.geometry import from_ea
+
+    this = session.working.resolve(Ref("t_diagram", diagram)).key
+    target = Ref("t_object", guid)
+    rows = [
+        r
+        for r in session.working.records("t_diagramobjects")
+        if r.values["attr_diagram_id"] == Ref("t_diagram", this) and r.values["attr_object_id"] == target
+    ]
+    return from_ea(rows[0].values)
+
+
+def test_sequence_diagram_has_no_owner_rules(nafv4_path, qea_copy):
+    """EA does not embed lifelines: a Part's owner on a sequence diagram neither drags nor holds the Part."""
+    session = _open(qea_copy(nafv4_path))
+    owner = session.working.resolve(session.working.get("t_object", ASSET1).values["attr_parentid"])
+    owner_guid = owner.values["attr_ea_guid"]
+    before = _rect_on(session, P6, ASSET1)
+    placed = session.place(P6, owner_guid, rect=[500, 50, 600, 400])
+    assert placed.warnings == []
+    session.set_bounds(P6, owner_guid, [700, 50, 800, 400])
+    assert _rect_on(session, P6, ASSET1) == before
+    left, top, right, bottom = before
+    nudged = (left + 9, top, right + 9, bottom)
+    result = session.set_bounds(P6, ASSET1, list(nudged))
+    assert result.warnings == []
+    assert _rect_on(session, P6, ASSET1) == nudged
+
+
+def test_sequence_place_without_rect_ignores_owner_slot(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    owner = session.working.resolve(session.working.get("t_object", ASSET1).values["attr_parentid"])
+    session.place(P6, owner.values["attr_ea_guid"], rect=[500, 50, 900, 600])
+    session.remove_from_diagram(P6, ASSET1)
+    session.place(P6, ASSET1)
+    left, top, right, bottom = _rect_on(session, P6, ASSET1)
+    assert left > 900  # right of the drawing, not in a free slot inside the owner
