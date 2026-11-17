@@ -173,6 +173,91 @@ function SideCanvas({
   );
 }
 
+/** One side's server SVG as an image; a side the diagram is not on gets the note instead. */
+function SvgSide({ url, side, missing }: { url: string; side: Side; missing: boolean }) {
+  const [broken, setBroken] = useState(false);
+  if (missing || broken) {
+    return (
+      <div className="rv-missing muted">
+        {side === "before" ? "Not in the model before the session." : "Deleted by the session."}
+      </div>
+    );
+  }
+  return (
+    <img
+      className="rv-svg"
+      data-side={side}
+      src={url}
+      alt={`${side} diagram`}
+      onError={() => setBroken(true)}
+    />
+  );
+}
+
+/** A diagram the canvas cannot draw: the server's SVG before and after, side by side or overlaid. */
+export function ServerSvgBeforeAfter({
+  model,
+  diagram,
+  missing,
+  initialMode = "side",
+}: {
+  model: string;
+  diagram: string;
+  missing: Record<Side, boolean>;
+  initialMode?: Mode;
+}) {
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [opacity, setOpacity] = useState(50);
+  const url = (s: Side) =>
+    `/api/models/${encodeURIComponent(model)}/review/diagrams/${encodeURIComponent(diagram)}/svg?side=${s}`;
+  const pane = (s: Side) => <SvgSide url={url(s)} side={s} missing={missing[s]} />;
+  return (
+    <div className="rv-ba-wrap rv-svg-wrap">
+      <div className="rv-ba-tools">
+        <span className="seg">
+          {(
+            [
+              ["side", "Side by side"],
+              ["overlay", "Overlay"],
+            ] as const
+          ).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              className={mode === m ? "on" : undefined}
+              onClick={() => setMode(m)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+        {mode === "overlay" && (
+          <label className="rv-opacity">
+            Before
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={opacity}
+              aria-label="After opacity"
+              onChange={(e) => setOpacity(Number(e.target.value))}
+            />
+            After
+          </label>
+        )}
+        <span className="rv-legend muted">server-drawn: changes are not marked</span>
+      </div>
+      <BeforeAfterLayout
+        mode={mode}
+        opacity={opacity}
+        before={pane("before")}
+        after={pane("after")}
+      />
+    </div>
+  );
+}
+
 /**
  * Diagram `diagram` before the session and after it, with the marks of change `change` only (a serial) or of
  * every change (null). The two sides pan and zoom together.
@@ -208,9 +293,11 @@ export function BeforeAfter({ diagram, change }: { diagram: string; change: numb
   const view = after.data.view ?? before.data.view;
   if (view && !view.editable) {
     return (
-      <div className="muted">
-        This diagram is drawn by the server only; its before and after are not shown here.
-      </div>
+      <ServerSvgBeforeAfter
+        model={model as string}
+        diagram={diagram}
+        missing={{ before: before.data.view === null, after: after.data.view === null }}
+      />
     );
   }
   const canvas = (s: Side, d: ReviewDiagram) => (

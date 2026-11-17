@@ -12,10 +12,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from eacore.records import Key, Record, Ref
 from eacore.tablemap import EA_TABLEMAP
+from eaedit.diagrams.render import render_working
 from eaedit.errors import NotFoundError
 from eaedit.mcp.workspace import Workspace
 from eaedit.ops.diagrams import shown_element
@@ -50,6 +51,8 @@ _KIND = {
 #: ``(_MARKS, guid)``.
 _DERIVED = "review"
 _MARKS = "review-marks"
+#: A diagram's server SVG sits under ``f"{_SVG}:{side}:{guid}"``.
+_SVG = "review-svg"
 
 #: ``session -> before session``: a read-only session (policy "off", never run on) over ``session.original``.
 _BEFORE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -476,5 +479,35 @@ def review_diagram(
         if only is not None:
             marks = ReviewMarks(**{k: [g for g in v if g in only] for k, v in marks.model_dump().items()})
         return ReviewDiagram(view=old.view if side == "before" else new.view, marks=marks)
+
+    return with_workspace(request, model, run, write=False)
+
+
+@router.get(
+    "/review/diagrams/{guid}/svg",
+    responses={
+        200: {"content": {"image/svg+xml": {}}},
+        404: {"description": "the diagram is not on that side"},
+    },
+)
+def review_diagram_svg(request: Request, model: str, guid: str, side: Literal["before", "after"]) -> Response:
+    """The server's SVG of diagram ``guid`` before the session or as the session has it, for the diagrams the canvas
+    does not draw. 404 when the diagram is not on that side."""
+
+    def run(workspace: Workspace) -> Response:
+        session = workspace.session
+        after = session or workspace.snapshot()
+        chosen = before_of(session) if session is not None and side == "before" else after
+        derived = index_for(after).derived
+        key = f"{_SVG}:{side}:{guid}"
+        svg = derived.get(key)
+        if svg is None:
+            try:
+                svg = render_working(chosen, [guid])[guid].svg
+            except NotFoundError:
+                missing = "Not in the model before the session." if side == "before" else "Deleted by the session."
+                raise HTTPException(404, detail=missing) from None
+            derived[key] = svg
+        return Response(svg, media_type="image/svg+xml")
 
     return with_workspace(request, model, run, write=False)
