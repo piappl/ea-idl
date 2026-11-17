@@ -102,11 +102,14 @@ def lifeline_head_fill(bcol: int, style: NativeDiagramStyleConfig) -> str | None
     return lifeline_fill(bcol, style)
 
 
-def message_texts(name: str | None, pdata2: str | None, styleex: str | None) -> tuple[str, str | None]:
+def message_texts(
+    name: str | None, pdata2: str | None, styleex: str | None, ea_detail_nodes: bool
+) -> tuple[str, str | None]:
     """What the renderer writes at a sequence message, read from its row as the renderer reads it: the text above
-    the arrow (``name(args)``) and the return value below it (None for none or ``void``)."""
+    the arrow (``name(args)``; with ``ea_detail_nodes``, the render style's, always the brackets) and the return
+    value below it (None for none or ``void``)."""
     params = NativeDiagramExtractor._parse_styleex_params(styleex)
-    return message_label(name, params), NativeDiagramExtractor._parse_pdata2_retval(pdata2)
+    return message_label(name, params, ea_detail_nodes), NativeDiagramExtractor._parse_pdata2_retval(pdata2)
 
 
 def note_lines(raw: str | None) -> list[str]:

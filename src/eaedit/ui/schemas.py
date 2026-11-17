@@ -251,8 +251,10 @@ class SequenceMessage(BaseModel):
     #: GUIDs of the elements whose lifelines it goes from and to (the same for a self message).
     source: str
     target: str
-    #: Where it is drawn (px down the diagram). On the model as stored, where the renderer draws it; the messages
-    #: take those places in their order, so a reordered message moves to its new place.
+    #: Where the canvas draws it (px down the diagram). As stored, where the renderer draws it. The canvas assumes,
+    #: until EA's own layout of a reorder is known, that the messages keep the renderer's places in their order, so
+    #: a reordered message moves to its new place (the stored positions do not change; ``DiagramView.notice`` says
+    #: so).
     y: int
     #: Its number on the diagram (``SeqNo``).
     order: int
@@ -276,7 +278,8 @@ class DiagramView(BaseModel):
     messages: list[SequenceMessage] = []
     editable: bool
     #: Something the user should know about how the diagram is shown (its view settings file is unreadable, so the
-    #: defaults apply); None normally.
+    #: defaults apply; a sequence diagram's stored message positions no longer fit its order or lifelines, so the
+    #: Server SVG shows them elsewhere); None normally.
     notice: str | None = None
 
 

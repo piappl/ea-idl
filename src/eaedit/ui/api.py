@@ -44,7 +44,8 @@ def diagram(request: Request, guid: str, model: str) -> DiagramView:
         except Unreadable as exc:
             notes, notice = False, f"view settings ignored: {exc}"
         view = read.diagram(session, guid, notes_on_shapes=notes)
-        return view.model_copy(update={"notice": notice}) if notice else view
+        # the diagram's own notice (a sequence diagram's stored positions lagging) comes after the settings one
+        return view.model_copy(update={"notice": " ".join(filter(None, (notice, view.notice)))}) if notice else view
 
     return with_session(request, model, run)
 

@@ -72,6 +72,9 @@ const SPREAD = 120; // ...packed closer when there are many
 
 type XY = { x: number; y: number };
 
+/** The messages' layer (see `.dg-messages`); a sequence diagram's notes go above it. */
+const MESSAGES_Z = 100000;
+
 /** Room the right-click menu needs (see `.dg-menu`). */
 const MENU_W = 200;
 const MENU_H = 72;
@@ -93,8 +96,10 @@ export function build(
   dragged: { guid: string; y: number } | null = null,
 ) {
   const maxZ = Math.max(0, ...view.objects.map((o) => o.z));
-  // a sequence diagram draws its fragments under everything, as the renderer does
-  const layer = (o: (typeof view.objects)[number]) => (o.shape === "fragment" ? -(maxZ + 1) : 0);
+  // a sequence diagram draws its fragments under everything and its notes over its messages, as the renderer does
+  const sequence = view.messages.length > 0;
+  const layer = (o: (typeof view.objects)[number]) =>
+    o.shape === "fragment" ? -(maxZ + 1) : sequence && o.shape === "note" ? MESSAGES_Z : 0;
   const rects = new Map<string, Rect>();
   const nodes: ObjectNode[] = view.objects.map((obj, i) => {
     let id = obj.element ?? `dangling:${i}`;
@@ -658,6 +663,8 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       if (d && p) setMsgDrag({ ...d, at: p.y });
     };
     const up = () => {
+      // released: the message stays where it was dropped, whatever the pointer does until the server answers
+      window.removeEventListener("pointermove", move);
       const d = msgDragRef.current;
       if (!d) return;
       const y = d.y + d.at - d.from;

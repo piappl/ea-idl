@@ -274,6 +274,46 @@ def _checked(session, body: OpRequest) -> dict:
     return _typed(session, body.op, body.args)
 
 
+#: Why the browser may not put an element on a sequence diagram: it would be a new lifeline, and EA's ground truth for
+#: one is not in yet. eaedit's own ``place`` is unchanged (the SVG import and agents place lifelines with it).
+SEQUENCE_PLACE = "placing elements on a sequence diagram waits for EA's ground truth (lifelines are not created yet)"
+
+
+def _placements(op: str | None, args: dict):
+    """The ``place`` and ``create_and_place`` steps of an operation (a ``batch``'s, at any depth), with their args."""
+    if op == "batch":
+        for step in args.get("ops") or []:
+            if isinstance(step, dict) and isinstance(step.get("args"), dict):
+                yield from _placements(step.get("op"), step["args"])
+    elif op in ("place", "create_and_place"):
+        yield op, args
+
+
+def _kind(session, name, kinds: tuple[str, ...]):
+    """The record ``name`` finds, or None: an op that names nothing refuses it itself, with eaedit's message."""
+    if not isinstance(name, str):
+        return None
+    try:
+        return session.working.resolve(session.find(name, kinds=kinds))
+    except EaeditError:
+        return None
+
+
+def _refuse_sequence_place(session, op: str, args: dict) -> None:
+    """A 400 when the browser would put anything but a note on a sequence diagram (see ``SEQUENCE_PLACE``)."""
+    for name, step in _placements(op, args):
+        diagram = _kind(session, step.get("diagram"), ("diagram",))
+        if diagram is None or diagram.values.get("attr_diagram_type") != "Sequence":
+            continue
+        if name == "place":
+            element = _kind(session, step.get("element"), ("element",))
+            kind = element.values.get("attr_object_type") if element is not None else None
+        else:
+            kind = step.get("type")
+        if kind != "Note":
+            raise Refused(SEQUENCE_PLACE)
+
+
 #: The tables of the model items the browser shows, by GUID.
 _ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
 
@@ -299,6 +339,7 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
     def run(workspace: Workspace) -> OpOutcome:
         session = _session(workspace)
         args = _checked(session, body)
+        _refuse_sequence_place(session, body.op, args)
         # before the op: what it deletes (and the element showing it) resolves only now
         named = changes.with_neighbours(session, changes.arg_guids(session, args))
         logged_before = len(session.log)
@@ -329,6 +370,7 @@ def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
     def run(workspace: Workspace) -> OpPreview:
         session = _session(workspace)
         args = _checked(session, body)
+        _refuse_sequence_place(session, body.op, args)
         named = changes.with_neighbours(session, changes.arg_guids(session, args))
 
         def observe(s, result) -> tuple[list[str], list[str]]:

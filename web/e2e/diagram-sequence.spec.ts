@@ -212,3 +212,57 @@ test("a lifeline moves with set_bounds by its head; its messages follow it", asy
   );
   expect(before).toBe("M 136,174 L 398,174");
 });
+
+test("a released message stays where it was dropped while the server answers; the reorder says the SVG lags", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  // the answer to the reorder comes late
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route("**/ops?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.route("**/ops", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const hit = message(page, MSG_3).locator(".dg-message-hit");
+  await dragBy(page, hit, 0, 230 - 374);
+  const dropped = Number(await message(page, MSG_3).getAttribute("data-y"));
+  // the pointer moves on after the release: the message does not follow it
+  const k = await zoom(page);
+  await page.mouse.move(400, 400 + 80 * k);
+  await page.mouse.move(400, 420 + 80 * k);
+  await expect(message(page, MSG_3)).toHaveAttribute("data-y", String(dropped));
+  release();
+  await expect.poll(() => changes(request)).toEqual(["set_message_order"]);
+  // the stored positions were not rewritten (EA parity): the view says the Server SVG shows the old ones
+  await expect(page.locator(".dg-notice")).toContainText("Server SVG");
+});
+
+test("an element dropped from the tree onto a sequence diagram is refused", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  await expand(page, "core");
+  await expand(page, "data");
+  const store = page
+    .getByRole("treeitem")
+    .filter({ has: page.locator(".label", { hasText: /^Store$/ }) })
+    .first();
+  // onto empty canvas at the top right (the toolbox is at the top left)
+  const pane = page.locator(".dg-canvas .react-flow__pane");
+  const box = await pane.boundingBox();
+  if (!box) throw new Error("pane not visible");
+  await store.dragTo(pane, { targetPosition: { x: box.width - 40, y: 30 } });
+  await expect(page.locator(".bar.bottom .notice")).toContainText(
+    "placing elements on a sequence diagram waits for EA's ground truth",
+  );
+  expect(await changes(request)).toEqual([]);
+});

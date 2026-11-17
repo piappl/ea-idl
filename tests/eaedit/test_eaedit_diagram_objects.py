@@ -413,8 +413,10 @@ def test_shift_diagram_is_one_undo_and_refuses_what_it_cannot_do(nafv4_path, qea
         session.shift_diagram(MESSAGE_DIAGRAM, dx=-4, dy=0)
     with pytest.raises(InvalidOperationError, match="whole numbers"):
         session.shift_diagram(MESSAGE_DIAGRAM, dx=1.5, dy=0)
-    with pytest.raises(InvalidOperationError, match="sequence diagram"):
+    # said for the user dropping a shape past the corner, who never asked for a shift
+    with pytest.raises(InvalidOperationError, match="no room .* sequence diagram.*: drop .* inside") as refused:
         session.shift_diagram(P6, dx=8, dy=8)
+    assert "shift" not in str(refused.value)
 
 
 def test_moves_of_one_shape_in_a_row_are_one_change(nafv4_path, qea_copy):

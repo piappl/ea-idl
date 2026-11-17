@@ -102,3 +102,56 @@ def test_message_order_from_the_api_and_its_review(client):
     assert [m["guid"] for m in after["view"]["messages"]] == [MSG_2, MSG_1, MSG_3]
     before = client.get(f"{API}/review/diagrams/{D_P6}", params={"side": "before"}).json()
     assert [m["guid"] for m in before["view"]["messages"]] == [MSG_1, MSG_2, MSG_3]
+
+
+def test_p6_as_stored_has_no_notice(s):
+    assert diagram(s, D_P6).notice is None
+
+
+def test_a_reorder_says_the_stored_positions_lag(s):
+    """set_message_order writes SeqNo only (EA parity): the Server SVG keeps the stored positions, and the view says
+    so."""
+    s.run("set_message_order", diagram=D_P6, connectors=[MSG_3])
+    notice = diagram(s, D_P6).notice
+    assert notice and "Server SVG" in notice and "not known yet" in notice
+    s.run("set_message_order", diagram=D_P6, connectors=[MSG_1, MSG_2, MSG_3])
+    assert diagram(s, D_P6).notice is None
+
+
+def test_a_lifeline_moved_off_its_messages_says_so_too(s):
+    s.run("set_bounds", diagram=D_P6, element=ASSET1, rect=[131, 50, 221, 405])
+    assert "Server SVG" in (diagram(s, D_P6).notice or "")
+
+
+def test_a_lifeline_moved_only_down_keeps_its_messages_in_place(s):
+    s.run("set_bounds", diagram=D_P6, element=ASSET1, rect=[91, 54, 181, 409])
+    assert diagram(s, D_P6).notice is None
+
+
+def test_the_notice_comes_with_the_view_settings_notice(client):
+    view = client.get(f"{API}/diagrams/{D_P6}").json()
+    assert view["notice"] is None
+
+
+def _post_op(client, op, **args):
+    return client.post(f"{API}/ops", json={"op": op, "args": args})
+
+
+def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
+    """No EA ground truth for making lifelines yet: the browser's place (a tree drop) is refused on a sequence
+    diagram, alone or in a batch; eaedit's own place is unchanged (the SVG import and agents use it)."""
+    r = client.post(f"{API}/session", json={"focus": [], "policy": "off"})
+    assert r.status_code == 200, r.text
+    store = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"
+    for op, args in (
+        ("place", {"diagram": D_P6, "element": store, "at": [600, 60]}),
+        ("batch", {"ops": [{"op": "place", "args": {"diagram": D_P6, "element": store, "at": [600, 60]}}]}),
+        ("create_and_place", {"diagram": D_P6, "package": "Model::p6", "type": "Class", "at": [600, 60]}),
+    ):
+        r = _post_op(client, op, **args)
+        assert r.status_code == 400, (op, r.text)
+        assert "placing elements on a sequence diagram waits for EA's ground truth" in r.json()["detail"], op
+    assert client.get(f"{API}/changes").json() == []
+    # a note still goes on it
+    r = _post_op(client, "add_note", diagram=D_P6, text="hello", at=[600, 200])
+    assert r.status_code == 200, r.text

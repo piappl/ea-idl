@@ -915,13 +915,40 @@ def message_kind(call_type: str | None) -> str:
 #: Down from the last message, where one past the renderer's places goes (a message EA has not laid out).
 _MESSAGE_STEP = 40
 
+#: How far (px) a message's stored end may be from its lifeline's centre and still be on it (EA stores them 5 px in).
+_ON_LIFELINE = 10
 
-def _sequence_messages(session, record: Record) -> list[SequenceMessage]:
-    """The messages of sequence diagram ``record`` in their order (``SeqNo``).
+#: What the view says when the stored message positions (which the Server SVG draws) no longer fit the canvas.
+POSITIONS_LAG = (
+    "Messages are drawn in their order between their lifelines; their stored positions are kept as they were (EA's "
+    "own layout after a reorder or a moved lifeline is not known yet), so the Server SVG still shows the old ones."
+)
 
-    The renderer draws each at its stored ``PtStartY``, which ``set_message_order`` does not rewrite. So the
-    messages take the renderer's places top to bottom in their order: as stored, each is where the renderer draws
-    it; reordered, each moves to its new place (EA lays a diagram out again by the order)."""
+
+def _positions_lag(rows: list[Record], centres: dict[Ref, float]) -> bool:
+    """Whether the messages' stored positions (``rows`` in their order) no longer fit the diagram as the canvas
+    draws it: one has none, they do not go down in the order, or an end is off its lifeline's centre."""
+    ys = [-_int(c, "attr_ptstarty") for c in rows]
+    if any(y <= 0 for y in ys) or any(a >= b for a, b in zip(ys, ys[1:])):
+        return True
+    for c in rows:
+        for end, x in (("attr_start_object_id", "attr_ptstartx"), ("attr_end_object_id", "attr_ptendx")):
+            centre = centres.get(c.values.get(end))
+            if centre is not None and abs(_int(c, x) - centre) > _ON_LIFELINE:
+                return True
+    return False
+
+
+def _sequence_messages(
+    session, record: Record, centres: dict[Ref, float], style
+) -> tuple[list[SequenceMessage], str | None]:
+    """The messages of sequence diagram ``record`` in their order (``SeqNo``), and the view's notice when their stored
+    positions lag behind (``POSITIONS_LAG``); ``centres``: each lifeline's centre x by its element.
+
+    The renderer draws each message at its stored ``PtStartY``, which ``set_message_order`` (SeqNo only, as EA was
+    seen writing) does not rewrite. The canvas assumes, pending EA's ground truth, that the messages keep the
+    renderer's places top to bottom in their order: as stored, each is where the renderer draws it; reordered, they
+    take those places in the new order. What EA itself does on a reorder has not been observed."""
     this = Ref("t_diagram", record.key)
     rows = [
         c
@@ -933,7 +960,9 @@ def _sequence_messages(session, record: Record) -> list[SequenceMessage]:
     messages: list[SequenceMessage] = []
     for i, c in enumerate(rows):
         v = c.values
-        label, returns = message_texts(v.get("attr_name"), v.get("attr_pdata2"), v.get("attr_styleex"))
+        label, returns = message_texts(
+            v.get("attr_name"), v.get("attr_pdata2"), v.get("attr_styleex"), style.ea_detail_nodes
+        )
         y = places[i] if i < len(places) else (messages[-1].y if messages else 0) + _MESSAGE_STEP
         messages.append(
             SequenceMessage(
@@ -948,7 +977,7 @@ def _sequence_messages(session, record: Record) -> list[SequenceMessage]:
                 kind=message_kind(v.get("attr_pdata1")),
             )
         )
-    return messages
+    return messages, POSITIONS_LAG if _positions_lag(rows, centres) else None
 
 
 def _box_text(kind: str, note: str | None) -> str:
@@ -1027,6 +1056,13 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
             )
         )
     kind = record.values.get("attr_diagram_type") or ""
+    messages, notice = [], None
+    if kind == "Sequence":
+        centres: dict[Ref, float] = {}
+        for r in rows:  # an element placed twice: its first placement, as the canvas draws its lines
+            left, _, right, _ = from_ea(r.values)
+            centres.setdefault(r.values.get("attr_object_id"), (left + right) / 2)
+        messages, notice = _sequence_messages(session, record, centres, style)
     return DiagramView(
         guid=guid_of(record),
         name=record.values.get("attr_name"),
@@ -1037,7 +1073,8 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
-        messages=_sequence_messages(session, record) if kind == "Sequence" else [],
+        messages=messages,
+        notice=notice,
         editable=_editable(record),
     )
 

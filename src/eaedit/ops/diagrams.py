@@ -484,8 +484,10 @@ def shift_diagram(session, diagram: str, dx: int = 0, dy: int = 0) -> str:
             raise InvalidOperationError(f"{name} must not be negative: a diagram starts at its top-left corner")
     record = _diagram(session, diagram)
     if record.values.get("attr_diagram_type") == "Sequence":
+        # said for whoever dropped a shape past the corner (the browser's "make room"), not for a shift alone
         raise InvalidOperationError(
-            "a sequence diagram cannot be shifted: its messages' positions are on the connectors"
+            "no room can be made above or left of a sequence diagram (its messages' positions are stored on the "
+            "messages): drop the shape inside the diagram"
         )
     this = Ref("t_diagram", record.key)
     for obj in diagram_objects(session, this):

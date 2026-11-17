@@ -766,8 +766,12 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 - Double-click a diagram in the tree, or click it in the list, to open it. Every diagram is drawn on a canvas. On a
   sequence diagram, parts, classes, actors and objects are lifelines (a head, then a dashed line to the bottom of the
   placement), combined fragments are frames with their operator and name in a tab (behind the lifelines), and the
-  messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them; as
-  stored, each is where the renderer draws it, and reordered messages take those places in their new order. Classes, interfaces, enumerations, data types
+  messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them. The
+  canvas lays them out in their order using the renderer's positions: as stored, each is where the renderer draws
+  it, and reordered messages take those places in their new order. That layout is the canvas's assumption, not what
+  EA does (EA's own layout after a reorder or a moved lifeline has not been observed yet). `set_message_order` writes
+  `SeqNo` only, so when the stored positions no longer fit the order or the lifelines the diagram shows a notice:
+  the Server SVG still draws the old positions. Classes, interfaces, enumerations, data types
   and primitive types are class boxes, and so are requirements, which the renderer draws like a class (no keyword;
   their notes compartment when shown). Notes are notes, and any other kind (part, state, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
   type without an end marker of its own is a plain line; every line's tooltip names its type. "Server SVG" in the
@@ -777,8 +781,10 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
   drawn on the canvas are edited there (see Diagram editing below). On a sequence diagram, a message dragged up or
   down and dropped between two others runs one `set_message_order`; it has no "Hide" (it is not shown through a
-  link row), only "Delete from model…". The toolbox offers the Note only: making lifelines and messages waits for
-  EA ground truth.
+  link row), only "Delete from model…". The toolbox offers the Note only, and the browser refuses to place an
+  element there (a tree drop): making lifelines and messages waits for EA ground truth. eaedit's own `place` still
+  puts lifelines on a sequence diagram (the SVG import and agents use it). There is no room to make above or left
+  of a sequence diagram: a shape dropped past its corner is refused.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 - An element's properties list its connectors right under its attributes. The Connectors list names the class at
