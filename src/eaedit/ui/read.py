@@ -470,6 +470,102 @@ def _feature_ends(session, conn: Record) -> dict[str, Record]:
     return ends
 
 
+def _shown_on(session) -> dict[Key, list[Ref]]:
+    """Diagrams by the key of each element they show, in table order; computed once per model version."""
+    index = index_for(session)
+    shown = index.derived.get("shown_on")
+    if shown is None:
+        shown = {}
+        for diagram, rows in index.objects_by_diagram.items():
+            for row in rows:
+                element = row.values.get("attr_object_id")
+                if isinstance(element, Ref) and diagram not in shown.setdefault(element.key, []):
+                    shown[element.key].append(diagram)
+        index.derived["shown_on"] = shown
+    return shown  # type: ignore[return-value]
+
+
+def _diagram_refs(session, diagrams: list[Ref]) -> list[ItemRef]:
+    rs = session.working
+    refs = []
+    for ref in diagrams:
+        record = rs.resolve(ref)
+        if record is None:
+            continue
+        package = record.values.get("attr_package_id")
+        refs.append(
+            ItemRef(
+                guid=guid_of(record),
+                name=record.values.get("attr_name"),
+                icon="diagram",
+                package=qualified_name(rs, package) if isinstance(package, Ref) and rs.resolve(package) else None,
+            )
+        )
+    return sorted(refs, key=lambda r: ((r.package or "").lower(), (r.name or "").lower()))
+
+
+def _diagrams_showing(session, record: Record) -> list[ItemRef]:
+    """``Details.diagrams``: the diagrams that show ``record``."""
+    shown = _shown_on(session)
+    values = record.values
+    if record.table == "t_attribute":
+        owner = values.get("attr_object_id")
+        return _diagram_refs(session, shown.get(owner.key, []) if isinstance(owner, Ref) else [])
+    if record.table == "t_connector":
+        if values.get("attr_connector_type") == "Sequence":
+            diagram = values.get("attr_diagramid")
+            return _diagram_refs(session, [diagram] if isinstance(diagram, Ref) else [])
+        start, end = values.get("attr_start_object_id"), values.get("attr_end_object_id")
+        if not isinstance(start, Ref) or not isinstance(end, Ref):
+            return []
+        ends = set(shown.get(end.key, []))
+        links = index_for(session).links_by_diagram
+        both = [
+            d
+            for d in shown.get(start.key, [])
+            if d in ends
+            and not any(
+                link.values.get("attr_connectorid") == Ref("t_connector", record.key) and link.values.get("attr_hidden")
+                for link in links.get(d, [])
+            )
+        ]
+        return _diagram_refs(session, both)
+    if record.table == "t_object":
+        return _diagram_refs(session, shown.get(record.key, []))
+    return []
+
+
+_TREE_PARENT = {
+    "t_attribute": "attr_object_id",
+    "t_diagram": "attr_package_id",
+    "t_package": "attr_parent_id",
+}
+
+
+def _tree_path(session, record: Record) -> list[str]:
+    """``Details.path``: the GUIDs of the tree nodes above ``record``, root first, as ``children`` lists them."""
+    rs = session.working
+    path: list[str] = []
+    seen: set[Key] = set()
+    current = record
+    while current.key not in seen:
+        seen.add(current.key)
+        values = current.values
+        if current.table == "t_object":
+            nested = values.get("attr_parentid")
+            parent = nested if isinstance(nested, Ref) and nested.table == "t_object" else values.get("attr_package_id")
+        elif current.table in _TREE_PARENT:
+            parent = values.get(_TREE_PARENT[current.table])
+        else:
+            return []
+        above = rs.resolve(parent) if isinstance(parent, Ref) else None
+        if above is None:
+            break
+        path.append(guid_of(above))
+        current = above
+    return path[::-1]
+
+
 def _add_edit_refs(session, record: Record, result: Details) -> None:
     """``refs``, ``used_by`` and ``related``: what the properties pane needs to edit and navigate."""
     refs: dict[str, str | None] = {"package": _package_guid(session, record)}
@@ -493,6 +589,8 @@ def _add_edit_refs(session, record: Record, result: Details) -> None:
         result.used_by = _used_by(session, record)
         result.related = _related(session, record)
     result.refs = {k: v for k, v in refs.items() if v}
+    result.diagrams = _diagrams_showing(session, record)
+    result.path = _tree_path(session, record)
 
 
 def _details(session, guid: str, record: Record) -> Details:

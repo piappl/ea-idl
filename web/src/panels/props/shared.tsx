@@ -3,7 +3,7 @@ import type { Details } from "../../api/client";
 import { deleteFromModel } from "../../diagram/edit";
 import { toggleSeparate, useViewSettings } from "../../diagram/viewSettings";
 import { useUi } from "../../state";
-import { Confirm, FieldError, useAction } from "../fields";
+import { Confirm, Field, FieldError, useAction } from "../fields";
 
 export type Attr = Details["attributes"][number];
 export type Run = (op: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -44,9 +44,17 @@ export function ItemLink({
   children: ReactNode;
 }) {
   const select = useUi((s) => s.select);
+  const revealItem = useUi((s) => s.revealItem);
   if (!guid) return <>{children}</>;
   return (
-    <button type="button" className="link" onClick={() => select({ guid, kind })}>
+    <button
+      type="button"
+      className="link"
+      onClick={() => {
+        select({ guid, kind });
+        revealItem(guid);
+      }}
+    >
       {children}
     </button>
   );
@@ -67,6 +75,7 @@ function ConnectorRowEnd({
   self: string;
 }) {
   const select = useUi((s) => s.select);
+  const revealItem = useUi((s) => s.revealItem);
   const label = name || "(unnamed)";
   return (
     <>
@@ -77,6 +86,7 @@ function ConnectorRowEnd({
           onClick={(e) => {
             e.stopPropagation();
             select({ guid, kind: "element" });
+            revealItem(guid);
           }}
         >
           {label}
@@ -141,6 +151,34 @@ export function Connectors({ rows, self }: { rows: Details["connectors"]; self: 
         </tbody>
       </table>
     </>
+  );
+}
+
+/** The diagrams showing the item (``Details.diagrams``), each opening its diagram; "none" when no diagram does. */
+export function ShownOn({ d }: { d: Details }) {
+  const openDiagram = useUi((s) => s.openDiagram);
+  return (
+    <Field label="Diagrams">
+      <span className="shown-on">
+        {d.diagrams.length === 0 ? (
+          <span className="muted">on no diagram</span>
+        ) : (
+          d.diagrams.map((g, i) => (
+            <span key={g.guid}>
+              {i > 0 && ", "}
+              <button
+                type="button"
+                className="link"
+                title={`Open ${g.package ? `${g.package}::` : ""}${g.name ?? ""}`}
+                onClick={() => openDiagram(g.guid)}
+              >
+                {g.name || "(unnamed)"}
+              </button>
+            </span>
+          ))
+        )}
+      </span>
+    </Field>
   );
 }
 

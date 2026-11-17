@@ -503,6 +503,14 @@
             "title": "Connectors",
             "type": "array"
           },
+          "diagrams": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ItemRef"
+            },
+            "title": "Diagrams",
+            "type": "array"
+          },
           "fields": {
             "additionalProperties": true,
             "title": "Fields",
@@ -621,6 +629,14 @@
               }
             ],
             "title": "Package"
+          },
+          "path": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
           },
           "qualified_name": {
             "title": "Qualified Name",

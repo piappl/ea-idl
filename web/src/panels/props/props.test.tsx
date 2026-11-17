@@ -5,7 +5,7 @@ import { deleteChoices } from "./Attribute";
 import { untouched } from "./AttributeGrid";
 import { ConnectorEnd } from "./Connector";
 import { kindChange } from "./Element";
-import { Connectors } from "./shared";
+import { Connectors, ShownOn } from "./shared";
 
 const details = (extra: Partial<Details>): Details => ({
   guid: "{X}",
@@ -30,6 +30,8 @@ const details = (extra: Partial<Details>): Details => ({
   related: [],
   kind_options: [],
   idl_kind: null,
+  diagrams: [],
+  path: [],
   ...extra,
 });
 
@@ -155,5 +157,35 @@ describe("connector list", () => {
     expect(
       renderToStaticMarkup(<Connectors rows={[row({ name: "owns" })]} self="{IoN}" />),
     ).toContain(">Name</th>");
+  });
+});
+
+describe("shown on", () => {
+  it("lists the diagrams showing the item, or says there are none", () => {
+    const on = renderToStaticMarkup(
+      <ShownOn
+        d={details({
+          diagrams: [
+            {
+              guid: "{D1}",
+              name: "identifier",
+              icon: "diagram",
+              package: "M::data",
+              connectors: 0,
+            },
+            {
+              guid: "{D2}",
+              name: "message",
+              icon: "diagram",
+              package: "M::message",
+              connectors: 0,
+            },
+          ],
+        })}
+      />,
+    );
+    expect(on.replace(/<[^>]+>/g, "")).toContain("identifier, message");
+    expect(on.match(/<button/g)).toHaveLength(2);
+    expect(renderToStaticMarkup(<ShownOn d={details({})} />)).toContain("on no diagram");
   });
 });

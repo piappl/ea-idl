@@ -120,6 +120,12 @@ class Details(BaseModel):
     used_by: list[ItemRef] = []
     #: Elements at the other end of this element's connectors, with how many connectors join them.
     related: list[ItemRef] = []
+    #: The diagrams showing it, by package then name: an element's own placements, an attribute's owner's, a
+    #: connector's (both ends shown and the link not hidden; a sequence message, its own diagram).
+    diagrams: list[ItemRef] = []
+    #: The model tree's nodes from a root down to its parent (GUIDs), to expand the tree to it; empty for a root
+    #: package and for a connector, which the tree does not list.
+    path: list[str] = []
     #: The IDL kinds an element can take, when the IDL layer applies to it (an eaidl config is attached, or the
     #: element already has an IDL kind stereotype); empty otherwise.
     kind_options: list[KindOption] = []

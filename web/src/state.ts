@@ -53,6 +53,9 @@ type Ui = {
   reviewActive: boolean;
   /** GUIDs of the items the change picked on the review screen is about: ringed on the open diagrams. */
   reviewRing: string[];
+  /** An item the tree should expand to and scroll to (a link in the properties was followed); null when none. */
+  reveal: string | null;
+  revealItem: (guid: string | null) => void;
   setAuthor: (author: boolean) => void;
   setStale: (stale: boolean) => void;
   setNotice: (notice: string | null) => void;
@@ -87,6 +90,8 @@ export const useUi = create<Ui>((set) => ({
   reviewOpen: false,
   reviewActive: false,
   reviewRing: [],
+  reveal: null,
+  revealItem: (reveal) => set({ reveal }),
   setAuthor: (author) => set({ author }),
   setStale: (stale) => set({ stale }),
   setNotice: (notice) => set({ notice }),
@@ -105,6 +110,7 @@ export const useUi = create<Ui>((set) => ({
             editedTexts: [],
             stale: false,
             reviewRing: [],
+            reveal: null,
           },
     ),
   select: (selection) => set({ selection }),

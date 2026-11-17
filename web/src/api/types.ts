@@ -713,6 +713,11 @@ export interface components {
              * @default []
              */
             connectors: components["schemas"]["ConnectorRef"][];
+            /**
+             * Diagrams
+             * @default []
+             */
+            diagrams: components["schemas"]["ItemRef"][];
             /** Fields */
             fields: {
                 [key: string]: unknown;
@@ -752,6 +757,11 @@ export interface components {
             notes: string | null;
             /** Package */
             package: string | null;
+            /**
+             * Path
+             * @default []
+             */
+            path: string[];
             /** Qualified Name */
             qualified_name: string;
             /**

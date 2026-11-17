@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, getDiagram, getTree, type TreeNode } from "../api/client";
+import { errorMessage, getDiagram, getItem, getTree, type TreeNode } from "../api/client";
 import { ELEMENT_DRAG } from "../diagram/connect";
 import { useUi } from "../state";
 import { KindIcon } from "./KindIcon";
@@ -33,6 +33,12 @@ function useChildren(model: string, parent: string | undefined, enabled: boolean
     queryFn: ({ signal }) => getTree(model, parent, signal),
     enabled,
   });
+}
+
+/** ``expanded`` with every node of ``path`` added (the same set when nothing is new). */
+export function withPath(expanded: Set<string>, path: string[]): Set<string> {
+  if (path.every((g) => expanded.has(g))) return expanded;
+  return new Set([...expanded, ...path]);
 }
 
 /** Whether the node or any already loaded descendant matches the filter. */
@@ -206,6 +212,38 @@ export function Tree() {
     setFocusGuid(null);
   }, [model]);
   const roots = useChildren(model ?? "", undefined, model !== null);
+
+  // A link followed in the properties: expand the tree down to the item, then scroll its row into view.
+  const reveal = useUi((s) => s.reveal);
+  const revealItem = useUi((s) => s.revealItem);
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (reveal === null || model === null) return;
+    revealItem(null);
+    void queryClient
+      .fetchQuery({
+        queryKey: ["item", model, reveal],
+        queryFn: ({ signal }) => getItem(model, reveal, signal),
+      })
+      .then((d) => {
+        if (d.path.length === 0 && d.kind === "connector") return;
+        setFilter("");
+        setExpanded((prev) => withPath(prev, d.path));
+        setScrollTo(d.guid);
+      })
+      .catch(() => {});
+  }, [reveal, model, queryClient, revealItem]);
+  // the row appears once its parents' children load; scroll then
+  useEffect(() => {
+    if (scrollTo === null) return;
+    const row = treeRef.current?.querySelector<HTMLElement>(
+      `[role="treeitem"][data-guid="${CSS.escape(scrollTo)}"]`,
+    );
+    if (row) {
+      row.scrollIntoView({ block: "nearest" });
+      setScrollTo(null);
+    }
+  });
   const diagram = useQuery({
     queryKey: ["diagram", model, active],
     queryFn: ({ signal }) => getDiagram(model as string, active as string, signal),

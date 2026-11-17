@@ -20,6 +20,7 @@ import {
   lastName,
   type Run,
   SeparateToggle,
+  ShownOn,
   text,
 } from "./shared";
 
@@ -122,6 +123,7 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
       <Field label="Target">
         <ConnectorEnd d={d} end="target" />
       </Field>
+      <ShownOn d={d} />
       <Field label="Target role">
         <TextField label="Target role" value={text(f.target_role)} save={update("target_role")} />
       </Field>

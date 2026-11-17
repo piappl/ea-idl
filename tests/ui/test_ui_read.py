@@ -100,6 +100,52 @@ def test_connector_rows_name_both_ends(s):
     assert (back.source_name, back.target_name, back.target_role) == ("IdentifierOrName", "Name", "name")
 
 
+def test_details_list_the_diagrams_showing_an_item(s):
+    """An element, its attributes and its connectors list the diagrams that show them, to find them from anywhere."""
+    owner = details(s, _g(s, "Model::core::data::IdentifierOrName"))
+    names = [d.name for d in owner.diagrams]
+    assert "identifier" in names and all(d.icon == "diagram" and d.package for d in owner.diagrams)
+    order = [((d.package or "").lower(), (d.name or "").lower()) for d in owner.diagrams]
+    assert order == sorted(order)
+    assert details(s, owner.attributes[0].guid).diagrams == owner.diagrams
+    conn = next(c for c in owner.connectors if c.target_role == "name")
+    shown = details(s, conn.guid).diagrams
+    assert shown and {d.guid for d in shown} <= {d.guid for d in owner.diagrams}
+    # hidden on a diagram: not listed for it
+    diagram = shown[0].guid
+    s.run("hide_connector", diagram=diagram, connector=conn.guid)
+    assert diagram not in {d.guid for d in details(s, conn.guid).diagrams}
+    # an element on no diagram lists none
+    lone = s.run("create_element", package="Model::core::data", name="Lone", type="Class").guid
+    assert details(s, lone).diagrams == []
+
+
+def test_details_tree_path_matches_the_tree(s):
+    """``path``: the tree nodes from a root down to the item's parent, so the tree can expand to show it."""
+
+    def walk(path: list[str]) -> list[str]:
+        """Each GUID of the path is a child the tree lists under the one before (the first, a root)."""
+        parent = None
+        for guid in path:
+            assert guid in {n.guid for n in children(s, parent)}, guid
+            parent = guid
+        return [n.guid for n in children(s, parent)]
+
+    data = guid_of(s.working.resolve(s.find("Model::core::data", kinds=("package",))))
+    owner = details(s, _g(s, "Model::core::data::IdentifierOrName"))
+    assert owner.path[-1] == data and owner.guid in walk(owner.path)
+    attr = details(s, owner.attributes[0].guid)
+    assert attr.path == [*owner.path, owner.guid] and attr.guid in walk(attr.path)
+    package = details(s, data)
+    assert package.path == owner.path[:-1] and data in walk(package.path)
+    root = package.path[0]
+    assert details(s, root).path == []
+    shown = owner.diagrams[0].guid
+    assert shown in walk(details(s, shown).path)
+    conn = details(s, owner.connectors[0].guid)
+    assert conn.path == []
+
+
 def test_enumeration_shows_literals_only(s):
     en = s.run("create_element", package="Model::core::data", name="ColourEnum", type="Enumeration").guid
     for name in ("RED", "GREEN", "BLUE"):

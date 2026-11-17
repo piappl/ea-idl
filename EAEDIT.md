@@ -757,8 +757,14 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   drawn on the canvas are edited there (see Diagram editing below); the server-rendered SVG ones are read-only.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
-- An element's Connectors list names the class at each end of every connector, with its role and multiplicity; the
-  other class is a link, and a row opens the connector.
+- An element's properties list its connectors right under its attributes. The Connectors list names the class at
+  each end of every connector, with its role and multiplicity; the other class is a link, and a row opens the
+  connector.
+- **Diagrams** (element, attribute and connector properties) lists the diagrams that show the item, by package then
+  name: an attribute's are its owner's, a connector's those showing both ends where it is not hidden. Click one to
+  open it. "on no diagram" when none does.
+- Following a link in the properties (a package, an owner, a related class) selects that item and expands the tree
+  down to it, scrolling its row into view.
 - The top bar's theme switch cycles Auto (follows the system's light or dark setting), Light and Dark; the browser
   remembers the choice.
 - A connector's Source and Target name the element at each end. An Association end linked to one of that element's

@@ -19,7 +19,7 @@ import {
 import { KindIcon } from "../KindIcon";
 import { LinkMarker } from "../LinkMarker";
 import { GeneratedIdl } from "./Idl";
-import { focusOf, ItemLink, lastName, text } from "./shared";
+import { focusOf, ItemLink, lastName, ShownOn, text } from "./shared";
 
 export const TYPES_LIST = "ea-type-options";
 
@@ -194,6 +194,7 @@ export function Attribute({ d }: { d: Details }) {
           {owner}
         </ItemLink>
       </Field>
+      <ShownOn d={d} />
       <Field label="Stereotypes">
         <StereotypeChips target={d.guid} names={d.stereotypes} metaclass="Attribute" run={run} />
       </Field>

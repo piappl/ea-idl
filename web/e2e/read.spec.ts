@@ -236,3 +236,31 @@ test("an element's connectors name the class at each end", async ({ page }) => {
   await table.getByRole("button", { name: "DataMessage" }).click();
   await expect(page.locator(".props .ptitle input[aria-label='Name']")).toHaveValue("DataMessage");
 });
+
+test("a package link expands the tree to it; a Diagrams link opens the diagram", async ({
+  page,
+}) => {
+  await open(page);
+  await expand(page, "core");
+  await expand(page, "data");
+  await page
+    .getByRole("treeitem")
+    .locator(".label", { hasText: /^IdentifierOrName$/ })
+    .first()
+    .click();
+  // collapse the tree above it, then follow the Package link
+  await row(page, "core").locator(".twisty").click();
+  await expect(row(page, "data")).toBeHidden();
+  await page.locator(".props").getByRole("button", { name: "Model::core::data" }).click();
+  await expect(row(page, "data")).toBeVisible();
+  await expect(row(page, "data")).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, "core")).toHaveAttribute("aria-expanded", "true");
+  // the element again, then its diagram from the Diagrams row
+  await page
+    .getByRole("treeitem")
+    .locator(".label", { hasText: /^IdentifierOrName$/ })
+    .first()
+    .click();
+  await page.locator(".props .shown-on").getByRole("button", { name: "identifier" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(5);
+});

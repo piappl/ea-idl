@@ -16,7 +16,7 @@ import {
 import { KindIcon } from "../KindIcon";
 import { AttributeGrid } from "./AttributeGrid";
 import { GeneratedIdl } from "./Idl";
-import { Connectors, DeleteFromModel, focusOf, ItemLink, text } from "./shared";
+import { Connectors, DeleteFromModel, focusOf, ItemLink, ShownOn, text } from "./shared";
 
 /** The one op a kind choice sends: a replace when the element has a kind, else an add; null for no change. */
 export function kindChange(
@@ -135,13 +135,13 @@ export function Element({ d }: { d: Details }) {
           {d.package}
         </ItemLink>
       </Field>
+      <ShownOn d={d} />
       <Field label="Alias">
         <TextField label="Alias" value={text(d.fields.alias)} save={update("alias")} />
       </Field>
       <AttributeGrid d={d} run={run} />
-      <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
+      <Connectors rows={d.connectors} self={d.guid} />
       <RelatedOffDiagram d={d} />
-      <GeneratedIdl guid={d.guid} />
       <Section title="Used by" />
       <div>
         {d.used_by.length === 0 ? (
@@ -157,7 +157,8 @@ export function Element({ d }: { d: Details }) {
           ))
         )}
       </div>
-      <Connectors rows={d.connectors} self={d.guid} />
+      <Tags target={d.guid} tags={d.tags} stereotypes={d.stereotypes} run={run} />
+      <GeneratedIdl guid={d.guid} />
       <DeleteFromModel kind="element" guid={d.guid} what={d.name || "this element"} run={run} />
     </>
   );

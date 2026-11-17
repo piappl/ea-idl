@@ -48,8 +48,9 @@ def _compare_with_oracle(s):
     for table in ("t_package", "t_object", "t_attribute", "t_connector", "t_diagram"):
         for guid in _guids(s, table, skip_twins=True):
             # The read oracle predates the edit-support members; their own scan oracle checks them. The IDL kind
-            # members read only the item's own stereotypes (test_ui_catalogue).
-            edit = {"refs", "used_by", "related", "kind_options", "idl_kind", "literal_rows"}
+            # members read only the item's own stereotypes (test_ui_catalogue). ``diagrams`` and ``path`` are checked
+            # against the placements and the tree itself (test_ui_read).
+            edit = {"refs", "used_by", "related", "kind_options", "idl_kind", "literal_rows", "diagrams", "path"}
             mine = read.details(s, guid).model_dump()
             assert {k: v for k, v in mine.items() if k not in edit} == oracle.details(s, guid).model_dump(
                 exclude=edit
