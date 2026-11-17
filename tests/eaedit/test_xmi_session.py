@@ -17,6 +17,7 @@ from eacore.xmi.document import open_xmi
 from eacore.xmi.index import index_document
 from eaedit import InvalidOperationError, Session
 from eaedit.cli import cli
+from eaedit.resolve import guid_of
 from eaedit.text import parse, profile_for, render_package
 from eaedit.text.plan import batch_ops, plan
 
@@ -1011,3 +1012,65 @@ def test_rename_does_not_follow_into_operations_on_xmi(typed_parameter):
     assert session.preview().unwritable == []
     session.commit()
     assert XmiBackend(typed_parameter).load().get("t_object", STORE).values["attr_name"] == "Store2"
+
+
+@pytest.fixture
+def core_xmi(tmp_path):
+    path = tmp_path / "core.xmi"
+    shutil.copyfile(DATA / "nafv4-core.xmi", path)
+    return path
+
+
+def _float_class(session):
+    """A class ``float`` new in the session, in TemperatureMeasurement's package (its base is ``Parent=float;``)."""
+    [typedef] = [
+        r for r in session.working.records("t_object") if r.values.get("attr_name") == "TemperatureMeasurement"
+    ]
+    package = guid_of(session.working.resolve(typedef.values["attr_package_id"]))
+    session.run("create_element", package=package, name="float", type="Class")
+    return typedef, package
+
+
+def test_text_rename_leaves_xmi_typedef_bases(core_xmi):
+    """A typedef base in the XMI export is not writable: the text view's rename follow-on leaves it, with a plan
+    warning, and the rename applies."""
+    session = _open(core_xmi, focus=[], policy="off")
+    typedef, package = _float_class(session)
+    text = render_package(session, package)
+    renamed = "\n".join("class float2:" if line == "class float:" else line for line in text.splitlines())
+    parsed = parse(renamed, profile_for(session))
+    assert parsed.errors == []
+    result = plan(session, "package", package, parsed.model)
+    assert result.errors == [] and not result.conflicts
+    assert [i.summary for i in result.items] == ["~ rename float → float2"]
+    assert [w.message for w in result.warnings] == [
+        "typedef base 'float' of TemperatureMeasurement is not writable in this XMI export; it keeps the old name"
+    ]
+    session.run("batch", ops=batch_ops(result.items))
+    assert session.working.get("t_object", typedef.key).values["attr_genlinks"] == typedef.values["attr_genlinks"]
+    assert "Parent=float;" in typedef.values["attr_genlinks"]
+    assert session.preview().unwritable == []
+
+
+def test_text_typedef_base_edit_on_xmi_row_is_a_plan_error(core_xmi):
+    """A typedef base typed in the text for a typedef the XMI export has is an error at that line, not a refusal at
+    apply."""
+    session = _open(core_xmi, focus=[], policy="off")
+    [typedef] = [
+        r for r in session.working.records("t_object") if r.values.get("attr_name") == "TemperatureMeasurement"
+    ]
+    package = guid_of(session.working.resolve(typedef.values["attr_package_id"]))
+    text = render_package(session, package)
+    lines = text.splitlines()
+    [line] = [n for n, s in enumerate(lines, 1) if s.startswith("TemperatureMeasurement = ")]
+    lines[line - 1] = lines[line - 1].replace("float", "double")
+    parsed = parse("\n".join(lines), profile_for(session))
+    assert parsed.errors == []
+    result = plan(session, "package", package, parsed.model)
+    assert [(e.line, e.message) for e in result.errors] == [
+        (
+            line,
+            "TemperatureMeasurement: a typedef's base is not writable in this XMI export: edit it in the repository"
+            " (.qea) or in EA",
+        )
+    ]

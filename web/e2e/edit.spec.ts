@@ -125,7 +125,8 @@ test("add and remove a stereotype chip", async ({ page }) => {
   await expect(pending(page)).toHaveText("● 1 pending");
   await chip.getByRole("button", { name: /Remove stereotype/ }).click();
   await expect(chip).toHaveCount(0);
-  await expect(pending(page)).toHaveText("● 2 pending");
+  // removing the stereotype just added takes that change back: nothing is pending
+  await expect(pending(page)).toHaveCount(0);
 });
 
 test("commit writes and the counter returns to 0", async ({ page }) => {

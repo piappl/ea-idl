@@ -170,6 +170,11 @@ def _issue_id(issue: Issue) -> tuple:
     return (issue.severity, issue.rule, issue.ref, issue.message)
 
 
+def _own(values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without the columns EA keeps up to date on its own."""
+    return {column: value for column, value in values.items() if column not in defaults.AUTO_COLUMNS}
+
+
 def _local_clock(timezone: str | None) -> Callable[[], datetime]:
     """Wall-clock time as EA stores it: naive local time, in ``timezone`` (IANA name) or the system's (``TZ``)."""
     if timezone is None:
@@ -427,12 +432,15 @@ class Session:
             self.warnings.extend(op.warnings)
             self.version += 1
             if self._back_to_before(self._done[-1].journal):  # moved back where it was: no change at all
+                self._rollback(self._done[-1].journal + op.journal)
                 self._drop_last()
             return OpResult(returned, list(op.warnings))
         if fresh and op.journal and self.log and self.log[-1].actor == actor:
             if self._back_to_before(self._done[-1].journal + op.journal):
                 # This change takes the last one back (placed, then taken off; renamed, then renamed back): neither
-                # stays, as if the last had been undone.
+                # stays, as if the last had been undone. Rolled back exactly, EA's automatic columns too: each row
+                # gets its first "before".
+                self._rollback(self._done[-1].journal + op.journal)
                 self._drop_last()
                 self.version += 1
                 return OpResult(returned, list(op.warnings))
@@ -448,13 +456,14 @@ class Session:
         return OpResult(returned, list(op.warnings))
 
     def _back_to_before(self, journal: list[JournalEntry]) -> bool:
-        """Whether every row ``journal`` touched is as it was before its first entry for that row."""
+        """Whether every row ``journal`` touched is as it was before its first entry for that row, but for the columns
+        EA keeps up to date on its own (``AUTO_COLUMNS``): a rename and back stamped a new ModifiedDate each."""
         first: dict[tuple[str, Any], Record | None] = {}
         for table, key, before in journal:
             first.setdefault((table, key), before)
         for (table, key), before in first.items():
             now = self.working.get(table, key)
-            if (now is None) != (before is None) or (now is not None and now.values != before.values):
+            if (now is None) != (before is None) or (now is not None and _own(now.values) != _own(before.values)):
                 return False
         return True
 

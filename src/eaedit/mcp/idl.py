@@ -287,18 +287,9 @@ def _unified(name: str, before: str, after: str) -> str:
     )
 
 
-def idl_text(session, config: Configuration) -> str:
-    """The IDL eaidl generates for ``config`` from the session's working state (the model with its staged changes).
-
-    Raises what eaidl raises. The model file is only copied, never opened by eaidl.
-    """
-    with Prepared(session) as prepared:
-        return prepared_text(prepared, config)
-
-
 def idl_diff(session, config: Configuration | Path, after: str | None = None) -> IdlDiff:
     """Unified diff of the IDL for ``config`` (or the config file at that path) before and after the session's
-    staged changes. ``after``, when given, is the IDL already generated from the working state (as ``idl_text``
+    staged changes. ``after``, when given, is the IDL already generated from the working state (as ``prepared_text``
     returns it) and is not generated again.
 
     Never raises: every failure comes back as ``error``. The model file is only copied, never opened by eaidl.

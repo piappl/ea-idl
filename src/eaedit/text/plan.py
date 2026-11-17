@@ -35,6 +35,7 @@ from eacore.catalogue import AmbiguousStereotype
 from eacore.records import Key, Record, Ref
 from eaedit.defaults import new_guid
 from eaedit.ops.common import stereotype_tags
+from eaedit.ops.elements import in_xmi_file
 from eaedit.ops.query import tags_of
 from eaedit.resolve import guid_of
 from eaedit.text.notation import (
@@ -56,6 +57,11 @@ from eaedit.text.notation import (
 )
 from eaedit.text.parse import TextError, stub_error
 from eaedit.text.render import TYPEDEF_BASE, _Builder, item_text
+
+#: A typedef base typed in the text for a typedef the XMI export has (its ``genlinks`` is not writable there).
+XMI_TYPEDEF_BASE = "a typedef's base is not writable in this XMI export: edit it in the repository (.qea) or in EA"
+#: The warning when a rename's follow-on leaves a typedef base of the XMI export: old name, typedef.
+XMI_TYPEDEF_KEPT = "typedef base {!r} of {} is not writable in this XMI export; it keeps the old name"
 
 #: ``base_version`` key of the package's or diagram's notes.
 NOTES_KEY = "#notes"
@@ -953,6 +959,9 @@ class _Planner:
         if new is not None and ";" in new:
             self.error(t.line, f"{t.name}: a typedef's type can't hold ;")
             return
+        if in_xmi_file(self.session, record):
+            self.error(t.line, f"{t.name}: {XMI_TYPEDEF_BASE}")
+            return
         self.warn_typedef_base(t.base, self.names.package_of(record), t.line)
         genlinks = record.values.get("attr_genlinks") or ""
         found = TYPEDEF_BASE.search(genlinks)
@@ -1200,7 +1209,14 @@ class _Planner:
                 if found is None or found.group(1) != old or typedef.key == element.key or guid_of(typedef) in handled:
                     continue
                 package = self.names.package_of(typedef)
-                if names_it(package):
+                if not names_it(package):
+                    continue
+                if in_xmi_file(self.session, typedef):
+                    # as the operations (operations_followed): the export's genlinks is not writable
+                    self.result.warnings.append(
+                        _line_error(pair.text.line, XMI_TYPEDEF_KEPT.format(old, typedef.values.get("attr_name")))
+                    )
+                else:
                     typedefs.append((guid_of(typedef), genlinks[: found.start(1)] + new + genlinks[found.end(1) :]))
                     packages.add(package)
         if not attributes and not typedefs:

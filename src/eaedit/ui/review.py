@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from eacore.records import Key, Record, RecordSet, Ref
 from eacore.tablemap import EA_TABLEMAP
+from eaedit.defaults import AUTO_COLUMNS
 from eaedit.errors import NotFoundError
 from eaedit.mcp.workspace import Workspace
 from eaedit.ops.diagrams import shown_element
@@ -316,8 +317,6 @@ _TAG_OWNER = {
 }
 _WHAT = {"t_object": "element", "t_attribute": "attribute", "t_connector": "connector", "t_package": "package",
          "t_diagram": "diagram"}  # fmt: skip
-#: Columns EA keeps up to date on its own: not listed as what a change changed.
-_NOISE = {"attr_modifieddate", "attr_createddate"}
 _LONG = 200
 
 
@@ -395,7 +394,9 @@ class _Effects:
                 action = "change"
             what, item, name = self._describe(after or before)
             if action == "change" or what == "tag":
-                columns = sorted(c for c in old.keys() | new.keys() if c not in _NOISE and old.get(c) != new.get(c))
+                columns = sorted(
+                    c for c in old.keys() | new.keys() if c not in AUTO_COLUMNS and old.get(c) != new.get(c)
+                )
                 if what == "tag" and action != "change":
                     columns = ["attr_value"]
                 fields = [

@@ -22,6 +22,7 @@ from eaedit.mcp.workspace import STALE, Workspace
 from eaedit.ops import OPERATIONS, query
 from eaedit.resolve import guid_of
 from eaedit.scope import POLICIES
+from eaedit.touched import ITEM_TABLES
 from eaedit.ui import changes
 from eaedit.ui.app import Refused
 from eaedit.ui.index import index_for
@@ -314,10 +315,6 @@ def _refuse_sequence_place(session, op: str, args: dict) -> None:
             raise Refused(SEQUENCE_PLACE)
 
 
-#: The tables of the model items the browser shows, by GUID.
-_ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
-
-
 def _refused(session, exc: EaeditError) -> Refused:
     """The 400 for a refused op: eaedit's message; for a scope refusal also the hint and the packages to widen to."""
     if isinstance(exc, ScopeError) and session.scope.focus:
@@ -384,7 +381,7 @@ def preview_op(request: Request, model: str, body: OpRequest) -> OpPreview:
         def observe(s, result) -> tuple[list[str], list[str]]:
             touched = changes.with_neighbours(s, [*_guids(result), *s.log[-1].created])
             # what it deleted, from its own journal: no walk over the model
-            gone = [guid_of(record) for record in s.last_deleted() if record.table in _ITEM_TABLES]
+            gone = [guid_of(record) for record in s.last_deleted() if record.table in ITEM_TABLES]
             return touched, changes.merge(gone)
 
         try:

@@ -6,6 +6,7 @@ import queue
 import socket
 import threading
 import time
+from datetime import datetime, timedelta
 
 import httpx
 from ui_server import serve
@@ -206,6 +207,26 @@ def test_dropped_author_counts_for_the_grace_period(monkeypatch):
     asyncio.run(go())
 
 
+def test_dropped_author_streams_are_pruned_on_each_drop(monkeypatch):
+    """The drop times kept for the grace period are pruned as each stream drops, not only when an agent asks
+    ``author_subscribers``: reconnects do not grow them."""
+    import asyncio
+
+    from eaedit.ui import events
+
+    now = [1000.0]
+    monkeypatch.setattr(events.time, "monotonic", lambda: now[0])
+
+    async def go():
+        bus = events.EventBus()
+        for _ in range(50):
+            bus.subscribe("m", role="author").close()
+            now[0] += events.AUTHOR_GRACE_S + 1
+        assert len(bus._dropped["m"]) == 1
+
+    asyncio.run(go())
+
+
 def _published(app, monkeypatch) -> list:
     """The events ``app`` publishes from here on."""
     seen: list = []
@@ -218,6 +239,31 @@ def _published(app, monkeypatch) -> list:
 
     monkeypatch.setattr(bus, "publish", record)
     return seen
+
+
+def test_ui_element_rename_and_back_cancels_with_a_ticking_clock(app, client, model_copy, monkeypatch):
+    """An element renamed and renamed back through the ops route is no change at all, though each stamped a new
+    ModifiedDate: the change list and the review are empty, the event counts no item, the model changes nothing."""
+    import eaedit.session
+
+    now = [datetime(2026, 1, 2, 3, 4, 5)]
+
+    def clock():
+        now[0] += timedelta(seconds=1)
+        return now[0]
+
+    monkeypatch.setattr(eaedit.session, "_local_clock", lambda timezone: clock)
+    store = _guid(model_copy, STORE)
+    assert client.post(f"{API}/session", json={"focus": ["Model::core"], "policy": "package"}).status_code == 200
+    seen = _published(app, monkeypatch)
+    for name in ("Store2", "Store"):
+        r = client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "name": name}})
+        assert r.status_code == 200, r.text
+    assert seen[-1].type == "op" and seen[-1].items == 0
+    assert client.get(f"{API}/changes").json() == []
+    assert client.get(f"{API}/review").json()["pending"] == 0
+    session = app.state.models.get("nafv4").session
+    assert session.log == [] and session.changes().is_empty()
 
 
 def test_ui_events_count_the_items_the_change_touched(app, client, model_copy, monkeypatch):

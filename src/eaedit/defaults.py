@@ -124,6 +124,10 @@ def kind_for(metaclass: str) -> tuple[Kind, bool]:
     return _element(metaclass), False
 
 
+#: Columns EA keeps up to date on its own (stamped by each edit): not what a change changed (the review), and not
+#: what tells a change taken back from one kept (the session's cancel of an inverse edit).
+AUTO_COLUMNS = frozenset({"attr_modifieddate", "attr_createddate"})
+
 #: Column naming a row's kind, per table; the key of DEFAULTS entries for those tables.
 TYPE_COLUMNS = {
     "t_object": "attr_object_type",

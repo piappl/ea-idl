@@ -5,7 +5,7 @@ import pytest
 from eacore.changes import ChangeSet, Insert
 from eacore.records import Record
 from eaedit import Session
-from eaedit.mcp.idl import _outside_roots, idl_diff, idl_text, load
+from eaedit.mcp.idl import Prepared, _outside_roots, idl_diff, load, prepared_text
 
 FIXED = datetime(2026, 1, 2, 3, 4, 5)
 MESSAGE = "Model::core::message::Message"
@@ -136,6 +136,12 @@ def test_generation_warnings_are_silenced(nafv4_path, qea_copy, config, recwarn)
     warnings.simplefilter("always")
     idl_diff(session, config)
     assert not [w for w in recwarn if "sqlalchemy" in type(w.message).__module__.lower()], [str(w) for w in recwarn]
+
+
+def idl_text(session, config):
+    """The IDL of the session's working state, as the idl tool generates it."""
+    with Prepared(session) as prepared:
+        return prepared_text(prepared, config)
 
 
 def test_overrides_are_merged_over_the_config(nafv4_path, qea_copy, config):

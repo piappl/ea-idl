@@ -83,9 +83,10 @@ claude mcp add --transport http eaedit http://127.0.0.1:8765/mcp --header "Autho
 - While an author browser has the model open, `commit`, `discard`, `close_model` (with or without a session) and
   `open_session(resume=true)` on a stale session (a rebase) answer `error: awaiting review in the UI`. Ask the person
   to commit or discard in the browser. A closed author stream still counts for 10 s (the author grace period), so a
-  reload does not let the agent in, and a tab demoted to reviewer reconnects with its new role.
+  reload does not let the agent in. When the review link is opened in another tab of the same browser, the author tab
+  hears of it at once (a `BroadcastChannel`; failing that, when the tab is shown again) and reconnects as a reviewer.
 - One ASGI gate applies the `/mcp` rules above (bearer author token only; the reviewer token gets 403) to every
-  request, HTTP and WebSocket alike.
+  HTTP request. A WebSocket on `/mcp` is always closed (1008).
 - `preview(idl=true)`, `idl`, `idl_diff` and the commit report's IDL are generated off the lock, so the browser stays
   responsive meanwhile. The browser's agent chip counts what an edit touched ("edited N items", "took back its last
   edit", "edited the model").
@@ -221,7 +222,10 @@ Nothing is written to the model except by `commit` and by the commit that follow
 A name that exists is refused unless `overwrite=true`, and so are the names of the server's own files
 (`working.yaml`, `working.rejected.yaml`, `working.rejected-<n>.yaml`, `reports`) and names starting with `.`.
 An overwrite replaces the whole directory but keeps the reviewers' comment files in it (`*.comments.yaml`).
-`commit` also saves its report as `<out>/reports/<timestamp>.md`.
+`commit` also saves its report as `<out>/reports/<timestamp>.md`, or `<timestamp>-2.md` and so on when a commit
+the same second took that name. `commit(page=N)` pages the newest commit's report; while that commit is still
+generating its IDL diffs it says so rather than paging the one before. If generating the IDL diffs fails, the model
+is still committed, and the report says only its IDL diffs failed.
 
 `apply_changes(path)` takes the package directory (relative paths are under the output directory) or a change file.
 It reads only `changes.yaml`: comments a reviewer left in `changes.comments.yaml` (`eaedit serve --review`, see

@@ -120,7 +120,7 @@ def create_element(
 @operation("update_element")
 def update_element(session, el: str, **fields) -> str:
     record = _element(session, el)
-    if "genlinks" in fields and _in_xmi_file(session, record):
+    if "genlinks" in fields and in_xmi_file(session, record):
         # the commit could not write it: refuse now rather than leave a change set no commit takes (an element new in
         # the session is written whole, genlinks included)
         raise InvalidOperationError(
@@ -136,7 +136,7 @@ def update_element(session, el: str, **fields) -> str:
     return guid_of(record)
 
 
-def _in_xmi_file(session, record: Record) -> bool:
+def in_xmi_file(session, record: Record) -> bool:
     """Whether ``record`` is a row of the XMI export the session edits (not one new in the session)."""
     return isinstance(session.backend, XmiBackend) and session.original.get(record.table, record.key) is not None
 
@@ -160,7 +160,7 @@ def _follow_rename(session, record: Record, name: str | None) -> None:
             values = row.values
             if values.get("attr_classifier") != me or values.get("attr_type") == name:
                 continue
-            if table in _OPERATION_TABLES and _in_xmi_file(session, row):
+            if table in _OPERATION_TABLES and in_xmi_file(session, row):
                 session.warn(
                     "type-not-followed",
                     f"operation types are not writable in this XMI export; '{_signature(session, row)}' still names"

@@ -6,6 +6,7 @@ new session; ``commit_with_report`` commits and keeps the report.
 
 from __future__ import annotations
 
+import itertools
 import re
 import shutil
 import tempfile
@@ -50,16 +51,35 @@ def _check_text(session, preview) -> str:
     return "\n".join(lines) + "\n" if lines else "no new issues\n"
 
 
-def _idl_diffs(session, configs: list[Path]) -> dict[str, str]:
-    """Config stem -> diff text (a stem used twice gets a number)."""
-    diffs: dict[str, str] = {}
+def _stems(configs: list[Path]) -> list[str]:
+    """Each config's name in a report and its diff files: its stem, a stem used twice getting a number."""
+    stems: list[str] = []
     for path in configs:
         stem, count = path.stem, 1
-        while stem in diffs:
+        while stem in stems:
             count += 1
             stem = f"{path.stem}-{count}"
-        diffs[stem] = idl_diff(session, path).text()
-    return diffs
+        stems.append(stem)
+    return stems
+
+
+def _idl_diffs(session, configs: list[Path]) -> dict[str, str]:
+    """Config stem (``_stems``) -> diff text."""
+    return {stem: idl_diff(session, path).text() for stem, path in zip(_stems(configs), configs, strict=True)}
+
+
+def _write_new(directory: Path, stem: str, text: str) -> Path:
+    """Write ``text`` to a file of its own in ``directory``: ``<stem>.md``, else ``<stem>-2.md``, and so on. Each is
+    created exclusively, so no other writer's file is taken between the check and the write."""
+    count = 1
+    while True:
+        path = directory / (f"{stem}.md" if count == 1 else f"{stem}-{count}.md")
+        try:
+            with path.open("x", encoding="utf-8") as out:
+                out.write(text)
+            return path
+        except FileExistsError:
+            count += 1
 
 
 def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> Path:
@@ -129,34 +149,38 @@ def apply_changes(workspace: Workspace, path: Path, actor: str | None = None) ->
     return OpenResult(f"replayed {len(ops)} of {len(ops)}", len(ops), len(ops))
 
 
+#: Numbers the commits of this process in the order they were made (``Committed.number``).
+_COMMITS = itertools.count(1)
+
+
 class Committed:
     """A commit made, its report not yet finished: ``idl_diffs`` generates the report's IDL diffs from a copy taken
     before the commit (it needs neither the session nor the workspace, so a caller may run it without its lock),
     ``finish`` completes the report and writes it to the output directory. Call ``idl_diffs`` once, then
-    ``finish``."""
+    ``finish``. ``number`` orders the commits (taken with the commit): of two finishing out of order, the higher
+    is the newer."""
 
-    def __init__(self, report: str, stamp: str, out_dir: Path, configs: list[Path], diffs: PreparedDiffs) -> None:
-        self.report, self.stamp, self.out_dir = report, stamp, out_dir
+    def __init__(
+        self, report: str, stamp: str, out_dir: Path, configs: list[Path], diffs: PreparedDiffs, number: int = 0
+    ) -> None:
+        self.report, self.stamp, self.out_dir, self.number = report, stamp, out_dir, number
         self._configs, self._diffs = configs, diffs
 
     def idl_diffs(self) -> dict[str, str]:
-        """Config stem -> diff text (a stem used twice gets a number), as ``_idl_diffs`` names them."""
-        diffs: dict[str, str] = {}
-        for path, diff in zip(self._configs, self._diffs.generate(), strict=True):
-            stem, count = path.stem, 1
-            while stem in diffs:
-                count += 1
-                stem = f"{path.stem}-{count}"
-            diffs[stem] = diff.text()
-        return diffs
+        """Config stem -> diff text, as ``_idl_diffs`` names them (``_stems``)."""
+        return {stem: diff.text() for stem, diff in zip(_stems(self._configs), self._diffs.generate(), strict=True)}
 
-    def finish(self, idl_diffs: dict[str, str] | None = None) -> str:
-        """The report with ``idl_diffs``, written to the output directory (a failure to write is noted in it)."""
+    def finish(self, idl_diffs: dict[str, str] | None = None, note: str | None = None) -> str:
+        """The report with ``idl_diffs`` (and ``note``, a line after it), written to a file of its own in the output
+        directory: ``<stamp>.md``, or ``<stamp>-2.md`` and so on when a commit the same second took that name. A
+        failure to write is noted in it."""
         report = with_idl(self.report, idl_diffs)
+        if note:
+            report += f"\n{note}\n"
         try:
             reports = self.out_dir / REPORTS_DIR
             reports.mkdir(parents=True, exist_ok=True)
-            (reports / f"{self.stamp}.md").write_text(report, encoding="utf-8")
+            _write_new(reports, self.stamp, report)
         except OSError as exc:  # the model is already committed: hand the report back anyway
             report += f"\n(The report could not be written to the output directory: {exc})\n"
         return report
@@ -164,7 +188,8 @@ class Committed:
 
 def commit_started(workspace: Workspace) -> Committed:
     """Commit the session, keeping what its report needs: the report without IDL, and what its IDL diffs need
-    (``Committed``), taken before the commit."""
+    (``Committed``), taken before the commit. Its ``number`` is taken here: call it under the lock that orders
+    the commits."""
     session = workspace.require_session()
     report = change_report(session)
     stamp = session.clock().strftime("%Y-%m-%dT%H-%M-%S")
@@ -175,7 +200,7 @@ def commit_started(workspace: Workspace) -> Committed:
     except BaseException:
         diffs.close()
         raise
-    return Committed(report, stamp, workspace.config.out_dir, configs, diffs)
+    return Committed(report, stamp, workspace.config.out_dir, configs, diffs, next(_COMMITS))
 
 
 def commit_with_report(workspace: Workspace) -> str:

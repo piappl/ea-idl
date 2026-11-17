@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -515,3 +515,20 @@ def test_owner_placed_twice_holds_the_part_it_contains(nafv4_path, qea_copy):
     session.set_bounds(diagram, part, [100, 150, 170, 204])  # outside both: clamped into the first
     left, top, right, bottom = from_ea(_on(session, diagram, part)[0].values)
     assert 100 <= left and right <= 400 and 500 <= top and bottom <= 800
+
+
+def test_move_and_back_cancels_exactly_with_a_ticking_clock(nafv4_path, qea_copy):
+    """Moved, then moved back (one merged repositioning): no change, the working copy exactly as opened, though the
+    clock ticked between the two."""
+    now = [FIXED]
+
+    def clock():
+        now[0] += timedelta(seconds=1)
+        return now[0]
+
+    session = Session.open(qea_copy(nafv4_path), policy="off", clock=clock, author="tester")
+    rect = from_ea(_on(session, L7, MESSAGE)[0].values)
+    moved = (rect[0] + 8, rect[1], rect[2] + 8, rect[3])
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=moved)
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=rect)
+    assert session.log == [] and session.changes().is_empty()

@@ -135,7 +135,7 @@ Notes:
 - Renaming an element (`update_element(name=)`) also sets the type text of every attribute typed by it (its
   classifier) to the new name, as EA shows them, inside the same operation (warning `type-followed` with the
   count). Attributes typed by name only (no classifier) are left as they are. It runs only in a session at
-  follow-on level 2 (see the versioning below), so a change file recorded before it (level 0 or 1) replays without
+  follow-on level 2 or higher (see the versioning below), so a change file recorded before it (level 0 or 1) replays without
   it, as recorded.
 - At follow-on level 3 the rename also sets the type text of the operation return types and operation parameters
   typed by the element (their classifier); the `type-followed` warning then lists the counts ("type of 1
@@ -458,6 +458,11 @@ be done. Warnings appear in `OpResult.warnings`, `session.warnings` (until `comm
 | `layout-skipped` | An element shown twice on the diagram was not moved by a layout. |
 | `readonly-kept` | Import left a read-only diagram object as it is. |
 | `type-kept` | Import did not change an existing diagram's type. |
+| `type-followed` | A rename set the type text of the attributes (and, from follow-on level 3, operations and parameters) typed by the renamed element. |
+| `type-not-followed` | A rename left an operation or parameter type of an XMI export, which is not writable there; it still names the old name. |
+| `link-followed` | An attribute edit was carried to its linked association (retargeted, role renamed, multiplicity set). |
+| `link-deleted` | An attribute edit deleted its linked association, which could no longer follow it. |
+| `unusual-ends` | The connector type belongs between activity nodes, ports or states, not two classes. |
 | `scope` | Outside the focus under `advisory`. |
 
 ## Change files
@@ -750,8 +755,8 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   which includes the `mcp` package), so an agent and the browser work on the same session of a model.
   - Auth is `Authorization: Bearer <author token>` only. A cookie or `?token=` gets 401 (with
     `WWW-Authenticate: Bearer`), and the reviewer token gets 403 `read-only review link`. `/mcp` needs no `X-Eaedit`
-    header and sets no cookie. One ASGI gate applies these rules to every `/mcp` request (HTTP and WebSocket
-    alike; a WebSocket is closed with 1008).
+    header and sets no cookie. One ASGI gate applies these rules to every HTTP request to `/mcp`; a WebSocket on
+    `/mcp` is always closed (1008).
   - A Host or Origin header must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (Origin: `http` only),
     or the request is refused.
   - `--no-mcp` turns it off, and `/mcp` then answers 404. A `--review` server has no `/mcp` either. The CLI prints
@@ -763,8 +768,10 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   - While an author browser has the model open, the agent's commit, discard, `close_model` (with or without a session) and
     resume that would rebase a stale session are refused with "awaiting review in the UI": the person in the
     browser decides. Reviewer browsers do not count. A closed author stream still counts for 10 s (the author grace
-    period), so a reload or a short network drop does not let the agent in; a tab demoted to reviewer reconnects
-    its event stream with its new role.
+    period), so a reload or a short network drop does not let the agent in. Opening the review link (or any
+    `?token=` link) in a tab tells the browser's other tabs (a `BroadcastChannel`), which ask their role again at
+    once; a tab also asks when it is shown again. A tab demoted to reviewer drops its Commit and Revert all and
+    reconnects its event stream with its new role, so it no longer counts as an author.
   - Generating IDL for an agent (`preview` with `idl=true`, `idl`, `idl_diff` and the IDL of the commit report) runs
     off the lock on a copy of the session version, so the browser stays responsive meanwhile. Known limit:
     `export_changes` still generates its IDL diffs under the lock.

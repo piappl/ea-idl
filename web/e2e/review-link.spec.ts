@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { REVIEW_TOKEN, TOKEN, WRITE } from "./constants";
+import { mcpClient } from "./mcp-client";
 
 const API = "/api/models/nafv4";
 const STORE = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}";
@@ -107,29 +108,35 @@ test("the review link's writes are refused by the server", async ({ request }) =
   expect(commit.status()).toBe(403);
 });
 
-test("an author tab whose browser opened the review link since turns read-only on its next write", async ({
+test("an author tab turns read-only as soon as its browser opens the review link in another tab", async ({
   page,
   context,
 }) => {
   await page.goto(`/?token=${TOKEN}`);
   const bar = page.locator(".bar:not(.bottom)");
   await expect(bar.getByRole("button", { name: "Commit" })).toBeVisible();
-  await expand(page, "Model");
-  await expand(page, "core");
-  await expand(page, "data");
-  await row(page, "Shop", "struct").click();
-  const name = page.locator(".props .ptitle input[aria-label='Name']");
-  await expect(name).toHaveValue("Shop");
+  await bar.getByRole("button", { name: "Review…" }).click();
+  const foot = page.locator(".review .rv-foot");
+  await expect(foot.getByRole("button", { name: "Commit" })).toBeVisible();
+  await expect(foot.getByRole("button", { name: "Revert all" })).toBeVisible();
+  const agent = await mcpClient("e2e-agent");
+  expect(await agent.call("discard")).toContain("awaiting review in the UI"); // this tab's author stream
 
-  // the review link in another tab of the same browser: the author cookie is gone
+  // the review link in another tab of the same browser: the author cookie is gone, and this tab hears of it
+  // without a write of its own: it asks its role again, then reconnects its event stream as the reviewer
+  const asked = page.waitForResponse((r) => r.url().endsWith("/api/me") && r.ok());
+  const reconnected = page.waitForRequest((r) => r.url().endsWith(`${API}/events`));
   const other = await context.newPage();
   await other.goto(`/?token=${REVIEW_TOKEN}`);
   await expect(other.locator(".bar:not(.bottom)")).toContainText("review link · read-only");
-
-  await name.fill("Shop2");
-  await name.press("Enter");
-  await expect(page.locator(".props")).toContainText("read-only review link");
+  expect(await (await asked).json()).toEqual({ role: "reviewer" });
+  await reconnected;
   await expect(bar).toContainText("review link · read-only");
   await expect(bar.getByRole("button", { name: "Commit" })).toHaveCount(0);
-  await expect(name).toHaveAttribute("readonly", "");
+  await expect(foot).toHaveCount(0);
+
+  // no author stream is left: once the dropped one's grace period is over, an agent may end the session
+  await expect
+    .poll(async () => agent.call("discard"), { timeout: 30_000, intervals: [1_000] })
+    .not.toContain("awaiting review in the UI");
 });

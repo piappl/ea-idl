@@ -1,6 +1,6 @@
 import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -342,3 +342,27 @@ def test_run_records_actor(path):
     session.run("_test_rename", target=IN_MESSAGE, name="Two", actor="ui")
     assert session.log[-1].actor == "ui"
     assert "actor" not in session.log[-1].args
+
+
+def _ticking():
+    """A clock a second later at each call: no two stamps alike, none the file's."""
+    now = [FIXED]
+
+    def clock():
+        now[0] += timedelta(seconds=1)
+        return now[0]
+
+    return clock
+
+
+def test_rename_and_back_cancels_exactly_with_a_ticking_clock(path):
+    """Renamed, then renamed back by the same actor: no change at all, though each stamped a new ModifiedDate (EA's
+    automatic columns are not what makes a change), and the working copy is exactly as opened."""
+    session = Session.open(path, clock=_ticking(), policy="off")
+    before = session.original.get("t_object", IN_MESSAGE).values
+    name = before["attr_name"]
+    session.run("update_element", actor="ui", join=True, el=IN_MESSAGE, name="Renamed")
+    session.run("update_element", actor="ui", join=True, el=IN_MESSAGE, name=name)
+    assert session.log == []
+    assert session.changes().is_empty()
+    assert session.working.get("t_object", IN_MESSAGE).values == before

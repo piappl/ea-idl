@@ -10,6 +10,7 @@ from eacore.tablemap import EA_TABLEMAP
 from eaedit.ops import query
 from eaedit.resolve import guid_of
 from eaedit.session import LoggedOp
+from eaedit.touched import ITEM_TABLES
 from eaedit.touched import arg_guids as arg_guids
 from eaedit.touched import count_items as count_items
 from eaedit.touched import merge, op_touched as op_touched
@@ -17,8 +18,6 @@ from eaedit.touched import batch_steps as _steps
 from eaedit.touched import resolve_item as _resolve
 from eaedit.ui.index import index_for
 
-#: Tables whose rows are items with a GUID of their own (a package's ``t_object`` twin shares its package's GUID).
-ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
 #: Argument names whose values are the operation's subject, most specific first; an op's other arguments are the
 #: fields it sets.
 _SUBJECT_ARGS = (

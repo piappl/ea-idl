@@ -232,3 +232,22 @@ def test_check_text_is_in_agent_words(qea_copy, nafv4_path, tmp_path, monkeypatc
     monkeypatch.setattr(Session, "_new_issues", lambda self: [Issue("error", "rule-x", None, message)])
     text = (export_changes(ws, "cp") / "check.txt").read_text()
     assert "rule-x" in text and "t_object" not in text and "attr_" not in text
+
+
+def test_same_second_commits_keep_both_reports(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    """Two commits stamped the same second: the second report is ``<stamp>-2.md``, the first is not overwritten."""
+    from datetime import datetime
+
+    import eaedit.session
+
+    monkeypatch.setattr(eaedit.session, "_local_clock", lambda timezone: lambda: datetime(2026, 11, 17, 9, 0, 0))
+    path, ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    reports = []
+    for name in ("OneThing", "TwoThing", "ThreeThing"):
+        ws.open_session()
+        ws.run("create_element", {"package": MSG, "name": name})
+        reports.append(commit_with_report(ws))
+    out = ws.config.out_dir / "reports"
+    names = ["2026-11-17T09-00-00.md", "2026-11-17T09-00-00-2.md", "2026-11-17T09-00-00-3.md"]
+    assert sorted(p.name for p in out.glob("*.md")) == sorted(names)
+    assert [(out / n).read_text() for n in names] == reports

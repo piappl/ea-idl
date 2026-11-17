@@ -523,8 +523,11 @@ def build_server(
             raise _Reply(f"error: {reason}")
 
     tool = _register(server, lock or threading.Lock(), words, states, on_change)
-    #: The last commit's report per model, so commit(page=K) can page it after the session is gone.
-    committed: dict[Path, str] = {}
+    #: The newest finished commit's report per model, with its number (``Committed.number``), so commit(page=K)
+    #: can page it after the session is gone.
+    committed: dict[Path, tuple[int, str]] = {}
+    #: The number of each model's newest commit, finished or still generating its report off the lock.
+    newest: dict[Path, int] = {}
 
     # --- models ---
 
@@ -833,19 +836,33 @@ def build_server(
         with the change report, which is also saved in the output directory. The report is paged: `page` above 1
         shows that page of the last commit's report and commits nothing. Example: commit()"""
         workspace = ws(model)
+        key = workspace.config.model
         if page > 1:
-            if workspace.config.model not in committed:
+            number, report = committed.get(key, (0, None))
+            if newest.get(key, 0) > number:
+                raise _Reply("error: the last commit's report is still being generated; call again in a moment")
+            if report is None:
                 raise _Reply("error: no commit report yet; commit() first")
-            return _paged(committed[workspace.config.model], page, False)
+            return _paged(report, page, False)
         workspace.require_session()  # no session: that error, not the guard's
         end_session(model)
         started = package.commit_started(workspace)  # committed here; the report's IDL diffs off the lock
+        newest[key] = max(newest.get(key, 0), started.number)
 
-        def finish(idl_diffs: dict[str, str]) -> str:
-            committed[workspace.config.model] = started.finish(idl_diffs).rstrip("\n")
-            return _paged(committed[workspace.config.model], 1, False)
+        def work() -> tuple[dict[str, str] | None, str | None]:
+            # the model is committed: a failure here is the report's alone, said in it, never a failed commit
+            try:
+                return started.idl_diffs(), None
+            except Exception as exc:
+                return None, f"(The model was committed; the report's IDL diffs could not be generated: {exc})"
 
-        return unlocked(started.idl_diffs, finish)
+        def finish(outcome: tuple[dict[str, str] | None, str | None]) -> str:
+            report = started.finish(*outcome).rstrip("\n")
+            if started.number > committed.get(key, (0, ""))[0]:  # an older commit finishing late is not kept
+                committed[key] = (started.number, report)
+            return _paged(report, 1, False)
+
+        return unlocked(work, finish)
 
     @tool
     def export_changes(name: str, overwrite: bool = False, model: str | None = None) -> str:

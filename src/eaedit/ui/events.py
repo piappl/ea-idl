@@ -80,11 +80,7 @@ class EventBus:
         throughout."""
         with self._lock:
             live = sum(1 for sub in self._subscribers.get(model, ()) if sub.role == "author")
-            dropped = self._dropped.get(model)
-            if dropped:
-                cutoff = time.monotonic() - AUTHOR_GRACE_S
-                dropped[:] = [at for at in dropped if at > cutoff]
-            return live + len(dropped or ())
+            return live + len(self._recent_drops(model))
 
     def subscribe(self, model: str, role: str | None = None) -> Subscription:
         """``model``'s events from this call on: registered before it returns (call it on the event loop that
@@ -99,8 +95,16 @@ class EventBus:
         with self._lock:
             subscribers = self._subscribers.get(model, set())
             if sub in subscribers and sub.role == "author":
-                self._dropped.setdefault(model, []).append(time.monotonic())
+                self._recent_drops(model).append(time.monotonic())
             subscribers.discard(sub)
+
+    def _recent_drops(self, model: str) -> list[float]:
+        """``model``'s author streams dropped less than ``AUTHOR_GRACE_S`` ago (their drop times), the older ones
+        pruned. Call it holding the lock."""
+        cutoff = time.monotonic() - AUTHOR_GRACE_S
+        dropped = self._dropped.setdefault(model, [])
+        dropped[:] = [at for at in dropped if at > cutoff]
+        return dropped
 
 
 class Subscription:

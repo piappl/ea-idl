@@ -63,7 +63,8 @@ def arg_guids(session, args: dict[str, Any]) -> list[str]:
     return merge(guids)
 
 
-#: The tables of the model's items (what ``count_items`` counts).
+#: The tables of the model's items, rows with a GUID of their own (what ``count_items`` counts; a package's
+#: ``t_object`` twin shares its package's GUID).
 ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
 
 

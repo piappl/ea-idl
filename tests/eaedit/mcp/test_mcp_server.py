@@ -717,3 +717,50 @@ def test_preview_splits_outside_the_focus(qea_copy, nafv4_path, tmp_path, policy
     replies = _run(_workspace(qea_copy, nafv4_path, tmp_path), calls)
     assert not any(err for err, _ in replies), replies
     assert line in replies[-1][1]
+
+
+def test_overlapping_commits_keep_the_newest_report(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    """Two commits whose off-lock IDL work overlaps (the tool functions called as the server would, the lock left
+    out): the newest commit's report is the one paged, whichever finishes last; while the newest is still
+    generating, commit(page=N) says so rather than paging the one before."""
+    monkeypatch.setattr(server_module, "PAGE_SIZE", 6)  # page 2 of a one-element report: its "- Name (Class)" line
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    fns = build_server(ws).tool_functions
+
+    def start(name):
+        fns["open_session"](focus=[CORE], policy="off")
+        assert fns["edit"]("create_element", {"package": MSG, "name": name}).startswith("ok ")
+        return fns["commit"]()
+
+    first = start("FirstThing")
+    first.finish(first.work())
+    assert fns["commit"](page=2) == "- FirstThing (Class)"
+    second, third = start("SecondThing"), start("ThirdThing")
+    with pytest.raises(server_module._Reply, match="the last commit's report is still being generated"):
+        fns["commit"](page=2)
+    second_work = second.work()
+    assert third.finish(third.work()).startswith("# Model changes")
+    assert fns["commit"](page=2) == "- ThirdThing (Class)"
+    second.finish(second_work)  # finished last, but older: not the one kept
+    assert fns["commit"](page=2) == "- ThirdThing (Class)"
+    reports = sorted((tmp_path / "out" / "reports").glob("*.md"))
+    assert len(reports) == 3  # each commit's report is written
+
+
+def test_commit_reply_when_the_idl_step_fails(qea_copy, nafv4_path, tmp_path, monkeypatch):
+    """A failure in the commit's off-lock step is not a failed commit: the reply says the model was committed and
+    only the report's IDL diffs failed."""
+    from eaedit.mcp import package
+
+    def broken(self):
+        raise RuntimeError("generator broke")
+
+    monkeypatch.setattr(package.Committed, "idl_diffs", broken)
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    ws.open_session(focus=[CORE], policy="off")
+    ws.run("create_element", {"package": MSG, "name": "Kept"})
+    [(err, text)] = _run(ws, [("commit", {})])
+    assert not err, text
+    assert "- Kept (Class)" in text
+    assert "The model was committed; the report's IDL diffs could not be generated: generator broke" in text
+    assert ws.session is None
