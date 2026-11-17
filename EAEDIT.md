@@ -763,28 +763,32 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 
 - The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
   legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
-- Double-click a diagram in the tree, or click it in the list, to open it. Every diagram is drawn on a canvas. On a
-  sequence diagram, parts, classes, actors and objects are lifelines (a head, then a dashed line to the bottom of the
-  placement), combined fragments are frames with their operator and name in a tab (behind the lifelines), and the
-  messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them. The
-  canvas lays them out in their order using the renderer's positions: as stored, each is where the renderer draws
-  it, and reordered messages take those places in their new order. That layout is the canvas's assumption, not what
-  EA does (EA's own layout after a reorder or a moved lifeline has not been observed yet). `set_message_order` writes
-  `SeqNo` only, so when the stored positions no longer fit the order or the lifelines the diagram shows a notice:
-  the Server SVG still draws the old positions. Classes, interfaces, enumerations, data types
-  and primitive types are class boxes, and so are requirements, which the renderer draws like a class (no keyword;
-  their notes compartment when shown). Notes are notes, and any other kind (part, state, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
-  type without an end marker of its own is a plain line; every line's tooltip names its type. "Server SVG" in the
-  header of a canvas diagram's group shows that tab's diagram as the server draws it (read-only) until clicked
-  again; it is not saved. The server builds each box's compartments (visibility signs, «stereotype»
-  groups, inherited attributes, hidden or filtered attributes, the notes compartment) and each connector end
-  (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
-  drawn on the canvas are edited there (see Diagram editing below). On a sequence diagram, a message dragged up or
-  down and dropped between two others runs one `set_message_order`; it has no "Hide" (it is not shown through a
-  link row), only "Delete from model…". The toolbox offers the Note only, and the browser refuses to place an
-  element there (a tree drop): making lifelines and messages waits for EA ground truth. eaedit's own `place` still
-  puts lifelines on a sequence diagram (the SVG import and agents use it). There is no room to make above or left
-  of a sequence diagram: a shape dropped past its corner is refused.
+- Double-click a diagram in the tree, or click it in the list, to open it. Every diagram is drawn on a canvas, and the
+  header's "Server SVG" toggle shows that tab's diagram as the server draws it (read-only) until clicked again; it is
+  not saved. The server builds each box's compartments (visibility signs, «stereotype» groups, inherited attributes,
+  hidden or filtered attributes, the notes compartment) and each connector end (arrowheads, triangles, diamonds) with
+  the renderer's own code, so the canvas shows what the SVG shows. Diagrams are edited on the canvas (see Diagram
+  editing below).
+  - Classes, interfaces, enumerations, data types and primitive types are class boxes, and so are requirements, which
+    the renderer draws like a class (no keyword; their notes compartment when shown). Notes are notes. Any other kind
+    (part, state, text, ...) is a generic box with its name and its «stereotypes», or its kind in small text, in the
+    renderer's fill; a box with no name shows the first line of its notes instead. A connector type without an end
+    marker of its own is a plain line; every line's tooltip names its type.
+  - A sequence diagram: parts, classes, actors and objects are lifelines (a head, then a dashed line to the bottom of
+    the placement), combined fragments are frames with their operator and name in a tab (behind the lifelines), and
+    the messages are arrows between the lifelines in their order (`SeqNo`), labelled as the renderer labels them. The
+    canvas lays them out in their order using the renderer's positions: as stored, each is where the renderer draws
+    it, and reordered messages take those places in their new order. That layout is the canvas's assumption, not what
+    EA does (EA's own layout after a reorder or a moved lifeline has not been observed yet). Dragging a message up or
+    down and dropping it between two others runs one `set_message_order`, which writes `SeqNo` only; so when the
+    stored positions no longer fit the order or the lifelines the diagram shows a notice, and the Server SVG still
+    draws the old positions. A message has no "Hide" (it is not shown through a link row), only "Delete from
+    model...", and Del does nothing to it. A lifeline moves and resizes like any shape, and its messages follow it.
+  - Not offered on a sequence diagram yet: the toolbox has the Note only, and the browser refuses to place an element
+    from the tree. Making lifelines and messages waits for EA ground truth (eaedit's own `place` still puts lifelines on
+    a sequence diagram; the SVG import and agents use it). There is no room to make above or left of a sequence
+    diagram (`shift_diagram` refuses it, because the messages' positions are on the connectors): a shape dropped past
+    its corner is refused.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 - An element's properties list its connectors right under its attributes. The Connectors list names the class at
@@ -974,8 +978,8 @@ session the author is editing and refreshes with every change.
   journal, not a scan): click one to see it in **Before / After**, or Open it. Before is the session's own start, not
   the file on disk. Side by side, or overlay (after over before, with an opacity slider); both sides pan and zoom
   together. The server marks added (green), changed (amber) and removed (red) shapes and lines; with a change picked
-  only that change's items are marked. A diagram missing on one side says so. Diagrams drawn only as server SVG
-  (sequence diagrams) have no before/after: a note says so.
+  only that change's items are marked. A diagram missing on one side says so. Sequence messages are drawn
+  and marked like the other lines.
 - **Generated IDL** (with `--idl-config`): the properties of an element or attribute show the IDL eaidl generates for
   it (from the first config only; the response names that config), and the review shows an IDL diff per config. Its "before" is the model file as it is on disk, not the session start as in the diagram review, so if the file changed on disk during the session the IDL diff can include those changes. The server caches each result per
   session version and generates outside the app lock, so editing and reading go on while it runs; concurrent asks
