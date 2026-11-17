@@ -127,7 +127,7 @@ def mount_mcp(app: FastAPI, models: Models, hosts: Iterable[str | None] = ()) ->
             if note.type in ("session", "commit", "discard"):
                 state.watcher.forget(model)  # the agent's own commit is not news from the disk
         # A model closed by the call is announced all the same: its browsers learn its session ended.
-        state.events.emit(model, note.type, touched, note.actor)
+        state.events.emit(model, note.type, touched, note.actor, items=note.items)
 
     def may_end_session(model: str) -> str | None:
         return AWAITING_REVIEW if state.events.author_subscribers(model) > 0 else None

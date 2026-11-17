@@ -15,6 +15,8 @@ import {
 type Group = Review["groups"][number];
 type Change = Group["changes"][number];
 
+const KINDS: Record<string, Change["kind"]> = { create_element: "add", delete_element: "delete" };
+
 const change = (serial: number, summary: string, op = "update_element", extra = {}): Change => ({
   index: serial - 1,
   serial,
@@ -22,6 +24,7 @@ const change = (serial: number, summary: string, op = "update_element", extra = 
   at: "2026-11-16T10:00:00Z",
   summary,
   op,
+  kind: KINDS[op] ?? "change",
   diagrams: [],
   effects: [],
   ...extra,
@@ -85,7 +88,7 @@ describe("ChangeList", () => {
     expect(out.indexOf("rename Store → Shop")).toBeLessThan(out.indexOf("Shop notes"));
     expect(out).toContain("ui");
   });
-  it("gives each change a glyph by its op", () => {
+  it("gives each change a glyph by the kind the server gives it", () => {
     const out = list();
     expect(out).toMatch(/<span class="k add">\+<\/span>/);
     expect(out).toMatch(/<span class="k del">−<\/span>/);
@@ -124,16 +127,32 @@ describe("ChangeList", () => {
 });
 
 describe("glyph", () => {
-  it("maps ops to the prototype's glyphs", () => {
-    expect(glyph("create_element")).toEqual({ g: "+", cls: "add" });
-    expect(glyph("add_attribute")).toEqual({ g: "+", cls: "add" });
-    expect(glyph("create_and_place")).toEqual({ g: "⊕", cls: "add" });
-    expect(glyph("delete_connector")).toEqual({ g: "−", cls: "del" });
-    expect(glyph("remove_from_diagram")).toEqual({ g: "⊖", cls: "del" });
-    expect(glyph("hide_connector")).toEqual({ g: "⊖", cls: "del" });
-    expect(glyph("set_bounds")).toEqual({ g: "↔", cls: "chg" });
-    expect(glyph("move_element")).toEqual({ g: "↔", cls: "chg" });
-    expect(glyph("update_attribute")).toEqual({ g: "~", cls: "chg" });
+  it("maps the server's kind to the prototype's glyphs; a layout change shows on or off the diagram", () => {
+    expect(glyph("add")).toEqual({ g: "+", cls: "add" });
+    expect(glyph("delete")).toEqual({ g: "−", cls: "del" });
+    expect(glyph("change")).toEqual({ g: "~", cls: "chg" });
+    expect(glyph("model")).toEqual({ g: "~", cls: "chg" });
+    expect(glyph("add", true)).toEqual({ g: "⊕", cls: "add" });
+    expect(glyph("delete", true)).toEqual({ g: "⊖", cls: "del" });
+    expect(glyph("change", true)).toEqual({ g: "↔", cls: "chg" });
+  });
+  it("infers nothing from the op's name", () => {
+    const out = renderToStaticMarkup(
+      <ChangeList
+        review={review([
+          group("{S}", "Shop", [change(1, "x", "delete_element", { kind: "change" })]),
+          group("{D}", "D", [change(2, "y", "set_bounds", { kind: "add" })], { layout: true }),
+        ])}
+        author={false}
+        selected={2}
+        errors={{}}
+        onSelect={() => {}}
+        onRevert={() => {}}
+      />,
+    );
+    expect(out).toMatch(/<span class="k chg">~<\/span>/);
+    expect(out).toMatch(/<span class="k add">⊕<\/span>/);
+    expect(out).not.toContain("−");
   });
 });
 

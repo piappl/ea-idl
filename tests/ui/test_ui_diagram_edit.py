@@ -109,6 +109,24 @@ def test_toolbox_has_a_note_and_every_connector_kind_with_verified(idl_client):
     assert all(t["op"] == "connect" for t in connectors.values())
 
 
+def test_toolbox_warns_what_a_tool_writes_unusually(idl_client):
+    """``warns``: what eaedit will warn about when the tool is used, as ``code: text`` (the canvas shows an amber
+    mark with it): kinds meant for activity nodes, ports or states, and Aggregation/Composition's unverified ends."""
+    c, model = idl_client
+    tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
+    connectors = {
+        t["args"]["type"]: t for t in tools.values() if t["kind"] == "connector" and "stereotype" not in t["args"]
+    }
+    codes = {name: [w.split(":")[0] for w in t["warns"]] for name, t in connectors.items()}
+    for name in ("ControlFlow", "ObjectFlow", "Assembly", "Delegate", "StateFlow"):
+        assert codes[name] == ["unusual-ends"], name
+        assert "not two classes" in connectors[name]["warns"][0]
+    for name in ("Aggregation", "Composition"):
+        assert codes[name] == ["unverified-default"], name
+    assert codes["Association"] == codes["Dependency"] == []
+    assert tools["plain:Class"]["warns"] == [] and tools["note"]["warns"] == []
+
+
 def test_toolbox_without_idl_layer_has_no_idl_kinds(tmp_path):
     c, model = _client(tmp_path)
     tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())

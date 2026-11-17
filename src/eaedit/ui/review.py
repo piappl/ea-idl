@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 
-from eacore.records import Key, Record, Ref
+from eacore.records import Key, Record, RecordSet, Ref
 from eacore.tablemap import EA_TABLEMAP
 from eaedit.errors import NotFoundError
 from eaedit.mcp.workspace import Workspace
@@ -59,19 +59,23 @@ _BEFORE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 def before_of(session) -> Session:
     """The session as it was before its first change: a read-only session over its ``original`` (sharing its backend
-    and catalogues), kept until ``original`` changes (a commit)."""
+    and catalogues), kept until ``original`` changes (a commit).
+
+    Its working copy *is* ``session.original``, not a copy of it: nothing writes to ``original`` (a session edits
+    its working copy; a commit puts a new record set in its place), and nothing runs on the before session."""
     cached = _BEFORE.get(session)
     if cached is not None and cached.original is session.original:
         return cached
     before = Session(
         session.path,
         session.backend,
-        session.original,
+        RecordSet(session.original.tablemap),  # an empty stand-in: the copy ``Session`` makes of it costs nothing
         session.catalogues,
         Scope([], "off"),
         session.author,
         session.clock,
     )
+    before.original = before.working = session.original
     _BEFORE[session] = before
     return before
 
@@ -269,11 +273,11 @@ class _Builder:
             return None
         return self.rows.resolve(diagrams.pop())
 
-    def group(self, record: Record | None, name_of_op: str) -> ReviewGroup | None:
-        """The group of item ``record``; None for an item the session created and deleted again (it never was in
-        the model, and is not now)."""
+    def group(self, record: Record | None) -> ReviewGroup | None:
+        """The group of item ``record`` (None: the "Model" group of the changes about no item); None for an item the
+        session created and deleted again (it never was in the model, and is not now)."""
         if record is None:
-            return ReviewGroup(guid="", kind="element", name=name_of_op, change="modified", changes=[])
+            return ReviewGroup(guid="", kind="model", name=MODEL_GROUP, icon="other", change="modified", changes=[])
         guid = guid_of(record) or ""
         ref = Ref(record.table, record.key)
         now, was = self.session.working.resolve(ref), self.session.original.resolve(ref)
@@ -417,6 +421,27 @@ class _Effects:
         return sorted(effects, key=lambda e: not e.own)
 
 
+#: The name of the group of the changes about no item.
+MODEL_GROUP = "Model"
+
+
+def _change_kind(item: str | None, effects: list[ChangeEffect]) -> Literal["add", "delete", "change", "model"]:
+    """What a change did to its item: added or deleted the item's own row; else, when every row it wrote of the
+    item (else, when it wrote none of the item's, every row it wrote) was added, or every one deleted, that (placed
+    on a diagram, an attribute added to its element; taken off a diagram); else changed. ``model``: about no item."""
+    if item is None:
+        return "model"
+    own = [e for e in effects if e.own]
+    for e in own:
+        if e.what in _WHAT.values() and e.action in ("add", "delete"):
+            return e.action
+    actions = {e.action for e in own or effects}
+    for action in ("add", "delete"):
+        if actions == {action}:
+            return action
+    return "change"
+
+
 def _build(session) -> _Built:
     builder = _Builder(session)
     described = _Effects(session, builder.rows)
@@ -428,18 +453,20 @@ def _build(session) -> _Built:
         if layout is not None:
             guid = f"layout:{guid_of(layout)}"
             if guid not in groups:
-                groups[guid] = builder.group(layout, op.name)
+                groups[guid] = builder.group(layout)
                 if groups[guid] is not None:
                     groups[guid].layout = True
         else:
             guid = (guid_of(subject) if subject is not None else None) or ""
             if guid not in groups:
-                groups[guid] = builder.group(subject, op.name)
+                groups[guid] = builder.group(subject)
         group = groups[guid]
         diagrams, touched = builder.change(index)
         built.touched[op.serial] = touched
         if group is None:  # created and deleted again: nothing to review
             continue
+        item = (guid_of(subject) if subject is not None else None) or None
+        effects = described.of(index, item)
         group.changes.append(
             ReviewChange(
                 index=index,
@@ -449,8 +476,9 @@ def _build(session) -> _Built:
                 summary=changes.summary(session, op),
                 op=op.name,
                 diagrams=diagrams,
-                item=(guid_of(subject) if subject is not None else None) or None,
-                effects=described.of(index, (guid_of(subject) if subject is not None else None) or None),
+                item=item,
+                kind=_change_kind(item, effects),
+                effects=effects,
             )
         )
     preview = session.preview(render=False)

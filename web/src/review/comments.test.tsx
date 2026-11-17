@@ -114,6 +114,7 @@ const review = (extra: Partial<Review> = {}): Review => ({
           at: "2026-11-16T10:00:00Z",
           summary: "rename",
           op: "update_element",
+          kind: "change",
           diagrams: [],
           effects: [],
         },

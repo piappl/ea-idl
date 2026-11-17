@@ -8,7 +8,7 @@ import {
   getModels,
   getSession,
 } from "../api/client";
-import { useUi } from "../state";
+import { type AgentEdit, useUi } from "../state";
 import { nextChoice, type ThemeChoice, useTheme } from "../theme";
 import { changes, resume, StaleAlert } from "./StaleAlert";
 import { widenFocus } from "./widen";
@@ -87,6 +87,14 @@ export function useSessionActions() {
     refresh();
   };
   return { pending, commit, discard, refresh, fail, saved, resumeSaved, discardSaved };
+}
+
+/** The agent chip's text: how many items its latest edit touched, or that it took its last edit back. */
+export function agentText(agent: AgentEdit): string {
+  const { client, count } = agent;
+  if (count === 0) return `agent ${client} took back its last edit`;
+  if (count === null) return `agent ${client} edited the model`;
+  return `agent ${client} edited ${count} item${count === 1 ? "" : "s"}`;
 }
 
 export function TopBar() {
@@ -229,8 +237,7 @@ export function TopBar() {
           title="An agent changed the model: open the review"
           onClick={openReview}
         >
-          agent {agent.client} edited{" "}
-          {agent.count > 0 ? `${agent.count} item${agent.count === 1 ? "" : "s"}` : "the model"}
+          {agentText(agent)}
         </button>
       )}
       {pending > 0 && (

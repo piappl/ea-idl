@@ -51,7 +51,7 @@ test("an agent's rename shows live: tree, chip, review actor; its commit is refu
   await expect(row(page, "Depot", "struct")).toBeVisible();
   const chip = page.locator(".bar .chip", { hasText: "agent e2e-agent edited" });
   await expect(chip).toBeVisible();
-  await expect(chip).toContainText("item");
+  await expect(chip).toContainText("edited 1 item"); // Store itself, not its neighbours
 
   await chip.click();
   const review = page.locator(".review");

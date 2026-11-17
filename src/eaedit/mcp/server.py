@@ -127,11 +127,13 @@ class ChangeNote:
     """What one tool call changed in one model's session, for ``build_server(on_change=...)``. ``type``: ``commit``
     or ``discard`` (the session is gone), ``session`` (another session, or none left by any other tool), ``undo``,
     ``revert`` or ``op`` (the same session moved on); ``touched``: GUIDs from the change-log entries that came or
-    went; ``actor``: who ran the call (``mcp:<client>``)."""
+    went; ``actor``: who ran the call (``mcp:<client>``); ``items``: how many items those entries touched (0: the call
+    took its last change back, so neither is left; None: not counted, or no item named)."""
 
     type: ChangeType
     touched: list[str]
     actor: str
+    items: int | None = None
 
 
 #: One model's session as a tool call found it: the session, its version and its log (by serial).
@@ -159,7 +161,10 @@ def change_note(tool: str, before: _State, after: _State, who: str) -> ChangeNot
     went = [op for serial, op in b_log.items() if a_log.get(serial) is not op]
     if not came and not went:
         return None  # a refused operation rolled back: the version moved, the log did not
-    return ChangeNote(kind, merge(g for op in [*came, *went] for g in op_touched(a_session, op)), who)
+    touched = merge(g for op in [*came, *went] for g in op_touched(a_session, op))
+    # an edit that only took an entry away cancelled the last change (renamed, then renamed back): nothing is left
+    items = 0 if kind == "op" and not came else len(touched) or None
+    return ChangeNote(kind, touched, who, items)
 
 
 def _line(exc: BaseException) -> str:

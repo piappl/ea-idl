@@ -28,6 +28,12 @@ export type Selection = {
   focus?: "name" | "text" | "related";
 };
 
+/**
+ * An agent's (MCP) latest edit: its client, and how many items the edit itself touched (`Event.items`): 0 when it
+ * took its last edit back, null when no item is counted.
+ */
+export type AgentEdit = { client: string; count: number | null };
+
 type Ui = {
   model: string | null;
   selection: Selection | null;
@@ -47,7 +53,7 @@ type Ui = {
   /** A transient status-bar message. */
   notice: string | null;
   /** The latest edit an agent (MCP) made, for the top bar's chip; cleared after a few seconds. */
-  agent: { client: string; count: number } | null;
+  agent: AgentEdit | null;
   /** Whether this viewer may change the model (`GET /api/me`): false for the read-only review link, whose page
    * offers no edit (no toolbox, no Commit, read-only properties and text); false until the server has said. */
   author: boolean;
@@ -62,7 +68,7 @@ type Ui = {
   setAuthor: (author: boolean) => void;
   setStale: (stale: boolean) => void;
   setNotice: (notice: string | null) => void;
-  setAgent: (agent: { client: string; count: number } | null) => void;
+  setAgent: (agent: AgentEdit | null) => void;
   setModel: (model: string) => void;
   select: (sel: Selection | null) => void;
   openDiagram: (guid: string) => void;

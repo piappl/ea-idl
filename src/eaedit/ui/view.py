@@ -136,7 +136,19 @@ def _connector_tool(tool_id: str, label: str, type: str, stereotype: str | None 
         op="connect",
         args=args,
         verified=known and kind.verified and defaults_for(kind.table, kind.type_value).verified,
+        warns=_connector_warns(type),
     )
+
+
+def _connector_warns(type: str) -> list[str]:
+    """What ``connect`` warns about for a ``type`` connector besides an unverified kind (the tool's ``verified``)."""
+    kind, known = kind_for(type)
+    warns = []
+    if kind.class_ends_unusual:
+        warns.append(f"unusual-ends: {type} belongs between activity nodes, ports or states, not two classes")
+    if known and kind.verified and not defaults_for(kind.table, kind.type_value).verified:
+        warns.append(f"unverified-default: EA's defaults for a {type} are not verified")
+    return warns
 
 
 def _applies(catalogues: CatalogueSet, fq: str) -> list[str] | None:

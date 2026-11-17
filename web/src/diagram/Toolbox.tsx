@@ -47,7 +47,10 @@ export function Toolbox({
                 className={`dg-tool${inUse === tool.id ? " on" : ""}`}
                 aria-pressed={inUse === tool.id}
                 data-tool={tool.id}
-                title={tool.verified ? tool.label : `${tool.label}: ${UNVERIFIED}`}
+                title={[
+                  tool.verified ? tool.label : `${tool.label}: ${UNVERIFIED}`,
+                  ...tool.warns,
+                ].join("\n")}
                 onClick={() => pick(tool)}
               >
                 {tool.kind === "connector" ? (
@@ -58,6 +61,11 @@ export function Toolbox({
                   <KindIcon icon={tool.icon as IconName} />
                 )}
                 <span className="dg-tlabel">{tool.label}</span>
+                {tool.warns.length > 0 && (
+                  <span className="dg-warns" title={tool.warns.join("\n")}>
+                    !
+                  </span>
+                )}
                 {!tool.verified && (
                   <span className="dg-unverified" title={UNVERIFIED}>
                     ?

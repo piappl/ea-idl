@@ -126,8 +126,8 @@ def _session(workspace: Workspace):
     return workspace.session
 
 
-def _emit(request: Request, model: str, type: str, touched: list[str] | None = None) -> None:
-    request.app.state.events.emit(model, type, touched, ACTOR)
+def _emit(request: Request, model: str, type: str, touched: list[str] | None = None, items: int | None = None) -> None:
+    request.app.state.events.emit(model, type, touched, ACTOR, items=items)
 
 
 @router.get("/session", response_model=SessionInfo)
@@ -331,6 +331,11 @@ def _guids(result) -> list[str]:
     return [guid for guid in returned if isinstance(guid, str)]
 
 
+def _count(guids: list[str | None]) -> int | None:
+    """How many items ``guids`` name (``Event.items``): None for none."""
+    return len(changes.merge(guids)) or None
+
+
 REFUSED = {400: {"model": Refusal, "description": "eaedit refused the op"}}
 
 
@@ -341,7 +346,8 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         args = _checked(session, body)
         _refuse_sequence_place(session, body.op, args)
         # before the op: what it deletes (and the element showing it) resolves only now
-        named = changes.with_neighbours(session, changes.arg_guids(session, args))
+        own = changes.arg_guids(session, args)
+        named = changes.with_neighbours(session, own)
         logged_before = len(session.log)
         try:
             result = workspace.run(body.op, args, actor=ACTOR)
@@ -350,7 +356,9 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         # the op may have joined the last change, or cancelled it (a shape placed and taken off): nothing new logged
         created = session.log[-1].created if len(session.log) > logged_before else []
         touched = changes.merge([*changes.with_neighbours(session, [*_guids(result), *created]), *named])
-        _emit(request, model, "op", touched)
+        # the items it touched itself; 0 when it took the last change back (neither is left)
+        items = 0 if len(session.log) < logged_before else _count([*_guids(result), *created, *own])
+        _emit(request, model, "op", touched, items)
         return OpOutcome(
             index=len(session.log) - 1,
             guid=result.guid,
@@ -399,11 +407,12 @@ def undo_op(request: Request, model: str) -> OpOutcome:
         last = session.log[-1]
         if last.actor != ACTOR:
             raise HTTPException(409, detail="the last change is not yours")
-        touched = changes.with_neighbours(session, [*last.created, *changes.arg_guids(session, last.args)])
+        own = [*last.created, *changes.arg_guids(session, last.args)]
+        touched = changes.with_neighbours(session, own)
         guid = changes.subject_guid(session, last)  # resolved before the undo takes a created item away
         index = len(session.log) - 1
         workspace.undo()
-        _emit(request, model, "undo", touched)
+        _emit(request, model, "undo", touched, _count(own))
         return OpOutcome(index=index, guid=guid, warnings=[], touched=touched)
 
     return with_workspace(request, model, run)
@@ -434,7 +443,8 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
         if op.serial != body.serial:
             raise HTTPException(409, detail=f"change {index} is now another one ({op.name} #{op.serial}); reload first")
         # before (a created item still stands) and after (a deleted one stands again) the revert
-        before = changes.with_neighbours(session, [*op.created, *changes.arg_guids(session, op.args)])
+        own = [*op.created, *changes.arg_guids(session, op.args)]
+        before = changes.with_neighbours(session, own)
         try:
             workspace.revert(index)
         except DependsOnError as exc:
@@ -442,7 +452,7 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
         except EaeditError as exc:
             raise _refused(session, exc) from None
         after = changes.with_neighbours(session, changes.arg_guids(session, op.args))
-        _emit(request, model, "revert", changes.merge([*before, *after]))
+        _emit(request, model, "revert", changes.merge([*before, *after]), _count(own))
         return _info(workspace)
 
     return with_workspace(request, model, run)

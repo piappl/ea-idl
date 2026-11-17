@@ -26,6 +26,7 @@ const struct: Tool = {
     stereotypes: ["DataElement", "idlStruct"],
   },
   verified: true,
+  warns: [],
 };
 const note: Tool = {
   id: "note",
@@ -35,6 +36,7 @@ const note: Tool = {
   op: "add_note",
   args: { diagram: "{D}" },
   verified: true,
+  warns: [],
 };
 const assoc: Tool = {
   id: "connector:Association",
@@ -44,6 +46,7 @@ const assoc: Tool = {
   op: "connect",
   args: { type: "Association" },
   verified: true,
+  warns: [],
 };
 const A = { element: "{A}", note: false };
 const B = { element: "{B}", note: false };

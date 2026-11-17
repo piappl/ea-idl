@@ -1617,6 +1617,16 @@ button.pending:hover {
   font-weight: 700;
 }
 
+/* what eaedit warns about when the tool is used (its title says what) */
+.dg-warns {
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .dg-tool-warn {
   padding: 3px 5px;
   color: var(--warn);

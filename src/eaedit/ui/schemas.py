@@ -442,6 +442,9 @@ class ReviewChange(BaseModel):
     op: str
     #: The item it is about (its group's, or for a layout change the element or note it moved), for the diagrams to ring.
     item: str | None = None
+    #: What it did to that item, from the rows it wrote: added it (or placed it), deleted it (or took it off a
+    #: diagram), changed it; ``model`` for a change about no item (its group is "Model").
+    kind: Literal["add", "delete", "change", "model"]
     #: The rows it wrote, its own item's first.
     effects: list[ChangeEffect] = []
     #: GUIDs of the diagrams it affects: one showing an element it changed, one showing both ends of a connector it
@@ -453,7 +456,8 @@ class ReviewGroup(BaseModel):
     """The changes about one item (an attribute's go to its element), in the order they ran."""
 
     guid: str
-    kind: Literal["package", "element", "attribute", "connector", "diagram"]
+    #: ``model``: the one group of the changes about no item (``guid`` "", named "Model").
+    kind: Literal["package", "element", "attribute", "connector", "diagram", "model"]
     #: As it is now; a deleted item's as it was before the session.
     name: str | None
     icon: Icon = "other"
@@ -555,6 +559,8 @@ class Tool(BaseModel):
     args: dict[str, Any]
     #: False when eaedit has no EA-made sample of the thing and warns when writing it.
     verified: bool
+    #: What eaedit warns about when writing it, as ``code: text`` (e.g. ``unusual-ends: ...``).
+    warns: list[str] = []
 
 
 class ToolSection(BaseModel):
@@ -583,6 +589,9 @@ class Event(BaseModel):
     model: str
     touched: list[str]
     actor: str | None
+    #: How many items the change itself touched (``touched`` adds their neighbours): 0 for an edit that took the
+    #: last change back, so neither is left; None when no item is counted (no item named, or not an edit).
+    items: int | None = None
 
 
 class TextErrorOut(BaseModel):

@@ -98,7 +98,8 @@ function noteAgent(event: LiveEvent) {
   if (!event.actor?.startsWith("mcp:")) return;
   if (event.type !== "op" && event.type !== "undo" && event.type !== "revert") return;
   const { setAgent } = useUi.getState();
-  setAgent({ client: event.actor.slice(4), count: event.touched.length });
+  // the items the edit itself touched (not their neighbours); 0: it took its last back; null: none counted
+  setAgent({ client: event.actor.slice(4), count: event.items ?? null });
   clearTimeout(agentTimer);
   agentTimer = setTimeout(() => setAgent(null), AGENT_CHIP_MS);
 }

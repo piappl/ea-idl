@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentText } from "../panels/TopBar";
 import { useUi } from "../state";
 import { allKeys, attachUndoKey, connectLive, LiveFollower } from "./live";
 
@@ -229,20 +230,39 @@ describe("attachUndoKey", () => {
 });
 
 describe("agent activity", () => {
-  const emitAs = (type: string, actor: string | null, touched: string[] = []) => {
+  const emitAs = (
+    type: string,
+    actor: string | null,
+    touched: string[] = [],
+    items: number | null = null,
+  ) => {
     connectLive("m", new QueryClient());
-    last().emit({ ...event(type, touched), actor });
+    last().emit({ ...event(type, touched), actor, items });
   };
   beforeEach(() => useUi.setState({ agent: null }));
 
-  it("an op by mcp:<client> sets the chip's state", () => {
-    emitAs("op", "mcp:x", ["a", "b"]);
+  it("an op by mcp:<client> sets the chip's state: the items it touched, not their neighbours", () => {
+    emitAs("op", "mcp:x", ["a", "b", "c"], 2);
     expect(useUi.getState().agent).toEqual({ client: "x", count: 2 });
   });
 
   it.each(["undo", "revert"])("a %s by an agent does too", (type) => {
-    emitAs(type, "mcp:x", ["a"]);
+    emitAs(type, "mcp:x", ["a", "b"], 1);
     expect(useUi.getState().agent).toEqual({ client: "x", count: 1 });
+  });
+
+  it("an edit that counts no item, or one that took the last back", () => {
+    emitAs("op", "mcp:x", ["a"]);
+    expect(useUi.getState().agent).toEqual({ client: "x", count: null });
+    emitAs("op", "mcp:x", ["a"], 0);
+    expect(useUi.getState().agent).toEqual({ client: "x", count: 0 });
+  });
+
+  it("the chip's text", () => {
+    expect(agentText({ client: "x", count: 1 })).toBe("agent x edited 1 item");
+    expect(agentText({ client: "x", count: 3 })).toBe("agent x edited 3 items");
+    expect(agentText({ client: "x", count: null })).toBe("agent x edited the model");
+    expect(agentText({ client: "x", count: 0 })).toBe("agent x took back its last edit");
   });
 
   it("the UI's own op, and an agent's commit, show no chip", () => {

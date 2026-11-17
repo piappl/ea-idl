@@ -59,8 +59,16 @@ class EventBus:
                 sub.loop.call_soon_threadsafe(_offer, sub.queue, event)
         return event
 
-    def emit(self, model: str, type: EventType, touched: list[str] | None = None, actor: str | None = None) -> Event:
-        return self.publish(Event(seq=0, type=type, model=model, touched=touched or [], actor=actor))
+    def emit(
+        self,
+        model: str,
+        type: EventType,
+        touched: list[str] | None = None,
+        actor: str | None = None,
+        items: int | None = None,
+    ) -> Event:
+        """Publish an event; ``items``: how many items the change itself touched (see ``Event.items``)."""
+        return self.publish(Event(seq=0, type=type, model=model, touched=touched or [], actor=actor, items=items))
 
     def subscribers(self, model: str) -> int:
         with self._lock:

@@ -363,3 +363,71 @@ def test_each_change_lists_what_it_wrote(client):
     field = lambda c: next(f for e in c["effects"] if e["item"] == STORE for f in e["fields"] if f["field"] == "name")  # noqa: E731
     assert (field(first)["before"], field(first)["after"]) == ("Store", "Shop")
     assert (field(second)["before"], field(second)["after"]) == ("Shop", "Shop2")
+
+
+def _kinds(client):
+    return {c["op"]: c["kind"] for g in _review(client)["groups"] for c in g["changes"]}
+
+
+def test_each_change_has_a_kind_from_what_it_did_to_its_item(client):
+    """``kind``: what the change did to its own item (added, deleted, changed), from the rows it wrote; the client
+    infers nothing from the op's name."""
+    _open(client)
+    _op(client, "create_element", package=DATA, name="Fresh", type="Class")
+    _op(client, "delete_element", el=FLEX_VALUES)
+    _op(client, "update_element", el=STORE, name="Shop")
+    _op(client, "add_attribute", el=NAME, name="extra", type="int")  # its element's row is not written
+    assert _kinds(client) == {
+        "create_element": "add",
+        "delete_element": "delete",
+        "update_element": "change",
+        "add_attribute": "add",
+    }
+
+
+def test_layout_change_kinds(client):
+    _open(client)
+    view = client.get(f"{API}/diagrams/{D_IDENTIFIER}").json()
+    ident = _rect(view, IDENTIFIER)
+    _op(client, "set_bounds", diagram=D_IDENTIFIER, element=IDENTIFIER, rect=[ident[0] + 8, *ident[1:]])
+    _op(client, "remove_from_diagram", diagram=D_IDENTIFIER, element=NAME)
+    _op(client, "place", diagram=D_FLEXIBLE, element=STORE, at=[600, 40])
+    assert _kinds(client) == {"set_bounds": "change", "remove_from_diagram": "delete", "place": "add"}
+
+
+def test_a_change_with_no_item_goes_in_the_model_group(app, client, monkeypatch):
+    """A change that wrote no item's row and names none (here a stereotype definition) goes in one "Model" group."""
+    from eacore.records import Record
+    from eaedit.ops import OPERATIONS
+
+    def describe_process(session) -> None:
+        row = session.working.get("t_stereotypes", ("process", "activity"))
+        session.put(Record(row.table, row.key, {**row.values, "attr_description": "changed"}, row.rid))
+
+    monkeypatch.setitem(OPERATIONS, "describe_process", describe_process)
+    _open(client, focus=(), policy="off")
+    _op(client, "update_element", el=STORE, notes="kept")
+    session = app.state.models.get("nafv4").session
+    session.run("describe_process", actor="ui")
+    session.run("describe_process", actor="ui")
+    groups = _review(client)["groups"]
+    assert [(g["guid"], g["kind"], g["name"]) for g in groups] == [(STORE, "element", "Store"), ("", "model", "Model")]
+    model = groups[1]
+    assert [(c["op"], c["kind"], c["item"]) for c in model["changes"]] == [("describe_process", "model", None)] * 2
+
+
+def test_before_reads_the_session_start_without_copying_it(app, client):
+    """The before side is a read-only session over the session's own ``original`` (never mutated: a commit replaces
+    it), not a copy; an edit leaves it as it was."""
+    from eaedit.ui.review import before_of
+
+    _open(client)
+    first = _side(client, D_IDENTIFIER, "before")["view"]
+    session = app.state.models.get("nafv4").session
+    before = before_of(session)
+    assert before.working is session.original
+    left, top, right, bottom = _rect(first, IDENTIFIER)
+    _op(client, "set_bounds", diagram=D_IDENTIFIER, element=IDENTIFIER, rect=[left, top + 30, right, bottom + 30])
+    _op(client, "update_element", el=NAME, notes="edited")
+    assert before_of(session) is before
+    assert _side(client, D_IDENTIFIER, "before")["view"] == first

@@ -981,6 +981,8 @@ export interface components {
         Event: {
             /** Actor */
             actor: string | null;
+            /** Items */
+            items?: number | null;
             /** Model */
             model: string;
             /** Seq */
@@ -1303,6 +1305,11 @@ export interface components {
             index: number;
             /** Item */
             item?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "add" | "delete" | "change" | "model";
             /** Op */
             op: string;
             /** Serial */
@@ -1339,7 +1346,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "package" | "element" | "attribute" | "connector" | "diagram";
+            kind: "package" | "element" | "attribute" | "connector" | "diagram" | "model";
             /**
              * Layout
              * @default false
@@ -1592,6 +1599,11 @@ export interface components {
             op: string;
             /** Verified */
             verified: boolean;
+            /**
+             * Warns
+             * @default []
+             */
+            warns: string[];
         };
         /** ToolSection */
         ToolSection: {

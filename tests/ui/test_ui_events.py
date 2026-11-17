@@ -204,3 +204,38 @@ def test_dropped_author_counts_for_the_grace_period(monkeypatch):
         assert bus.author_subscribers("m") == 0
 
     asyncio.run(go())
+
+
+def _published(app, monkeypatch) -> list:
+    """The events ``app`` publishes from here on."""
+    seen: list = []
+    bus = app.state.events
+    publish = bus.publish
+
+    def record(event):
+        seen.append(event)
+        return publish(event)
+
+    monkeypatch.setattr(bus, "publish", record)
+    return seen
+
+
+def test_ui_events_count_the_items_the_change_touched(app, client, model_copy, monkeypatch):
+    """``items``: how many items the change itself touched, before their neighbours are added to ``touched``; 0 for
+    an edit that took the last one back (nothing is left of either), None when no item is counted."""
+    store = _guid(model_copy, STORE)
+    assert client.post(f"{API}/session", json={"focus": ["Model::core"], "policy": "package"}).status_code == 200
+    seen = _published(app, monkeypatch)
+    attr = client.get(f"{API}/items/{store}").json()["attributes"][0]
+    r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr["guid"], "name": "renamed"}})
+    assert r.status_code == 200, r.text
+    op = seen[-1]
+    assert op.type == "op" and op.items == 1 and len(op.touched) > 1  # the attribute; its element is a neighbour
+    r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr["guid"], "name": attr["name"]}})
+    assert r.status_code == 200, r.text
+    assert seen[-1].type == "op" and seen[-1].items == 0  # renamed back: the change is gone
+    client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "notes": "n"}})
+    assert client.post(f"{API}/ops/undo").status_code == 200
+    assert seen[-1].type == "undo" and seen[-1].items == 1
+    assert client.delete(f"{API}/session").status_code == 200
+    assert seen[-1].type == "discard" and seen[-1].items is None

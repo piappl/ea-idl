@@ -1335,6 +1335,17 @@
             ],
             "title": "Actor"
           },
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -2230,6 +2241,16 @@
             ],
             "title": "Item"
           },
+          "kind": {
+            "enum": [
+              "add",
+              "delete",
+              "change",
+              "model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "op": {
             "title": "Op",
             "type": "string"
@@ -2250,6 +2271,7 @@
           "at",
           "summary",
           "op",
+          "kind",
           "diagrams"
         ],
         "title": "ReviewChange",
@@ -2328,7 +2350,8 @@
               "element",
               "attribute",
               "connector",
-              "diagram"
+              "diagram",
+              "model"
             ],
             "title": "Kind",
             "type": "string"
@@ -2972,6 +2995,14 @@
           "verified": {
             "title": "Verified",
             "type": "boolean"
+          },
+          "warns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warns",
+            "type": "array"
           }
         },
         "required": [

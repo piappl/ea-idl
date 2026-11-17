@@ -18,14 +18,17 @@ export type { Review };
 type Group = Review["groups"][number];
 type Change = Group["changes"][number];
 
-/** The glyph and colour class of a change, by its op: added, removed (from the model or a diagram), changed. */
-export function glyph(op: string): { g: string; cls: "add" | "del" | "chg" } {
-  if (op === "create_and_place") return { g: "⊕", cls: "add" };
-  if (op.startsWith("create_") || op.startsWith("add_")) return { g: "+", cls: "add" };
-  if (op === "remove_from_diagram" || op === "hide_connector") return { g: "⊖", cls: "del" };
-  if (op.startsWith("delete_") || op.startsWith("remove_")) return { g: "−", cls: "del" };
-  if (op.startsWith("move_") || op === "set_bounds") return { g: "↔", cls: "chg" };
-  return { g: "~", cls: "chg" };
+/**
+ * The glyph and colour class of a change, by the kind the server gives it: added, deleted, changed (or about the
+ * model as a whole); in a layout group, placed on the diagram, taken off it, moved.
+ */
+export function glyph(
+  kind: Change["kind"],
+  layout = false,
+): { g: string; cls: "add" | "del" | "chg" } {
+  if (kind === "add") return { g: layout ? "⊕" : "+", cls: "add" };
+  if (kind === "delete") return { g: layout ? "⊖" : "−", cls: "del" };
+  return { g: layout && kind === "change" ? "↔" : "~", cls: "chg" };
 }
 
 /** Revert one change as the review lists it: its serial and the review's session go along (a stale list is a 409). */
@@ -180,7 +183,7 @@ function ChangeGroup({
       )}
       {shown &&
         g.changes.map((c) => {
-          const k = glyph(c.op);
+          const k = glyph(c.kind, g.layout);
           return (
             <div
               key={c.serial}

@@ -168,6 +168,27 @@ def test_note_neighbours_are_added(mcp_app, model_copy):
             event = listener.next()
             assert event["type"] == "op"
             assert attr in event["touched"] and store in event["touched"]
+            assert event["items"] == 1  # the attribute itself; its element is a neighbour
+        finally:
+            listener.close()
+
+
+def test_agent_event_items_for_a_cancelled_edit(mcp_app, model_copy):
+    """An agent's edit that takes its last one back (renamed, then renamed back) leaves no change: ``items`` 0."""
+    with serve(mcp_app) as base:
+        with _ui(base) as ui:
+            assert ui.post(f"{API}/session", json={"focus": [CORE]}).status_code == 200
+            attr = ui.get(f"{API}/items/{_guid(model_copy, STORE)}").json()["attributes"][0]
+        listener = Listener(base)
+        try:
+            rename = lambda name: ("edit", {"op": "update_attribute", "args": {"attr": attr["guid"], "name": name}})  # noqa: E731
+            results = _agent(base, [rename("renamed"), rename(attr["name"])])
+            assert not any(err for err, _ in results), results
+            first, second = listener.next(), listener.next()
+            assert (first["type"], first["items"]) == ("op", 1)
+            assert (second["type"], second["items"]) == ("op", 0)
+            with _ui(base) as ui:
+                assert ui.get(f"{API}/review").json()["pending"] == 0
         finally:
             listener.close()
 
