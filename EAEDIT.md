@@ -757,6 +757,10 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
   drawn on the canvas are edited there (see Diagram editing below); the server-rendered SVG ones are read-only.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
+- An element's Connectors list names the class at each end of every connector, with its role and multiplicity; the
+  other class is a link, and a row opens the connector.
+- The top bar's theme switch cycles Auto (follows the system's light or dark setting), Light and Dark; the browser
+  remembers the choice.
 - A connector's Source and Target name the element at each end. An Association end linked to one of that element's
   attributes (EA's "Link to Element Feature", see `link_feature_end`) shows it as `Class.attribute`; both parts open
   their item.

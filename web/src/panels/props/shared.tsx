@@ -52,9 +52,49 @@ export function ItemLink({
   );
 }
 
-export function Connectors({ rows }: { rows: Details["connectors"] }) {
+/** One end of a connector in an element's list: the element (a link, unless it is this one), its role and multiplicity. */
+function ConnectorRowEnd({
+  guid,
+  name,
+  role,
+  card,
+  self,
+}: {
+  guid: string;
+  name: string | null | undefined;
+  role: string | null | undefined;
+  card: string | null | undefined;
+  self: string;
+}) {
+  const select = useUi((s) => s.select);
+  const label = name || "(unnamed)";
+  return (
+    <>
+      {guid && guid !== self ? (
+        <button
+          type="button"
+          className="link"
+          onClick={(e) => {
+            e.stopPropagation();
+            select({ guid, kind: "element" });
+          }}
+        >
+          {label}
+        </button>
+      ) : (
+        <span className="muted">{label}</span>
+      )}
+      {role && <> {role}</>}
+      {card && <span className="muted"> {card}</span>}
+    </>
+  );
+}
+
+/** An element's connectors: what each joins (the class at each end, with role and multiplicity); a row opens it. */
+export function Connectors({ rows, self }: { rows: Details["connectors"]; self: string }) {
   const select = useUi((s) => s.select);
   if (rows.length === 0) return null;
+  const named = rows.some((c) => c.name);
   return (
     <>
       <h2>Connectors</h2>
@@ -62,7 +102,7 @@ export function Connectors({ rows }: { rows: Details["connectors"] }) {
         <thead>
           <tr>
             <th>Type</th>
-            <th>Name</th>
+            {named && <th>Name</th>}
             <th>Source</th>
             <th>Target</th>
           </tr>
@@ -77,9 +117,25 @@ export function Connectors({ rows }: { rows: Details["connectors"] }) {
               onKeyDown={(e) => e.key === "Enter" && select({ guid: c.guid, kind: "connector" })}
             >
               <td>{c.type}</td>
-              <td>{c.name}</td>
-              <td>{[c.source_role, c.source_card].filter(Boolean).join(" ")}</td>
-              <td>{[c.target_role, c.target_card].filter(Boolean).join(" ")}</td>
+              {named && <td>{c.name}</td>}
+              <td>
+                <ConnectorRowEnd
+                  guid={c.source}
+                  name={c.source_name}
+                  role={c.source_role}
+                  card={c.source_card}
+                  self={self}
+                />
+              </td>
+              <td>
+                <ConnectorRowEnd
+                  guid={c.target}
+                  name={c.target_name}
+                  role={c.target_role}
+                  card={c.target_card}
+                  self={self}
+                />
+              </td>
             </tr>
           ))}
         </tbody>

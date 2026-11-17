@@ -157,7 +157,7 @@ export function Element({ d }: { d: Details }) {
           ))
         )}
       </div>
-      <Connectors rows={d.connectors} />
+      <Connectors rows={d.connectors} self={d.guid} />
       <DeleteFromModel kind="element" guid={d.guid} what={d.name || "this element"} run={run} />
     </>
   );

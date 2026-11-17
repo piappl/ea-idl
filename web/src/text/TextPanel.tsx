@@ -13,6 +13,7 @@ import {
 } from "../api/edit";
 import { messageOf, noteRefusedOpen } from "../panels/fields";
 import { textKey, useUi } from "../state";
+import { useEditorTheme } from "../theme";
 import { CompareDialog } from "./CompareDialog";
 import { toMarkers } from "./markers";
 import { type Monaco, monaco } from "./monaco";
@@ -36,8 +37,6 @@ type CodeEditor = Parameters<OnMount>[0];
 const OWNER = "eaedit";
 export const MODEL_CHANGED = "model changed; Reload to see it";
 
-const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-
 /** What a plan was made for: the text and the flips. */
 const planned = (body: Pick<PlanRequest, "text" | "flips">) =>
   `${body.flips.join("\u0000")}\u0001${body.text}`;
@@ -48,6 +47,7 @@ const planned = (body: Pick<PlanRequest, "text" | "flips">) =>
  * live: a change in the model reloads an unedited text, and only notes it over an edited one.
  */
 export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
+  const editorTheme = useEditorTheme();
   const model = useUi((s) => s.model) as string;
   const setTextEdited = useUi((s) => s.setTextEdited);
   // a reviewer (the read-only review link) reads the text: the editor takes no typing and nothing applies
@@ -314,7 +314,7 @@ export function TextPanel({ scope, guid }: { scope: TextScope; guid: string }) {
           <Editor
             defaultLanguage="python"
             defaultValue={loaded.text}
-            theme={dark() ? "vs-dark" : "vs"}
+            theme={editorTheme}
             onMount={onMount}
             onChange={(v) => setValue(v ?? "")}
             options={{

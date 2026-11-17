@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ApiError, onReadOnlyRefusal } from "./api/client";
 import "./theme.css";
+import { startTheme } from "./theme";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,6 +26,8 @@ if (here.searchParams.has("token")) {
   here.searchParams.delete("token");
   window.history.replaceState(window.history.state, "", here);
 }
+
+startTheme();
 
 const root = document.getElementById("root");
 if (root) {

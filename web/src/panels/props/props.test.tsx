@@ -5,6 +5,7 @@ import { deleteChoices } from "./Attribute";
 import { untouched } from "./AttributeGrid";
 import { ConnectorEnd } from "./Connector";
 import { kindChange } from "./Element";
+import { Connectors } from "./shared";
 
 const details = (extra: Partial<Details>): Details => ({
   guid: "{X}",
@@ -116,5 +117,43 @@ describe("connector ends", () => {
     const html = renderToStaticMarkup(<ConnectorEnd d={conn} end="source" />);
     expect(text(html)).toBe("Message");
     expect(html.match(/<button/g)).toHaveLength(1);
+  });
+});
+
+describe("connector list", () => {
+  const row = (extra: Partial<Details["connectors"][number]>): Details["connectors"][number] => ({
+    guid: "{C}",
+    type: "Association",
+    name: null,
+    source: "{IoN}",
+    target: "{N}",
+    source_name: "IdentifierOrName",
+    target_name: "Name",
+    source_role: null,
+    target_role: "name",
+    source_card: null,
+    target_card: "0..1",
+    ...extra,
+  });
+  const cells = (html: string) =>
+    [...html.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+
+  it("names the class at each end, with role and multiplicity", () => {
+    const html = renderToStaticMarkup(<Connectors rows={[row({})]} self="{IoN}" />);
+    expect(cells(html)).toEqual(["Association", "IdentifierOrName", "Name name 0..1"]);
+  });
+  it("links the other class, not this one", () => {
+    const html = renderToStaticMarkup(<Connectors rows={[row({})]} self="{N}" />);
+    expect(html.match(/<button[^>]*>([^<]*)</g)).toEqual([
+      expect.stringContaining("IdentifierOrName"),
+    ]);
+  });
+  it("shows a Name column only when a connector has a name", () => {
+    expect(renderToStaticMarkup(<Connectors rows={[row({})]} self="{IoN}" />)).not.toContain(
+      ">Name</th>",
+    );
+    expect(
+      renderToStaticMarkup(<Connectors rows={[row({ name: "owns" })]} self="{IoN}" />),
+    ).toContain(">Name</th>");
   });
 });

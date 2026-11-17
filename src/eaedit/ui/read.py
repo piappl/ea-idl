@@ -249,6 +249,11 @@ def _end_guid(session, ref) -> str:
     return (guid_of(record) if record is not None else None) or ""
 
 
+def _end_name(session, ref) -> str | None:
+    record = session.working.resolve(ref) if isinstance(ref, Ref) else None
+    return record.values.get("attr_name") if record is not None else None
+
+
 def _connector_ref(session, conn: Record) -> ConnectorRef:
     v = conn.values
     return ConnectorRef(
@@ -257,6 +262,8 @@ def _connector_ref(session, conn: Record) -> ConnectorRef:
         name=v.get("attr_name"),
         source=_end_guid(session, v.get("attr_start_object_id")),
         target=_end_guid(session, v.get("attr_end_object_id")),
+        source_name=_end_name(session, v.get("attr_start_object_id")),
+        target_name=_end_name(session, v.get("attr_end_object_id")),
         source_role=v.get("attr_sourcerole"),
         target_role=v.get("attr_destrole"),
         source_card=v.get("attr_sourcecard"),

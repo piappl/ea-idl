@@ -1,5 +1,6 @@
 import { DiffEditor } from "@monaco-editor/react";
 import { createPortal } from "react-dom";
+import { useEditorTheme } from "../theme";
 
 export type CompareDialogProps = {
   /** The refused item's summary, for the title. */
@@ -13,8 +14,6 @@ export type CompareDialogProps = {
   onClose: () => void;
 };
 
-const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-
 /**
  * A read-only side-by-side of the model's current version of a refused item and the user's. Shown over the whole
  * page (a portal): the text tab alone is too narrow for two editors next to each other.
@@ -27,6 +26,7 @@ export function CompareDialog({
   onTake,
   onClose,
 }: CompareDialogProps) {
+  const editorTheme = useEditorTheme();
   return createPortal(
     <div className="cmp" role="dialog" aria-label="Compare with the model">
       <div className="cmp-h">
@@ -55,7 +55,7 @@ export function CompareDialog({
           language="python"
           original={model}
           modified={user}
-          theme={dark() ? "vs-dark" : "vs"}
+          theme={editorTheme}
           options={{
             readOnly: true,
             originalEditable: false,

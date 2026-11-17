@@ -385,6 +385,17 @@
             ],
             "title": "Source Card"
           },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
           "source_role": {
             "anyOf": [
               {
@@ -410,6 +421,17 @@
               }
             ],
             "title": "Target Card"
+          },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
           },
           "target_role": {
             "anyOf": [

@@ -9,6 +9,7 @@ import {
   getSession,
 } from "../api/client";
 import { useUi } from "../state";
+import { nextChoice, type ThemeChoice, useTheme } from "../theme";
 import { changes, resume, StaleAlert } from "./StaleAlert";
 import { widenFocus } from "./widen";
 
@@ -243,6 +244,7 @@ export function TopBar() {
           </button>
         </>
       )}
+      <ThemeSwitch />
       <button type="button" onClick={openReview} title="Review the pending changes">
         Review…
       </button>
@@ -257,5 +259,34 @@ export function TopBar() {
         </>
       )}
     </div>
+  );
+}
+
+const THEME_LABEL: Record<ThemeChoice, string> = {
+  auto: "◐ Auto",
+  light: "☀ Light",
+  dark: "☾ Dark",
+};
+const THEME_TIP: Record<ThemeChoice, string> = {
+  auto: "Theme: follows the system",
+  light: "Theme: light",
+  dark: "Theme: dark",
+};
+
+/** Auto / Light / Dark: one click moves to the next; the browser remembers the choice. */
+function ThemeSwitch() {
+  const choice = useTheme((s) => s.choice);
+  const setChoice = useTheme((s) => s.setChoice);
+  const next = nextChoice(choice);
+  return (
+    <button
+      type="button"
+      className="theme-switch"
+      aria-label={`${THEME_TIP[choice]}. Switch to ${next}`}
+      title={`${THEME_TIP[choice]}. Click for ${next}.`}
+      onClick={() => setChoice(next)}
+    >
+      {THEME_LABEL[choice]}
+    </button>
   );
 }

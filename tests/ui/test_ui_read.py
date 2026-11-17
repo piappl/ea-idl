@@ -88,6 +88,18 @@ def test_attribute_details_and_connector_details(s):
     assert cd.kind == "connector" and cd.fields["target_role"] == "one"
 
 
+def test_connector_rows_name_both_ends(s):
+    """An element's connector list names the element at each end, so the other class is visible from either side."""
+    owner = details(s, _g(s, "Model::core::data::IdentifierOrName"))
+    ends = {(c.target_role, c.source_name, c.target_name) for c in owner.connectors if c.type == "Association"}
+    assert {("name", "IdentifierOrName", "Name"), ("identifier", "IdentifierOrName", "Identifier")} <= ends
+    assert ("identifier", "DataMessage", "IdentifierOrName") in ends
+    name = next(c for c in owner.connectors if c.target_role == "name").target
+    member = details(s, name)
+    back = next(c for c in member.connectors if c.source == owner.guid)
+    assert (back.source_name, back.target_name, back.target_role) == ("IdentifierOrName", "Name", "name")
+
+
 def test_enumeration_shows_literals_only(s):
     en = s.run("create_element", package="Model::core::data", name="ColourEnum", type="Enumeration").guid
     for name in ("RED", "GREEN", "BLUE"):

@@ -62,6 +62,9 @@ class ConnectorRef(BaseModel):
     name: str | None
     source: str
     target: str
+    #: The names of the elements at the ends, so a list can say what the connector joins.
+    source_name: str | None = None
+    target_name: str | None = None
     source_role: str | None
     target_role: str | None
     source_card: str | None

@@ -194,3 +194,45 @@ for (const name of ["p6", "p2"]) {
     await expect(page.locator(".react-flow__pane")).toHaveCount(0);
   });
 }
+
+test("the theme switch cycles auto, light, dark and is remembered", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page);
+  const html = page.locator("html");
+  const sw = page.getByRole("button", { name: /^Theme:/ });
+  await expect(sw).toHaveText("◐ Auto");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await sw.click();
+  await expect(sw).toHaveText("☀ Light");
+  await expect(html).toHaveAttribute("data-theme", "light");
+  const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await sw.click();
+  await expect(sw).toHaveText("☾ Dark");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe(
+    light,
+  );
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(sw).toHaveText("☾ Dark");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await sw.click();
+  await expect(sw).toHaveText("◐ Auto");
+  await expect(html).toHaveAttribute("data-theme", "light");
+});
+
+test("an element's connectors name the class at each end", async ({ page }) => {
+  await open(page);
+  await expand(page, "core");
+  await expand(page, "data");
+  const label = (name: string) =>
+    page
+      .getByRole("treeitem")
+      .locator(".label", { hasText: new RegExp(`^${name}$`) })
+      .first();
+  await label("IdentifierOrName").click();
+  const table = page.locator(".props h2:text-is('Connectors') + table");
+  await expect(table.getByRole("row").filter({ hasText: /Name\s*name/ })).toBeVisible();
+  await table.getByRole("button", { name: "DataMessage" }).click();
+  await expect(page.locator(".props .ptitle input[aria-label='Name']")).toHaveValue("DataMessage");
+});

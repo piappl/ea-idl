@@ -684,12 +684,16 @@ export interface components {
             source: string;
             /** Source Card */
             source_card: string | null;
+            /** Source Name */
+            source_name?: string | null;
             /** Source Role */
             source_role: string | null;
             /** Target */
             target: string;
             /** Target Card */
             target_card: string | null;
+            /** Target Name */
+            target_name?: string | null;
             /** Target Role */
             target_role: string | null;
             /** Type */
