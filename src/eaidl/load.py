@@ -1218,13 +1218,17 @@ class ModelParser:
         :param model_enum: model for enumeration
         :raises ValueError: if something is not ok im model
         """
-        try:
-            assert self.config.stereotypes.idl_union in model_union.stereotypes
-            assert self.config.stereotypes.idl_enum in model_enum.stereotypes
-            assert len(model_enum.attributes) >= len(model_union.attributes)
-        except AssertionError as error:
-            descr = f"Wrong attributes in {model_union.name} or {model_enum.name}"
-            raise ValueError(descr) from error
+        wrong = f"Wrong attributes in {model_union.name} or {model_enum.name}: "
+        if self.config.stereotypes.idl_union not in model_union.stereotypes:
+            raise ValueError(f"{wrong}{model_union.name} is not an {self.config.stereotypes.idl_union}")
+        if self.config.stereotypes.idl_enum not in model_enum.stereotypes:
+            raise ValueError(f"{wrong}{model_enum.name} is not an {self.config.stereotypes.idl_enum}")
+        if len(model_enum.attributes) < len(model_union.attributes):
+            raise ValueError(
+                f"{wrong}union {model_union.name} has {len(model_union.attributes)} cases but its discriminator "
+                f"{model_enum.name} has {len(model_enum.attributes)} literals; add a literal to {model_enum.name} "
+                f"for each case, named {model_enum.name}_<CASE> (the case's name in upper case)"
+            )
         model_union.union_enum = "::".join(model_enum.namespace + [model_enum.name])
 
         matched_enum_names = set()
@@ -1237,8 +1241,10 @@ class ModelParser:
                     log.debug("Found union member %s %s", item.name, union_attr_name)
                     enum_attr = item
             if enum_attr is None:
-                error = f"Not found union member {union_attr_name}"
-                raise ValueError(error)
+                raise ValueError(
+                    f"{wrong}case '{union_attr.name}' of union {model_union.name} needs the literal "
+                    f"{union_attr_name} in its discriminator {model_enum.name}"
+                )
             matched_enum_names.add(enum_attr.name)
             if set(union_attr.stereotypes) != set(enum_attr.stereotypes):
                 log.warning(

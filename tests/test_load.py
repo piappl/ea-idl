@@ -1,5 +1,6 @@
 from eaidl.load import ModelParser
 from eaidl.config import Configuration
+from eaidl.model import ModelAttribute, ModelClass
 from sqlalchemy import create_engine
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -691,3 +692,42 @@ def test_ambiguous_role_with_stale_type_is_not_guessed(tmp_path):
     store = _find_attribute(packages, "DataMessage", "store")
     assert store.type == "Store"
     assert store.connector is None
+
+
+def _union_pair(test_config, cases, literals):
+    union = ModelClass(name="IdOrName", object_id=1, stereotypes=[test_config.stereotypes.idl_union])
+    enum = ModelClass(name="IdOrNameTypeEnum", object_id=2, stereotypes=[test_config.stereotypes.idl_enum])
+    union.attributes = [ModelAttribute(name=n, alias=n, attribute_id=i, guid=f"u{i}") for i, n in enumerate(cases)]
+    enum.attributes = [ModelAttribute(name=n, alias=n, attribute_id=i, guid=f"e{i}") for i, n in enumerate(literals)]
+    return union, enum
+
+
+def test_union_with_more_cases_than_literals_says_which(test_config):
+    """A case added to a union without a literal in its discriminator: the message names both counts and the case."""
+    parser = ModelParser(test_config)
+    union, enum = _union_pair(
+        test_config, ["identifier", "name", "extra"], ["IdOrNameTypeEnum_IDENTIFIER", "IdOrNameTypeEnum_NAME"]
+    )
+    with pytest.raises(ValueError) as caught:
+        parser.check_union_and_enum(union, enum)
+    message = str(caught.value)
+    assert message.startswith("Wrong attributes in IdOrName or IdOrNameTypeEnum: ")
+    assert "union IdOrName has 3 cases but its discriminator IdOrNameTypeEnum has 2 literals" in message
+    assert "add a literal to IdOrNameTypeEnum for each case" in message
+
+
+def test_union_case_without_its_literal_names_the_literal(test_config):
+    parser = ModelParser(test_config)
+    union, enum = _union_pair(
+        test_config, ["identifier", "extra"], ["IdOrNameTypeEnum_IDENTIFIER", "IdOrNameTypeEnum_NAME"]
+    )
+    with pytest.raises(ValueError, match="case 'extra' of union IdOrName needs the literal"):
+        parser.check_union_and_enum(union, enum)
+
+
+def test_union_pair_without_stereotypes_names_the_missing_one(test_config):
+    parser = ModelParser(test_config)
+    union, enum = _union_pair(test_config, ["a"], ["IdOrNameTypeEnum_A"])
+    enum.stereotypes = []
+    with pytest.raises(ValueError, match=f"IdOrNameTypeEnum is not an {test_config.stereotypes.idl_enum}"):
+        parser.check_union_and_enum(union, enum)
