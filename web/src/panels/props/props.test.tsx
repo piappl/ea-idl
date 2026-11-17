@@ -1,7 +1,9 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Details } from "../../api/client";
 import { deleteChoices } from "./Attribute";
 import { untouched } from "./AttributeGrid";
+import { ConnectorEnd } from "./Connector";
 import { kindChange } from "./Element";
 
 const details = (extra: Partial<Details>): Details => ({
@@ -92,5 +94,27 @@ describe("empty new grid row", () => {
     expect(untouched({ ...row, type: "long" })).toBe(false);
     expect(untouched({ ...row, upper: "*" })).toBe(false);
     expect(untouched({ ...row, notes: "n" })).toBe(false);
+  });
+});
+
+describe("connector ends", () => {
+  const conn = details({
+    guid: "{C}",
+    kind: "connector",
+    type: "Association",
+    fields: { source: "M::Message", target: "M::MessageHeader", target_feature: "kind" },
+    refs: { source: "{S}", target: "{T}", target_feature: "{F}" },
+  });
+  const text = (html: string) => html.replace(/<[^>]+>/g, "");
+
+  it("an end linked to an attribute shows its class and the attribute", () => {
+    const html = renderToStaticMarkup(<ConnectorEnd d={conn} end="target" />);
+    expect(text(html)).toBe("MessageHeader.kind");
+    expect(html.match(/<button/g)).toHaveLength(2);
+  });
+  it("an end without one shows its class only", () => {
+    const html = renderToStaticMarkup(<ConnectorEnd d={conn} end="source" />);
+    expect(text(html)).toBe("Message");
+    expect(html.match(/<button/g)).toHaveLength(1);
   });
 });

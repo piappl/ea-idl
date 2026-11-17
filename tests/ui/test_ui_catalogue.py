@@ -66,6 +66,27 @@ def test_details_refs_for_an_attribute_and_its_connector(s):
     assert conn.refs["attribute"] == attr.guid
 
 
+def test_details_feature_ends_of_a_connector(s):
+    """An Association end linked to an attribute (EA's "Link to Element Feature") names it per end."""
+    message = details(s, _g(s, "Model::core::message::Message"))
+    header = next(a for a in message.attributes if details(s, a.guid).refs.get("association"))
+    conn = details(s, details(s, header.guid).refs["association"])
+    target = details(s, conn.refs["target"])
+    assert target.qualified_name == "Model::core::message::MessageHeader" and target.attributes
+    assert "source_feature" not in conn.refs and "target_feature" not in conn.refs
+    feature = target.attributes[0]
+    s.link_feature_end(connector=conn.guid, end="source", attribute=header.guid)
+    s.link_feature_end(connector=conn.guid, end="target", attribute=feature.guid)
+    conn = details(s, conn.guid)
+    assert conn.refs["source_feature"] == header.guid
+    assert conn.fields["source_feature"] == header.name
+    assert conn.refs["target_feature"] == feature.guid
+    assert conn.fields["target_feature"] == feature.name
+    s.link_feature_end(connector=conn.guid, end="source", attribute=None)
+    conn = details(s, conn.guid)
+    assert "source_feature" not in conn.refs and conn.refs["target_feature"] == feature.guid
+
+
 def test_details_used_by_and_related(s):
     ident = details(s, _g(s, IDENTIFIER))
     assert ident.used_by, "Identifier is the type of some attribute"

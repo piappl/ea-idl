@@ -73,6 +73,29 @@ function CreateAttribute({ conn, run }: { conn: string; run: Run }) {
   );
 }
 
+/**
+ * A connector end: its element, and, when the end is linked to one of that element's attributes (EA's "Link to
+ * Element Feature"), the attribute after a dot (`Class.attribute`); each part selects its item.
+ */
+export function ConnectorEnd({ d, end }: { d: Details; end: "source" | "target" }) {
+  const feature = d.refs[`${end}_feature`];
+  return (
+    <span>
+      <ItemLink guid={d.refs[end]} kind="element">
+        {lastName(d.fields[end])}
+      </ItemLink>
+      {feature && (
+        <>
+          .
+          <ItemLink guid={feature} kind="attribute">
+            {text(d.fields[`${end}_feature`])}
+          </ItemLink>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function Connector({ d, sel }: { d: Details; sel: Selection }) {
   const run = useOp(focusOf(d));
   const f = d.fields;
@@ -94,14 +117,10 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
       </div>
       {sel.diagram && sel.pair && <SeparateToggle diagram={sel.diagram} pair={sel.pair} />}
       <Field label="Source">
-        <ItemLink guid={d.refs.source} kind="element">
-          {source}
-        </ItemLink>
+        <ConnectorEnd d={d} end="source" />
       </Field>
       <Field label="Target">
-        <ItemLink guid={d.refs.target} kind="element">
-          {target}
-        </ItemLink>
+        <ConnectorEnd d={d} end="target" />
       </Field>
       <Field label="Target role">
         <TextField label="Target role" value={text(f.target_role)} save={update("target_role")} />

@@ -438,6 +438,31 @@ def _linked_attribute(session, conn: Record) -> Record | None:
     return None
 
 
+#: StyleEx key of each Association end linked to an attribute of its element (EA's "Link to Element Feature"), and
+#: the connector column naming that end's element.
+_FEATURE_ENDS = {"source": ("LFSP", "attr_start_object_id"), "target": ("LFEP", "attr_end_object_id")}
+
+
+def _feature_ends(session, conn: Record) -> dict[str, Record]:
+    """The attribute each end of ``conn`` is linked to, by end; an attribute not on that end's element is ignored."""
+    values = conn.values
+    if values.get("attr_connector_type") != "Association":
+        return {}
+    style = parse_kv(values.get("attr_styleex"))
+    index = index_for(session)
+    ends: dict[str, Record] = {}
+    for end, (key, column) in _FEATURE_ENDS.items():
+        value = style.get(key, "")
+        guid = value[: value.find("}") + 1] if value.startswith("{") else ""
+        if not guid:
+            continue
+        for attribute in index.attributes_by_owner.get(values.get(column), []):
+            if attribute.values.get("attr_ea_guid") == guid:
+                ends[end] = attribute
+                break
+    return ends
+
+
 def _add_edit_refs(session, record: Record, result: Details) -> None:
     """``refs``, ``used_by`` and ``related``: what the properties pane needs to edit and navigate."""
     refs: dict[str, str | None] = {"package": _package_guid(session, record)}
@@ -454,6 +479,9 @@ def _add_edit_refs(session, record: Record, result: Details) -> None:
         refs["target"] = _guid_at(session, record.values.get("attr_end_object_id"))
         attribute = _linked_attribute(session, record)
         refs["attribute"] = guid_of(attribute) if attribute is not None else None
+        for end, feature in _feature_ends(session, record).items():
+            refs[f"{end}_feature"] = guid_of(feature)
+            result.fields[f"{end}_feature"] = feature.values.get("attr_name")
     elif record.table == "t_object" and not is_package_twin(record):
         result.used_by = _used_by(session, record)
         result.related = _related(session, record)

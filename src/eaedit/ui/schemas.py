@@ -109,7 +109,9 @@ class Details(BaseModel):
     #: GUIDs of related items by role: ``package`` (the owning package; a package's parent), for an attribute
     #: ``owner``, ``classifier`` (the element it is typed by, when its Classifier is set), ``type`` (the element
     #: its type resolves to, by classifier or name) and ``association`` (its linked one), for a connector
-    #: ``source``, ``target`` and ``attribute`` (the attribute it is linked to).
+    #: ``source``, ``target``, ``attribute`` (the attribute it is linked to) and, for an Association end linked to an
+    #: attribute of its element (EA's "Link to Element Feature"), ``source_feature`` / ``target_feature``; that
+    #: attribute's name is then in ``fields`` under the same key.
     refs: dict[str, str] = {}
     #: Elements with an attribute typed by this element, or generalizing it.
     used_by: list[ItemRef] = []
