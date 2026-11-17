@@ -1129,6 +1129,16 @@
             "title": "Rect",
             "type": "array"
           },
+          "shape": {
+            "default": "box",
+            "enum": [
+              "class",
+              "note",
+              "box"
+            ],
+            "title": "Shape",
+            "type": "string"
+          },
           "stereotypes": {
             "items": {
               "type": "string"

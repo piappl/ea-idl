@@ -299,7 +299,7 @@ def test_review_after_revert(client):
     assert _side(client, D_SEQUENCES, "after")["marks"] == {"added": [], "changed": [], "removed": []}
 
 
-D_P2 = "{E140E9F6-5A96-4f95-8B54-191D9EECD399}"  # a diagram the canvas falls back on (not editable)
+D_P6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"  # a Sequence diagram: the canvas falls back on the SVG (not editable)
 ASSET2 = "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
 
 
@@ -308,16 +308,16 @@ def _svg(client, guid, side):
 
 
 def test_server_svg_before_and_after(client):
-    entry = next(d for d in client.get(f"{API}/diagrams").json() if d["guid"] == D_P2)
+    entry = next(d for d in client.get(f"{API}/diagrams").json() if d["guid"] == D_P6)
     assert entry["editable"] is False
     _open(client, focus=("Model",))
     _op(client, "update_element", el=ASSET2, name="Renamed2")
-    before, after = _svg(client, D_P2, "before"), _svg(client, D_P2, "after")
+    before, after = _svg(client, D_P6, "before"), _svg(client, D_P6, "after")
     assert before.status_code == after.status_code == 200
     assert before.headers["content-type"].startswith("image/svg+xml")
     assert "Asset2" in before.text and "Renamed2" not in before.text
     assert "Renamed2" in after.text and "Asset2" not in after.text
-    assert _svg(client, D_P2, "after").text == after.text  # cached per version
+    assert _svg(client, D_P6, "after").text == after.text  # cached per version
 
 
 def test_server_svg_missing_sides(client):

@@ -9,7 +9,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { getItem, getMe } from "./api/client";
+import { getDiagram, getItem, getMe } from "./api/client";
 import { useLiveEvents, useUndoKey } from "./api/live";
 import { DiagramList } from "./panels/DiagramList";
 import { PanelBoundary } from "./panels/PanelBoundary";
@@ -74,15 +74,16 @@ const diagramPanelId = (guid: string) => `diagram:${guid}`;
 const TEXT = "text:";
 const textPanelId = (key: string) => `${TEXT}${key}`;
 
-/** The centre group's header action: the shown diagram's text. */
+/** The centre group's header actions: the shown diagram's text, and the server SVG in place of the canvas. */
 function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
   const openText = useUi((s) => s.openText);
   const author = useUi((s) => s.author);
   const id = activePanel?.id;
-  if (!id?.startsWith("diagram:")) return null;
-  const guid = id.slice("diagram:".length);
+  const guid = id?.startsWith("diagram:") ? id.slice("diagram:".length) : null;
+  if (guid === null) return null;
   return (
     <div className="dock-actions">
+      <SvgToggle guid={guid} />
       <button
         type="button"
         className="small"
@@ -92,6 +93,32 @@ function CentreActions({ activePanel }: IDockviewHeaderActionsProps) {
         Diagram text
       </button>
     </div>
+  );
+}
+
+/** "Server SVG": this tab shows the server's drawing (read-only) instead of the canvas, or back. Only for a
+ * diagram the canvas draws (the others show the SVG anyway). */
+function SvgToggle({ guid }: { guid: string }) {
+  const model = useUi((s) => s.model);
+  const on = useUi((s) => s.svgDiagrams.includes(guid));
+  const toggle = useUi((s) => s.toggleSvg);
+  // the diagram tab's own query: read from its cache
+  const { data } = useQuery({
+    queryKey: ["diagram", model, guid],
+    queryFn: ({ signal }) => getDiagram(model as string, guid, signal),
+    enabled: model !== null,
+  });
+  if (!data?.editable) return null;
+  return (
+    <button
+      type="button"
+      className={`small dg-svg-toggle${on ? " on" : ""}`}
+      aria-pressed={on}
+      title={on ? "Back to the canvas" : "Show the server's SVG (read-only)"}
+      onClick={() => toggle(guid)}
+    >
+      Server SVG
+    </button>
   );
 }
 

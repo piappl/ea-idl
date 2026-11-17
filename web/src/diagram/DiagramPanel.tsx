@@ -840,19 +840,23 @@ function ServerSvg({ src, alt }: { src: string; alt: string }) {
 
 export function DiagramPanel({ api, params }: IDockviewPanelProps<{ guid: string }>) {
   const model = useUi((s) => s.model);
-  const { data, error } = useQuery({
+  const { data, error, dataUpdatedAt } = useQuery({
     queryKey: ["diagram", model, params.guid],
     queryFn: ({ signal }) => getDiagram(model as string, params.guid, signal),
     enabled: model !== null,
   });
+  // this tab shows the server's SVG instead of the canvas (the header's toggle; not saved)
+  const svg = useUi((s) => s.svgDiagrams.includes(params.guid));
   useEffect(() => {
     if (data?.name) api.setTitle(data.name);
   }, [api, data?.name]);
 
   if (error) return <div className="panel error">{errorMessage(error)}</div>;
   if (!data || model === null) return <div className="panel pad muted">Loading...</div>;
-  if (!data.editable) {
-    return <ServerSvg src={diagramSvgPath(model, data.guid)} alt={data.name ?? "diagram"} />;
-  }
+  const alt = data.name ?? "diagram";
+  if (!data.editable) return <ServerSvg src={diagramSvgPath(model, data.guid)} alt={alt} />;
+  // the diagram as it is now: a new URL whenever the diagram's view is read again
+  if (svg)
+    return <ServerSvg src={`${diagramSvgPath(model, data.guid)}?at=${dataUpdatedAt}`} alt={alt} />;
   return <Canvas view={data} model={model} />;
 }

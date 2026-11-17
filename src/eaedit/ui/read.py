@@ -42,6 +42,7 @@ from eaedit.ui.schemas import (
     KindOption,
     LiteralRow,
     Row,
+    Shape,
     TreeNode,
 )
 
@@ -49,9 +50,14 @@ from eaedit.ui.schemas import (
 _OWN = {"kind", "guid", "name", "qualified_name", "type", "stereotypes", "tags", "notes"}
 _KINDS = ("package", "element", "attribute", "connector", "diagram")
 
-#: Object kinds the browser canvas draws the way EA does. A diagram holding any other kind (Part, State,
-#: Activity, Lifeline, ...) is not ``editable``: the client shows the server SVG for it instead. Plan 2 widens this.
-CANVAS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Note"})
+#: Object kinds the browser canvas draws as a class box (header and compartments). A Note is a note; every other
+#: kind (Part, Requirement, State, ...) a generic box with its name, «stereotypes» and kind.
+CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType"})
+
+
+def shape_of(kind: str) -> Shape:
+    """The canvas shape for an object of EA kind ``kind``."""
+    return "class" if kind in CLASS_KINDS else "note" if kind == "Note" else "box"
 
 
 #: First stereotype that names an IDL kind wins; else the EA object type decides.
@@ -813,15 +819,19 @@ def _diagram_object(
         hide_attributes=hides_attributes(diagram.values.get("attr_pdata")),
         style=style,
     )
+    shape = shape_of(kind)
+    # notes and generic boxes have no compartments: drawn at their stored size
+    boxed = shape == "class"
     return DiagramObject(
         element=guid_of(element),
         kind=kind,
+        shape=shape,
         name=name,
         stereotypes=[fq or name for name, fq in stereotype_names(session, element, index_for(session))],
         notes=values.get("attr_note"),
-        compartments=[] if kind == "Note" else _compartments(drawn.texts),
-        parent_name=None if kind == "Note" else parent_name,
-        drawn_height=bottom - top if kind == "Note" else drawn.height,
+        compartments=_compartments(drawn.texts) if boxed else [],
+        parent_name=parent_name if boxed else None,
+        drawn_height=drawn.height if boxed else bottom - top,
         off_diagram=off.get(_ref(element), 0),
         fill=fill,
         display_name=f"{context}::{name}" if context else name,
@@ -856,14 +866,9 @@ def _mid_labels(
     return None, None
 
 
-def _editable(session, record: Record, rows: list[Record]) -> bool:
-    """Whether the canvas draws the diagram (``rows``: its objects); else the client shows the server SVG."""
-    kinds = [
-        (e.values.get("attr_object_type") or "Unknown")
-        for e in (shown_element(session, r) for r in rows)
-        if e is not None  # dangling objects (element None) have their own empty box on the canvas
-    ]
-    return record.values.get("attr_diagram_type") != "Sequence" and all(k in CANVAS_KINDS for k in kinds)
+def _editable(record: Record) -> bool:
+    """Whether the canvas draws the diagram: any but a Sequence one (the client shows the server SVG for those)."""
+    return record.values.get("attr_diagram_type") != "Sequence"
 
 
 def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
@@ -941,8 +946,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         notes=record.values.get("attr_notes"),
         objects=objects,
         lines=lines,
-        # dangling objects (element None) have their own empty box on the canvas
-        editable=_editable(session, record, rows),
+        editable=_editable(record),
     )
 
 
@@ -954,14 +958,13 @@ def sorted_rows(index, record: Record) -> list[Record]:
 
 def diagram_list(session) -> list[DiagramEntry]:
     """Every diagram of the model, by package then name."""
-    index = index_for(session)
     marks = marks_for(session)
     entries = [
         DiagramEntry(
             guid=guid_of(d),
             name=d.values.get("attr_name"),
             package=_package_of(session, d) or "",
-            editable=_editable(session, d, sorted_rows(index, d)),
+            editable=_editable(d),
             change=marks.get(guid_of(d)),
         )
         for d in session.working.records("t_diagram")

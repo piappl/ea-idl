@@ -39,6 +39,9 @@ type Ui = {
   activeText: string | null;
   /** The text tabs whose editor holds edits not applied (closing them, or switching models, asks first). */
   editedTexts: string[];
+  /** Open diagram tabs showing the server's SVG instead of the canvas (the header's toggle; not saved). */
+  svgDiagrams: string[];
+  toggleSvg: (guid: string) => void;
   /** The model changed on disk under the session (a `stale` event); cleared on the next non-stale event. */
   stale: boolean;
   /** A transient status-bar message. */
@@ -83,6 +86,7 @@ export const useUi = create<Ui>((set) => ({
   openTexts: [],
   activeText: null,
   editedTexts: [],
+  svgDiagrams: [],
   stale: false,
   notice: null,
   agent: null,
@@ -108,6 +112,7 @@ export const useUi = create<Ui>((set) => ({
             openTexts: [],
             activeText: null,
             editedTexts: [],
+            svgDiagrams: [],
             stale: false,
             reviewRing: [],
             reveal: null,
@@ -130,8 +135,14 @@ export const useUi = create<Ui>((set) => ({
         s.activeDiagram === guid
           ? (openDiagrams[Math.min(i, openDiagrams.length - 1)] ?? null)
           : s.activeDiagram;
-      return { openDiagrams, activeDiagram };
+      return { openDiagrams, activeDiagram, svgDiagrams: s.svgDiagrams.filter((g) => g !== guid) };
     }),
+  toggleSvg: (guid) =>
+    set((s) => ({
+      svgDiagrams: s.svgDiagrams.includes(guid)
+        ? s.svgDiagrams.filter((g) => g !== guid)
+        : [...s.svgDiagrams, guid],
+    })),
   activateDiagram: (activeDiagram) => set({ activeDiagram, activeText: null, reviewActive: false }),
   openText: (scope, guid) =>
     set((s) => {

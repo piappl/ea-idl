@@ -51,6 +51,7 @@ const CANVAS = [
   "sequences",
   "uuid",
   "recursion",
+  "p2",
 ];
 
 type Entry = { guid: string; name: string | null; editable: boolean };
@@ -141,7 +142,8 @@ for (const name of CANVAS) {
       compared++;
     }
     expect(compared).toBeGreaterThan(0);
-    if (name !== "identifier") expect(rows).toBeGreaterThan(0);
+    // p2 holds no attributes (a class and two parts, drawn as generic boxes)
+    if (name !== "identifier" && name !== "p2") expect(rows).toBeGreaterThan(0);
   });
 }
 
@@ -180,7 +182,7 @@ for (const size of [
   });
 }
 
-for (const name of ["p6", "p2"]) {
+for (const name of ["p6"]) {
   test(`${name} is read-only: server svg, no canvas`, async ({ page }) => {
     await open(page);
     await expand(page, name);

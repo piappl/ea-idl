@@ -1,3 +1,6 @@
+import shutil
+from pathlib import Path
+
 import pytest
 
 from eaedit import Session
@@ -202,3 +205,30 @@ def test_tree_icons(s):
     assert details(s, _g(s, "Model::core")).icon == "package"
     view = diagram(s, next(n.guid for n in nodes if n.kind == "diagram"))
     assert all(o.icon != "other" for o in view.objects if o.element)
+
+
+PROBE5 = Path(__file__).parent.parent / "data" / "nafv4-probe5-before.qea"
+CANVAS = "{58886B34-799E-451f-9B7E-AEC68EB947B8}"  # probe5's Logical diagram "canvas": Alpha, Zeta, Mid, REQ-1
+
+
+def test_logical_diagram_with_a_requirement_is_on_the_canvas(tmp_path):
+    copy = tmp_path / "probe5.qea"
+    shutil.copy(PROBE5, copy)
+    s = Session.open(copy, focus=[], policy="off")
+    v = diagram(s, CANVAS)
+    assert v.type == "Logical" and v.editable is True
+    shapes = {o.name: (o.kind, o.shape) for o in v.objects}
+    assert shapes["REQ-1"] == ("Requirement", "box")
+    assert {shapes[n] for n in ("Alpha", "Zeta", "Mid")} == {("Class", "class")}
+
+
+def test_every_diagram_but_a_sequence_one_is_editable(s):
+    by_name = {d.values.get("attr_name"): d for d in s.working.records("t_diagram")}
+    for name, d in by_name.items():
+        v = diagram(s, guid_of(d))
+        assert v.editable is (d.values.get("attr_diagram_type") != "Sequence"), name
+    assert diagram(s, guid_of(by_name["p6"])).editable is False
+    p2 = diagram(s, guid_of(by_name["p2"]))
+    assert {o.kind: o.shape for o in p2.objects} == {"Class": "class", "Part": "box"}
+    notes = [o for d in by_name.values() for o in diagram(s, guid_of(d)).objects if o.kind == "Note"]
+    assert notes and {o.shape for o in notes} == {"note"}

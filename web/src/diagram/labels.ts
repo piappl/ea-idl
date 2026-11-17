@@ -18,3 +18,11 @@ export const stereotypeLabel = (names: string[]) =>
  * column like the server SVG, and the rest.
  */
 export const splitSign = (text: string): [string, string] => [text.slice(0, 1), text.slice(2)];
+
+/**
+ * The line a generic box writes above its name: its «stereotypes», else its kind (`kind`: drawn small).
+ */
+export const boxCaption = (obj: Pick<DiagramObject, "kind" | "stereotypes">) => {
+  const stereo = stereotypeLabel(obj.stereotypes);
+  return stereo ? { text: stereo, kind: false } : { text: obj.kind, kind: true };
+};

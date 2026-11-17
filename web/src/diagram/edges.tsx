@@ -178,6 +178,8 @@ export function LineEdgeView({ id, data, selected, source, target }: EdgeProps<L
       data-connectors={line.connectors.join(",")}
       data-id={id}
     >
+      {/* the connector type as a tooltip (a type the canvas has no marker for is a plain line) */}
+      <title>{line.type}</title>
       <BaseEdge
         path={g.d}
         markerStart={start}

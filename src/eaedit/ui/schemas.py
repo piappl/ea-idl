@@ -164,9 +164,16 @@ class End(BaseModel):
     kind: EndKind = "none"
 
 
+#: How the canvas draws an object: a class box (header, compartments), a note, or a generic box (name,
+#: «stereotypes», kind) for every other kind.
+Shape = Literal["class", "note", "box"]
+
+
 class DiagramObject(BaseModel):
     element: str | None
     kind: str
+    #: The canvas shape for ``kind`` (dangling objects: a box).
+    shape: Shape = "box"
     name: str | None
     stereotypes: list[str]
     rect: tuple[int, int, int, int]

@@ -10,6 +10,7 @@ beforeEach(() => {
     openTexts: [],
     activeText: null,
     editedTexts: [],
+    svgDiagrams: [],
   });
 });
 
@@ -88,4 +89,21 @@ test("edited texts are tracked until saved or closed", () => {
   ui.setTextEdited("package:q", true);
   ui.setModel("m3");
   expect(useUi.getState().editedTexts).toEqual([]);
+});
+
+test("a diagram tab shows the server SVG until toggled back, closed, or the model changes", () => {
+  const ui = useUi.getState();
+  ui.setModel("m");
+  ui.openDiagram("a");
+  ui.openDiagram("b");
+  ui.toggleSvg("a");
+  expect(useUi.getState().svgDiagrams).toEqual(["a"]);
+  useUi.getState().toggleSvg("a");
+  expect(useUi.getState().svgDiagrams).toEqual([]);
+  useUi.getState().toggleSvg("a");
+  useUi.getState().toggleSvg("b");
+  useUi.getState().closeDiagram("a");
+  expect(useUi.getState().svgDiagrams).toEqual(["b"]);
+  useUi.getState().setModel("other");
+  expect(useUi.getState().svgDiagrams).toEqual([]);
 });

@@ -761,9 +761,13 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
 
 - The tree shows each kind with its own icon. The Diagrams tab lists every diagram of the model by package. The
   legend (button in the status bar at the bottom) explains every marker the tree, the diagrams and the status chrome use.
-- Double-click a diagram in the tree, or click it in the list, to open it. Class, interface, enumeration, data type,
-  primitive type and note diagrams are drawn on a canvas; sequence diagrams and diagrams with other element kinds
-  show the server-rendered SVG instead. The server builds each box's compartments (visibility signs, «stereotype»
+- Double-click a diagram in the tree, or click it in the list, to open it. Every diagram but a sequence one is drawn
+  on a canvas; sequence diagrams show the server-rendered SVG instead. Classes, interfaces, enumerations, data types
+  and primitive types are class boxes, notes are notes, and any other kind (part, requirement, state, ...) is a
+  generic box with its name and its «stereotypes», or its kind in small text, in the renderer's fill. A connector
+  type without an end marker of its own is a plain line; every line's tooltip names its type. "Server SVG" in the
+  header of a canvas diagram's group shows that tab's diagram as the server draws it (read-only) until clicked
+  again; it is not saved. The server builds each box's compartments (visibility signs, «stereotype»
   groups, inherited attributes, hidden or filtered attributes, the notes compartment) and each connector end
   (arrowheads, triangles, diamonds) with the renderer's own code, so the canvas shows what the SVG shows. Diagrams
   drawn on the canvas are edited there (see Diagram editing below); the server-rendered SVG ones are read-only.
@@ -953,7 +957,7 @@ session the author is editing and refreshes with every change.
   the file on disk. Side by side, or overlay (after over before, with an opacity slider); both sides pan and zoom
   together. The server marks added (green), changed (amber) and removed (red) shapes and lines; with a change picked
   only that change's items are marked. A diagram missing on one side says so. Diagrams drawn only as server SVG
-  (sequence diagrams, diagrams with other element kinds) have no before/after: a note says so.
+  (sequence diagrams) have no before/after: a note says so.
 - **Generated IDL** (with `--idl-config`): the properties of an element or attribute show the IDL eaidl generates for
   it (from the first config only; the response names that config), and the review shows an IDL diff per config. Its "before" is the model file as it is on disk, not the session start as in the diagram review, so if the file changed on disk during the session the IDL diff can include those changes. The server caches each result per
   session version and generates outside the app lock, so editing and reading go on while it runs; concurrent asks

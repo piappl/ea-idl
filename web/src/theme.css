@@ -516,6 +516,20 @@ body {
   border: 1px solid var(--dg-node-line);
 }
 
+/* any other kind (Part, Requirement, ...): a box with its «stereotypes» or kind above its name */
+.dg-box {
+  background: var(--dg-node);
+  border: 1px solid var(--dg-node-line);
+}
+
+.dg-kind {
+  display: flex;
+  justify-content: center;
+  font-size: 8px;
+  font-style: italic;
+  color: var(--dg-desc);
+}
+
 .dg-head {
   height: 37px;
   box-sizing: border-box;
@@ -1632,6 +1646,12 @@ button.dg-badge {
   border-radius: 3px;
   padding: 1px 8px;
   cursor: pointer;
+}
+
+/* the "Server SVG" header toggle while this tab shows the server's drawing */
+.dock-actions button.dg-svg-toggle.on {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .dock-actions button:hover,

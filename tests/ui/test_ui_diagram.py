@@ -234,14 +234,26 @@ def test_display_name_matches_svg(s, name):
         assert names["IdentifierOrName"] == "IdentifierOrName"
 
 
-def test_editable_only_for_kinds_the_canvas_draws(s):
-    assert diagram(s, _g(s, "Model::p2::p2")).editable is False  # holds Parts
+def test_editable_whatever_kinds_it_shows(s):
+    assert diagram(s, _g(s, "Model::p2::p2")).editable is True  # holds Parts: generic boxes
+    assert diagram(s, _g(s, "Model::p6::p6")).editable is False  # a Sequence diagram
     assert diagram(s, _g(s, IDENT)).editable is True
     assert diagram(s, _g(s, HEADER)).editable is True
 
 
-#: Every nafv4 diagram the canvas draws: classes and notes only, no Sequence diagram.
-CANVAS_DIAGRAMS = {"identifier", "header", "L7", "flexible", "message", "measurement", "sequences", "uuid", "recursion"}
+#: Every nafv4 diagram the canvas draws: all but the Sequence diagram (p6).
+CANVAS_DIAGRAMS = {
+    "identifier",
+    "header",
+    "L7",
+    "flexible",
+    "message",
+    "measurement",
+    "sequences",
+    "uuid",
+    "recursion",
+    "p2",
+}
 
 
 def test_editable_diagrams(s):
@@ -527,10 +539,11 @@ def test_non_numeric_show_foreign(s, monkeypatch):
     assert names["Name"] == "Name"
 
 
-def test_text_objects_are_not_drawn_by_the_canvas():
-    from eaedit.ui.read import CANVAS_KINDS
+def test_text_objects_are_drawn_as_generic_boxes():
+    from eaedit.ui.read import shape_of
 
-    assert "Text" not in CANVAS_KINDS
+    assert shape_of("Text") == "box"
+    assert (shape_of("Class"), shape_of("Note")) == ("class", "note")
 
 
 def _svg_connector_texts(s, name):
