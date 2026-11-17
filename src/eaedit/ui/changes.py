@@ -11,6 +11,7 @@ from eaedit.ops import query
 from eaedit.resolve import guid_of
 from eaedit.session import LoggedOp
 from eaedit.touched import arg_guids as arg_guids
+from eaedit.touched import count_items as count_items
 from eaedit.touched import merge, op_touched as op_touched
 from eaedit.touched import batch_steps as _steps
 from eaedit.touched import resolve_item as _resolve

@@ -111,7 +111,7 @@ def test_toolbox_has_a_note_and_every_connector_kind_with_verified(idl_client):
 
 def test_toolbox_warns_what_a_tool_writes_unusually(idl_client):
     """``warns``: what eaedit will warn about when the tool is used, as ``code: text`` (the canvas shows an amber
-    mark with it): kinds meant for activity nodes, ports or states, and Aggregation/Composition's unverified ends."""
+    mark with it) that ``verified`` does not say: kinds meant for activity nodes, ports or states."""
     c, model = idl_client
     tools = _tools(c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json())
     connectors = {
@@ -121,8 +121,8 @@ def test_toolbox_warns_what_a_tool_writes_unusually(idl_client):
     for name in ("ControlFlow", "ObjectFlow", "Assembly", "Delegate", "StateFlow"):
         assert codes[name] == ["unusual-ends"], name
         assert "not two classes" in connectors[name]["warns"][0]
-    for name in ("Aggregation", "Composition"):
-        assert codes[name] == ["unverified-default"], name
+    for name in ("Aggregation", "Composition"):  # unverified: the tool's ``verified`` says so, not ``warns``
+        assert codes[name] == [] and connectors[name]["verified"] is False, name
     assert codes["Association"] == codes["Dependency"] == []
     assert tools["plain:Class"]["warns"] == [] and tools["note"]["warns"] == []
 

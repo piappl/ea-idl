@@ -8,7 +8,7 @@ from eacore.catalogue import AmbiguousStereotype
 from eacore.embedded import duid
 from eacore.records import Key, Record, Ref
 from eacore.embedded import Stereotype
-from eaedit.defaults import UNSUPPORTED_CONNECTORS, apply_fields, kind_for, new_record
+from eaedit.defaults import UNSUPPORTED_CONNECTORS, apply_fields, kind_for, new_record, unusual_ends
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
 from eaedit.ops.common import (
@@ -152,7 +152,7 @@ def connect(
     if not known or not kind.verified:
         session.warn("unverified-kind", f"{metaclass} stored as Connector_Type {kind.type_value!r} is unverified")
     if kind.class_ends_unusual and all(e.values.get("attr_object_type") == "Class" for e in (start, end)):
-        session.warn("unusual-ends", f"{metaclass} belongs between activity nodes, ports or states, not two classes")
+        session.warn("unusual-ends", unusual_ends(metaclass))
     if direction is None and stereotype:
         resolved = _resolved(session, stereotype)
         direction = resolved.definition.properties.get("direction") if resolved is not None else None

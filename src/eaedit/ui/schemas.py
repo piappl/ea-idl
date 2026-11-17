@@ -559,7 +559,8 @@ class Tool(BaseModel):
     args: dict[str, Any]
     #: False when eaedit has no EA-made sample of the thing and warns when writing it.
     verified: bool
-    #: What eaedit warns about when writing it, as ``code: text`` (e.g. ``unusual-ends: ...``).
+    #: What eaedit warns about when writing it that ``verified`` does not say, as ``code: text`` (e.g.
+    #: ``unusual-ends: ...``).
     warns: list[str] = []
 
 

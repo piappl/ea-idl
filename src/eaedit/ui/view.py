@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype, CatalogueSet
 from eacore.records import Record, Ref
-from eaedit.defaults import EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind_for
+from eaedit.defaults import EA_KINDS, UNSUPPORTED_CONNECTORS, defaults_for, kind_for, unusual_ends
 from eaedit.diagrams.svg import diagram_type
 from eaedit.diagrams.views import resolve_view
 from eaedit.errors import EaeditError
@@ -141,14 +141,8 @@ def _connector_tool(tool_id: str, label: str, type: str, stereotype: str | None 
 
 
 def _connector_warns(type: str) -> list[str]:
-    """What ``connect`` warns about for a ``type`` connector besides an unverified kind (the tool's ``verified``)."""
-    kind, known = kind_for(type)
-    warns = []
-    if kind.class_ends_unusual:
-        warns.append(f"unusual-ends: {type} belongs between activity nodes, ports or states, not two classes")
-    if known and kind.verified and not defaults_for(kind.table, kind.type_value).verified:
-        warns.append(f"unverified-default: EA's defaults for a {type} are not verified")
-    return warns
+    """What ``connect`` warns about for a ``type`` connector that the tool's ``verified`` does not already say."""
+    return [f"unusual-ends: {unusual_ends(type)}"] if kind_for(type)[0].class_ends_unusual else []
 
 
 def _applies(catalogues: CatalogueSet, fq: str) -> list[str] | None:

@@ -48,7 +48,7 @@ from eaedit.mcp.workspace import Config, Workspace
 from eaedit.ops import OPERATIONS, load_all
 from eaedit.scope import POLICIES
 from eaedit.session import LoggedOp, Session
-from eaedit.touched import merge, op_touched
+from eaedit.touched import count_items, merge, op_touched
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +163,7 @@ def change_note(tool: str, before: _State, after: _State, who: str) -> ChangeNot
         return None  # a refused operation rolled back: the version moved, the log did not
     touched = merge(g for op in [*came, *went] for g in op_touched(a_session, op))
     # an edit that only took an entry away cancelled the last change (renamed, then renamed back): nothing is left
-    items = 0 if kind == "op" and not came else len(touched) or None
+    items = 0 if kind == "op" and not came else count_items(a_session, touched) or None
     return ChangeNote(kind, touched, who, items)
 
 

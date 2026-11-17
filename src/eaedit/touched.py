@@ -63,6 +63,20 @@ def arg_guids(session, args: dict[str, Any]) -> list[str]:
     return merge(guids)
 
 
+#: The tables of the model's items (what ``count_items`` counts).
+ITEM_TABLES = frozenset({"t_package", "t_object", "t_attribute", "t_connector", "t_diagram"})
+
+
+def count_items(session, guids: Iterable[str | None]) -> int:
+    """How many of ``guids`` name an item (a package, element, attribute, connector or diagram) in the working copy
+    or the original: a tag's, a stereotype's or a placement's GUID is no item of its own."""
+    rows = (session.working, session.original)
+    return sum(
+        any(ref.table in ITEM_TABLES and rs.resolve(ref) is not None for rs in rows for ref in rs.by_guid(guid))
+        for guid in merge(guids)
+    )
+
+
 def op_touched(session, op: LoggedOp) -> list[str]:
     """The GUIDs a logged operation touched: the ones it created, then the items its arguments name."""
     return merge([*op.created, *arg_guids(session, op.args)])

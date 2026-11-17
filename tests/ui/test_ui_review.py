@@ -395,6 +395,24 @@ def test_layout_change_kinds(client):
     assert _kinds(client) == {"set_bounds": "change", "remove_from_diagram": "delete", "place": "add"}
 
 
+def test_hiding_a_line_takes_it_off_and_showing_it_puts_it_back(app, client):
+    """Hiding a connector's line (its link row's Hidden flag) takes it off the diagram; showing it again puts it back."""
+    _open(client)
+    _op(client, "hide_connector", diagram=D_FLEXIBLE, connector=FLEX_LINK)
+    # another actor's show: the UI's own would take the hide back (neither stays)
+    app.state.models.get("nafv4").session.run("show_connector", actor="mcp:x", diagram=D_FLEXIBLE, connector=FLEX_LINK)
+    assert _kinds(client) == {"hide_connector": "delete", "show_connector": "add"}
+
+
+def test_a_tag_or_stereotype_added_to_an_item_changes_it(client):
+    """Rows added to an item that already was (a tag, a stereotype) change it; deleting a tag changes it too."""
+    _open(client)
+    _op(client, "set_tag", target=STORE, name="extra", value="1")
+    _op(client, "add_stereotype", target=FLEX_NAME, name="IDL::idlStruct")
+    _op(client, "delete_tag", target=STORE, name="extra")
+    assert _kinds(client) == {"set_tag": "change", "add_stereotype": "change", "delete_tag": "change"}
+
+
 def test_a_change_with_no_item_goes_in_the_model_group(app, client, monkeypatch):
     """A change that wrote no item's row and names none (here a stereotype definition) goes in one "Model" group."""
     from eacore.records import Record

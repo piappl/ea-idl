@@ -426,20 +426,35 @@ MODEL_GROUP = "Model"
 
 
 def _change_kind(item: str | None, effects: list[ChangeEffect]) -> Literal["add", "delete", "change", "model"]:
-    """What a change did to its item: added or deleted the item's own row; else, when every row it wrote of the
-    item (else, when it wrote none of the item's, every row it wrote) was added, or every one deleted, that (placed
-    on a diagram, an attribute added to its element; taken off a diagram); else changed. ``model``: about no item."""
+    """What a change did to its item, from the rows it wrote (its own item's, else all of them):
+
+    - added or deleted the item's own row: that;
+    - hid a shape or line on a diagram (its Hidden flag set): deleted, as taken off it; shown again: added;
+    - added only, or deleted only, item rows, shapes and lines (placed on a diagram, an attribute added to its
+      element; taken off a diagram): that;
+    - else changed (a tag or stereotype row added to an item that already was changes it).
+
+    ``model``: about no item."""
     if item is None:
         return "model"
     own = [e for e in effects if e.own]
     for e in own:
         if e.what in _WHAT.values() and e.action in ("add", "delete"):
             return e.action
-    actions = {e.action for e in own or effects}
+    rows = [e for e in own or effects if e.what in _WHAT.values() or e.what in _DRAWN]
+    for e in rows:
+        hidden = next((f for f in e.fields if f.field == "hidden"), None)
+        if e.action == "change" and hidden is not None and len(e.fields) == 1:
+            return "delete" if hidden.after == "1" else "add"
+    actions = {e.action for e in rows}
     for action in ("add", "delete"):
         if actions == {action}:
             return action
     return "change"
+
+
+#: Rows drawing an item on a diagram (``ChangeEffect.what``): a shape, a line.
+_DRAWN = ("placement", "line")
 
 
 def _build(session) -> _Built:

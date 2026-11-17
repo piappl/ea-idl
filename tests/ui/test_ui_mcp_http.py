@@ -169,6 +169,9 @@ def test_note_neighbours_are_added(mcp_app, model_copy):
             assert event["type"] == "op"
             assert attr in event["touched"] and store in event["touched"]
             assert event["items"] == 1  # the attribute itself; its element is a neighbour
+            results = _agent(base, [("edit", {"op": "set_tag", "args": {"target": store, "name": "x", "value": "1"}})])
+            assert not any(err for err, _ in results), results
+            assert listener.next()["items"] == 1  # the element: its new tag row's GUID is no item
         finally:
             listener.close()
 

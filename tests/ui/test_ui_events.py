@@ -234,6 +234,10 @@ def test_ui_events_count_the_items_the_change_touched(app, client, model_copy, m
     r = client.post(f"{API}/ops", json={"op": "update_attribute", "args": {"attr": attr["guid"], "name": attr["name"]}})
     assert r.status_code == 200, r.text
     assert seen[-1].type == "op" and seen[-1].items == 0  # renamed back: the change is gone
+    # a tag is no item of its own (its row's GUID is not counted): the element it is on is the one
+    r = client.post(f"{API}/ops", json={"op": "set_tag", "args": {"target": store, "name": "extra", "value": "1"}})
+    assert r.status_code == 200, r.text
+    assert seen[-1].items == 1
     client.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "notes": "n"}})
     assert client.post(f"{API}/ops/undo").status_code == 200
     assert seen[-1].type == "undo" and seen[-1].items == 1

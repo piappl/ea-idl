@@ -30,6 +30,11 @@ class Kind:
     class_ends_unusual: bool = False
 
 
+def unusual_ends(metaclass: str) -> str:
+    """The text of the ``unusual-ends`` warning for a ``metaclass`` connector (``Kind.class_ends_unusual``)."""
+    return f"{metaclass} belongs between activity nodes, ports or states, not two classes"
+
+
 def _element(type_value: str, verified: bool = False, **extra: Any) -> Kind:
     return Kind("t_object", "attr_object_type", type_value, extra, verified)
 

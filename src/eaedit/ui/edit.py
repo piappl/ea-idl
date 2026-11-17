@@ -331,9 +331,9 @@ def _guids(result) -> list[str]:
     return [guid for guid in returned if isinstance(guid, str)]
 
 
-def _count(guids: list[str | None]) -> int | None:
-    """How many items ``guids`` name (``Event.items``): None for none."""
-    return len(changes.merge(guids)) or None
+def _count(session, guids: list[str | None]) -> int | None:
+    """How many items ``guids`` name (``Event.items``; a tag's or placement's GUID is none): None for none."""
+    return changes.count_items(session, guids) or None
 
 
 REFUSED = {400: {"model": Refusal, "description": "eaedit refused the op"}}
@@ -357,7 +357,7 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         created = session.log[-1].created if len(session.log) > logged_before else []
         touched = changes.merge([*changes.with_neighbours(session, [*_guids(result), *created]), *named])
         # the items it touched itself; 0 when it took the last change back (neither is left)
-        items = 0 if len(session.log) < logged_before else _count([*_guids(result), *created, *own])
+        items = 0 if len(session.log) < logged_before else _count(session, [*_guids(result), *created, *own])
         _emit(request, model, "op", touched, items)
         return OpOutcome(
             index=len(session.log) - 1,
@@ -409,10 +409,11 @@ def undo_op(request: Request, model: str) -> OpOutcome:
             raise HTTPException(409, detail="the last change is not yours")
         own = [*last.created, *changes.arg_guids(session, last.args)]
         touched = changes.with_neighbours(session, own)
+        items = _count(session, own)  # while a created item still stands
         guid = changes.subject_guid(session, last)  # resolved before the undo takes a created item away
         index = len(session.log) - 1
         workspace.undo()
-        _emit(request, model, "undo", touched, _count(own))
+        _emit(request, model, "undo", touched, items)
         return OpOutcome(index=index, guid=guid, warnings=[], touched=touched)
 
     return with_workspace(request, model, run)
@@ -445,6 +446,7 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
         # before (a created item still stands) and after (a deleted one stands again) the revert
         own = [*op.created, *changes.arg_guids(session, op.args)]
         before = changes.with_neighbours(session, own)
+        items = _count(session, own)
         try:
             workspace.revert(index)
         except DependsOnError as exc:
@@ -452,7 +454,7 @@ def revert_op(request: Request, model: str, index: int, body: RevertRequest) -> 
         except EaeditError as exc:
             raise _refused(session, exc) from None
         after = changes.with_neighbours(session, changes.arg_guids(session, op.args))
-        _emit(request, model, "revert", changes.merge([*before, *after]), _count(own))
+        _emit(request, model, "revert", changes.merge([*before, *after]), items)
         return _info(workspace)
 
     return with_workspace(request, model, run)

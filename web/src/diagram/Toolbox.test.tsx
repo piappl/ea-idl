@@ -38,10 +38,9 @@ describe("Toolbox", () => {
   });
 
   it("keeps the unverified mark beside it", () => {
-    const warn = "unverified-default: EA's defaults for Aggregation are not verified";
-    const out = html([tool("Aggregation", { verified: false, warns: [warn] })]);
+    const warn = "unusual-ends: Transition belongs between activity nodes, ports or states";
+    const out = html([tool("Transition", { verified: false, warns: [warn] })]);
     expect(out).toContain(`title="${UNVERIFIED}"`);
-    expect(out).toContain("dg-warns");
-    expect(out).toContain("unverified-default");
+    expect(out).toContain(`<span class="dg-warns" title="${warn}">`);
   });
 });
