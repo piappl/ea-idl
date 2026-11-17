@@ -355,3 +355,43 @@ def test_layout_changes_fold_into_one_group_per_diagram(client):
     # each change still names the item it is about, for the diagrams to ring
     assert [c["item"] for c in layout[0]["changes"]] == [IDENTIFIER, NAME]
     assert [c["item"] for c in model[0]["changes"]] == [IDENTIFIER]
+
+
+def _change(groups, op):
+    return next(c for g in groups for c in g["changes"] if c["op"] == op)
+
+
+def test_each_change_lists_what_it_wrote(client):
+    """``effects``: the rows a change wrote, as the review shows them: what (element, tag, placement, ...), how
+    (add, delete, change), on which item, and for a change the fields before and after."""
+    _open(client)
+    _op(
+        client,
+        "create_and_place",
+        diagram=D_IDENTIFIER,
+        package=DATA,
+        type="Class",
+        stereotypes=["NAFv4-Core::DataElement", "IDL::idlStruct"],
+        at=[600, 40],
+    )
+    _op(client, "update_element", el=STORE, name="Shop")
+    groups = _review(client)["groups"]
+    create = _change(groups, "create_and_place")
+    made = {(e["what"], e["action"], e["name"]) for e in create["effects"]}
+    element = next(e for e in create["effects"] if e["what"] == "element")
+    assert element["action"] == "add" and element["own"] is True
+    assert ("tag", "add", "URI") in made and ("tag", "add", "isEncapsulated") in made
+    assert not any(what == "tag" and name == "minimum" for what, _, name in made)
+    assert ("placement", "add", element["name"]) in made
+    assert any(what == "stereotypes" for what, _, _ in made)
+    rename = _change(groups, "update_element")
+    named = next(e for e in rename["effects"] if e["what"] == "element" and e["item"] == STORE)
+    assert named["action"] == "change" and named["own"] is True
+    assert {"field": "name", "before": "Store", "after": "Shop"} in named["fields"]
+    # a change's effects end where the next change of the same rows starts
+    _op(client, "update_element", el=STORE, name="Shop2")
+    groups = _review(client)["groups"]
+    first, second = [c for g in groups for c in g["changes"] if c["op"] == "update_element"]
+    field = lambda c: next(f for e in c["effects"] if e["item"] == STORE for f in e["fields"] if f["field"] == "name")  # noqa: E731
+    assert (field(first)["before"], field(first)["after"]) == ("Store", "Shop")
+    assert (field(second)["before"], field(second)["after"]) == ("Shop", "Shop2")

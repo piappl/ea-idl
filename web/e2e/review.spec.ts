@@ -249,3 +249,30 @@ test("moves of one shape are one change; a diagram's layout folds into one group
   await expect(page.locator(".bar .pending")).toHaveText("● 1 pending");
   expect((await placed(request, IDENT_DIAGRAM, IDENTIFIER)).rect).toEqual(ident);
 });
+
+test("a change lists what it wrote; placing and taking off again leaves nothing", async ({
+  page,
+  request,
+}) => {
+  await page.goto(`/?token=${TOKEN}`);
+  await op(request, "place", { diagram: HEADER_DIAGRAM, element: STORE });
+  await expect(page.locator(".bar .pending")).toHaveText("● 1 pending");
+  await op(request, "remove_from_diagram", { diagram: HEADER_DIAGRAM, element: STORE });
+  await expect(page.locator(".bar .pending")).toHaveCount(0);
+
+  await op(request, "create_and_place", {
+    diagram: IDENT_DIAGRAM,
+    package: "Model::core::data",
+    type: "Class",
+    stereotypes: ["NAFv4-Core::DataElement", "IDL::idlStruct"],
+    at: [600, 40],
+  });
+  await openReview(page);
+  const change = review(page).locator(".rv-op").first();
+  await expect(change.locator(".rv-effsum")).toContainText("+2 tags");
+  await change.locator(".rv-pick").click();
+  const wrote = review(page).locator(".rv-effects");
+  await expect(wrote).toContainText("tag URI");
+  await expect(wrote).toContainText("tag isEncapsulated");
+  await expect(wrote).not.toContainText("minimum");
+});

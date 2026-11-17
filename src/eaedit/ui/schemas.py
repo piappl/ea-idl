@@ -371,6 +371,31 @@ class ChangeEntry(BaseModel):
 ReviewChangeKind = Literal["new", "modified", "deleted"]
 
 
+class FieldChange(BaseModel):
+    """One column a change wrote, as text (a reference as the name of what it refers to)."""
+
+    field: str
+    before: str | None
+    after: str | None
+
+
+class ChangeEffect(BaseModel):
+    """One row a change wrote, as the review lists it under "What it changed"."""
+
+    #: What the row is: element, attribute, connector, package, diagram, tag, stereotypes, placement (a shape on a
+    #: diagram), line (a connector drawn on a diagram), else the table's name.
+    what: str
+    action: Literal["add", "delete", "change"]
+    #: The item the row belongs to (an element, attribute, connector, package or diagram), when one does.
+    item: str | None
+    #: Its name: the item's, the tag's, the shown element's.
+    name: str | None
+    #: About the change's own item (its subject); False for what it changed besides (a follow-on).
+    own: bool
+    #: For a change, the columns it changed; for a tag added or deleted, its value.
+    fields: list[FieldChange] = []
+
+
 class ReviewChange(BaseModel):
     """One logged change, as the review lists it under its item."""
 
@@ -382,6 +407,8 @@ class ReviewChange(BaseModel):
     op: str
     #: The item it is about (its group's, or for a layout change the element or note it moved), for the diagrams to ring.
     item: str | None = None
+    #: The rows it wrote, its own item's first.
+    effects: list[ChangeEffect] = []
     #: GUIDs of the diagrams it affects: one showing an element it changed, one showing both ends of a connector it
     #: changed, one whose own row, objects or links it changed (as shown before or after the session).
     diagrams: list[str]

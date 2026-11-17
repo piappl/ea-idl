@@ -389,7 +389,8 @@ class Workspace:
         return focus
 
     def run(self, op: str, args: dict, actor: str | None = None) -> OpResult:
-        result = self.require_session().run(op, actor=actor, **args)
+        """A person's or agent's own edit: it may fold into the last change by the same actor (``Session.run``)."""
+        result = self.require_session().run(op, actor=actor, join=True, **args)
         self.save()
         return result
 

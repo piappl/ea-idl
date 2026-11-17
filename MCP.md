@@ -73,6 +73,8 @@ claude mcp add --transport http eaedit http://127.0.0.1:8765/mcp --header "Autho
   must name `--host`, `--url-host`, `localhost` or `127.0.0.1` (http origins only). `--no-mcp` removes `/mcp`, and a
   review-only server has none.
 - Ops are logged with the actor `mcp:<clientInfo.name>`; a client without a name is recorded as `mcp`.
+  An edit that moves or resizes the shape the agent's last change moved joins that change, and one that takes the
+  agent's last change back drops both (see Undo in [EAEDIT.md](./EAEDIT.md#editing)).
   `apply_changes` keeps the actors recorded in the package. `undo` refuses when the last change is a person's
   (`ui`) and not an agent's.
 - The author token also reaches `/mcp`: through it `open_model(path=...)`, `apply_changes(path)`, `idl_configs` and

@@ -115,6 +115,7 @@ const review = (extra: Partial<Review> = {}): Review => ({
           summary: "rename",
           op: "update_element",
           diagrams: [],
+          effects: [],
         },
       ],
     },

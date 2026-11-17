@@ -146,6 +146,67 @@
         "title": "Catalogue",
         "type": "object"
       },
+      "ChangeEffect": {
+        "description": "One row a change wrote, as the review lists it under \"What it changed\".",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "delete",
+              "change"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "fields": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "own": {
+            "title": "Own",
+            "type": "boolean"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "action",
+          "item",
+          "name",
+          "own"
+        ],
+        "title": "ChangeEffect",
+        "type": "object"
+      },
       "ChangeEntry": {
         "properties": {
           "actor": {
@@ -1287,6 +1348,44 @@
         "title": "Event",
         "type": "object"
       },
+      "FieldChange": {
+        "description": "One column a change wrote, as text (a reference as the name of what it refers to).",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "title": "FieldChange",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2078,6 +2177,14 @@
               "type": "string"
             },
             "title": "Diagrams",
+            "type": "array"
+          },
+          "effects": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ChangeEffect"
+            },
+            "title": "Effects",
             "type": "array"
           },
           "index": {

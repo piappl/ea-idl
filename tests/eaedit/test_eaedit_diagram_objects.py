@@ -385,10 +385,10 @@ def test_moves_of_one_shape_in_a_row_are_one_change(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
     old = from_ea(_on(session, L7, MESSAGE)[0].values)
     rect = lambda d: (old[0] + d, old[1], old[2] + d, old[3])  # noqa: E731
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(8))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=rect(8))
     serial = session.log[-1].serial
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(16))
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect(24))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=rect(16))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=rect(24))
     assert [(op.name, op.serial) for op in session.log] == [("set_bounds", serial)]
     assert session.log[-1].args["rect"] == list(rect(24))
     assert from_ea(_on(session, L7, MESSAGE)[0].values) == rect(24)
@@ -401,10 +401,56 @@ def test_moves_are_not_merged_across_shapes_actors_or_other_changes(nafv4_path, 
     old = from_ea(_on(session, L7, MESSAGE)[0].values)
     other = from_ea(_on(session, L7, DATA_MESSAGE)[0].values)
     moved = lambda r, d: (r[0] + d, r[1], r[2] + d, r[3])  # noqa: E731
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 8))
-    session.run("set_bounds", actor="ui", diagram=L7, element=DATA_MESSAGE, rect=moved(other, 8))
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 16))
-    session.run("set_bounds", actor="mcp:agent", diagram=L7, element=MESSAGE, rect=moved(old, 24))
-    session.run("update_element", actor="ui", el=MESSAGE, notes="n")
-    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=moved(old, 32))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=moved(old, 8))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=DATA_MESSAGE, rect=moved(other, 8))
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=moved(old, 16))
+    session.run("set_bounds", actor="mcp:agent", join=True, diagram=L7, element=MESSAGE, rect=moved(old, 24))
+    session.run("update_element", actor="ui", join=True, el=MESSAGE, notes="n")
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=moved(old, 32))
     assert [op.name for op in session.log] == ["set_bounds"] * 4 + ["update_element", "set_bounds"]
+
+
+def test_a_change_that_undoes_the_last_one_drops_both(nafv4_path, qea_copy):
+    """Placing a shape and taking it off again (or renaming and renaming back) by the same actor leaves no change:
+    both drop out of the session, as if undone."""
+    session = _open(qea_copy(nafv4_path))
+    before = {r.key: r.values for r in _objects(session, L7)}
+    session.run("place", actor="ui", join=True, diagram=L7, element=DATA_MESSAGE)
+    session.run("update_element", actor="ui", join=True, el=MESSAGE, notes="kept")
+    session.run("place", actor="ui", join=True, diagram=L7, element="Model::core::data::Store")
+    assert len(session.log) == 3
+    session.run("remove_from_diagram", actor="ui", join=True, diagram=L7, element="Model::core::data::Store")
+    assert [op.name for op in session.log] == ["place", "update_element"]
+    name = session.working.get("t_object", MESSAGE).values["attr_name"]
+    session.run("update_element", actor="ui", join=True, el=MESSAGE, name="Renamed")
+    session.run("update_element", actor="ui", join=True, el=MESSAGE, name=name)
+    assert [op.name for op in session.log] == ["place", "update_element"]
+    # moved and moved back: the merged move is no change either
+    rect = from_ea(_on(session, L7, MESSAGE)[0].values)
+    session.run(
+        "set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=(rect[0] + 8, rect[1], rect[2] + 8, rect[3])
+    )
+    session.run("set_bounds", actor="ui", join=True, diagram=L7, element=MESSAGE, rect=rect)
+    assert [op.name for op in session.log] == ["place", "update_element"]
+    assert {r.key for r in _objects(session, L7)} - set(before) != set()  # DataMessage's place stays
+
+
+def test_an_inverse_by_someone_else_is_kept(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    session.run("place", actor="ui", join=True, diagram=L7, element="Model::core::data::Store")
+    session.run("remove_from_diagram", actor="mcp:agent", join=True, diagram=L7, element="Model::core::data::Store")
+    assert [op.name for op in session.log] == ["place", "remove_from_diagram"]
+
+
+def test_without_join_every_operation_is_logged(nafv4_path, qea_copy):
+    """Replays, previews and imports run without ``join``: each operation is its own entry, so their own
+    run-then-undo and count-based undo stay exact."""
+    session = _open(qea_copy(nafv4_path))
+    session.run("place", actor="ui", diagram=L7, element="Model::core::data::Store")
+    session.run("remove_from_diagram", actor="ui", diagram=L7, element="Model::core::data::Store")
+    rect = from_ea(_on(session, L7, MESSAGE)[0].values)
+    session.run(
+        "set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=(rect[0] + 8, rect[1], rect[2] + 8, rect[3])
+    )
+    session.run("set_bounds", actor="ui", diagram=L7, element=MESSAGE, rect=rect)
+    assert [op.name for op in session.log] == ["place", "remove_from_diagram", "set_bounds", "set_bounds"]

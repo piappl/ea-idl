@@ -2,7 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BeforeAfterLayout, bounds, markClasses, ServerSvgBeforeAfter } from "./BeforeAfter";
 import { IdlDiffView } from "./IdlDiff";
-import { ChangeList, glyph, type Review, revertChange, revertOrder } from "./ReviewPanel";
+import {
+  ChangeList,
+  EffectList,
+  effectSummary,
+  glyph,
+  type Review,
+  revertChange,
+  revertOrder,
+} from "./ReviewPanel";
 
 type Group = Review["groups"][number];
 type Change = Group["changes"][number];
@@ -15,6 +23,7 @@ const change = (serial: number, summary: string, op = "update_element", extra = 
   summary,
   op,
   diagrams: [],
+  effects: [],
   ...extra,
 });
 
@@ -284,5 +293,59 @@ describe("layout groups and group revert", () => {
     expect(
       revertOrder([change(1, "a"), change(3, "b"), change(2, "c")]).map((c) => c.index),
     ).toEqual([2, 1, 0]);
+  });
+});
+
+describe("what a change wrote", () => {
+  type Effect = Change["effects"][number];
+  const effect = (what: string, action: Effect["action"], name: string, extra = {}): Effect => ({
+    what,
+    action,
+    item: `{${name}}`,
+    name,
+    own: false,
+    fields: [],
+    ...extra,
+  });
+  const created = [
+    effect("element", "add", "NewStruct1", { own: true }),
+    effect("stereotypes", "add", "NewStruct1", { own: true }),
+    effect("tag", "add", "URI", {
+      own: true,
+      fields: [{ field: "value", before: null, after: null }],
+    }),
+    effect("tag", "add", "isEncapsulated", { own: true }),
+    effect("placement", "add", "NewStruct1", { own: true }),
+  ];
+  it("sums up a change's rows besides its item's own row", () => {
+    expect(effectSummary(created)).toBe("+2 tags · +1 placement · +stereotypes");
+    expect(effectSummary([effect("element", "change", "Store", { own: true })])).toBe("");
+    expect(
+      effectSummary([
+        effect("element", "change", "Store", { own: true }),
+        effect("attribute", "change", "store", { own: false }),
+      ]),
+    ).toBe("~1 attribute elsewhere");
+  });
+  it("lists each row: what, its name, and the fields with before → after", () => {
+    const html = renderToStaticMarkup(
+      <EffectList
+        effects={[
+          effect("element", "change", "Shop", {
+            own: true,
+            fields: [{ field: "name", before: "Store", after: "Shop" }],
+          }),
+          effect("tag", "add", "minimum", {
+            fields: [{ field: "value", before: null, after: "-40" }],
+          }),
+        ]}
+      />,
+    );
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("element Shop");
+    expect(text).toContain("name: Store → Shop");
+    expect(text).toContain("tag minimum");
+    expect(text).toContain("= -40");
+    expect(text).toContain("also");
   });
 });

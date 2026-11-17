@@ -27,7 +27,9 @@ from eaedit.ui import changes, read
 from eaedit.ui.edit import with_workspace
 from eaedit.ui.index import index_for
 from eaedit.ui.schemas import (
+    ChangeEffect,
     DiagramView,
+    FieldChange,
     IssueOut,
     Review,
     ReviewChange,
@@ -305,8 +307,122 @@ def _name(record: Record) -> str | None:
     return name
 
 
+#: Tag tables, with the column naming the tag's owner.
+_TAG_OWNER = {
+    "t_objectproperties": "attr_object_id",
+    "t_attributetag": "attr_elementid",
+    "t_connectortag": "attr_elementid",
+}
+_WHAT = {"t_object": "element", "t_attribute": "attribute", "t_connector": "connector", "t_package": "package",
+         "t_diagram": "diagram"}  # fmt: skip
+#: Columns EA keeps up to date on its own: not listed as what a change changed.
+_NOISE = {"attr_modifieddate", "attr_createddate"}
+_LONG = 200
+
+
+def _afters(session) -> list[dict[tuple[str, Key], Record | None]]:
+    """Per logged change, each row it touched as that change left it: as the next change of the row found it,
+    else as the working copy has it now."""
+    later: dict[tuple[str, Key], Record | None] = {}
+    afters: list[dict[tuple[str, Key], Record | None]] = [{} for _ in session.log]
+    for index in reversed(range(len(session.log))):
+        first: dict[tuple[str, Key], Record | None] = {}
+        for table, key, before in session.changed_rows(index):
+            first.setdefault((table, key), before)
+        afters[index] = {row: later[row] if row in later else session.working.get(*row) for row in first}
+        later.update(first)
+    return afters
+
+
+class _Effects:
+    """The rows each change wrote, described for the review (``ReviewChange.effects``)."""
+
+    def __init__(self, session, rows: _Rows) -> None:
+        self.session, self.rows = session, rows
+        self.afters = _afters(session)
+
+    def _show(self, value) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, Ref):
+            record = self.rows.resolve(value)
+            return (record.values.get("attr_name") if record is not None else None) or f"{value.table} {value.key}"
+        text = str(value)
+        return text if len(text) <= _LONG else text[: _LONG - 1] + "…"
+
+    def _named(self, record: Record | None) -> tuple[str | None, str | None]:
+        """(GUID, name) of an item row."""
+        return ((guid_of(record) or None), _name(record)) if record is not None else (None, None)
+
+    def _describe(self, record: Record) -> tuple[str, str | None, str | None]:
+        """(what, item GUID, name) of a row."""
+        table, values = record.table, record.values
+        if table in _WHAT:
+            item, name = self._named(record)
+            return _WHAT[table], item, name
+        if table in _TAG_OWNER:
+            item, _ = self._named(self.rows.item_of(self.rows.resolve(values.get(_TAG_OWNER[table]))))
+            return "tag", item, values.get("attr_property")
+        if table == "t_diagramobjects":
+            item, name = self._named(self.rows.resolve(values.get("attr_object_id")))
+            return "placement", item, name
+        if table == "t_diagramlinks":
+            item, name = self._named(self.rows.resolve(values.get("attr_connectorid")))
+            return "line", item, name
+        if table == "t_xref" and values.get("attr_name") == "Stereotypes":
+            item, name = self._named(self.rows.by_guid(values.get("attr_client") or ""))
+            return "stereotypes", item, name
+        item, name = self._named(self.rows.item_of(record))
+        return table.removeprefix("t_"), item, name
+
+    def of(self, index: int, subject: str | None) -> list[ChangeEffect]:
+        effects: list[ChangeEffect] = []
+        seen: set = set()
+        for table, key, before in self.session.changed_rows(index):
+            if (table, key) in seen:
+                continue
+            seen.add((table, key))
+            after = self.afters[index].get((table, key))
+            if before is None and after is None:
+                continue  # made and dropped again within the change
+            old, new = (before.values if before is not None else {}), (after.values if after is not None else {})
+            if before is None:
+                action = "add"
+            elif after is None:
+                action = "delete"
+            else:
+                action = "change"
+            what, item, name = self._describe(after or before)
+            if action == "change" or what == "tag":
+                columns = sorted(c for c in old.keys() | new.keys() if c not in _NOISE and old.get(c) != new.get(c))
+                if what == "tag" and action != "change":
+                    columns = ["attr_value"]
+                fields = [
+                    FieldChange(
+                        field=c.removeprefix("attr_"), before=self._show(old.get(c)), after=self._show(new.get(c))
+                    )
+                    for c in columns
+                ]
+                if action == "change" and not fields:
+                    continue
+            else:
+                fields = []
+            effects.append(
+                ChangeEffect(
+                    what=what,
+                    action=action,
+                    item=item,
+                    name=name,
+                    own=item is not None and item == subject,
+                    fields=fields,
+                )
+            )
+        return sorted(effects, key=lambda e: not e.own)
+
+
 def _build(session) -> _Built:
     builder = _Builder(session)
+    described = _Effects(session, builder.rows)
     groups: dict[str, ReviewGroup | None] = {}
     built = _Built(review=Review(groups=[], issues=[], warnings=[], outside_focus=[], pending=len(session.log)))
     for index, op in enumerate(session.log):
@@ -337,6 +453,7 @@ def _build(session) -> _Built:
                 op=op.name,
                 diagrams=diagrams,
                 item=(guid_of(subject) if subject is not None else None) or None,
+                effects=described.of(index, (guid_of(subject) if subject is not None else None) or None),
             )
         )
     preview = session.preview(render=False)

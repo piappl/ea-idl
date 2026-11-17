@@ -815,7 +815,10 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   refused with a message and nothing is taken back. Moving or resizing the same shape again right after is not
   another change: it joins the last one (the log keeps its first serial and its new rect), so a shape dragged five
   times is one change, and one undo puts it back where the first drag started. A change by someone else, or to another
-  shape, in between starts a new one; replaying a log never joins changes.
+  shape, in between starts a new one; replaying a log never joins changes. A change that takes the last one back
+  (a shape placed then taken off, a name changed and changed back, a shape moved back where it was), by the same
+  person, drops both: nothing is left to review, as after an undo. An agent's edits over MCP join and cancel the same
+  way among themselves; replays, previews and imports log every operation as it ran.
 - **Revert.** `POST /api/models/{model}/ops/{index}/revert` takes back any one change of the session (`index`
   0-based, as `GET changes` numbers them), the browser's or an agent's, as `Session.revert` does; it answers the
   session info and pushes a `revert` event. The body names the change by the `serial` and the `session_id` `GET changes` lists for it
@@ -936,6 +939,11 @@ session the author is editing and refreshes with every change.
   new, modified or deleted (a deleted element keeps its original name). Each change shows what it did, who and when,
   and its comment count. **Revert** (author only) takes that one change back; if a later change depends on it, the server
   refuses and names that change. It sends the change's serial and the session id, so a serial of another session is refused.
+- **What it changed.** A change's row names, under its summary, what it wrote besides its own item's row ("+2 tags ·
+  +1 placement", "~1 attribute elsewhere"). Picking it lists every row it wrote, its item's first: what (element,
+  attribute, connector, tag, stereotypes, placement, line, ...), its name, and the fields before → after (a tag's
+  value when added or deleted); rows of other items (follow-ons) are marked "also". Each change's "after" is the row
+  as the next change of it found it, so two renames show each step.
 - **Layout** changes (those that only move, resize, place, hide or stack shapes and lines on one diagram, as the
   rows they changed show) are one group per diagram, "Layout of <diagram>", folded to its change count until opened.
   A group of several changes has **Revert group** (author only): after a confirmation it reverts them newest first,

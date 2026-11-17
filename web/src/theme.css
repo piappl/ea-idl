@@ -2305,3 +2305,52 @@ button.dg-badge {
   opacity: 0.5;
   cursor: default;
 }
+
+/* review: what a change wrote */
+.rv-effsum {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rv-effects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rv-eff {
+  padding: 2px 0;
+}
+
+.rv-eff .k {
+  display: inline-block;
+  width: 1em;
+  font-weight: 700;
+}
+
+.rv-eff-add .k {
+  color: var(--ok);
+}
+
+.rv-eff-delete .k {
+  color: var(--danger);
+}
+
+.rv-eff-change .k {
+  color: var(--warn);
+}
+
+.rv-field {
+  margin-left: 1.5em;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chip.rv-also {
+  margin-left: 6px;
+  font-size: 10px;
+}

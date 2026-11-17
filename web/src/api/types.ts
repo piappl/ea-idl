@@ -586,6 +586,30 @@ export interface components {
             /** Types */
             types: components["schemas"]["TypeOption"][];
         };
+        /**
+         * ChangeEffect
+         * @description One row a change wrote, as the review lists it under "What it changed".
+         */
+        ChangeEffect: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "delete" | "change";
+            /**
+             * Fields
+             * @default []
+             */
+            fields: components["schemas"]["FieldChange"][];
+            /** Item */
+            item: string | null;
+            /** Name */
+            name: string | null;
+            /** Own */
+            own: boolean;
+            /** What */
+            what: string;
+        };
         /** ChangeEntry */
         ChangeEntry: {
             /** Actor */
@@ -974,6 +998,18 @@ export interface components {
              */
             type: "op" | "undo" | "revert" | "session" | "commit" | "discard" | "stale" | "view" | "comment";
         };
+        /**
+         * FieldChange
+         * @description One column a change wrote, as text (a reference as the name of what it refers to).
+         */
+        FieldChange: {
+            /** After */
+            after: string | null;
+            /** Before */
+            before: string | null;
+            /** Field */
+            field: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1263,6 +1299,11 @@ export interface components {
             at: string;
             /** Diagrams */
             diagrams: string[];
+            /**
+             * Effects
+             * @default []
+             */
+            effects: components["schemas"]["ChangeEffect"][];
             /** Index */
             index: number;
             /** Item */

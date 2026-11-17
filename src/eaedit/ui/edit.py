@@ -301,12 +301,14 @@ def run_op(request: Request, model: str, body: OpRequest) -> OpOutcome:
         args = _checked(session, body)
         # before the op: what it deletes (and the element showing it) resolves only now
         named = changes.with_neighbours(session, changes.arg_guids(session, args))
+        logged_before = len(session.log)
         try:
             result = workspace.run(body.op, args, actor=ACTOR)
         except EaeditError as exc:  # anything else is a bug: a 500, with the op rolled back all the same
             raise _refused(session, exc) from None
-        logged = session.log[-1]
-        touched = changes.merge([*changes.with_neighbours(session, [*_guids(result), *logged.created]), *named])
+        # the op may have joined the last change, or cancelled it (a shape placed and taken off): nothing new logged
+        created = session.log[-1].created if len(session.log) > logged_before else []
+        touched = changes.merge([*changes.with_neighbours(session, [*_guids(result), *created]), *named])
         _emit(request, model, "op", touched)
         return OpOutcome(
             index=len(session.log) - 1,

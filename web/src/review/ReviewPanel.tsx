@@ -38,6 +38,73 @@ const time = (at: string) =>
 const EMPTY_TEXT =
   "Edits from the diagram, the properties panel, the text views and agents (MCP) all land in the same session and show up here before commit.";
 
+type Effect = Change["effects"][number];
+
+const ITEM_ROWS = ["element", "attribute", "connector", "package", "diagram"];
+const EFFECT_ORDER = [...ITEM_ROWS, "tag", "placement", "line", "stereotypes"];
+const SIGN = { add: "+", delete: "−", change: "~" } as const;
+
+/**
+ * The rows a change wrote besides its own item's row, counted by kind and how ("+2 tags · +1 placement"; a row of
+ * another item is "elsewhere"): what a change did that its summary does not say. "" when nothing else.
+ */
+export function effectSummary(effects: Effect[]): string {
+  const counts = new Map<string, { n: number; what: string; sign: string; elsewhere: boolean }>();
+  for (const e of effects) {
+    if (e.own && ITEM_ROWS.includes(e.what)) continue;
+    const elsewhere = !e.own && ITEM_ROWS.includes(e.what);
+    const key = `${e.what}|${e.action}|${elsewhere}`;
+    const c = counts.get(key) ?? { n: 0, what: e.what, sign: SIGN[e.action], elsewhere };
+    c.n += 1;
+    counts.set(key, c);
+  }
+  const rank = (what: string) => {
+    const i = EFFECT_ORDER.indexOf(what);
+    return i < 0 ? EFFECT_ORDER.length : i;
+  };
+  return [...counts.values()]
+    .sort((a, b) => rank(a.what) - rank(b.what))
+    .map((c) =>
+      c.what === "stereotypes"
+        ? `${c.sign}stereotypes`
+        : `${c.sign}${c.n} ${c.what}${c.n === 1 ? "" : "s"}${c.elsewhere ? " elsewhere" : ""}`,
+    )
+    .join(" · ");
+}
+
+const fieldText = (e: Effect, f: Effect["fields"][number]) =>
+  f.field === "value" && e.action !== "change"
+    ? `= ${(e.action === "add" ? f.after : f.before) ?? "(empty)"}`
+    : `${f.field}: ${f.before ?? "—"} → ${f.after ?? "—"}`;
+
+/** "What it changed": each row the change wrote, its item's first; rows of other items are marked "also". */
+export function EffectList({ effects }: { effects: Effect[] }) {
+  if (effects.length === 0) return <div className="muted">Nothing: the change wrote no row.</div>;
+  return (
+    <ul className="rv-effects">
+      {effects.map((e, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id of their own; the list is rebuilt whole
+        <li key={i} className={`rv-eff rv-eff-${e.action}`}>
+          <span className="k">{SIGN[e.action]}</span> <span className="muted">{e.what}</span>{" "}
+          {e.item && ITEM_ROWS.includes(e.what) ? (
+            <ItemLink guid={e.item} kind={e.what === "element" ? "element" : e.what}>
+              {e.name ?? "(unnamed)"}
+            </ItemLink>
+          ) : (
+            <span>{e.name ?? ""}</span>
+          )}
+          {!e.own && <span className="chip rv-also">also</span>}
+          {e.fields.map((f) => (
+            <div key={f.field} className="rv-field">
+              {fieldText(e, f)}
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** A group's changes in the order to revert them: newest first, so each earlier one keeps its index. */
 export const revertOrder = (changes: Change[]) => [...changes].sort((a, b) => b.index - a.index);
 
@@ -123,6 +190,11 @@ function ChangeGroup({
               <span className={`k ${k.cls}`}>{k.g}</span>
               <button type="button" className="rv-pick" onClick={() => onSelect(g, c)}>
                 <span className="rv-sum">{c.summary}</span>
+                {effectSummary(c.effects) && (
+                  <span className="rv-effsum" title="What it wrote besides its item">
+                    {effectSummary(c.effects)}
+                  </span>
+                )}
                 <span className="d">
                   {c.actor ?? "?"} · {time(c.at)}
                   {comments[c.serial] ? (
@@ -362,6 +434,12 @@ export function ReviewPanel({ api }: IDockviewPanelProps) {
           <Problems review={review} />
         </div>
         <div className="rv-detail">
+          {current && (
+            <section className="rv-section">
+              <h3>What it changed</h3>
+              <EffectList effects={current.c.effects} />
+            </section>
+          )}
           {current ? (
             <section className="rv-section">
               <h3>Diagrams affected</h3>

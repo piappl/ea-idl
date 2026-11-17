@@ -184,15 +184,15 @@ test("an empty new row: Enter stays on it, Esc removes it", async ({ page }) => 
   await expect(rows(page)).toHaveCount(before + 2);
   await expect(pending(page)).toHaveText("● 3 pending");
 
-  // Esc removes it (one op) and goes back to the row above
+  // Esc removes it and goes back to the row above; removing the row just added takes its add back too: neither stays
   await page.keyboard.press("Escape");
   await expect(rows(page)).toHaveCount(before + 1);
   await expect(attr(page, "(unnamed)")).toHaveCount(0);
   await expect(focused).toHaveValue("ref");
-  await expect(pending(page)).toHaveText("● 4 pending");
+  await expect(pending(page)).toHaveText("● 2 pending");
 
   // one copied spreadsheet cell (it ends in a line break) fills the cell instead of adding a row
   await paste(page, ".props table.grid tr.arow[data-name='ref'] input[data-f=type]", "long\n");
   await expect(rows(page)).toHaveCount(before + 1);
-  await expect(pending(page)).toHaveText("● 4 pending");
+  await expect(pending(page)).toHaveText("● 2 pending");
 });

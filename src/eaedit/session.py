@@ -379,7 +379,10 @@ class Session:
 
     # --- running ---
 
-    def run(self, name: str, /, *, actor: str | None = None, **kwargs) -> OpResult:
+    def run(self, name: str, /, *, actor: str | None = None, join: bool = False, **kwargs) -> OpResult:
+        """Run operation ``name`` and log it. ``join``: a person's or agent's own edit, which may fold into the last
+        logged one by the same ``actor`` (see ``_repeats_last``, ``_back_to_before``); replays, previews and
+        imports leave it off, so each of their operations is logged as it ran."""
         if self._running is not None:
             # The queue belongs to the running operation, whose own run clears it when it ends.
             raise InvalidOperationError(f"{name!r} called while another operation is running")
@@ -411,7 +414,9 @@ class Session:
         for key, value in op.resolved.items():
             if key in params:
                 args[key] = _plain(value, f"{name}: argument {key!r}")
-        if serial is None and self._repeats_last(name, actor, op.journal):
+        # only an edit that says who made it (the browser, an agent) folds: an unattributed run keeps every entry
+        fresh = join and serial is None and actor is not None
+        if fresh and self._repeats_last(name, actor, op.journal):
             # Another move or resize of the shape the last change moved: one change, as dragging it twice is one
             # layout edit. Its first serial and journal stay (undo goes back to before the first), its rect is the new.
             last = self.log[-1]
@@ -419,7 +424,16 @@ class Session:
             self._done[-1].warnings.extend(op.warnings)
             self.warnings.extend(op.warnings)
             self.version += 1
+            if self._back_to_before(self._done[-1].journal):  # moved back where it was: no change at all
+                self._drop_last()
             return OpResult(returned, list(op.warnings))
+        if fresh and op.journal and self.log and self.log[-1].actor == actor:
+            if self._back_to_before(self._done[-1].journal + op.journal):
+                # This change takes the last one back (placed, then taken off; renamed, then renamed back): neither
+                # stays, as if the last had been undone.
+                self._drop_last()
+                self.version += 1
+                return OpResult(returned, list(op.warnings))
         if serial is None:
             serial = self.next_serial
         self.next_serial = max(self.next_serial, serial + 1)
@@ -430,6 +444,24 @@ class Session:
         if isinstance(returned, list):  # a batch: one result per operation
             return OpResult(None, list(op.warnings), list(returned))
         return OpResult(returned, list(op.warnings))
+
+    def _back_to_before(self, journal: list[JournalEntry]) -> bool:
+        """Whether every row ``journal`` touched is as it was before its first entry for that row."""
+        first: dict[tuple[str, Any], Record | None] = {}
+        for table, key, before in journal:
+            first.setdefault((table, key), before)
+        for (table, key), before in first.items():
+            now = self.working.get(table, key)
+            if (now is None) != (before is None) or (now is not None and now.values != before.values):
+                return False
+        return True
+
+    def _drop_last(self) -> None:
+        """Forget the last logged operation; the working copy already is as before it."""
+        done = self._done.pop()
+        self.log.pop()
+        dropped = {id(w) for w in done.warnings}
+        self.warnings = [w for w in self.warnings if id(w) not in dropped]
 
     #: Operations whose run right after one on the same rows by the same actor joins it (``run``): repositioning.
     _MERGED = frozenset({"set_bounds"})
