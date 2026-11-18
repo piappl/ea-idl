@@ -1045,7 +1045,7 @@ def _render_sequence_message(
     x2 = float(msg.end_x)
     y2 = float(-msg.end_y)
 
-    is_return = (msg.call_type or "").lower() == "reply"
+    is_return = msg.is_return or (msg.call_type or "").lower() == "reply"
     is_self = msg.source_object_id == msg.target_object_id
 
     g = ET.SubElement(parent, "g", **{"class": "seq-message", "data-seq": str(msg.seq_no)})

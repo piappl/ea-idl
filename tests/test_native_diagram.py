@@ -1,5 +1,7 @@
 """Tests for native EA diagram extraction pipeline."""
 
+import re
+
 import pytest
 from eaidl.native_diagram_extractor import (
     NativeDiagramExtractor,
@@ -224,6 +226,12 @@ class TestNativeDiagramExtractor:
         assert diag.diagram_type == "Sequence"
         assert len(diag.nodes) > 0
 
+    def test_sequence_return_message_read_from_pdata4(self, extractor):
+        # p6's Message1 has PDATA4='1' (EA's return flag) with PDATA1='Asynchronous'; the other two '0'
+        diag = extractor.extract_by_id(12)
+        returns = {m.name: m.is_return for m in diag.sequence_messages}
+        assert returns == {"Message1": True, "Message2": False, "AlternativeMessage": False}
+
     def test_yaml_serialization_roundtrip(self, extractor):
         import yaml
 
@@ -290,6 +298,13 @@ class TestCoordinateHelpers:
 
 
 class TestSvgRenderer:
+    def test_sequence_return_message_drawn_dashed(self, extractor):
+        svg = render_svg(extractor.extract_by_id(12))
+        paths = dict(re.findall(r'<g class="seq-message" data-seq="(\d+)">\s*<path ([^>]*)/>', svg))
+        assert set(paths) == {"1", "2", "3"}
+        assert "stroke-dasharray" in paths["1"]  # Message1, PDATA4='1'
+        assert "stroke-dasharray" not in paths["2"] and "stroke-dasharray" not in paths["3"]
+
     def test_produces_svg_element(self, extractor):
         diag = extractor.extract_by_id(3)
         svg = render_svg(diag)
@@ -2878,6 +2893,7 @@ class TestSequenceDiagram:
                 "name": "NodeStatus",
                 "stereotype": "ResourceMessage",
                 "call_type": "Asynchronous",
+                "is_return": False,  # p6's first message is its return (PDATA4='1'); this one is a plain async
                 "start_x": 300,
                 "end_x": 140,
                 "param_values": None,

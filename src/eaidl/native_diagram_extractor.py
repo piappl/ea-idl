@@ -976,6 +976,7 @@ class NativeDiagramExtractor:
                     target_object_id=t_cn.attr_end_object_id,
                     seq_no=getattr(t_cn, "attr_seqno", 0) or 0,
                     call_type=getattr(t_cn, "attr_pdata1", None) or None,
+                    is_return=(getattr(t_cn, "attr_pdata4", None) or "") == "1",
                     return_value=self._parse_pdata2_retval(getattr(t_cn, "attr_pdata2", None)),
                     param_values=self._parse_styleex_params(getattr(t_cn, "attr_styleex", None)),
                     activation_bar_height=self._parse_pdata5_sy(getattr(t_cn, "attr_pdata5", None)),

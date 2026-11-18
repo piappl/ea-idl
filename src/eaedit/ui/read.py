@@ -906,11 +906,13 @@ def _classifier_name(session, element: Record) -> str | None:
     return classifier.values.get("attr_name") if classifier is not None else None
 
 
-def message_kind(call_type: str | None) -> str:
-    """A message's kind from its ``PDATA1``: ``Reply`` (as the renderer reads it, any case), ``Asynchronous``, else
-    synchronous."""
+def message_kind(call_type: str | None, pdata4: str | None) -> str:
+    """A message's kind as the renderer reads it: a reply when ``PDATA4`` is ``1`` (EA's return mark) or ``PDATA1``
+    is ``Reply`` (any case), else ``Asynchronous`` or synchronous from ``PDATA1``."""
     kind = (call_type or "").lower()
-    return "reply" if kind == "reply" else "async" if kind == "asynchronous" else "sync"
+    if pdata4 == "1" or kind == "reply":
+        return "reply"
+    return "async" if kind == "asynchronous" else "sync"
 
 
 #: Down from the last message, where one past the renderer's places goes (a message EA has not laid out).
@@ -975,7 +977,7 @@ def _sequence_messages(
                 target=_end_guid(session, v.get("attr_end_object_id")),
                 y=y,
                 order=_int(c, "attr_seqno"),
-                kind=message_kind(v.get("attr_pdata1")),
+                kind=message_kind(v.get("attr_pdata1"), v.get("attr_pdata4")),
             )
         )
     return messages, POSITIONS_LAG if _positions_lag(rows, centres) else None

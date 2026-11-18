@@ -64,7 +64,7 @@ def test_p6_messages_are_where_the_renderer_draws_them(s):
     v = diagram(s, D_P6)
     assert [(m.order, m.y, m.label) for m in v.messages] == _drawn_messages(_svg(s))
     assert [(m.guid, m.name, m.source, m.target, m.kind) for m in v.messages] == [
-        (MSG_1, "Message1", ASSET1, ASSET2, "async"),
+        (MSG_1, "Message1", ASSET1, ASSET2, "reply"),  # PDATA4='1': EA's return flag
         (MSG_2, "Message2", ASSET2, ASSET1, "async"),
         (MSG_3, "AlternativeMessage", ASSET1, ASSET2, "async"),
     ]
@@ -82,10 +82,17 @@ def test_reordered_messages_take_the_places_in_their_new_order(s):
 def test_message_kinds_as_the_renderer_reads_them(s, monkeypatch):
     from eaedit.ui.read import message_kind
 
-    assert message_kind("Synchronous") == "sync"
-    assert message_kind("Asynchronous") == "async"
-    assert message_kind("Reply") == message_kind("reply") == "reply"
-    assert message_kind(None) == "sync"
+    assert message_kind("Synchronous", "0") == "sync"
+    assert message_kind("Asynchronous", "0") == "async"
+    assert message_kind("Reply", None) == message_kind("reply", None) == "reply"
+    assert message_kind(None, None) == "sync"
+    # EA marks a return with PDATA4='1', whatever PDATA1 says
+    assert message_kind("Synchronous", "1") == "reply"
+    assert message_kind("Asynchronous", "1") == "reply"
+
+
+def test_p6_has_exactly_one_reply(s):
+    assert [m.guid for m in diagram(s, D_P6).messages if m.kind == "reply"] == [MSG_1]
 
 
 def test_message_order_from_the_api_and_its_review(client):

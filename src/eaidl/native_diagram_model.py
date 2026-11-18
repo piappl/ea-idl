@@ -327,6 +327,9 @@ class NativeSequenceMessage(BaseModel):
     call_type: Optional[str] = None
     """PDATA1 — e.g. ``Asynchronous``, ``Synchronous``, ``Reply``."""
 
+    is_return: bool = False
+    """PDATA4 ``1`` — EA's mark of a return (reply) message; PDATA1 keeps the call's kind."""
+
     return_value: Optional[str] = None
     """Parsed from PDATA2 ``retval=…`` (empty-string / 'void' means no return)."""
 
