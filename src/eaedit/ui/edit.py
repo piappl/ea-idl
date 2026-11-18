@@ -275,9 +275,14 @@ def _checked(session, body: OpRequest) -> dict:
     return _typed(session, body.op, body.args)
 
 
-#: Why the browser may not put an element on a sequence diagram: it would be a new lifeline, and EA's ground truth for
-#: one is not in yet. eaedit's own ``place`` is unchanged (the SVG import and agents place lifelines with it).
-SEQUENCE_PLACE = "placing elements on a sequence diagram waits for EA's ground truth (lifelines are not created yet)"
+#: Why the browser may not put an existing element on a sequence diagram: it would be a lifeline for it, and EA's
+#: ground truth for one is not in (dropping a class left no row). A new lifeline comes from the Lifeline tool
+#: (``create_and_place`` of type ``Sequence``). eaedit's own ``place`` is unchanged (the SVG import and agents use it).
+SEQUENCE_PLACE = (
+    "placing elements on a sequence diagram waits for EA's ground truth (use the Lifeline tool for a new lifeline)"
+)
+#: What the browser's ``create_and_place`` may make on a sequence diagram: a note, or a lifeline.
+_SEQUENCE_CREATE = frozenset({"Note", "Sequence", "Lifeline"})
 
 
 def _placements(op: str | None, args: dict):
@@ -301,17 +306,18 @@ def _kind(session, name, kinds: tuple[str, ...]):
 
 
 def _refuse_sequence_place(session, op: str, args: dict) -> None:
-    """A 400 when the browser would put anything but a note on a sequence diagram (see ``SEQUENCE_PLACE``)."""
+    """A 400 when the browser would put anything but a note or a new lifeline on a sequence diagram (see
+    ``SEQUENCE_PLACE``)."""
     for name, step in _placements(op, args):
         diagram = _kind(session, step.get("diagram"), ("diagram",))
         if diagram is None or diagram.values.get("attr_diagram_type") != "Sequence":
             continue
         if name == "place":
             element = _kind(session, step.get("element"), ("element",))
-            kind = element.values.get("attr_object_type") if element is not None else None
+            allowed = element is not None and element.values.get("attr_object_type") == "Note"
         else:
-            kind = step.get("type")
-        if kind != "Note":
+            allowed = step.get("type") in _SEQUENCE_CREATE
+        if not allowed:
             raise Refused(SEQUENCE_PLACE)
 
 

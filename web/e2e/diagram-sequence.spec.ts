@@ -144,9 +144,118 @@ test("p6 opens on the canvas: lifelines, the fragment, the notes and the message
     "Message2(Argument2)",
     "return_value",
   ]);
-  // nothing to make but a note: no EA ground truth yet for lifelines or messages
-  await expect(page.locator(".dg-toolbox .dg-tool")).toHaveCount(1);
+  // what EA's GUI makes there: lifelines, messages (folded, as connectors are) and a note
+  await expect(page.locator(".dg-toolbox .dg-tt")).toHaveText([
+    "▾ Lifelines",
+    "▸ Messages",
+    "▾ Basic",
+  ]);
+  await expect(page.locator(".dg-toolbox .dg-tool")).toHaveCount(2);
+  await expect(page.locator('.dg-toolbox .dg-tool[data-tool="lifeline"]')).toBeVisible();
   await expect(page.locator('.dg-toolbox .dg-tool[data-tool="note"]')).toBeVisible();
+});
+
+/** A lifeline's head on the canvas. */
+const head = (page: Page, guid: string) =>
+  page.locator(`.react-flow__node[data-id="${guid}"] .dg-lifeline-head`);
+
+/** Pick a message tool (unfolding the Messages section), then click the source and the target heads. */
+async function drawMessage(page: Page, tool: string, source: string, target: string) {
+  const section = page.locator(".dg-toolbox .dg-tt", { hasText: /Messages$/ });
+  if ((await section.getAttribute("aria-expanded")) !== "true") await section.click();
+  await page.locator(`.dg-toolbox [data-tool="${tool}"]`).click();
+  await expect(page.locator(".dg-hint")).toHaveText("Click the source.");
+  await head(page, source).click();
+  await expect(page.locator(".dg-hint")).toHaveText("Now click the target (Esc cancels).");
+  await head(page, target).click();
+}
+
+test("the Message tool: one create_message from lifeline to lifeline, drawn last", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  await drawMessage(page, "message:sync", ASSET1, ASSET2);
+  await expect(page.locator(".dg-message")).toHaveCount(4);
+  expect(await changes(request)).toEqual(["create_message"]);
+  const created = (await view(request)).messages.find(
+    (m) => ![MSG_1, MSG_2, MSG_3].includes(m.guid),
+  );
+  if (!created) throw new Error("no new message");
+  expect(created.order).toBe(4);
+  // drawn at its order: below the others, solid, and selected
+  const rows = await drawn(page);
+  expect(rows.at(-1)?.slice(0, 2)).toEqual([created.guid, 4]);
+  const arrow = message(page, created.guid);
+  await expect(arrow).toHaveClass(/\bsync\b/);
+  await expect(arrow).toHaveClass(/\bselected\b/);
+  await expect(arrow.locator(".dg-message-line")).toHaveCSS("stroke-dasharray", "none");
+});
+
+test("the Reply tool draws a dashed reply; the same lifeline twice is a self message", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  await drawMessage(page, "message:reply", ASSET2, ASSET1);
+  await expect(page.locator(".dg-message")).toHaveCount(4);
+  const reply = (await view(request)).messages.find((m) => m.order === 4);
+  if (!reply) throw new Error("no new message");
+  await expect(message(page, reply.guid)).toHaveClass(/\breply\b/);
+  await expect(message(page, reply.guid).locator(".dg-message-line")).not.toHaveCSS(
+    "stroke-dasharray",
+    "none",
+  );
+  await drawMessage(page, "message:async", ASSET1, ASSET1);
+  await expect(page.locator(".dg-message")).toHaveCount(5);
+  const self = (await view(request)).messages.find((m) => m.order === 5) as
+    | (Message & { source: string; target: string })
+    | undefined;
+  expect([self?.source, self?.target]).toEqual([ASSET1, ASSET1]);
+  // a self message is the small loop: out to the right, down and back
+  await expect(message(page, self?.guid ?? "").locator(".dg-message-line")).toHaveAttribute(
+    "d",
+    /^M [\d.]+,[\d.]+ L [\d.]+,[\d.]+ L [\d.]+,[\d.]+ L [\d.]+,[\d.]+$/,
+  );
+  expect(await changes(request)).toEqual(["create_message", "create_message"]);
+});
+
+test("the Lifeline tool adds a lifeline right of the others, as tall; undo removes it", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  const before = await view(request);
+  const lifelines = before.objects.filter((o) => [ASSET1, ASSET2].includes(o.element));
+  const right = Math.max(...lifelines.map((o) => o.rect[2]));
+  const bottom = Math.max(...lifelines.map((o) => o.rect[3]));
+  // onto empty canvas inside the diagram, just right of the lifelines, halfway down (nothing is there)
+  const k = await zoom(page);
+  const heads = await Promise.all([ASSET1, ASSET2].map((g) => head(page, g).boundingBox()));
+  const rightmost = Math.max(...heads.map((h) => (h ? h.x + h.width : 0)));
+  const top = heads[0]?.y ?? 0;
+  const pane = page.locator(".dg-canvas .react-flow__pane");
+  const box = await pane.boundingBox();
+  if (!box) throw new Error("pane not visible");
+  await page.locator('.dg-toolbox [data-tool="lifeline"]').click();
+  await page.mouse.click(rightmost + 30 * k, top + 200 * k);
+  await expect(page.locator(".dg-lifeline")).toHaveCount(3);
+  expect(await changes(request)).toEqual(["create_and_place"]);
+  const added = (await view(request)).objects.find(
+    (o) => !before.objects.some((b) => b.element === o.element),
+  );
+  if (!added) throw new Error("no new lifeline");
+  const [l, t, r, b] = added.rect;
+  expect(l).toBeGreaterThan(right);
+  expect([t, r - l, b]).toEqual([50, 90, bottom]);
+  // its name is being edited: leave it, then undo
+  await page.keyboard.press("Escape");
+  await page
+    .locator(".dg-canvas .react-flow__pane")
+    .click({ position: { x: 5, y: box.height - 5 } });
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".dg-lifeline")).toHaveCount(2);
+  expect(await changes(request)).toEqual([]);
 });
 
 test("a message dragged above another runs one set_message_order, kept after a reload", async ({
@@ -283,7 +392,7 @@ test("an element dropped from the tree onto a sequence diagram is refused", asyn
   if (!box) throw new Error("pane not visible");
   await store.dragTo(pane, { targetPosition: { x: box.width - 40, y: 30 } });
   await expect(page.locator(".bar.bottom .notice")).toContainText(
-    "placing elements on a sequence diagram waits for EA's ground truth",
+    "placing elements on a sequence diagram waits for EA's ground truth (use the Lifeline tool",
   );
   expect(await changes(request)).toEqual([]);
 });

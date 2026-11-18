@@ -48,6 +48,16 @@ const assoc: Tool = {
   verified: true,
   warns: [],
 };
+const reply: Tool = {
+  id: "message:reply",
+  label: "Reply",
+  icon: "other",
+  kind: "connector",
+  op: "create_message",
+  args: { diagram: "{D}", kind: "reply" },
+  verified: true,
+  warns: [],
+};
 const A = { element: "{A}", note: false };
 const B = { element: "{B}", note: false };
 const N = { element: "{N}", note: true };
@@ -103,6 +113,43 @@ describe("tool state", () => {
       kind: "connect",
       op: { op: "link_note", args: { note: "{N}", target: "{A}" } },
     });
+  });
+});
+
+describe("a connector tool with its own op (a sequence message)", () => {
+  test("source, then target → one run of the tool's op with its args, the ends added", () => {
+    const picked = clickWithTool(pickTool(IDLE, reply), A, O);
+    expect(picked.state).toEqual({ step: "source", tool: reply, source: A });
+    const done = clickWithTool(picked.state, B, O);
+    expect(done.state).toEqual(IDLE);
+    expect(done.action).toEqual({
+      kind: "connect",
+      op: {
+        op: "create_message",
+        args: { diagram: "{D}", kind: "reply", source: "{A}", target: "{B}" },
+      },
+    });
+  });
+  test("the same shape twice is a self message; a note is eaedit's to refuse; nothing waits", () => {
+    const picked = clickWithTool(pickTool(IDLE, reply), A, O).state;
+    expect(clickWithTool(picked, A, O).action).toEqual({
+      kind: "connect",
+      op: {
+        op: "create_message",
+        args: { diagram: "{D}", kind: "reply", source: "{A}", target: "{A}" },
+      },
+    });
+    expect(linkOp(reply.args, A, N, reply.op)).toEqual({
+      op: "create_message",
+      args: { diagram: "{D}", kind: "reply", source: "{A}", target: "{N}" },
+    });
+    expect(clickWithTool(picked, null, O).action).toBeNull();
+  });
+  test("its hint names no class", () => {
+    expect(hintText(pickTool(IDLE, reply), "p6")).toBe("Click the source.");
+    expect(hintText({ step: "source", tool: reply, source: A }, "p6")).toBe(
+      "Now click the target (Esc cancels).",
+    );
   });
 });
 

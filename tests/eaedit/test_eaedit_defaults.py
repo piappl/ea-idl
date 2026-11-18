@@ -13,6 +13,8 @@ from eaedit.defaults import DEFAULTS, EA_KINDS, TYPE_COLUMNS, apply_fields, defa
 _PROBE = "EA connector probe (API-made rows)"
 #: REQ-1 in nafv4-probe5-before.qea, which EA made through its API; nafv4.qea has no Requirement.
 _PROBE5 = "nafv4-probe5-before.qea REQ-1 (API-made row)"
+#: The lifeline EA's GUI made in a sequence probe; its row is pinned in tests/ui/test_ui_sequence.py.
+_SEQUENCE_PROBE = "EA sequence probe (GUI-made lifeline)"
 
 #: Verified kinds whose type value nafv4.qea does not contain: name -> why they are verified anyway.
 VERIFIED_ELSEWHERE: dict[str, str] = {
@@ -35,7 +37,7 @@ VERIFIED_ELSEWHERE: dict[str, str] = {
         "Aggregation",
         "Composition",
     )
-} | {"Requirement": _PROBE5}
+} | {"Requirement": _PROBE5, "Lifeline": _SEQUENCE_PROBE, "Sequence": _SEQUENCE_PROBE}
 
 #: Verified connector defaults whose type nafv4.qea does not contain: their probe values are pinned in
 #: test_eaedit_connectors.py instead.
@@ -55,7 +57,7 @@ DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
         "Delegate",
         "StateFlow",
     )
-} | {("t_object", "Requirement"): _PROBE5}
+} | {("t_object", "Requirement"): _PROBE5, ("t_object", "Sequence"): _SEQUENCE_PROBE}
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.
 PROJECT_SETTINGS = {"attr_gentype"}

@@ -145,8 +145,9 @@ def _post_op(client, op, **args):
 
 
 def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
-    """No EA ground truth for making lifelines yet: the browser's place (a tree drop) is refused on a sequence
-    diagram, alone or in a batch; eaedit's own place is unchanged (the SVG import and agents use it)."""
+    """No EA ground truth for showing an existing element as a lifeline: the browser's place (a tree drop) is
+    refused on a sequence diagram, alone or in a batch, and so is creating anything but a lifeline or a note there;
+    eaedit's own place is unchanged (the SVG import and agents use it)."""
     r = client.post(f"{API}/session", json={"focus": [], "policy": "off"})
     assert r.status_code == 200, r.text
     store = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"
@@ -159,17 +160,137 @@ def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
         assert r.status_code == 400, (op, r.text)
         assert "placing elements on a sequence diagram waits for EA's ground truth" in r.json()["detail"], op
     assert client.get(f"{API}/changes").json() == []
-    # a note still goes on it
+    # a note still goes on it, and the Lifeline tool makes a lifeline
     r = _post_op(client, "add_note", diagram=D_P6, text="hello", at=[600, 200])
+    assert r.status_code == 200, r.text
+    r = _post_op(client, "create_and_place", diagram=D_P6, package="Model::p6", type="Sequence", at=[700, 60])
     assert r.status_code == 200, r.text
 
 
-def test_ea_lifeline_element_is_drawn_as_a_lifeline(s):
-    """EA's own Lifeline element is stored as Object_Type "Sequence"."""
-    from eaedit.ui.read import shape_of
+#: EA's GUI lifeline (the sequence probe's Object1, made with the toolbox's Lifeline on a sequence diagram): its
+#: t_object columns, less those that name it, date it or say who made it, and where.
+EA_GUI_LIFELINE = {
+    "attr_object_type": "Sequence",
+    "attr_diagram_id": 0,
+    "attr_alias": None,
+    "attr_version": "1.0",
+    "attr_note": None,
+    "attr_stereotype": None,
+    "attr_ntype": 0,
+    "attr_complexity": "1",
+    "attr_effort": 0,
+    "attr_style": None,
+    "attr_backcolor": -1,
+    "attr_borderstyle": 0,
+    "attr_borderwidth": -1,
+    "attr_fontcolor": -1,
+    "attr_bordercolor": -1,
+    "attr_status": "Proposed",
+    "attr_abstract": "0",
+    "attr_tagged": 0,
+    "attr_pdata1": None,
+    "attr_pdata2": None,
+    "attr_pdata3": None,
+    "attr_pdata4": None,
+    "attr_pdata5": None,
+    "attr_concurrency": None,
+    "attr_visibility": None,
+    "attr_persistence": None,
+    "attr_cardinality": None,
+    "attr_gentype": "<none>",
+    "attr_genfile": None,
+    "attr_header1": None,
+    "attr_header2": None,
+    "attr_phase": "1.0",
+    "attr_scope": "Public",
+    "attr_genoption": None,
+    "attr_genlinks": None,
+    "attr_classifier": 0,
+    "attr_parentid": 0,
+    "attr_runstate": None,
+    "attr_classifier_guid": None,
+    "attr_tpos": None,
+    "attr_isroot": 0,
+    "attr_isleaf": 0,
+    "attr_isspec": 0,
+    "attr_isactive": 0,
+    "attr_stateflags": None,
+    "attr_packageflags": None,
+    "attr_multiplicity": None,
+    "attr_styleex": None,
+    "attr_actionflags": None,
+    "attr_eventflags": None,
+}
+#: The columns EA_GUI_LIFELINE leaves out: the name, GUID, author, dates, row id and package.
+_LIFELINE_OWN = {
+    "attr_name",
+    "attr_ea_guid",
+    "attr_author",
+    "attr_createddate",
+    "attr_modifieddate",
+    "attr_object_id",
+    "attr_package_id",
+}
 
-    assert shape_of("Sequence", True) == "lifeline"
-    assert shape_of("Sequence") == "box"  # off a sequence diagram: a generic box
-    guid = s.create_and_place(D_P6, "Model", name="L", type="Lifeline", rect=[500, 50, 590, 405]).guid
-    drawn = {o.element: (o.kind, o.shape) for o in diagram(s, D_P6).objects}
-    assert drawn[guid] == ("Sequence", "lifeline")
+
+def _object(s, guid):
+    (obj,) = [
+        o
+        for o in s.working.records("t_diagramobjects")
+        if o.values.get("attr_object_id") == s.find(guid, kinds=("element",))
+    ]
+    return obj
+
+
+def test_a_new_lifeline_is_written_as_eas_gui_writes_one(s):
+    guid = s.run("create_and_place", diagram=D_P6, package="Model::p6", type="Sequence", label="Lifeline").guid
+    row = s.working.resolve(s.find(guid, kinds=("element",))).values
+    assert {k: v for k, v in row.items() if k not in _LIFELINE_OWN} == EA_GUI_LIFELINE
+    assert row["attr_name"] == "NewLifeline1"
+    # EA writes the DUID alone in its diagram object's style, and puts it in front
+    obj = _object(s, guid).values
+    assert re.fullmatch(r"DUID=[0-9A-F]{8};", obj["attr_objectstyle"])
+    assert obj["attr_sequence"] == 1
+
+
+def test_a_new_lifeline_starts_at_the_top_margin_and_ends_with_the_others(s):
+    """90 wide, at EA's SeqTopMargin (50; the diagram's StyleEx has none), down to the other lifelines' bottom
+    (p6's two end at 405), right of the rightmost (Asset1 ends at 443) by the usual 30."""
+    guid = s.run("create_and_place", diagram=D_P6, package="Model::p6", type="Sequence").guid
+    obj = _object(s, guid).values
+    assert (obj["attr_rectleft"], obj["attr_recttop"], obj["attr_rectright"], obj["attr_rectbottom"]) == (
+        473,
+        -50,
+        563,
+        -405,
+    )
+    # a drop gives its left; its top is not used: a lifeline starts at the margin
+    guid = s.run("create_and_place", diagram=D_P6, package="Model::p6", type="Sequence", at=[700, 300]).guid
+    obj = _object(s, guid).values
+    assert (obj["attr_rectleft"], obj["attr_recttop"], obj["attr_rectright"], obj["attr_rectbottom"]) == (
+        700,
+        -50,
+        790,
+        -405,
+    )
+
+
+def test_a_first_lifeline_is_60_tall_at_the_diagrams_own_top_margin(s):
+    from eacore.records import Record
+    from eaedit.ops.diagrams import _lifeline_rect
+
+    diagram = s.run("create_diagram", owner="Model::p6", name="seq", type="Sequence").guid
+    guid = s.run("create_and_place", diagram=diagram, package="Model::p6", type="Sequence").guid
+    obj = _object(s, guid).values
+    assert (obj["attr_rectleft"], obj["attr_recttop"], obj["attr_rectright"], obj["attr_rectbottom"]) == (
+        30,
+        -50,
+        120,
+        -110,
+    )
+    # the margin is the diagram's own when its StyleEx sets one (the bottom still the other lifeline's)
+    record = s.working.resolve(s.find(diagram, kinds=("diagram",)))
+    style = re.sub(r"SeqTopMargin=\d+;", "SeqTopMargin=80;", record.values["attr_styleex"])
+    assert style != record.values["attr_styleex"]
+    moved = Record("t_diagram", record.key, {**record.values, "attr_styleex": style}, record.rid)
+    assert _lifeline_rect(s, moved, None) == (150, 80, 240, 110)

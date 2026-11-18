@@ -251,6 +251,35 @@ def _by_diagram(session, record: Record) -> list[str]:
     return [type for type, on in _BY_DIAGRAM.items() if kind == on or type in shown]
 
 
+#: A sequence diagram's message tools: label and ``create_message``'s ``kind``.
+_MESSAGE_TOOLS = (("Message", "sync"), ("Async message", "async"), ("Reply", "reply"))
+
+
+def _message_tool(diagram: str, label: str, kind: str) -> Tool:
+    """A connector tool, used as one (pick it, then the source and target lifelines), that runs ``create_message``:
+    the canvas adds ``source`` and ``target`` to its args."""
+    entry, known = kind_for("Message")
+    return Tool(
+        id=f"message:{kind}",
+        label=label,
+        icon="other",
+        kind="connector",
+        op="create_message",
+        args={"diagram": diagram, "kind": kind},
+        verified=known and entry.verified and defaults_for(entry.table, entry.type_value).verified,
+    )
+
+
+def _sequence_sections(diagram: str, package: str, note: Tool) -> list[ToolSection]:
+    """What a sequence diagram offers: a lifeline, the three kinds of message, and a note (as EA's GUI made them)."""
+    lifeline = _element_tool("lifeline", "Lifeline", "other", diagram, package, "Sequence", [])
+    return [
+        ToolSection(title="Lifelines", items=[lifeline]),
+        ToolSection(title="Messages", items=[_message_tool(diagram, label, kind) for label, kind in _MESSAGE_TOOLS]),
+        ToolSection(title="Basic", items=[note]),
+    ]
+
+
 def toolbox(session, workspace, guid: str) -> Toolbox:
     """What the canvas offers on diagram ``guid``."""
     record = session.working.resolve(session.find(guid, kinds=("diagram",)))
@@ -259,8 +288,7 @@ def toolbox(session, workspace, guid: str) -> Toolbox:
     package = guid_of(owner) if owner is not None else ""
     note = Tool(id="note", label="Note", icon="note", kind="note", op="add_note", args={"diagram": guid}, verified=True)
     if record.values.get("attr_diagram_type") == "Sequence":
-        # no EA ground truth yet for making lifelines or messages: a note is all a sequence diagram offers
-        return Toolbox(sections=[ToolSection(title="Basic", items=[note])], warnings=[])
+        return Toolbox(sections=_sequence_sections(guid, package, note), warnings=[])
     sections: list[ToolSection] = []
     viewpoint, held = _viewpoint(session, record, guid, package)
     if viewpoint is not None:

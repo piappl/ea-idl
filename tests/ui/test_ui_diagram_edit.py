@@ -134,11 +134,25 @@ def test_toolbox_without_idl_layer_has_no_idl_kinds(tmp_path):
     assert "plain:Class" in tools and "note" in tools
 
 
-def test_toolbox_of_a_sequence_diagram_offers_only_a_note(tmp_path):
-    """No EA ground truth yet for creating lifelines or messages: a sequence diagram's toolbox has the Note only."""
+def test_toolbox_of_a_sequence_diagram_offers_lifelines_messages_and_a_note(tmp_path):
+    """A sequence diagram offers what EA's GUI was seen making there: a lifeline (an element of type Sequence), the
+    three kinds of message (connector tools that run create_message), and a note; all verified, no IDL kinds."""
     c, model = _client(tmp_path, idl_configs=[DATA / "config.yaml"])
-    body = c.get(f"{API}/diagrams/{_guid(model, 'Model::p6::p6')}/toolbox").json()
-    assert list(_tools(body)) == ["note"]
+    p6 = _guid(model, "Model::p6::p6")
+    body = c.get(f"{API}/diagrams/{p6}/toolbox").json()
+    assert [(s["title"], [t["label"] for t in s["items"]]) for s in body["sections"]] == [
+        ("Lifelines", ["Lifeline"]),
+        ("Messages", ["Message", "Async message", "Reply"]),
+        ("Basic", ["Note"]),
+    ]
+    tools = _tools(body)
+    assert all(t["verified"] and t["warns"] == [] for t in tools.values())
+    lifeline = tools["lifeline"]
+    assert (lifeline["kind"], lifeline["op"]) == ("element", "create_and_place")
+    assert lifeline["args"]["type"] == "Sequence" and lifeline["args"]["diagram"] == p6
+    for tool_id, kind in (("message:sync", "sync"), ("message:async", "async"), ("message:reply", "reply")):
+        assert (tools[tool_id]["kind"], tools[tool_id]["op"]) == ("connector", "create_message")
+        assert tools[tool_id]["args"] == {"diagram": p6, "kind": kind}
 
 
 def test_toolbox_unknown_diagram_is_404(tmp_path):

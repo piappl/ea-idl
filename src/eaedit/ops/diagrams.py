@@ -168,7 +168,7 @@ def _new_duid(session, taken: set[str | None]) -> str:
 
 def _style_kind(element: Record, diagram_type: str | None) -> str:
     kind = element.values.get("attr_object_type")
-    if kind in ("Note", "InteractionFragment"):
+    if kind in ("Note", "InteractionFragment", "Sequence"):
         return kind
     if diagram_type == "Sequence":
         return "Lifeline"
@@ -182,6 +182,38 @@ def _free_rect(session, diagram: Ref, kind: str | None) -> Rect:
     left = max((r[2] for r in rects), default=0) + _GAP
     top = min((r[1] for r in rects), default=_GAP)
     return left, top, left + width, top + height
+
+
+#: A new lifeline's width, and its height when the diagram has no other lifeline (EA's GUI and API rows).
+_LIFELINE_WIDTH = 90
+_LIFELINE_HEIGHT = 60
+#: EA's default ``SeqTopMargin``: where a sequence diagram's lifelines start.
+_SEQ_TOP = 50
+
+
+def _lifeline_rect(session, record: Record, at: Sequence[int] | None) -> Rect:
+    """Where EA puts a new lifeline on sequence diagram ``record``: 90 wide, at the diagram's ``SeqTopMargin`` (its
+    ``StyleEx``; default 50), down to the lowest bottom of its other lifelines (none: 60 tall); at ``at``'s left,
+    else right of the rightmost lifeline. ``at``'s top is not used: every lifeline starts at the margin."""
+    margin = re.search(r"(?:^|;)SeqTopMargin=(\d+);", record.values.get("attr_styleex") or "")
+    top = int(margin.group(1)) if margin else _SEQ_TOP
+    lifelines = [
+        from_ea(obj.values)
+        for obj in diagram_objects(session, Ref("t_diagram", record.key))
+        if (element := shown_element(session, obj)) is not None
+        and element.values.get("attr_object_type") not in _NOT_LIFELINES
+    ]
+    bottom = max((r[3] for r in lifelines), default=0)
+    if bottom <= top:
+        bottom = top + _LIFELINE_HEIGHT
+    if at is not None:
+        try:
+            left = int(at[0])
+        except (TypeError, ValueError, IndexError):
+            raise InvalidOperationError(f"a point is (left, top), not {at!r}") from None
+    else:
+        left = max((r[2] for r in lifelines), default=0) + _GAP
+    return check_rect((left, top, left + _LIFELINE_WIDTH, bottom))
 
 
 def _rect_at(at: Sequence[int], kind: str | None) -> Rect:
@@ -337,7 +369,9 @@ def place(
     kind = _style_kind(target, record.values.get("attr_diagram_type"))
     owner = _owner_object(session, this, target)
     free = rect is None and at is None
-    if at is not None:
+    if rect is None and kind == "Sequence" and record.values.get("attr_diagram_type") == "Sequence":
+        rect = _lifeline_rect(session, record, at)
+    elif at is not None:
         rect = _rect_at(at, target.values.get("attr_object_type"))
     slot = _free_slot(session, this, from_ea(owner.values)) if rect is None and owner is not None else None
     if slot is not None:

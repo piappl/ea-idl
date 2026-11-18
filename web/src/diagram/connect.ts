@@ -51,7 +51,7 @@ export function clickWithTool(
   if (!hit) return { state: s, action: null };
   if (s.step === "armed")
     return { state: { step: "source", tool: s.tool, source: hit }, action: null };
-  const op = linkOp(s.tool.args, s.source, hit);
+  const op = linkOp(s.tool.args, s.source, hit, s.tool.op);
   if (!op) return { state: s, action: null };
   const notice =
     op.op === "link_note" && s.tool.args.type !== "NoteLink" ? NOTE_ONLY_LINKED : undefined;
@@ -62,16 +62,21 @@ export function clickWithTool(
 }
 
 /**
- * The op joining `source` to `target` with a connector tool's `args` (its type, maybe a stereotype): `connect`,
- * or `link_note` when one end is a diagram note (a NoteLink, written the way eaedit verified it). Null for no
- * target, the same shape twice, or two notes.
+ * The op joining `source` to `target` with a connector tool's `op` and `args` (its type, maybe a stereotype). For
+ * `connect`: `link_note` instead when one end is a diagram note (a NoteLink, written the way eaedit verified it);
+ * null for the same shape twice, or two notes. Any other op (a sequence message's `create_message`) gets `source`
+ * and `target` as they were clicked, the same shape twice too: eaedit says what it takes. Null for no target.
  */
 export function linkOp(
   args: Record<string, unknown>,
   source: Hit,
   target: Hit | null,
+  op = "connect",
 ): PlannedOp | null {
-  if (!target || target.element === source.element) return null;
+  if (!target) return null;
+  if (op !== "connect")
+    return { op, args: { ...args, source: source.element, target: target.element } };
+  if (target.element === source.element) return null;
   if (source.note && target.note) return null;
   if (source.note || target.note) {
     const [n, other] = source.note ? [source, target] : [target, source];
@@ -105,9 +110,11 @@ export function createOp(tool: Tool, p: XY): PlannedOp {
 export function hintText(s: ToolState, packageName: string): string | null {
   if (s.step === "idle") return null;
   if (s.tool.kind === "connector") {
+    // a connector joins classes; another op (a sequence message) joins what its diagram shows
+    const end = s.tool.op === "connect" ? " class" : "";
     return s.step === "source"
-      ? "Now click the target class (Esc cancels)."
-      : "Click the source class.";
+      ? `Now click the target${end} (Esc cancels).`
+      : `Click the source${end}.`;
   }
   return `Click on the canvas to place a new ${s.tool.label} in package "${packageName}".`;
 }

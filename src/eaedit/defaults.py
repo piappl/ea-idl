@@ -70,8 +70,9 @@ EA_KINDS: dict[str, Kind] = {
     "Constraint": _element("Constraint"),
     # nafv4-probe5-before.qea's REQ-1, made by EA through its API.
     "Requirement": _element("Requirement", True),
-    # EA stores a sequence-diagram lifeline as Object_Type "Sequence".
-    "Lifeline": _element("Sequence"),
+    # EA stores a sequence-diagram lifeline as Object_Type "Sequence" (its GUI's Lifeline, and the API's "Sequence").
+    "Lifeline": _element("Sequence", True),
+    "Sequence": _element("Sequence", True),
     "Association": _connector("Association", True),
     "Generalization": _connector("Generalization", True),
     "Abstraction": _connector("Abstraction", True),
@@ -327,6 +328,10 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
         },
         True,
     ),
+    # A lifeline as EA's GUI and API make one on a sequence diagram: no code generation language, as for a Note.
+    ("t_object", "Sequence"): Defaults(
+        {**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1, "attr_gentype": "<none>"}, True
+    ),
     ("t_object", "*"): Defaults({**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1}, False),
     ("t_connector", "Association"): Defaults({**_CONNECTOR, **_DIAGRAM_FREE, **_NAVIGABLE_STYLE}, True),
     ("t_connector", "Abstraction"): Defaults({**_CONNECTOR, **_DIAGRAM_FREE, **_PLAIN_STYLE, **_NAVIGABLE_STYLE}, True),
@@ -433,6 +438,8 @@ OBJECT_STYLES: dict[str, str] = {
     "Part": "HideIcon=0;",
     "Note": "",
     "InteractionFragment": "",
+    # A lifeline element (Object_Type "Sequence"): EA writes the DUID alone, from its GUI and its API alike.
+    "Sequence": "",
     # A Part or object shown on a sequence diagram (the hand-made p6 lifelines).
     "Lifeline": "NSL=0;BCol=-1;BFol=-1;LCol=-1;LWth=-1;fontsz=0;bold=0;black=0;italic=0;ul=0;charset=0;pitch=0;HideIcon=0;",
     "*": "HideIcon=0;",
