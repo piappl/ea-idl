@@ -778,7 +778,9 @@ def create_message(
         "attr_pdata1": call,
         "attr_pdata4": returns,
     }
-    record = new_record(session, "t_connector", values, "Sequence")
+    # only the columns the model has: an XMI export has no edge columns (its review then refuses the message)
+    columns = set(session.columns("t_connector"))
+    record = new_record(session, "t_connector", {k: v for k, v in values.items() if k in columns}, "Sequence")
     session.put(record)
     # show_message checks the diagram and the ends and numbers it; a refusal rolls the row back with the operation.
     return show_message(session, diagram, guid_of(record), order=order)

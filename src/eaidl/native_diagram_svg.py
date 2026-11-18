@@ -53,6 +53,7 @@ from eaidl.native_diagram_model import (
     NativeDiagramConnector,
     NativeDiagramNode,
     NativeSequenceMessage,
+    lifeline_reach,
     placed_sequence_messages,
 )
 
@@ -832,8 +833,9 @@ def _polyline_midpoint(points: List[Tuple[float, float]]) -> Tuple[float, float]
 # ---------------------------------------------------------------------------
 
 
-#: Object types a sequence diagram draws as lifelines (unnamed stubs are left out).
-SEQUENCE_LIFELINE_KINDS = ("Part", "Class")
+#: Object types a sequence diagram draws as lifelines (unnamed stubs are left out); ``Sequence`` is EA's own
+#: Lifeline element.
+SEQUENCE_LIFELINE_KINDS = ("Part", "Class", "Sequence")
 
 
 def lifeline_fill(background_color: int, style) -> Optional[str]:
@@ -867,13 +869,15 @@ def _render_lifeline(
     node: NativeDiagramNode,
     style,
     parent_node: Optional[NativeDiagramNode] = None,
+    reach: Optional[int] = None,
 ) -> None:
-    """Render a sequence-diagram lifeline (head box + dashed vertical line)."""
+    """Render a sequence-diagram lifeline (head box + dashed vertical line); ``reach``: the SVG y its line goes down
+    to at least (below messages laid out without a stored place)."""
     x, y, w, h = _ea_to_svg(node)
     cx = x + w / 2
 
     head_h = min(LIFELINE_HEAD_H, h)
-    line_bot = y + h
+    line_bot = max(y + h, reach or 0)
     if parent_node is not None:
         _, parent_y, _, _ = _ea_to_svg(parent_node)
         y = parent_y + LIFELINE_HEAD_H
@@ -3170,17 +3174,20 @@ def _render_sequence_content(
     for frag in fragments:
         _render_interaction_fragment(frag_group, frag, style)
 
+    # where the messages go (laid out when EA has not saved their places); the lifelines reach below them then
+    messages = placed_sequence_messages(diagram.sequence_messages, node_map)
+    reach = lifeline_reach(diagram.sequence_messages, messages)
+
     # 2. Lifelines
     lf_group = ET.SubElement(root, "g", id="lifelines")
     for node in lifelines:
-        _render_lifeline(lf_group, node, style, node_map.get(node.parent_object_id))
+        _render_lifeline(lf_group, node, style, node_map.get(node.parent_object_id), reach)
 
     # 3. Messages
     msg_group = ET.SubElement(root, "g", id="messages")
     # The sampled EA exports contain no execution bars, including messages
     # with nonzero PDATA5/SY.  That field describes message geometry and does
     # not by itself establish a visible execution specification.
-    messages = placed_sequence_messages(diagram.sequence_messages, node_map)
     activation_spans = {} if style.ea_detail_nodes else _compute_activation_spans(messages, node_map)
     for msg in messages:
         _render_sequence_message(msg_group, msg, activation_spans, style)

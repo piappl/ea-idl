@@ -354,6 +354,30 @@ class NativeSequenceMessage(BaseModel):
 MESSAGE_STEP = 40
 #: How far inside its lifeline's centre EA starts and ends a message (the lifeline's activation half-width).
 MESSAGE_INSET = 5
+#: A lifeline's head height (EA's standard head), and how far below the heads the first unplaced message goes.
+LIFELINE_HEAD = 50
+FIRST_MESSAGE_GAP = 40
+
+
+def _first_message_y(messages: List[NativeSequenceMessage], nodes: Dict[int, NativeDiagramNode]) -> int:
+    """Where the first message goes when none has a stored place: ``FIRST_MESSAGE_GAP`` below the heads of the
+    messages' lifelines (the topmost of them)."""
+    tops = [
+        -node.rect_top
+        for m in messages
+        for node in (nodes.get(m.source_object_id), nodes.get(m.target_object_id))
+        if node is not None
+    ]
+    return min(tops, default=0) + LIFELINE_HEAD + FIRST_MESSAGE_GAP
+
+
+def lifeline_reach(messages: List[NativeSequenceMessage], placed: List[NativeSequenceMessage]) -> Optional[int]:
+    """How far down (SVG y) the lifelines are drawn at least when ``placed_sequence_messages`` laid out a message
+    without a stored place (``placed``: its result): ``MESSAGE_STEP`` below the lowest message, as EA extends the
+    lifelines when it saves. None when every message has its stored place (the lifelines are drawn as stored)."""
+    if all(m.start_y for m in messages) or not placed:
+        return None
+    return max(max(-m.start_y, -m.end_y) for m in placed) + MESSAGE_STEP
 
 
 def placed_sequence_messages(
@@ -364,8 +388,9 @@ def placed_sequence_messages(
     A message without stored geometry (``PtStartY`` 0: made through EA's API or by eaedit, before EA has saved its
     layout) has no place of its own. When the diagram has one, the messages take the stored places top to bottom in
     their order (``SeqNo``), those past the last place each one ``MESSAGE_STEP`` below the one before, as eaedit's
-    canvas places them; an unplaced message runs between its lifelines' centres. With every message placed, the
-    stored geometry is kept as it is.
+    canvas places them (with no stored place at all, the first goes ``FIRST_MESSAGE_GAP`` below the lifelines'
+    heads); an unplaced message runs between its lifelines' centres. With every message placed, the stored geometry
+    is kept as it is.
     """
     if all(m.start_y for m in messages):
         return list(messages)
@@ -374,7 +399,10 @@ def placed_sequence_messages(
     placed: Dict[int, NativeSequenceMessage] = {}
     y = 0
     for i, message in enumerate(ordered):
-        y = places[i] if i < len(places) else y + MESSAGE_STEP
+        if i < len(places):
+            y = places[i]
+        else:
+            y = y + MESSAGE_STEP if i else _first_message_y(ordered, nodes)
         if message.start_y:
             shift = -y - message.start_y
             placed[message.connector_id] = message.model_copy(

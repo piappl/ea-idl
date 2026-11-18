@@ -830,8 +830,12 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
     stored positions no longer fit the order or the lifelines the diagram shows a notice, and the Server SVG still
     draws the old positions. A message has no "Hide" (it is not shown through a link row), only "Delete from
     model...", and Del does nothing to it. A lifeline moves and resizes like any shape, and its messages follow it.
-    A reply (return) message is drawn dashed with an open arrow, on the canvas and in the server SVG: a message is a
-    reply when its `PDATA4` is `1` (EA's return mark), whatever its `PDATA1` says.
+    A reply (return) message is drawn with a dashed line, on the canvas and in the server SVG; its head is the one
+    every message gets (on the canvas a filled head; in the server SVG filled in EA's detail style): a message is a reply when its `PDATA4` is `1` (EA's return mark), whatever its
+    `PDATA1` says. A message EA has not laid out yet (no stored place: made through EA's API or by eaedit) is drawn
+    40 px below the one before it, the first of all 40 px below the lifelines' heads, and the lifelines are drawn
+    down to 40 px below the last message (nothing is written; EA lays them out and extends the lifelines when it
+    saves). The canvas and the server SVG draw them the same way; the notice above shows only when they differ.
   - The toolbox creates lifelines and messages (see Toolbox and Connect below). Not offered on a sequence diagram
     yet: a message bound to an operation, a class (or any existing element) dropped from the tree as a lifeline (the
     browser refuses it; EA's GUI left no row to copy), and editing a combined fragment's operands. eaedit's own

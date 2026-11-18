@@ -315,3 +315,52 @@ def test_no_room_is_made_on_a_sequence_diagram(s):
     assert diagram(s, D_P6).can_make_room is False
     l7 = "{0BA44FD3-F22C-4f9a-AC35-3BDB736B3C80}"
     assert diagram(s, l7).can_make_room is True
+
+
+def _svg_message_ys(svg):
+    """The y of each message's line as the renderer draws it, in its order."""
+    found = re.findall(r'<g class="seq-message" data-seq="(\d+)">\s*<path d="M [\d.]+,([\d.]+) ', svg)
+    return [round(float(y)) for _, y in sorted(found, key=lambda f: int(f[0]))]
+
+
+def _svg_lifeline_bottoms(svg):
+    """Per lifeline's GUID, how far down the renderer draws its dashed line."""
+    found = re.findall(r'<g class="lifeline"[^>]*data-ea-guid="([^"]+)".*?<line [^>]*y2="([\d.]+)"', svg, re.S)
+    return {guid: round(float(y)) for guid, y in found}
+
+
+def test_created_messages_on_a_new_diagram_go_below_the_heads_on_the_canvas_and_in_the_svg(s):
+    """Messages without a stored place (EA lays them out when it saves): the first 40 px below the lifelines' heads
+    (top 50 + head 50), then 40 px apart; the lifelines (stored 60 tall) are drawn down to 40 px below the last.
+    The canvas and the Server SVG agree, nothing is written, and no notice."""
+    new = s.run("create_diagram", owner="Model::p6", name="seq", type="Sequence").guid
+    a = s.run("create_and_place", diagram=new, package="Model::p6", name="A", type="Sequence").guid
+    b = s.run("create_and_place", diagram=new, package="Model::p6", name="B", type="Sequence").guid
+    for kind in ("sync", "async", "reply"):
+        s.create_message(new, a, b, kind=kind)
+    v = diagram(s, new)
+    assert [m.y for m in v.messages] == [140, 180, 220]
+    assert v.notice is None
+    drawn = {o.element: (o.rect, o.rect[1] + o.drawn_height) for o in v.objects}
+    assert drawn == {a: ((30, 50, 120, 110), 260), b: ((150, 50, 240, 110), 260)}
+    svg = render_working(s, [new])[new].svg
+    assert _svg_message_ys(svg) == [140, 180, 220]
+    assert _svg_lifeline_bottoms(svg) == {a: 260, b: 260}
+
+
+def test_a_message_created_on_p6_goes_last_with_no_notice(s):
+    """After the stored places, 40 px below the last; the canvas and the Server SVG agree (the SVG lays every message
+    out in its order when one has no stored place), so no notice; the lifelines reach 40 px below it."""
+    guid = s.create_message(D_P6, ASSET1, ASSET2).guid
+    v = diagram(s, D_P6)
+    assert [(m.guid, m.y) for m in v.messages][-1] == (guid, 414)
+    assert v.notice is None
+    assert _svg_message_ys(_svg(s)) == [m.y for m in v.messages] == [174, 286, 374, 414]
+    by = {o.element: o for o in v.objects}
+    assert by[ASSET1].rect[1] + by[ASSET1].drawn_height == 454
+    assert _svg_lifeline_bottoms(_svg(s))[ASSET1] == 454
+
+
+def test_p6_reversed_with_every_message_placed_says_the_positions_lag(s):
+    s.run("set_message_order", diagram=D_P6, connectors=[MSG_3, MSG_2, MSG_1])
+    assert "Server SVG" in (diagram(s, D_P6).notice or "")

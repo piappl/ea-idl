@@ -62,9 +62,9 @@ _KINDS = ("package", "element", "attribute", "connector", "diagram")
 #: Requirement as it draws a class (no keyword; its notes compartment when shown; it carries no attributes).
 CLASS_KINDS = frozenset({"Class", "Interface", "Enumeration", "DataType", "PrimitiveType", "Requirement"})
 
-#: Object kinds a sequence diagram shows as lifelines: those the server renderer draws as lifelines, and an Actor,
-#: Object or EA's own Lifeline element (stored as Object_Type "Sequence"): EA shows them as lifelines; the renderer
-#: leaves them out.
+#: Object kinds a sequence diagram shows as lifelines: those the server renderer draws as lifelines (EA's own
+#: Lifeline element, stored as Object_Type "Sequence", among them), and an Actor or Object: EA shows them as
+#: lifelines; the renderer leaves them out.
 LIFELINE_KINDS = frozenset({*SEQUENCE_LIFELINE_KINDS, "Actor", "Object", "Sequence"})
 
 
@@ -917,6 +917,10 @@ def message_kind(call_type: str | None, pdata4: str | None) -> str:
 
 #: Down from the last message, where one past the renderer's places goes (a message EA has not laid out).
 _MESSAGE_STEP = 40
+#: A lifeline's head height, and how far below the heads the first message goes when none has a stored place (as
+#: the server renderer lays them out: eaidl's ``placed_sequence_messages``).
+_LIFELINE_HEAD = 50
+_FIRST_MESSAGE_GAP = 40
 
 #: How far (px) a message's stored end may be from its lifeline's centre and still be on it (EA stores them 5 px in).
 _ON_LIFELINE = 10
@@ -929,12 +933,17 @@ POSITIONS_LAG = (
 
 
 def _positions_lag(rows: list[Record], centres: dict[Ref, float]) -> bool:
-    """Whether the messages' stored positions (``rows`` in their order) no longer fit the diagram as the canvas
-    draws it: one has none, they do not go down in the order, or an end is off its lifeline's centre."""
+    """Whether the Server SVG draws the messages (``rows`` in their order) elsewhere than the canvas: with every
+    message placed it keeps their stored places, so they differ when those do not go down in the order; and a stored
+    end off its lifeline's centre (the lifeline moved) is drawn there. A message without stored geometry is laid out
+    the same way by both (``placed_sequence_messages``), and with one of them the SVG lays out the placed ones in
+    their order too."""
     ys = [-_int(c, "attr_ptstarty") for c in rows]
-    if any(y <= 0 for y in ys) or any(a >= b for a, b in zip(ys, ys[1:])):
+    if all(y > 0 for y in ys) and any(a >= b for a, b in zip(ys, ys[1:])):
         return True
     for c in rows:
+        if not (_int(c, "attr_ptstartx") or _int(c, "attr_ptendx")):
+            continue  # drawn between the lifelines' centres by both
         for end, x in (("attr_start_object_id", "attr_ptstartx"), ("attr_end_object_id", "attr_ptendx")):
             centre = centres.get(c.values.get(end))
             if centre is not None and abs(_int(c, x) - centre) > _ON_LIFELINE:
@@ -943,10 +952,15 @@ def _positions_lag(rows: list[Record], centres: dict[Ref, float]) -> bool:
 
 
 def _sequence_messages(
-    session, record: Record, centres: dict[Ref, float], style
-) -> tuple[list[SequenceMessage], str | None]:
-    """The messages of sequence diagram ``record`` in their order (``SeqNo``), and the view's notice when their stored
-    positions lag behind (``POSITIONS_LAG``); ``centres``: each lifeline's centre x by its element.
+    session, record: Record, centres: dict[Ref, float], tops: dict[Ref, int], style
+) -> tuple[list[SequenceMessage], str | None, int | None]:
+    """The messages of sequence diagram ``record`` in their order (``SeqNo``), the view's notice when their stored
+    positions lag behind (``POSITIONS_LAG``), and how far down the lifelines are drawn at least (None: as stored);
+    ``centres`` and ``tops``: each lifeline's centre x and top by its element.
+
+    A message without a stored place goes ``_MESSAGE_STEP`` below the one before it, the first of all (no stored
+    place before it) ``_FIRST_MESSAGE_GAP`` below its lifelines' heads; the lifelines then reach ``_MESSAGE_STEP``
+    below the lowest message, as the server renderer draws them (nothing is written).
 
     The renderer draws each message at its stored ``PtStartY``, which ``set_message_order`` (SeqNo only, as EA was
     seen writing) does not rewrite. The canvas assumes, pending EA's ground truth, that the messages keep the
@@ -960,13 +974,20 @@ def _sequence_messages(
     ]
     rows.sort(key=lambda c: (_int(c, "attr_seqno"), str(c.key)))
     places = sorted(-_int(c, "attr_ptstarty") for c in rows if _int(c, "attr_ptstarty"))
+    ends = [
+        tops[e]
+        for c in rows
+        for e in (c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id"))
+        if e in tops
+    ]
+    first = min(ends, default=0) + _LIFELINE_HEAD + _FIRST_MESSAGE_GAP
     messages: list[SequenceMessage] = []
     for i, c in enumerate(rows):
         v = c.values
         label, returns = message_texts(
             v.get("attr_name"), v.get("attr_pdata2"), v.get("attr_styleex"), style.ea_detail_nodes
         )
-        y = places[i] if i < len(places) else (messages[-1].y if messages else 0) + _MESSAGE_STEP
+        y = places[i] if i < len(places) else messages[-1].y + _MESSAGE_STEP if messages else first
         messages.append(
             SequenceMessage(
                 guid=guid_of(c),
@@ -980,7 +1001,9 @@ def _sequence_messages(
                 kind=message_kind(v.get("attr_pdata1"), v.get("attr_pdata4")),
             )
         )
-    return messages, POSITIONS_LAG if _positions_lag(rows, centres) else None
+    unplaced = any(not _int(c, "attr_ptstarty") for c in rows)
+    reach = max(m.y for m in messages) + _MESSAGE_STEP if unplaced else None
+    return messages, POSITIONS_LAG if _positions_lag(rows, centres) else None, reach
 
 
 def _box_text(kind: str, note: str | None) -> str:
@@ -1063,10 +1086,16 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
     messages, notice = [], None
     if kind == "Sequence":
         centres: dict[Ref, float] = {}
+        tops: dict[Ref, int] = {}
         for r in rows:  # an element placed twice: its first placement, as the canvas draws its lines
-            left, _, right, _ = from_ea(r.values)
+            left, top, right, _ = from_ea(r.values)
             centres.setdefault(r.values.get("attr_object_id"), (left + right) / 2)
-        messages, notice = _sequence_messages(session, record, centres, style)
+            tops.setdefault(r.values.get("attr_object_id"), top)
+        messages, notice, reach = _sequence_messages(session, record, centres, tops, style)
+        if reach is not None:  # drawn longer, never stored so: rect stays the placement
+            for obj in objects:
+                if obj.shape == "lifeline":
+                    obj.drawn_height = max(obj.drawn_height, reach - obj.rect[1])
     return DiagramView(
         guid=guid_of(record),
         name=record.values.get("attr_name"),

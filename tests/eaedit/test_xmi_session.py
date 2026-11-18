@@ -1074,3 +1074,22 @@ def test_text_typedef_base_edit_on_xmi_row_is_a_plan_error(core_xmi):
             " (.qea) or in EA",
         )
     ]
+
+
+def test_create_message_is_refused_at_review_on_xmi(tmp_path):
+    """An XMI export has no edge columns: create_message writes only the columns the model has, so it is staged and
+    the preview names it (a Sequence connector is not observed in EA's export); commit writes nothing."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    session = _open(path)
+    p6, asset1, asset2 = (
+        "{EB2441A2-EE65-42fe-A5FD-350317D3216F}",
+        "{787820BD-43DC-424c-81C3-BA7A076C417C}",
+        "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}",
+    )
+    guid = session.create_message(p6, asset1, asset2).guid
+    unwritable = session.preview().unwritable
+    assert any(guid in r and "Sequence" in r and "not observed in EA" in r for r in unwritable), unwritable
+    with pytest.raises(XmiPatchError, match="not observed in EA"):
+        session.commit()
+    assert path.read_bytes() == (DATA / "nafv4-model.xmi").read_bytes()
