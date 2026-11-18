@@ -801,8 +801,8 @@ def _sequence_message_elements(
     x1, y1 = float(msg.start_x), float(-msg.start_y)
     x2, y2 = float(msg.end_x), float(-msg.end_y)
 
-    # EA's return mark (PDATA4) or a Reply call; a right-to-left arrow still reads as a return as before
-    is_return = msg.is_return or (msg.call_type or "").lower() == "reply" or x2 < x1
+    # EA's return mark (PDATA4) or a Reply call; the arrow's direction says nothing
+    is_return = msg.is_return or (msg.call_type or "").lower() == "reply"
     is_self = msg.source_object_id == msg.target_object_id
 
     stroke = style.connector_color

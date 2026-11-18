@@ -1059,7 +1059,10 @@ def _render_sequence_message(
         loop_w = 40
         loop_bottom = y2 if y2 > y1 else y1 + 15
         d = f"M {x1},{y1} L {x1 + loop_w},{y1} L {x1 + loop_w},{loop_bottom} L {x2},{loop_bottom}"
-        ET.SubElement(g, "path", d=d, fill="none", stroke=stroke, **{"stroke-width": stroke_w, "marker-end": arrow})
+        loop_attrs: Dict[str, str] = {"stroke-width": stroke_w, "marker-end": arrow}
+        if is_return:
+            loop_attrs["stroke-dasharray"] = "6,3"
+        ET.SubElement(g, "path", d=d, fill="none", stroke=stroke, **loop_attrs)
     else:
         path_attrs: Dict[str, str] = {
             "d": f"M {x1},{y1} L {x2},{y2}",

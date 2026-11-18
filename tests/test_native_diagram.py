@@ -710,6 +710,36 @@ class TestSvgStyleConfig:
         path = root.find(".//path")
         assert path.get("d") == "M 100.0,250.0 L 140.0,250.0 L 140.0,265.0 L 100.0,265.0"
 
+    def test_sequence_self_return_message_is_dashed(self, extractor):
+        from xml.etree import ElementTree as ET
+        from eaidl.config import NativeDiagramStyleConfig
+        from eaidl.native_diagram_svg import _render_sequence_message
+
+        message = (
+            extractor.extract_by_id(12)
+            .sequence_messages[1]
+            .model_copy(
+                update={
+                    "source_object_id": 2,
+                    "target_object_id": 2,
+                    "is_return": True,
+                    "start_x": 100,
+                    "start_y": -250,
+                    "end_x": 100,
+                    "end_y": -265,
+                }
+            )
+        )
+        root = ET.Element("g")
+        _render_sequence_message(root, message, {}, NativeDiagramStyleConfig())
+        path = root.find(".//path")
+        assert path.get("d") == "M 100.0,250.0 L 140.0,250.0 L 140.0,265.0 L 100.0,265.0"
+        assert path.get("stroke-dasharray") == "6,3"
+        # a self message that is no return stays solid
+        root = ET.Element("g")
+        _render_sequence_message(root, message.model_copy(update={"is_return": False}), {}, NativeDiagramStyleConfig())
+        assert root.find(".//path").get("stroke-dasharray") is None
+
     def test_nested_sequence_part_head_follows_parent(self, extractor):
         from xml.etree import ElementTree as ET
         from eaidl.config import NativeDiagramStyleConfig
@@ -3217,6 +3247,21 @@ class TestExcalidrawRenderer:
         diag = extractor.extract_by_id(3)
         doc = json.loads(render_excalidraw(diag))
         assert "viewBackgroundColor" in doc["appState"]
+
+    def test_sequence_only_return_messages_dashed(self, extractor):
+        """p6: Message1 (PDATA4='1') is dashed; Message2 points right to left but is no return, so it stays solid."""
+        import json
+
+        doc = json.loads(render_excalidraw(extractor.extract_by_id(12)))
+        names = {m.connector_id: m.name for m in extractor.extract_by_id(12).sequence_messages}
+        styles = {
+            names[int(gid[len("msg-") :])]: el["strokeStyle"]
+            for el in doc["elements"]
+            if el["type"] == "arrow"
+            for gid in el.get("groupIds", [])
+            if gid.startswith("msg-")
+        }
+        assert styles == {"Message1": "dashed", "Message2": "solid", "AlternativeMessage": "solid"}
 
     def test_sequence_diagram_renders(self, extractor):
         """Sequence diagram (p6) should render without errors."""

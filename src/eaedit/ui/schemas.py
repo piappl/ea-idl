@@ -258,7 +258,8 @@ class SequenceMessage(BaseModel):
     y: int
     #: Its number on the diagram (``SeqNo``).
     order: int
-    #: From ``PDATA1`` as the renderer reads it: a reply is drawn dashed.
+    #: As the renderer reads it: a reply when ``PDATA4`` is ``1`` (EA's return mark) or ``PDATA1`` is ``Reply``, else
+    #: from ``PDATA1`` (``Asynchronous`` or synchronous). A reply is drawn dashed.
     kind: Literal["sync", "async", "reply"]
 
 
