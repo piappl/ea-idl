@@ -1,3 +1,5 @@
+import re
+import sqlite3
 from datetime import datetime
 
 import pytest
@@ -152,3 +154,152 @@ def test_sequence_place_without_rect_ignores_owner_slot(nafv4_path, qea_copy):
     session.place(P6, ASSET1)
     left, top, right, bottom = _rect_on(session, P6, ASSET1)
     assert left > 900  # right of the drawing, not in a free slot inside the owner
+
+
+#: The t_connector row EA 16's GUI wrote for an unnamed message drawn between two lifelines (a sequence probe):
+#: every column but the IDs, GUID, object ids, DiagramID, SeqNo, the geometry cache (Start_Edge, End_Edge, PtStart*,
+#: PtEnd*) and PDATA5's SY. The three kinds differ only in PDATA1 and PDATA4.
+EA_MESSAGE_ROW = {
+    "Name": None,
+    "Direction": "Source -> Destination",
+    "Notes": None,
+    "Connector_Type": "Sequence",
+    "SubType": None,
+    "SourceCard": None,
+    "SourceAccess": "Public",
+    "SourceElement": None,
+    "DestCard": None,
+    "DestAccess": "Public",
+    "DestElement": None,
+    "SourceRole": None,
+    "SourceRoleType": None,
+    "SourceRoleNote": None,
+    "SourceContainment": "Unspecified",
+    "SourceIsAggregate": 0,
+    "SourceIsOrdered": 0,
+    "SourceQualifier": None,
+    "DestRole": None,
+    "DestRoleType": None,
+    "DestRoleNote": None,
+    "DestContainment": "Unspecified",
+    "DestIsAggregate": 0,
+    "DestIsOrdered": 0,
+    "DestQualifier": None,
+    "Top_Start_Label": None,
+    "Top_Mid_Label": None,
+    "Top_End_Label": None,
+    "Btm_Start_Label": None,
+    "Btm_Mid_Label": None,
+    "Btm_End_Label": None,
+    "HeadStyle": 0,
+    "LineStyle": 0,
+    "RouteStyle": 1,
+    "IsBold": 0,
+    "LineColor": -1,
+    "Stereotype": None,
+    "VirtualInheritance": "0",
+    "LinkAccess": None,
+    "PDATA2": "retval=void;",
+    "PDATA3": "Call",
+    "PDATA5": "SX=0;SY=*;EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;",
+    "SourceConstraint": None,
+    "DestConstraint": None,
+    "SourceIsNavigable": 0,
+    "DestIsNavigable": 1,
+    "IsRoot": 0,
+    "IsLeaf": 0,
+    "IsSpec": None,
+    "SourceChangeable": "none",
+    "DestChangeable": "none",
+    "SourceTS": "instance",
+    "DestTS": "instance",
+    "StateFlags": "Activation=0;",
+    "ActionFlags": None,
+    "IsSignal": None,
+    "IsStimulus": None,
+    "DispatchAction": None,
+    "Target2": 0,
+    "StyleEx": None,
+    "SourceStereotype": None,
+    "DestStereotype": None,
+    "SourceStyle": "Union=0;Derived=0;AllowDuplicates=0;Owned=0;Navigable=Non-Navigable;",
+    "DestStyle": "Union=0;Derived=0;AllowDuplicates=0;Owned=0;Navigable=Navigable;",
+    "EventFlags": None,
+}
+EA_MESSAGE_KINDS = {
+    "sync": {"PDATA1": "Synchronous", "PDATA4": "0"},  # connector 69
+    "async": {"PDATA1": "Asynchronous", "PDATA4": "0"},  # connector 70
+    "reply": {"PDATA1": "Synchronous", "PDATA4": "1"},  # connector 71
+}
+#: Not compared with EA's row: identity, the ends, where it is shown, and the geometry cache EA rewrites on save.
+NOT_COMPARED = {"Connector_ID", "ea_guid", "Start_Object_ID", "End_Object_ID", "DiagramID", "SeqNo"}
+GEOMETRY = {"Start_Edge", "End_Edge", "PtStartX", "PtStartY", "PtEndX", "PtEndY"}
+
+
+def _sql_row(path, guid):
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("SELECT * FROM t_connector WHERE ea_guid = ?", (guid,)).fetchone()
+    return dict(row)
+
+
+@pytest.mark.parametrize("kind", ["sync", "async", "reply"])
+def test_create_message_writes_ea_gui_row(nafv4_path, qea_copy, kind):
+    path = qea_copy(nafv4_path)
+    session = _open(path)
+    result = session.create_message(P6, ASSET1, ASSET2, kind=kind)
+    assert result.warnings == []
+    session.commit()
+    row = _sql_row(path, result.guid)
+    expected = {**EA_MESSAGE_ROW, **EA_MESSAGE_KINDS[kind]}
+    assert set(row) == set(expected) | NOT_COMPARED | GEOMETRY  # every column is compared or named here
+    got = {c: v for c, v in row.items() if c in expected}
+    got["PDATA5"] = re.sub(r"(?<![A-Za-z$])SY=-?\d+", "SY=*", got["PDATA5"])
+    assert got == expected
+    assert row["PDATA5"].startswith("SX=0;SY=0;")
+    assert {c: row[c] for c in GEOMETRY} == dict.fromkeys(GEOMETRY, 0)  # a cache EA rewrites; API rows leave it 0
+    with sqlite3.connect(path) as db:
+        ids = dict(db.execute("SELECT ea_guid, Object_ID FROM t_object WHERE ea_guid IN (?, ?)", (ASSET1, ASSET2)))
+        p6 = db.execute("SELECT Diagram_ID FROM t_diagram WHERE ea_guid = ?", (P6,)).fetchone()[0]
+        links = db.execute("SELECT COUNT(*) FROM t_diagramlinks WHERE ConnectorID = ?", (row["Connector_ID"],))
+        assert links.fetchone()[0] == 0  # no link row: a message is shown through DiagramID
+    assert (row["Start_Object_ID"], row["End_Object_ID"]) == (ids[ASSET1], ids[ASSET2])
+    assert row["DiagramID"] == p6 and row["SeqNo"] == 4
+
+
+def test_create_message_name_and_self_message(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    guid = session.create_message(P6, ASSET1, ASSET1, name="selfCall").guid
+    row = _conn(session, guid)
+    assert row.values["attr_name"] == "selfCall"
+    assert row.values["attr_start_object_id"] == row.values["attr_end_object_id"]
+    with pytest.raises(InvalidOperationError):
+        session.create_message(P6, ASSET1, ASSET2, kind="found")
+
+
+def test_create_message_refusals(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    count = len(list(session.working.records("t_connector")))
+    with pytest.raises(InvalidOperationError, match="messages are shown on Sequence diagrams only"):
+        session.create_message(L7, ASSET1, ASSET2)
+    with pytest.raises(InvalidOperationError, match="both ends of the message must be lifelines on the diagram"):
+        session.create_message(P6, ASSET1, MESSAGE)  # MESSAGE's element is not on p6
+    assert len(list(session.working.records("t_connector"))) == count
+    assert session.log == []
+
+
+def test_create_message_numbering(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    last = session.create_message(P6, ASSET2, ASSET1, kind="reply").guid
+    assert _conn(session, last).values["attr_seqno"] == 4
+    first = session.create_message(P6, ASSET1, ASSET2, order=1).guid
+    assert [_conn(session, g).values["attr_seqno"] for g in (first, MSG1, MSG2, MSG3, last)] == [1, 2, 3, 4, 5]
+
+
+def test_create_message_undo_removes_the_row(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    guid = session.create_message(P6, ASSET1, ASSET2, order=1).guid
+    assert [_conn(session, g).values["attr_seqno"] for g in (guid, MSG1, MSG2, MSG3)] == [1, 2, 3, 4]
+    session.undo()
+    assert session.working.get("t_connector", guid) is None
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, MSG2, MSG3)] == [1, 2, 3]

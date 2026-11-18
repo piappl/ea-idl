@@ -285,7 +285,7 @@ byte for byte.
 | Connectors | `show_connector`, `hide_connector` |
 | Creating on a diagram | `create_and_place(diagram, package, name=None, type=None, stereotypes=(), rect=None, at=None, label=None)` |
 | Notes | `add_note(diagram, text, rect=None, at=None)`, `set_note_text`, `link_note(note, target)` |
-| Sequence messages | `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
+| Sequence messages | `create_message(diagram, source, target, kind="sync", name="", order=None)`, `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
 | Layout | `layout(diagram, spec)`; `plan_layout(session, diagram, spec)` computes the same positions without staging |
 
 - `type` is a UML type (`Class`, `Sequence`, ...) or an MDG view by name. The P2, P6, L7 and P7 views, and plain

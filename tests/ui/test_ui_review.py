@@ -264,6 +264,23 @@ def test_message_order_marks_the_messages(client):
     assert change["diagrams"] == [D_P6]
 
 
+def test_created_message_is_added_on_its_diagram(client):
+    """A message made on p6 is an added item whose change names p6, marked added there; reverting it removes it."""
+    asset1, asset2 = "{787820BD-43DC-424c-81C3-BA7A076C417C}", "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
+    _open(client, focus=(), policy="off")
+    made = _op(client, "create_message", diagram=D_P6, source=asset1, target=asset2, kind="reply")["guid"]
+    (group,) = _review(client)["groups"]
+    (change,) = group["changes"]
+    assert change["op"] == "create_message" and change["kind"] == "add" and change["diagrams"] == [D_P6]
+    assert group["guid"] == made and group["change"] == "new"
+    assert _side(client, D_P6, "after")["marks"] == {"added": [made], "changed": [], "removed": []}
+    review = _review(client)
+    r = client.post(f"{API}/ops/0/revert", json={"serial": change["serial"], "session_id": review["session_id"]})
+    assert r.status_code == 200, r.text
+    assert _review(client)["groups"] == []
+    assert made not in [m["guid"] for m in client.get(f"{API}/diagrams/{D_P6}").json()["messages"]]
+
+
 def test_created_and_deleted_item_has_no_group(client):
     _open(client)
     made = _op(client, "create_element", package=DATA, name="Ephemeral", type="Class")["guid"]

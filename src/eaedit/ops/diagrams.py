@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Literal
 
 from eacore.embedded import duid, link_ends
 from eacore.records import Record, Ref
@@ -665,6 +666,60 @@ def show_message(session, diagram: str, connector: str, order: int | None = None
         values["attr_pdata5"] = _with_offset(pdata5, offset)
     session.put(Record("t_connector", message.key, values, message.rid))
     return guid_of(message)
+
+
+#: PDATA1 (call kind) and PDATA4 (1: a return) of a message EA's GUI draws, by kind.
+_MESSAGE_KINDS = {"sync": ("Synchronous", "0"), "async": ("Asynchronous", "0"), "reply": ("Synchronous", "1")}
+
+#: The columns EA's GUI writes for a new unnamed message beyond the Sequence connector defaults; PDATA5's SY is the
+#: offset EA's layout keeps, 0 here. The geometry cache stays 0, as in API-made messages: EA rewrites it on save.
+_NEW_MESSAGE = {
+    "attr_pdata2": "retval=void;",
+    "attr_pdata5": "SX=0;SY=0;EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;",
+    "attr_stateflags": "Activation=0;",
+    "attr_start_edge": 0,
+    "attr_end_edge": 0,
+    "attr_ptstartx": 0,
+    "attr_ptstarty": 0,
+    "attr_ptendx": 0,
+    "attr_ptendy": 0,
+    "attr_seqno": 0,
+    "attr_diagramid": 0,
+}
+
+
+@operation("create_message")
+def create_message(
+    session,
+    diagram: str,
+    source: str,
+    target: str,
+    kind: Literal["sync", "async", "reply"] = "sync",
+    name: str = "",
+    order: int | None = None,
+    guid: str | None = None,
+) -> str:
+    """A ``kind`` message (``sync``, ``async`` or ``reply``) from lifeline ``source`` to lifeline ``target`` (the
+    same one: a self message) on Sequence diagram ``diagram``, written as EA's GUI writes it. ``order``: its number,
+    the later messages moving down one (as ``show_message``); default last."""
+    if kind not in _MESSAGE_KINDS:
+        raise InvalidOperationError(f"kind must be one of {', '.join(_MESSAGE_KINDS)}, not {kind!r}")
+    call, returns = _MESSAGE_KINDS[kind]
+    start, end = (session.working.resolve(session.find(e, kinds=("element",))) for e in (source, target))
+    values = {
+        "attr_connector_type": "Sequence",
+        **_NEW_MESSAGE,
+        "attr_ea_guid": primary_guid(session, guid),
+        "attr_name": name or None,
+        "attr_start_object_id": Ref("t_object", start.key),
+        "attr_end_object_id": Ref("t_object", end.key),
+        "attr_pdata1": call,
+        "attr_pdata4": returns,
+    }
+    record = new_record(session, "t_connector", values, "Sequence")
+    session.put(record)
+    # show_message checks the diagram and the ends and numbers it; a refusal rolls the row back with the operation.
+    return show_message(session, diagram, guid_of(record), order=order)
 
 
 @operation("set_message_order")
