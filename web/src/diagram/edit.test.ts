@@ -287,4 +287,10 @@ describe("withRoom", () => {
     const op = { op: "place", args: { diagram: D, element: "{E}" } };
     expect(withRoom(D, op)).toEqual({ op, shift: { x: 0, y: 0 } });
   });
+  test("where eaedit can make no room (a sequence diagram), a point past the corner goes as it is", () => {
+    expect(withRoom(D, create([-20, -4]), false)).toEqual({
+      op: create([-20, -4]),
+      shift: { x: 0, y: 0 },
+    });
+  });
 });

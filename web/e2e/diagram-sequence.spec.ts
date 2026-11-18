@@ -144,13 +144,13 @@ test("p6 opens on the canvas: lifelines, the fragment, the notes and the message
     "Message2(Argument2)",
     "return_value",
   ]);
-  // what EA's GUI makes there: lifelines, messages (folded, as connectors are) and a note
+  // what EA's GUI makes there: lifelines, messages (open: no handle draws one) and a note
   await expect(page.locator(".dg-toolbox .dg-tt")).toHaveText([
     "▾ Lifelines",
-    "▸ Messages",
+    "▾ Messages",
     "▾ Basic",
   ]);
-  await expect(page.locator(".dg-toolbox .dg-tool")).toHaveCount(2);
+  await expect(page.locator(".dg-toolbox .dg-tool")).toHaveCount(5);
   await expect(page.locator('.dg-toolbox .dg-tool[data-tool="lifeline"]')).toBeVisible();
   await expect(page.locator('.dg-toolbox .dg-tool[data-tool="note"]')).toBeVisible();
 });
@@ -169,6 +169,22 @@ async function drawMessage(page: Page, tool: string, source: string, target: str
   await expect(page.locator(".dg-hint")).toHaveText("Now click the target (Esc cancels).");
   await head(page, target).click();
 }
+
+test("the Lifeline tool clicked just above the heads: a lifeline at the top margin, no room made", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  const k = await zoom(page);
+  const heads = await Promise.all([ASSET1, ASSET2].map((g) => head(page, g).boundingBox()));
+  const rightmost = Math.max(...heads.map((h) => (h ? h.x + h.width : 0)));
+  const top = heads[0]?.y ?? 0;
+  await page.locator('.dg-toolbox [data-tool="lifeline"]').click();
+  // the heads start at y 50: 70 px higher is past the diagram's top
+  await page.mouse.click(rightmost + 30 * k, top - 70 * k);
+  await expect(page.locator(".dg-lifeline")).toHaveCount(3);
+  expect(await changes(request)).toEqual(["create_and_place"]);
+});
 
 test("the Message tool: one create_message from lifeline to lifeline, drawn last", async ({
   page,

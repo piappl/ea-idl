@@ -359,7 +359,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   /** An element or note tool used at `at`: create it there, select it, and put the user in its name or text. */
   const create = async (t: Tool, at: XY) => {
     // eaedit names a new element (New<label><n>) and sizes its shape
-    const { op, shift } = withRoom(view.guid, createOp(t, at));
+    const { op, shift } = withRoom(view.guid, createOp(t, at), view.can_make_room);
     const guid = await runOne(op);
     if (!guid) return;
     await refresh();
@@ -456,10 +456,11 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
     }
     const at = placeAt(toDiagram(e.clientX, e.clientY));
     void (async () => {
-      const { op, shift } = withRoom(view.guid, {
-        op: "place",
-        args: { diagram: view.guid, element: guid, at },
-      });
+      const { op, shift } = withRoom(
+        view.guid,
+        { op: "place", args: { diagram: view.guid, element: guid, at } },
+        view.can_make_room,
+      );
       if (!(await runOne(op))) return;
       await refresh();
       followShift(shift);

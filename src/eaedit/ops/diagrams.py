@@ -194,15 +194,17 @@ _SEQ_TOP = 50
 def _lifeline_rect(session, record: Record, at: Sequence[int] | None) -> Rect:
     """Where EA puts a new lifeline on sequence diagram ``record``: 90 wide, at the diagram's ``SeqTopMargin`` (its
     ``StyleEx``; default 50), down to the lowest bottom of its other lifelines (none: 60 tall); at ``at``'s left,
-    else right of the rightmost lifeline. ``at``'s top is not used: every lifeline starts at the margin."""
+    else right of the rightmost lifeline or note. ``at``'s top is not used: every lifeline starts at the margin."""
     margin = re.search(r"(?:^|;)SeqTopMargin=(\d+);", record.values.get("attr_styleex") or "")
     top = int(margin.group(1)) if margin else _SEQ_TOP
-    lifelines = [
-        from_ea(obj.values)
-        for obj in diagram_objects(session, Ref("t_diagram", record.key))
-        if (element := shown_element(session, obj)) is not None
-        and element.values.get("attr_object_type") not in _NOT_LIFELINES
-    ]
+    lifelines, notes = [], []
+    for obj in diagram_objects(session, Ref("t_diagram", record.key)):
+        element = shown_element(session, obj)
+        kind = element.values.get("attr_object_type") if element is not None else None
+        if kind in ("Note", "Text"):
+            notes.append(from_ea(obj.values))
+        elif kind is not None and kind not in _NOT_LIFELINES:
+            lifelines.append(from_ea(obj.values))
     bottom = max((r[3] for r in lifelines), default=0)
     if bottom <= top:
         bottom = top + _LIFELINE_HEIGHT
@@ -212,7 +214,8 @@ def _lifeline_rect(session, record: Record, at: Sequence[int] | None) -> Rect:
         except (TypeError, ValueError, IndexError):
             raise InvalidOperationError(f"a point is (left, top), not {at!r}") from None
     else:
-        left = max((r[2] for r in lifelines), default=0) + _GAP
+        # clear of the notes too; a fragment spans lifelines, so it does not count
+        left = max((r[2] for r in [*lifelines, *notes]), default=0) + _GAP
     return check_rect((left, top, left + _LIFELINE_WIDTH, bottom))
 
 
@@ -515,6 +518,12 @@ def _shift_path(path: str, dx: int, dy: int) -> str:
 _SCTR = re.compile(r"(?:(?<=;)|^)SCTR\.(LEFT|RIGHT|TOP|BOTTOM)=(-?\d+)")
 
 
+def can_shift(record: Record) -> bool:
+    """Whether ``shift_diagram`` can make room on diagram ``record``: not on a sequence diagram (its messages'
+    positions are stored on the messages)."""
+    return record.values.get("attr_diagram_type") != "Sequence"
+
+
 @operation("shift_diagram")
 def shift_diagram(session, diagram: str, dx: int = 0, dy: int = 0) -> str:
     """Move everything on ``diagram`` right by ``dx`` and down by ``dy`` (px, not negative): every shape and note,
@@ -528,7 +537,7 @@ def shift_diagram(session, diagram: str, dx: int = 0, dy: int = 0) -> str:
         if value < 0:
             raise InvalidOperationError(f"{name} must not be negative: a diagram starts at its top-left corner")
     record = _diagram(session, diagram)
-    if record.values.get("attr_diagram_type") == "Sequence":
+    if not can_shift(record):
         # said for whoever dropped a shape past the corner (the browser's "make room"), not for a shift alone
         raise InvalidOperationError(
             "no room can be made above or left of a sequence diagram (its messages' positions are stored on the "

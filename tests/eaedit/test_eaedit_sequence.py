@@ -315,6 +315,29 @@ def test_deleting_a_message_closes_the_numbering_gap(nafv4_path, qea_copy):
     assert [_conn(session, g).values["attr_seqno"] for g in (MSG2, MSG3)] == [1, 2]
 
 
+def test_deleting_a_lifeline_renumbers_the_messages_left(nafv4_path, qea_copy):
+    """A deleted lifeline takes its messages with it; the rest close up to 1..n in their order; undo puts every row
+    back as it was."""
+    session = _open(qea_copy(nafv4_path))
+    lifeline = session.create_and_place(P6, "Model::p6", name="L3", type="Sequence").guid
+    session.create_message(P6, ASSET1, lifeline, order=1)
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, MSG2, MSG3)] == [2, 3, 4]
+    before = {
+        r.key: dict(r.values)
+        for table in ("t_connector", "t_object", "t_diagramobjects")
+        for r in session.working.records(table)
+    }
+    session.delete_element(lifeline)
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, MSG2, MSG3)] == [1, 2, 3]
+    session.undo()
+    after = {
+        r.key: dict(r.values)
+        for table in ("t_connector", "t_object", "t_diagramobjects")
+        for r in session.working.records(table)
+    }
+    assert after == before
+
+
 def test_creating_then_deleting_a_message_folds_to_nothing(nafv4_path, qea_copy):
     session = _open(qea_copy(nafv4_path))
     made = session.run("create_message", actor="ui", join=True, diagram=P6, source=ASSET1, target=ASSET2, order=1)

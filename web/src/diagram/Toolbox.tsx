@@ -17,11 +17,10 @@ export function Toolbox({
   pick: (tool: Tool) => void;
 }) {
   const inUse = state.step === "idle" ? null : state.tool.id;
-  // the toolbox floats over the diagram: connector sections start folded (the → handle draws the common two)
+  // the toolbox floats over the diagram: a section the server folds starts folded, unless its tool is in use
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const isOpen = (s: ToolboxData["sections"][number]) =>
-    open[s.title] ??
-    (!s.items.every((t) => t.kind === "connector") || s.items.some((t) => t.id === inUse));
+    open[s.title] ?? (!s.folded || s.items.some((t) => t.id === inUse));
   return (
     <div className="dg-toolbox nowheel" role="toolbar" aria-label="Toolbox">
       {toolbox.warnings.map((w) => (

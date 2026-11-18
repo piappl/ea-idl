@@ -188,7 +188,8 @@ def _viewpoint(session, record: Record, diagram: str, package: str) -> tuple[Too
                 else:
                     icon = TYPE_ICONS.get(type, "other")
                     tools.append(_element_tool(f"element:{item}", _label(item), icon, diagram, package, type, [ref]))
-            return ToolSection(title=d.alias or d.name, items=tools), set(box.items)
+            folded = bool(tools) and all(t.kind == "connector" for t in tools)  # as the connector sections
+            return ToolSection(title=d.alias or d.name, items=tools, folded=folded), set(box.items)
     return None, set()
 
 
@@ -224,7 +225,8 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
         for name, kind in EA_KINDS.items()
         if kind.table == "t_connector" and name not in _ALIASES
     ]
-    sections = [ToolSection(title="Connectors", items=plain)]
+    # folded at first: the → handle draws the common two
+    sections = [ToolSection(title="Connectors", items=plain, folded=True)]
     stereotyped = []
     for fq in session.catalogues.fqnames():
         applies = _applies(session.catalogues, fq)
@@ -236,7 +238,7 @@ def _connectors(session, skip: set[str]) -> list[ToolSection]:
             continue  # the same stereotype, applied before its profile was known
         stereotyped.append(_connector_tool(f"connector:{fq}", _label(fq), applies[0], kind_stereotype(session, fq, fq)))
     if stereotyped:
-        sections.append(ToolSection(title="Stereotyped connectors", items=stereotyped))
+        sections.append(ToolSection(title="Stereotyped connectors", items=stereotyped, folded=True))
     return sections
 
 
@@ -275,6 +277,7 @@ def _sequence_sections(diagram: str, package: str, note: Tool) -> list[ToolSecti
     lifeline = _element_tool("lifeline", "Lifeline", "other", diagram, package, "Sequence", [])
     return [
         ToolSection(title="Lifelines", items=[lifeline]),
+        # open: no handle draws a message, the section is the only way to make one
         ToolSection(title="Messages", items=[_message_tool(diagram, label, kind) for label, kind in _MESSAGE_TOOLS]),
         ToolSection(title="Basic", items=[note]),
     ]

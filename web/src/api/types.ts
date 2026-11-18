@@ -918,6 +918,11 @@ export interface components {
         };
         /** DiagramView */
         DiagramView: {
+            /**
+             * Can Make Room
+             * @default true
+             */
+            can_make_room: boolean;
             /** Editable */
             editable: boolean;
             /** Guid */
@@ -1609,6 +1614,11 @@ export interface components {
         };
         /** ToolSection */
         ToolSection: {
+            /**
+             * Folded
+             * @default false
+             */
+            folded: boolean;
             /** Items */
             items: components["schemas"]["Tool"][];
             /** Title */

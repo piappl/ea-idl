@@ -57,12 +57,17 @@ def _compare_with_oracle(s):
             ), guid
             assert {k: mine[k] for k in ("refs", "used_by", "related")} == ui_edit_refs_oracle.edit_refs(s, guid), guid
             assert mine["literal_rows"] == ui_edit_refs_oracle.literal_rows(s, guid), guid
-    # The oracle does not follow a sequence diagram's messages, its notice and its lifelines' and fragments' head
-    # texts and fills (test_ui_sequence checks them).
+    # The oracle does not follow a sequence diagram's messages, its notice, whether room can be made on it and its
+    # lifelines' and fragments' head texts and fills (test_ui_sequence checks them).
     for guid in _guids(s, "t_diagram"):
         newer = {}
         if read.diagram(s, guid).type == "Sequence":
-            newer = {"messages": True, "notice": True, "objects": {"__all__": {"display_name", "fill"}}}
+            newer = {
+                "messages": True,
+                "notice": True,
+                "can_make_room": True,
+                "objects": {"__all__": {"display_name", "fill"}},
+            }
         assert read.diagram(s, guid).model_dump(exclude=newer) == oracle.diagram(s, guid).model_dump(
             exclude=newer
         ), guid

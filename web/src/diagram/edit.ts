@@ -60,10 +60,16 @@ export function boundsOps(
 /**
  * `op` (one that places something at `args.at`) made to fit: a point past the diagram's top-left corner becomes one
  * `batch` that first shifts the diagram right and down (`shift_diagram`) so the point lands EDGE_MARGIN inside, then
- * runs `op` there; `shift` is that move, for the view to follow. Other ops, and points inside, are left alone.
+ * runs `op` there; `shift` is that move, for the view to follow. Other ops, and points inside, are left alone, and
+ * so is every op on a diagram where eaedit says no room can be made (`canMakeRoom`: the view's `can_make_room`):
+ * eaedit then takes or refuses the point itself.
  */
-export function withRoom(diagram: string, op: PlannedOp): { op: PlannedOp; shift: XY } {
-  const at = op.args.at as [number, number] | undefined;
+export function withRoom(
+  diagram: string,
+  op: PlannedOp,
+  canMakeRoom = true,
+): { op: PlannedOp; shift: XY } {
+  const at = canMakeRoom ? (op.args.at as [number, number] | undefined) : undefined;
   const shift = {
     x: at && at[0] < 0 ? EDGE_MARGIN - at[0] : 0,
     y: at && at[1] < 0 ? EDGE_MARGIN - at[1] : 0,

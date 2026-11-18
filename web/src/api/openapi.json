@@ -1175,6 +1175,11 @@
       },
       "DiagramView": {
         "properties": {
+          "can_make_room": {
+            "default": true,
+            "title": "Can Make Room",
+            "type": "boolean"
+          },
           "editable": {
             "title": "Editable",
             "type": "boolean"
@@ -3030,6 +3035,11 @@
       },
       "ToolSection": {
         "properties": {
+          "folded": {
+            "default": false,
+            "title": "Folded",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Tool"

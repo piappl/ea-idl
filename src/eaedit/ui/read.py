@@ -30,7 +30,7 @@ from eaedit.diagrams.render import (
 )
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
 from eacore.embedded import duid, parse_kv
-from eaedit.ops.diagrams import shown_element
+from eaedit.ops.diagrams import can_shift, shown_element
 from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
@@ -1080,6 +1080,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         messages=messages,
         notice=notice,
         editable=_editable(record),
+        can_make_room=can_shift(record),
     )
 
 

@@ -134,16 +134,25 @@ def test_toolbox_without_idl_layer_has_no_idl_kinds(tmp_path):
     assert "plain:Class" in tools and "note" in tools
 
 
+def test_toolbox_folds_the_connector_sections_only(tmp_path):
+    """The → handle draws the common connectors: their sections start folded; the element sections do not."""
+    c, model = _client(tmp_path)
+    body = c.get(f"{API}/diagrams/{_guid(model, IDENT)}/toolbox").json()
+    folded = {s["title"]: s["folded"] for s in body["sections"]}
+    assert folded["Connectors"] is True and folded["Basic"] is False
+
+
 def test_toolbox_of_a_sequence_diagram_offers_lifelines_messages_and_a_note(tmp_path):
     """A sequence diagram offers what EA's GUI was seen making there: a lifeline (an element of type Sequence), the
     three kinds of message (connector tools that run create_message), and a note; all verified, no IDL kinds."""
     c, model = _client(tmp_path, idl_configs=[DATA / "config.yaml"])
     p6 = _guid(model, "Model::p6::p6")
     body = c.get(f"{API}/diagrams/{p6}/toolbox").json()
-    assert [(s["title"], [t["label"] for t in s["items"]]) for s in body["sections"]] == [
-        ("Lifelines", ["Lifeline"]),
-        ("Messages", ["Message", "Async message", "Reply"]),
-        ("Basic", ["Note"]),
+    assert [(s["title"], [t["label"] for t in s["items"]], s["folded"]) for s in body["sections"]] == [
+        ("Lifelines", ["Lifeline"], False),
+        # open: no handle draws a message
+        ("Messages", ["Message", "Async message", "Reply"], False),
+        ("Basic", ["Note"], False),
     ]
     tools = _tools(body)
     assert all(t["verified"] and t["warns"] == [] for t in tools.values())

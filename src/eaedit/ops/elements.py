@@ -318,8 +318,37 @@ def cascade_delete(session, elements: Iterable[Key], diagrams: Iterable[Key] = (
     add(_where(session, "t_taggedvalue", ("attr_elementid",), guids))
     add(_where(session, "t_document", ("attr_elementid",), guids))
     clear_references(session, rows)
+    # A deleted lifeline's messages leave their diagrams' numbering: the rest close up, as delete_connector's do.
+    numbered = {
+        home
+        for (table, _key), r in rows.items()
+        if table == "t_connector"
+        and r.values.get("attr_connector_type") == "Sequence"
+        and isinstance(home := r.values.get("attr_diagramid"), Ref)
+        and r.values.get("attr_seqno")
+    } - diagram_refs
     for table, key in rows:
         session.drop(table, key)
+    for diagram in numbered:
+        _renumber_messages(session, diagram)
+
+
+def _renumber_messages(session, diagram: Ref) -> None:
+    """Number the messages of sequence diagram ``diagram`` 1..n in their stored order (EA keeps ``SeqNo`` so); one
+    without a number is left as it is, as ``close_message_gap`` leaves it."""
+    messages = sorted(
+        (
+            r
+            for r in session.working.records("t_connector")
+            if r.values.get("attr_connector_type") == "Sequence"
+            and r.values.get("attr_diagramid") == diagram
+            and r.values.get("attr_seqno")
+        ),
+        key=lambda r: (r.values.get("attr_seqno") or 0, str(r.key)),
+    )
+    for number, message in enumerate(messages, 1):
+        if message.values.get("attr_seqno") != number:
+            session.put(Record("t_connector", message.key, {**message.values, "attr_seqno": number}, message.rid))
 
 
 def cascade_delete_element(session, ref: Ref) -> None:

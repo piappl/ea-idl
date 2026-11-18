@@ -278,6 +278,9 @@ class DiagramView(BaseModel):
     #: A sequence diagram's messages, in their order (empty on other diagrams).
     messages: list[SequenceMessage] = []
     editable: bool
+    #: Whether eaedit can make room above or left of the drawing (``shift_diagram``) for a shape dropped past the
+    #: diagram's top-left corner: not on a sequence diagram.
+    can_make_room: bool = True
     #: Something the user should know about how the diagram is shown (its view settings file is unreadable, so the
     #: defaults apply; a sequence diagram's stored message positions no longer fit its order or lifelines, so the
     #: Server SVG shows them elsewhere); None normally.
@@ -569,6 +572,9 @@ class Tool(BaseModel):
 class ToolSection(BaseModel):
     title: str
     items: list[Tool]
+    #: Whether the toolbox shows the section folded at first (connectors the → handle also draws); the user can
+    #: unfold it.
+    folded: bool = False
 
 
 class Toolbox(BaseModel):

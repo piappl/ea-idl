@@ -254,14 +254,15 @@ def test_a_new_lifeline_is_written_as_eas_gui_writes_one(s):
 
 
 def test_a_new_lifeline_starts_at_the_top_margin_and_ends_with_the_others(s):
-    """90 wide, at EA's SeqTopMargin (50; the diagram's StyleEx has none), down to the other lifelines' bottom
-    (p6's two end at 405), right of the rightmost (Asset1 ends at 443) by the usual 30."""
+    """90 wide, at the diagram's SeqTopMargin (p6's StyleEx has SeqTopMargin=50), down to the other lifelines'
+    bottom (p6's two end at 405), right of the rightmost lifeline or note (a note ends at 646; Asset1 at 443) by the
+    usual 30; the fragment, which spans the lifelines, does not count."""
     guid = s.run("create_and_place", diagram=D_P6, package="Model::p6", type="Sequence").guid
     obj = _object(s, guid).values
     assert (obj["attr_rectleft"], obj["attr_recttop"], obj["attr_rectright"], obj["attr_rectbottom"]) == (
-        473,
+        676,
         -50,
-        563,
+        766,
         -405,
     )
     # a drop gives its left; its top is not used: a lifeline starts at the margin
@@ -294,3 +295,23 @@ def test_a_first_lifeline_is_60_tall_at_the_diagrams_own_top_margin(s):
     assert style != record.values["attr_styleex"]
     moved = Record("t_diagram", record.key, {**record.values, "attr_styleex": style}, record.rid)
     assert _lifeline_rect(s, moved, None) == (150, 80, 240, 110)
+
+
+def test_ea_lifeline_element_is_drawn_as_a_lifeline(s):
+    """EA's own Lifeline element is stored as Object_Type "Sequence"; the Lifeline tool's is drawn as one too."""
+    from eaedit.ui.read import shape_of
+
+    assert shape_of("Sequence", True) == "lifeline"
+    assert shape_of("Sequence") == "box"  # off a sequence diagram: a generic box
+    guid = s.create_and_place(D_P6, "Model", name="L", type="Lifeline", rect=[700, 50, 790, 405]).guid
+    made = s.run("create_and_place", diagram=D_P6, package="Model::p6", type="Sequence").guid
+    drawn = {o.element: (o.kind, o.shape) for o in diagram(s, D_P6).objects}
+    assert drawn[guid] == drawn[made] == ("Sequence", "lifeline")
+
+
+def test_no_room_is_made_on_a_sequence_diagram(s):
+    """The canvas makes room past a diagram's corner only where eaedit can (shift_diagram refuses a sequence
+    diagram)."""
+    assert diagram(s, D_P6).can_make_room is False
+    l7 = "{0BA44FD3-F22C-4f9a-AC35-3BDB736B3C80}"
+    assert diagram(s, l7).can_make_room is True
