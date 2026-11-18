@@ -318,10 +318,28 @@ byte for byte.
   it). Both ends must be lifelines on the diagram (not a note, text, boundary or fragment). An explicit `order`
   (1..n+1) already taken on the diagram moves that message and the later ones down one, and a message shown again
   leaves its old place first, so the diagram's numbers stay unique. Shown again without an `order`, a message keeps
-  its number; `delete_connector` on a message moves the later ones up one. `set_message_order` numbers the messages it is given 1..k and the diagram's
+  its number; `delete_connector` on a message moves the later ones up one, and `delete_element` on a lifeline
+  deletes its messages and numbers the diagram's other messages 1..n again in their order (one operation; undo puts
+  every row back). `set_message_order` numbers the messages it is given 1..k and the diagram's
   other messages after them, in their stored order. An SVG import shows new messages first, then applies the file's
   order with one `set_message_order` when it ranks the messages differently from the stored numbers (so a file
   numbered with gaps is applied once).
+- `create_message(diagram, source, target, kind="sync", name="", order=None)` creates a message from lifeline
+  `source` to lifeline `target` (the same one: a self message) and shows it on the sequence diagram, in one
+  operation, written as EA's GUI writes one: `Connector_Type` `Sequence`, `PDATA1` `Synchronous` or `Asynchronous`,
+  `PDATA4` `1` for a reply (EA's return mark) and `0` otherwise, `PDATA2` `retval=void;`, `PDATA3` `Call`, the
+  `PDATA5` offsets, `DiagramID` and `SeqNo`, no link row, and the geometry columns (`PtStartX`, ...) left 0 (a cache
+  EA redraws and rewrites on save). `kind` is `sync`, `async` or `reply`. The ends are checked as for
+  `show_message`; `order` (1..n+1) puts it there and moves the later messages down one, default last (n+1, counted
+  over every message the diagram numbers). Binding a message to an operation is not offered (EA offered none on an
+  unclassified lifeline).
+- A lifeline is an element of EA type `Sequence` (`create_element` or `create_and_place` with `type="Sequence"`, or
+  `Lifeline`), written as EA's GUI wrote one (its `t_object` row is EA's defaults with `GenType` `<none>`; its
+  diagram object's style is the DUID alone). Placed on a sequence diagram without `rect`, a `Sequence` element is 90
+  wide, starts at the diagram's `SeqTopMargin` (in its `StyleEx`; 50 when unset) and reaches down to the lowest
+  bottom of the diagram's other lifelines (60 tall when it is the first); `at` gives only its left (its top is
+  ignored), and without `at` it goes 30 px right of the rightmost lifeline or note (a fragment, which spans the
+  lifelines, does not count). EA extends every lifeline to the same bottom when it saves.
 - Deleting an element or connector removes its diagram rows. A note shown nowhere else is deleted with its last
   object: by `delete_element`, by `remove_from_diagram` and by `delete_diagram` (and by an SVG import that drops it).
 - A dangling diagram object (its element is gone) is carried through untouched by every operation, layout and
@@ -812,11 +830,14 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
     stored positions no longer fit the order or the lifelines the diagram shows a notice, and the Server SVG still
     draws the old positions. A message has no "Hide" (it is not shown through a link row), only "Delete from
     model...", and Del does nothing to it. A lifeline moves and resizes like any shape, and its messages follow it.
-  - Not offered on a sequence diagram yet: the toolbox has the Note only, and the browser refuses to place an element
-    from the tree. Making lifelines and messages waits for EA ground truth (eaedit's own `place` still puts lifelines on
-    a sequence diagram; the SVG import and agents use it). There is no room to make above or left of a sequence
-    diagram (`shift_diagram` refuses it, because the messages' positions are on the connectors): a shape dropped past
-    its corner is refused.
+    A reply (return) message is drawn dashed with an open arrow, on the canvas and in the server SVG: a message is a
+    reply when its `PDATA4` is `1` (EA's return mark), whatever its `PDATA1` says.
+  - The toolbox creates lifelines and messages (see Toolbox and Connect below). Not offered on a sequence diagram
+    yet: a message bound to an operation, a class (or any existing element) dropped from the tree as a lifeline (the
+    browser refuses it; EA's GUI left no row to copy), and editing a combined fragment's operands. eaedit's own
+    `place` still puts any element on a sequence diagram (the SVG import and agents use it). There is no room to make
+    above or left of a sequence diagram (`shift_diagram` refuses it, because the messages' positions are on the
+    connectors): a shape moved past its corner is refused.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an
   unknown type. Enumeration literals have no type, so they have none.
 - An element's properties list its connectors right under its attributes. The Connectors list names the class at
@@ -901,7 +922,8 @@ notes commit with Ctrl/Cmd+Enter or on leaving the box, since Enter is a new lin
   a plain name by eaedit's rule (the owner's package first, else the one element of that name) and sets the
   classifier.
 - The UI never creates an attribute or an association by itself: an association comes from the link toggle (or the
-  toolbox, below, which only ever runs `connect`), and an attribute from the grid.
+  toolbox, below, whose connector tools run `connect`, or `create_message` on a sequence diagram), and an attribute
+  from the grid.
 
 ### Diagram editing
 
@@ -913,10 +935,12 @@ Ctrl/Cmd+Z undoes it.
   handle); dragging one runs one `set_bounds` on release with the shape's stored rectangle resized (the moved edges
   snap to the grid, never below 20 x 20 px; a class EA draws taller than stored keeps
   its stored height unless the handle moves it), and Esc during the drag puts it back. **Past the corner.** A diagram
-  starts at its top-left corner. A shape moved or resized past it is shown where you drop it, and the release makes
-  room: one `batch` shifts the whole diagram right and down (`shift_diagram`) so the shape lands 8 px inside the
+  starts at its top-left corner. A shape moved or resized past it is shown where you drop it, and, where the diagram
+  view says room can be made (`can_make_room`; false on a sequence diagram), the release makes room: one `batch` shifts the whole diagram right and down (`shift_diagram`) so the shape lands 8 px inside the
   corner, then places it. The view moves with it, so nothing seems to jump, and one undo takes it all back. A
-  toolbox click or a drop from the tree past the corner makes room the same way before creating or placing there. **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
+  toolbox click or a drop from the tree past the corner makes room the same way before creating or placing there;
+  where no room can be made the click or drop goes to the server as it is, which takes or refuses the point (a
+  lifeline clicked above the heads still starts at the top margin). **Rename.** Double-click a shape's name and Enter: `update_element(name=)`.
 - **Hide or delete.** Del, Backspace or "Hide from diagram" in the context menu removes the shape from the diagram
   only (`remove_from_diagram`; a connector: `hide_connector`; a bundle of connectors hides each in one `batch`, so
   one undo brings them all back); the element stays
@@ -929,7 +953,11 @@ Ctrl/Cmd+Z undoes it.
   viewpoint stereotypes, the IDL kinds, plain Class, Interface and Enumeration (and Requirement on a Logical diagram
   or one that already shows a Requirement; the toolbox is fetched again after each change), a Note, then the
   connector kinds
-  (stereotyped ones in their own section). A tool whose EA storage is not verified yet is marked `?`, and warns as
+  (stereotyped ones in their own section). The server says which sections start folded (`ToolSection.folded`): the
+  connector sections, since the arrow handle draws the common two; the user can unfold them. A sequence diagram
+  offers its own toolbox: Lifelines (Lifeline: `create_and_place` with `type="Sequence"`), Messages (Message, Async
+  message and Reply: connector tools that run `create_message` with `kind` `sync`, `async` or `reply`; open, since
+  no handle draws a message) and Basic (Note). A tool whose EA storage is not verified yet is marked `?`, and warns as
   its operation does. A tool whose connector has unusual ends (control flow, object flow, assembly, delegate, state
   flow) carries an amber `!` whose title is the server's warning (`warns`). Pick an element tool and click the canvas: `create_and_place` in the diagram's package at the
   clicked point (`at`), named by eaedit (`NewClass1`, ...) and sized for its kind; pick a note tool: `add_note`
@@ -939,7 +967,10 @@ Ctrl/Cmd+Z undoes it.
   unverified, a Requirement's included; only storage that is (see `?` above). The tool is put down after one use; Esc
   cancels it.
 - **Connect.** Pick a connector tool, click the source then the target: `connect` (a note at either end makes it
-  a `link_note`; two notes do nothing). Faster: select a class and drag its arrow handle onto another class for an
+  a `link_note`; two notes do nothing). A message tool on a sequence diagram works the same way, on the lifelines'
+  heads or lines: click the source lifeline then the target (the same one twice: a self message) for one
+  `create_message`; the server refuses an end that is not a lifeline. The new message is drawn at its order after the
+  view refreshes. Faster: select a class and drag its arrow handle onto another class for an
   Association, with Shift for a Generalization. Connect never creates an attribute (see `add_attribute_for`).
 - **Drag from the tree.** An element dragged from the model tree onto the canvas is placed where it is dropped
   (`place` with `at`); one the diagram already shows is selected instead.
