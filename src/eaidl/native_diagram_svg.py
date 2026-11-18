@@ -53,6 +53,7 @@ from eaidl.native_diagram_model import (
     NativeDiagramConnector,
     NativeDiagramNode,
     NativeSequenceMessage,
+    placed_sequence_messages,
 )
 
 # ---------------------------------------------------------------------------
@@ -3179,8 +3180,9 @@ def _render_sequence_content(
     # The sampled EA exports contain no execution bars, including messages
     # with nonzero PDATA5/SY.  That field describes message geometry and does
     # not by itself establish a visible execution specification.
-    activation_spans = {} if style.ea_detail_nodes else _compute_activation_spans(diagram.sequence_messages, node_map)
-    for msg in diagram.sequence_messages:
+    messages = placed_sequence_messages(diagram.sequence_messages, node_map)
+    activation_spans = {} if style.ea_detail_nodes else _compute_activation_spans(messages, node_map)
+    for msg in messages:
         _render_sequence_message(msg_group, msg, activation_spans, style)
 
     # Sequence separators are EA Boundary objects, not interaction fragments.
@@ -3227,7 +3229,7 @@ def _render_sequence_content(
 
     # 4b. Note-to-message connector refs (dashed lines from notes to messages)
     ref_group = ET.SubElement(root, "g", id="note-message-refs")
-    _render_note_connector_refs(ref_group, notes, diagram.sequence_messages, style)
+    _render_note_connector_refs(ref_group, notes, messages, style)
 
     # 5. Notes on top
     note_group = ET.SubElement(root, "g", id="notes")

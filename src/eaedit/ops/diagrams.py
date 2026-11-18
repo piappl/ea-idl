@@ -620,6 +620,21 @@ def _with_offset(pdata5: str | None, offset: int) -> str:
     return f"SX=0;SY={offset};EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;"
 
 
+#: Object types drawn on a sequence diagram that are not lifelines: a message cannot start or end at one.
+_NOT_LIFELINES = frozenset({"Note", "Text", "Boundary", "InteractionFragment"})
+
+
+def close_message_gap(session, message: Record) -> None:
+    """After ``message`` left its diagram's numbering: the messages after it move up one, so they stay 1..n."""
+    home, number = message.values.get("attr_diagramid"), message.values.get("attr_seqno")
+    if message.values.get("attr_connector_type") != "Sequence" or not isinstance(home, Ref) or not number:
+        return
+    for other in _messages(session, home):
+        if other.key != message.key and (other.values.get("attr_seqno") or 0) > number:
+            values = {**other.values, "attr_seqno": other.values["attr_seqno"] - 1}
+            session.put(Record("t_connector", other.key, values, other.rid))
+
+
 @operation("show_message")
 def show_message(session, diagram: str, connector: str, order: int | None = None, offset: int | None = None) -> str:
     record = _diagram(session, diagram)
@@ -629,7 +644,9 @@ def show_message(session, diagram: str, connector: str, order: int | None = None
     message = _message(session, this, connector)
     shown = {o.values.get("attr_object_id") for o in diagram_objects(session, this)}
     for column in ("attr_start_object_id", "attr_end_object_id"):
-        if message.values.get(column) not in shown:
+        end = message.values.get(column)
+        element = session.working.resolve(end) if end in shown else None
+        if element is None or element.values.get("attr_object_type") in _NOT_LIFELINES:
             raise InvalidOperationError("both ends of the message must be lifelines on the diagram")
     home = message.values.get("attr_diagramid")
     if isinstance(home, Ref) and home != this:
@@ -638,6 +655,8 @@ def show_message(session, diagram: str, connector: str, order: int | None = None
         raise InvalidOperationError(f"the message is shown on diagram {name}: a message is shown on one diagram only")
     others = [m for m in _messages(session, this) if m.key != message.key]
     current_number = message.values.get("attr_seqno") if home == this else None
+    if order is not None and not 1 <= order <= len(others) + 1:
+        raise InvalidOperationError(f"order must be 1..{len(others) + 1}, not {order}")
     if order is not None and order != current_number:
         # EA keeps a diagram's message numbers 1..n: the message leaves its place, then the number it takes and
         # those after it move down one.

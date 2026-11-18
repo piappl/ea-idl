@@ -281,6 +281,19 @@ def test_created_message_is_added_on_its_diagram(client):
     assert made not in [m["guid"] for m in client.get(f"{API}/diagrams/{D_P6}").json()["messages"]]
 
 
+def test_created_then_deleted_message_leaves_nothing_to_review(client):
+    """Deleting the message just made takes it back with its renumbering: no change, nothing hidden on p6."""
+    asset1, asset2 = "{787820BD-43DC-424c-81C3-BA7A076C417C}", "{45EF1F2C-6C51-49c0-8EFE-2E4CED2BC1CF}"
+    _open(client, focus=(), policy="off")
+    made = _op(client, "create_message", diagram=D_P6, source=asset1, target=asset2, order=1)["guid"]
+    _op(client, "delete_connector", conn=made)
+    review = _review(client)
+    assert review["pending"] == 0 and review["groups"] == []
+    assert _side(client, D_P6, "after")["marks"] == {"added": [], "changed": [], "removed": []}
+    view = client.get(f"{API}/diagrams/{D_P6}").json()
+    assert [(m["guid"], m["order"]) for m in view["messages"]] == [(MSG_1, 1), (MSG_2, 2), (MSG_3, 3)]
+
+
 def test_created_and_deleted_item_has_no_group(client):
     _open(client)
     made = _op(client, "create_element", package=DATA, name="Ephemeral", type="Class")["guid"]

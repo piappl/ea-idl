@@ -350,6 +350,47 @@ class NativeSequenceMessage(BaseModel):
     end_y: int = 0
 
 
+#: Vertical step between messages drawn without stored geometry (the live canvas uses the same).
+MESSAGE_STEP = 40
+#: How far inside its lifeline's centre EA starts and ends a message (the lifeline's activation half-width).
+MESSAGE_INSET = 5
+
+
+def placed_sequence_messages(
+    messages: List[NativeSequenceMessage], nodes: Dict[int, NativeDiagramNode]
+) -> List[NativeSequenceMessage]:
+    """``messages``, each with drawable geometry, in the given order.
+
+    A message without stored geometry (``PtStartY`` 0: made through EA's API or by eaedit, before EA has saved its
+    layout) has no place of its own. When the diagram has one, the messages take the stored places top to bottom in
+    their order (``SeqNo``), those past the last place each one ``MESSAGE_STEP`` below the one before, as eaedit's
+    canvas places them; an unplaced message runs between its lifelines' centres. With every message placed, the
+    stored geometry is kept as it is.
+    """
+    if all(m.start_y for m in messages):
+        return list(messages)
+    ordered = sorted(messages, key=lambda m: (m.seq_no, m.connector_id))
+    places = sorted(-m.start_y for m in ordered if m.start_y)
+    placed: Dict[int, NativeSequenceMessage] = {}
+    y = 0
+    for i, message in enumerate(ordered):
+        y = places[i] if i < len(places) else y + MESSAGE_STEP
+        if message.start_y:
+            shift = -y - message.start_y
+            placed[message.connector_id] = message.model_copy(
+                update={"start_y": message.start_y + shift, "end_y": message.end_y + shift}
+            )
+            continue
+        update = {"start_y": -y, "end_y": -y}
+        source, target = nodes.get(message.source_object_id), nodes.get(message.target_object_id)
+        if source is not None and target is not None and not (message.start_x or message.end_x):
+            sx, tx = ((n.rect_left + n.rect_right) / 2 for n in (source, target))
+            inset = MESSAGE_INSET if tx > sx else -MESSAGE_INSET if tx < sx else 0
+            update |= {"start_x": round(sx + inset), "end_x": round(tx - inset)}
+        placed[message.connector_id] = message.model_copy(update=update)
+    return [placed[m.connector_id] for m in messages]
+
+
 class NativeDiagram(BaseModel):
     """
     Complete native representation of one EA-authored diagram, ready for

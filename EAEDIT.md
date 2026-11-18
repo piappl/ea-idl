@@ -315,9 +315,10 @@ byte for byte.
   `NoteLink` from the element to the note. Linking it again returns the existing link (`already-linked`) and writes
   its missing link rows on diagrams showing both ends.
 - A sequence message is shown on one diagram: `show_message` refuses a message another diagram shows (the error names
-  it). An explicit `order` already taken on the diagram moves that message and the later ones down one, and a
-  message shown again leaves its old place first, so the diagram's numbers stay unique. Shown again without an
-  `order`, a message keeps its number. `set_message_order` numbers the messages it is given 1..k and the diagram's
+  it). Both ends must be lifelines on the diagram (not a note, text, boundary or fragment). An explicit `order`
+  (1..n+1) already taken on the diagram moves that message and the later ones down one, and a message shown again
+  leaves its old place first, so the diagram's numbers stay unique. Shown again without an `order`, a message keeps
+  its number; `delete_connector` on a message moves the later ones up one. `set_message_order` numbers the messages it is given 1..k and the diagram's
   other messages after them, in their stored order. An SVG import shows new messages first, then applies the file's
   order with one `set_message_order` when it ranks the messages differently from the stored numbers (so a file
   numbered with gaps is applied once).

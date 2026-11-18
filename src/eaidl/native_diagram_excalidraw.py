@@ -44,6 +44,7 @@ from eaidl.native_diagram_model import (
     NativeDiagramConnector,
     NativeDiagramNode,
     NativeSequenceMessage,
+    placed_sequence_messages,
 )
 
 # ---------------------------------------------------------------------------
@@ -824,6 +825,7 @@ def _sequence_message_elements(
                 loop_x,
                 y1,
                 stroke=stroke,
+                stroke_style=stroke_style,
                 group_ids=[group_id],
             )
         )
@@ -836,6 +838,7 @@ def _sequence_message_elements(
                 loop_x,
                 y1 + 30,
                 stroke=stroke,
+                stroke_style=stroke_style,
                 group_ids=[group_id],
             )
         )
@@ -848,6 +851,7 @@ def _sequence_message_elements(
                 x2,
                 y2 + 30,
                 stroke=stroke,
+                stroke_style=stroke_style,
                 end_arrowhead="arrow",
                 group_ids=[group_id],
             )
@@ -1082,11 +1086,12 @@ def render_excalidraw(diagram: NativeDiagram, style=None) -> str:
             bind_elem_map[node.object_id] = ll_hd_el
 
         # Messages
-        for msg in diagram.sequence_messages:
+        messages = placed_sequence_messages(diagram.sequence_messages, node_map)
+        for msg in messages:
             elements.extend(_sequence_message_elements(msg, style))
 
         # Activation bars
-        elements.extend(_activation_bar_elements(diagram.sequence_messages, node_map, style))
+        elements.extend(_activation_bar_elements(messages, node_map, style))
 
         # NoteLink connectors
         for conn in diagram.connectors:
@@ -1094,7 +1099,7 @@ def render_excalidraw(diagram: NativeDiagram, style=None) -> str:
                 elements.extend(_connector_elements(conn, node_map, style, bind_elem_map))
 
         # Note-to-message ref dashed lines
-        elements.extend(_note_message_ref_elements(notes, diagram.sequence_messages, style))
+        elements.extend(_note_message_ref_elements(notes, messages, style))
 
         # Notes on top
         for note in notes:

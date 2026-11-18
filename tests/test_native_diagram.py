@@ -3263,6 +3263,43 @@ class TestExcalidrawRenderer:
         }
         assert styles == {"Message1": "dashed", "Message2": "solid", "AlternativeMessage": "solid"}
 
+    def test_sequence_self_return_loop_is_dashed(self, extractor):
+        import json
+
+        diag = extractor.extract_by_id(12)
+        first = diag.sequence_messages[0]
+        loop = first.model_copy(update={"target_object_id": first.source_object_id, "end_x": first.start_x})
+        doc = json.loads(render_excalidraw(diag.model_copy(update={"sequence_messages": [loop]})))
+        segments = [el for el in doc["elements"] if f"msg-{loop.connector_id}" in el.get("groupIds", [])]
+        segments = [el for el in segments if el["type"] in ("line", "arrow")]
+        assert len(segments) == 3 and {el["strokeStyle"] for el in segments} == {"dashed"}  # Message1 is a return
+
+    def test_sequence_unplaced_message_goes_below_the_last(self, extractor):
+        """A message without stored geometry (as eaedit's create_message writes it) is drawn by its order, 40 below
+        the one before, from lifeline to lifeline: as the canvas places it."""
+        import json
+
+        diag = extractor.extract_by_id(12)
+        last = max(diag.sequence_messages, key=lambda m: m.seq_no)
+        new = last.model_copy(
+            update={"connector_id": 999, "seq_no": last.seq_no + 1, "is_return": False,
+                    "start_x": 0, "start_y": 0, "end_x": 0, "end_y": 0}
+        )  # fmt: skip
+        doc = json.loads(
+            render_excalidraw(diag.model_copy(update={"sequence_messages": [*diag.sequence_messages, new]}))
+        )
+        arrows = {
+            gid: el
+            for el in doc["elements"]
+            if el["type"] == "arrow"
+            for gid in el.get("groupIds", [])
+            if gid.startswith("msg-")
+        }
+        lowest = max(-m.start_y for m in diag.sequence_messages)
+        assert arrows["msg-999"]["y"] == lowest + 40
+        assert arrows["msg-999"]["x"] != 0 and arrows["msg-999"]["width"] > 0
+        assert arrows[f"msg-{last.connector_id}"]["y"] == -last.start_y  # stored ones stay
+
     def test_sequence_diagram_renders(self, extractor):
         """Sequence diagram (p6) should render without errors."""
         import json

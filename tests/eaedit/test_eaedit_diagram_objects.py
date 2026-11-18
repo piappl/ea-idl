@@ -304,7 +304,7 @@ def test_diagram_ops_change_no_model_rows(nafv4_path, qea_copy):
     )
     on_message = session.add_note(p6, "on a message").guid
     session.link_note(on_message, message)
-    session.show_message(p6, message, order=9, offset=-120)
+    session.show_message(p6, message, order=3, offset=-120)
     session.layout(L7, {"pattern": "suggest"})
     svg = export_svg(session, L7)
     first = re.search(r'data-ea-rect="(-?\d+),(-?\d+),(-?\d+),(-?\d+)"', svg)

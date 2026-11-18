@@ -91,10 +91,10 @@ def test_show_message_explicit_order_shifts_later_messages(nafv4_path, qea_copy)
     assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, new, MSG2, MSG3)] == [1, 2, 3, 4]
     # only messages on the diagram renumber
     assert {k: session.working.get("t_connector", k).values.get("attr_seqno") for k in others} == others
-    # an order past the end, or not taken, shifts nothing
+    # last+1, not taken, shifts nothing
     last = session.connect(ASSET1, ASSET2, type="Message", name="Last").guid
-    session.show_message(P6, last, order=9)
-    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, new, MSG2, MSG3, last)] == [1, 2, 3, 4, 9]
+    session.show_message(P6, last, order=5)
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, new, MSG2, MSG3, last)] == [1, 2, 3, 4, 5]
 
 
 def test_show_message_again_with_new_order_keeps_numbers_contiguous(nafv4_path, qea_copy):
@@ -303,3 +303,70 @@ def test_create_message_undo_removes_the_row(nafv4_path, qea_copy):
     session.undo()
     assert session.working.get("t_connector", guid) is None
     assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, MSG2, MSG3)] == [1, 2, 3]
+
+
+NOTE = "{584EF1AB-2B04-4715-A214-2EA03BA1F719}"  # a note on p6
+FRAGMENT = "{1D767722-FAF4-4264-A66D-A8AED18CC004}"  # InteractionFragment1 on p6
+
+
+def test_deleting_a_message_closes_the_numbering_gap(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    session.delete_connector(MSG1)
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG2, MSG3)] == [1, 2]
+
+
+def test_creating_then_deleting_a_message_folds_to_nothing(nafv4_path, qea_copy):
+    session = _open(qea_copy(nafv4_path))
+    made = session.run("create_message", actor="ui", join=True, diagram=P6, source=ASSET1, target=ASSET2, order=1)
+    session.run("delete_connector", actor="ui", join=True, conn=made.guid)
+    assert session.log == []
+    assert session.changes().is_empty()
+    assert [_conn(session, g).values["attr_seqno"] for g in (MSG1, MSG2, MSG3)] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("order", [0, -1, 5])
+def test_message_order_must_be_in_range(nafv4_path, qea_copy, order):
+    session = _open(qea_copy(nafv4_path))
+    with pytest.raises(InvalidOperationError, match="order must be 1..4"):
+        session.create_message(P6, ASSET1, ASSET2, order=order)
+    new = session.connect(ASSET1, ASSET2, type="Message", name="New").guid
+    with pytest.raises(InvalidOperationError, match="order must be 1..4"):
+        session.show_message(P6, new, order=order)
+    with pytest.raises(InvalidOperationError, match="order must be 1..3"):
+        session.show_message(P6, MSG1, order=order - 1 if order == 5 else order)  # shown again: 1..n
+    assert session.create_message(P6, ASSET1, ASSET2, order=4).guid  # last+1 is in range
+
+
+@pytest.mark.parametrize("end", [NOTE, FRAGMENT])
+def test_message_ends_must_be_lifelines(nafv4_path, qea_copy, end):
+    session = _open(qea_copy(nafv4_path))
+    with pytest.raises(InvalidOperationError, match="both ends of the message must be lifelines on the diagram"):
+        session.create_message(P6, ASSET1, end)
+    with pytest.raises(InvalidOperationError, match="both ends of the message must be lifelines on the diagram"):
+        session.create_message(P6, end, ASSET1)
+    other = session.connect(end, ASSET2, type="Message").guid
+    with pytest.raises(InvalidOperationError, match="both ends of the message must be lifelines on the diagram"):
+        session.show_message(P6, other)
+
+
+def _message_paths(svg):
+    """data-seq -> (x1, y1, x2, y2) of each message's arrow in a server SVG."""
+    found = {}
+    for match in re.finditer(
+        r'<g class="seq-message" data-seq="(\d+)">\s*<path d="M ([-\d.]+),([-\d.]+)[^"]* L ([-\d.]+),([-\d.]+)"', svg
+    ):
+        found[int(match.group(1))] = tuple(float(v) for v in match.groups()[1:])
+    return found
+
+
+def test_created_message_renders_below_the_last(nafv4_path, qea_copy):
+    from eaedit.diagrams.render import render_working
+
+    session = _open(qea_copy(nafv4_path))
+    before = _message_paths(render_working(session, [P6])[P6].svg)
+    session.create_message(P6, ASSET1, ASSET2)
+    after = _message_paths(render_working(session, [P6])[P6].svg)
+    assert {n: after[n] for n in before} == before  # the stored ones stay where EA put them
+    x1, y1, x2, y2 = after[4]
+    assert y1 == y2 == max(p[1] for p in before.values()) + 40
+    assert x1 != x2 and 0 not in (x1, x2)  # from lifeline to lifeline

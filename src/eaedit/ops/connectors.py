@@ -18,6 +18,7 @@ from eaedit.ops.common import (
     stereotype_names,
     write_stereotypes,
 )
+from eaedit.ops.diagrams import close_message_gap
 from eaedit.ops.elements import clear_references, connector_details
 from eaedit.resolve import guid_of
 
@@ -296,4 +297,5 @@ def delete_connector(session, conn: str) -> str:
     clear_references(session, rows)
     for table, key in rows:
         session.drop(table, key)
+    close_message_gap(session, record)
     return guid
