@@ -230,9 +230,9 @@ def _idl_section(idl_diffs: dict[str, str] | None, idl_files: bool = False) -> l
     return out
 
 
-def with_idl(report: str, idl_diffs: dict[str, str] | None) -> str:
+def with_idl(report: str, idl_diffs: dict[str, str] | None, idl_files: bool = False) -> str:
     """``report`` (as ``change_report`` made it without ``idl_diffs``) with the IDL section it would have had."""
-    section = _idl_section(idl_diffs)
+    section = _idl_section(idl_diffs, idl_files)
     if not section:
         return report
     return report.rstrip("\n") + "\n\n" + "\n".join(section).rstrip("\n") + "\n"

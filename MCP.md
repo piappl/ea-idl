@@ -191,8 +191,10 @@ Session:
 - `commit`: write the model and return the change report, paged: `commit(page=2)` shows the next page of the last
   commit's report and commits nothing.
 - `export_changes`: write a change package, leaving the model alone. The reply names the directory and gives one line
-  per changed package with counts; `preview` shows the details. Known limit: it generates its IDL diffs under the
-  server's lock, unlike `preview(idl=true)`, `idl`, `idl_diff` and `commit`, which generate off the lock.
+  per changed package with counts; `preview` shows the details. Over HTTP its IDL diffs are generated off the
+  server's lock, as for `preview(idl=true)`, `idl`, `idl_diff` and `commit`: the package is the session as it was
+  when the call came, and an edit made meanwhile is not in it. If another export takes the same name meanwhile, the
+  later one is refused unless it passes `overwrite=true`.
 - `apply_changes`: replay a change package onto the model in a new session and preview it.
 
 Diagrams:

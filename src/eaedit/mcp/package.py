@@ -15,7 +15,7 @@ from pathlib import Path
 from eaedit import changefile
 from eaedit.diagrams.svg import export_svg
 from eaedit.errors import EaeditError
-from eaedit.mcp.idl import PreparedDiffs, idl_diff
+from eaedit.mcp.idl import PreparedDiffs
 from eaedit.mcp.report import change_report, diagram_file_stems, with_idl
 from eaedit.mcp.words import agent_words
 from eaedit.mcp.workspace import CHANGES_FILE, REJECTED_FILE, REJECTED_N, WORKING_FILE, OpenResult, Workspace
@@ -63,11 +63,6 @@ def _stems(configs: list[Path]) -> list[str]:
     return stems
 
 
-def _idl_diffs(session, configs: list[Path]) -> dict[str, str]:
-    """Config stem (``_stems``) -> diff text."""
-    return {stem: idl_diff(session, path).text() for stem, path in zip(_stems(configs), configs, strict=True)}
-
-
 def _write_new(directory: Path, stem: str, text: str) -> Path:
     """Write ``text`` to a file of its own in ``directory``: ``<stem>.md``, else ``<stem>-2.md``, and so on. Each is
     created exclusively, so no other writer's file is taken between the check and the write."""
@@ -82,7 +77,57 @@ def _write_new(directory: Path, stem: str, text: str) -> Path:
             count += 1
 
 
-def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> Path:
+class Exporting:
+    """An export staged, its IDL diffs not yet generated: ``export_started`` made everything else from the session
+    (under the caller's lock) in a staging directory beside the target. ``idl_diffs`` needs neither the session nor
+    the workspace, so a caller may run it without its lock; ``finish`` (under the lock again) writes the report and
+    the diffs and puts the package in place. Call ``idl_diffs`` once, then ``finish``; ``close`` drops the export."""
+
+    def __init__(
+        self, target: Path, overwrite: bool, staging: Path, report: str, configs: list[Path], diffs: PreparedDiffs
+    ) -> None:
+        self.target, self._overwrite, self._staging, self._report = target, overwrite, staging, report
+        self._configs, self._diffs = configs, diffs
+
+    def idl_diffs(self) -> dict[str, str]:
+        """Config stem -> diff text, named by ``_stems``."""
+        return {stem: diff.text() for stem, diff in zip(_stems(self._configs), self._diffs.generate(), strict=True)}
+
+    def finish(self, idl_diffs: dict[str, str]) -> Path:
+        """Write the report with ``idl_diffs`` and the diff files, then replace the target with the package. The
+        target is checked again: another export may have taken the name since ``export_started``."""
+        staging, target = self._staging, self.target
+        try:
+            if target.exists() and not self._overwrite:
+                raise EaeditError(f"{target.name} already exists; pick another name or pass overwrite=True")
+            separate = len(idl_diffs) > 1  # one config: its diff is embedded in the report, and also idl.diff
+            report = with_idl(self._report, idl_diffs or None, idl_files=separate)
+            (staging / "report.md").write_text(report, encoding="utf-8")
+            for stem, text in idl_diffs.items():
+                name = "idl-" + stem + ".diff" if separate else "idl.diff"
+                (staging / name).write_text(text + "\n", encoding="utf-8")
+            if target.is_dir():
+                # reviewers' comments (``eaedit serve --review``) sit beside the change file: a re-export keeps them
+                for comments in target.glob(COMMENTS_GLOB):
+                    if comments.is_file():
+                        shutil.copy2(comments, staging / comments.name)
+            if target.exists():
+                shutil.rmtree(target) if target.is_dir() else target.unlink()
+            staging.rename(target)
+        except BaseException:
+            self.close()
+            raise
+        return target
+
+    def close(self) -> None:
+        """Remove the staging directory and the IDL copy (after ``finish`` there is nothing left to remove)."""
+        self._diffs.close()
+        shutil.rmtree(self._staging, ignore_errors=True)
+
+
+def export_started(workspace: Workspace, name: str, overwrite: bool = False) -> Exporting:
+    """Stage the session's change package (``Exporting``): everything but its IDL diffs, which are taken from the
+    session now and generated later. Call under the lock that guards the session."""
     session = workspace.require_session()
     out_dir = workspace.config.out_dir
     target = out_dir / _safe_name(name)
@@ -91,33 +136,32 @@ def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> 
     # Everything is computed and written beside the target first, so a failure leaves an old package intact.
     preview = session.preview(render=False)
     stems = diagram_file_stems(session, preview.changes)
-    diffs = _idl_diffs(session, workspace.config.idl_configs)
-    separate = len(diffs) > 1  # one config: its diff is embedded in the report, and also written as idl.diff
-    report = change_report(session, diagrams_dir="diagrams", idl_diffs=diffs or None, idl_files=separate)
+    configs = list(workspace.config.idl_configs)
+    report = change_report(session, diagrams_dir="diagrams")
     out_dir.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=out_dir))
     try:
         changefile.save(session, staging / CHANGES_FILE)
-        (staging / "report.md").write_text(report, encoding="utf-8")
         (staging / "check.txt").write_text(_check_text(session, preview), encoding="utf-8")
         if stems:
             (staging / "diagrams").mkdir()
             for guid, stem in stems.items():
                 (staging / "diagrams" / f"{stem}.svg").write_text(export_svg(session, guid), encoding="utf-8")
-        for stem, text in diffs.items():
-            (staging / ("idl-" + stem + ".diff" if separate else "idl.diff")).write_text(text + "\n", encoding="utf-8")
-        if target.is_dir():
-            # reviewers' comments (``eaedit serve --review``) sit beside the change file: a re-export keeps them
-            for comments in target.glob(COMMENTS_GLOB):
-                if comments.is_file():
-                    shutil.copy2(comments, staging / comments.name)
-        if target.exists():
-            shutil.rmtree(target) if target.is_dir() else target.unlink()
-        staging.rename(target)
+        diffs = PreparedDiffs(session, list(configs))
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    return target
+    return Exporting(target, overwrite, staging, report, configs, diffs)
+
+
+def export_changes(workspace: Workspace, name: str, overwrite: bool = False) -> Path:
+    exporting = export_started(workspace, name, overwrite)
+    try:
+        diffs = exporting.idl_diffs()
+    except BaseException:
+        exporting.close()
+        raise
+    return exporting.finish(diffs)
 
 
 def apply_changes(workspace: Workspace, path: Path, actor: str | None = None) -> OpenResult:
@@ -167,7 +211,7 @@ class Committed:
         self._configs, self._diffs = configs, diffs
 
     def idl_diffs(self) -> dict[str, str]:
-        """Config stem -> diff text, as ``_idl_diffs`` names them (``_stems``)."""
+        """Config stem -> diff text, named by ``_stems``."""
         return {stem: diff.text() for stem, diff in zip(_stems(self._configs), self._diffs.generate(), strict=True)}
 
     def finish(self, idl_diffs: dict[str, str] | None = None, note: str | None = None) -> str:

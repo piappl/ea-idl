@@ -339,6 +339,38 @@ def test_agent_commit_report_idl_off_the_lock(idl_app, model_copy, monkeypatch):
         assert "## IDL" in written and "Depot" in written.split("## IDL", 1)[1]
 
 
+def test_agent_export_changes_idl_off_the_lock(idl_app, model_copy, monkeypatch):
+    """export_changes takes the session's version under the lock and generates the package's IDL diff without it;
+    a UI write meanwhile goes through and is not in the package."""
+    store = _guid(model_copy, STORE)
+    with serve(idl_app) as base:
+        assert not any(e for e, _ in _agent(base, [("open_session", {"focus": [CORE]}), _rename(store, "Depot")]))
+        entered = _slow_generate(monkeypatch)
+        got: dict = {}
+        call = ("export_changes", {"name": "pkg"})
+        agent = threading.Thread(target=lambda: got.setdefault("reply", _agent(base, [call])), daemon=True)
+        agent.start()
+        try:
+            assert entered.wait(15)
+            with _ui(base) as ui:
+                start = time.monotonic()
+                r = ui.post(f"{API}/ops", json={"op": "update_element", "args": {"el": store, "name": "Shed"}})
+                assert r.status_code == 200, r.text
+                assert time.monotonic() - start < 1
+        finally:
+            agent.join(60)
+        [(err, text)] = got["reply"]
+        assert not err, text
+        target = idl_app.state.models.get("nafv4").config.out_dir / "pkg"
+        assert f"wrote {target}" in text
+        diff = (target / "idl.diff").read_text(encoding="utf-8")
+        assert "Depot" in diff and "Shed" not in diff
+        report = (target / "report.md").read_text(encoding="utf-8")
+        assert "## IDL" in report and "Shed" not in report
+        assert "Shed" not in (target / "changes.yaml").read_text(encoding="utf-8")
+        assert not [p for p in target.parent.iterdir() if p.name.startswith(".pkg-")]  # no staging left behind
+
+
 def test_mcp_gate_is_pure_asgi(mcp_app):
     """The /mcp gate is a plain ASGI middleware, outermost: /mcp never passes the http (BaseHTTPMiddleware) gate."""
     from eaedit.ui.app import McpGate

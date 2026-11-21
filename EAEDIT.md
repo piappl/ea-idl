@@ -791,9 +791,10 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
     `?token=` link) in a tab tells the browser's other tabs (a `BroadcastChannel`), which ask their role again at
     once; a tab also asks when it is shown again. A tab demoted to reviewer drops its Commit and Revert all and
     reconnects its event stream with its new role, so it no longer counts as an author.
-  - Generating IDL for an agent (`preview` with `idl=true`, `idl`, `idl_diff` and the IDL of the commit report) runs
-    off the lock on a copy of the session version, so the browser stays responsive meanwhile. Known limit:
-    `export_changes` still generates its IDL diffs under the lock.
+  - Generating IDL for an agent (`preview` with `idl=true`, `idl`, `idl_diff`, the IDL of the commit report and the
+    IDL diffs of `export_changes`) runs off the lock on a copy of the session version, so the browser stays
+    responsive meanwhile. A package holds the session as it was when `export_changes` was called; an edit made
+    while its IDL is generated is not in it.
   - stdio `eaedit-mcp` is unchanged and does not share the browser's session. See [MCP.md](./MCP.md#over-http).
 - The server listens on `127.0.0.1` only. `--host` changes that, but anyone who can reach the port and has the token
   can read and edit the model, so use it only on a network you trust. The author token also reaches `/mcp`, and

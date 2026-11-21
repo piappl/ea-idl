@@ -5,7 +5,7 @@ from eacore.backends.sql import file_hash, load_file
 from eacore.diff import diff
 from eacore.tablemap import EA_TABLEMAP
 from eaedit.errors import EaeditError
-from eaedit.mcp.package import apply_changes, commit_with_report, export_changes
+from eaedit.mcp.package import apply_changes, commit_with_report, export_changes, export_started
 from eaedit.mcp.workspace import Config, Workspace
 
 CORE = "Model::core"
@@ -45,6 +45,21 @@ def test_export_writes_package_without_touching_model(qea_copy, nafv4_path, tmp_
     with pytest.raises(EaeditError):
         export_changes(ws, "my change/1")
     export_changes(ws, "my change/1", overwrite=True)
+
+
+def test_export_name_taken_while_generating(qea_copy, nafv4_path, tmp_path):
+    """Two exports staged under one name: the one finishing second is refused (unless it overwrites) and leaves
+    no staging directory."""
+    _, ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    _edit(ws)
+    first, second = export_started(ws, "pkg"), export_started(ws, "pkg")
+    first.finish(first.idl_diffs())
+    with pytest.raises(EaeditError, match="already exists"):
+        second.finish(second.idl_diffs())
+    assert not [p.name for p in ws.config.out_dir.iterdir() if p.name.startswith(".")]
+    third = export_started(ws, "pkg", overwrite=True)
+    assert third.finish(third.idl_diffs()) == ws.config.out_dir / "pkg"
+    assert not [p.name for p in ws.config.out_dir.iterdir() if p.name.startswith(".")]
 
 
 def test_export_without_changes_and_check_text(qea_copy, nafv4_path, tmp_path):

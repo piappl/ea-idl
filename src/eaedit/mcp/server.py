@@ -871,8 +871,20 @@ def build_server(
         stays open. `overwrite=true` replaces an existing package of that name. Replies with the directory and one
         line per changed package (preview shows the details). Example: export_changes(name="add-header-size")"""
         workspace = ws(model)
-        target = package.export_changes(workspace, name, overwrite)
-        return "\n".join([f"wrote {target}", *change_summary(workspace.require_session())])
+        exporting = package.export_started(workspace, name, overwrite)  # staged here; the IDL diffs off the lock
+        summary = change_summary(workspace.require_session())
+
+        def work() -> dict[str, str]:
+            try:
+                return exporting.idl_diffs()
+            except BaseException:
+                exporting.close()
+                raise
+
+        def finish(diffs: dict[str, str]) -> str:
+            return "\n".join([f"wrote {exporting.finish(diffs)}", *summary])
+
+        return unlocked(work, finish)
 
     @tool
     def apply_changes(path: str, model: str | None = None) -> str:
