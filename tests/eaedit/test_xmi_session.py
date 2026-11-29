@@ -1093,3 +1093,17 @@ def test_create_message_is_refused_at_review_on_xmi(tmp_path):
     with pytest.raises(XmiPatchError, match="not observed in EA"):
         session.commit()
     assert path.read_bytes() == (DATA / "nafv4-model.xmi").read_bytes()
+
+
+def test_sequence_operation_binding_is_refused_on_xmi(tmp_path):
+    """Binding a message to an operation writes operation tags an XMI export's reader does not read: refused up
+    front, nothing staged."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    session = _open(path)
+    message = "{DFC8864D-8C70-4576-9254-D5FE6F86143E}"  # Message1 on p6
+    with pytest.raises(InvalidOperationError, match="not offered in an XMI export"):
+        session.set_message_operation(message, "anything")
+    with pytest.raises(InvalidOperationError, match="not bound to an operation"):
+        session.set_message_arguments(message, arguments="1")
+    assert session.log == []

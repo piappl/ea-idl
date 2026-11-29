@@ -383,6 +383,8 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
     # Verified empty by design: EA-made tag rows have no constant columns beyond the owner ref, name and value.
     ("t_objectproperties", "*"): Defaults({}, True),
     ("t_connectortag", "*"): Defaults({}, True),
+    # The ea_guid tag EA's GUI adds to an operation when a message is first bound to it: no constant columns.
+    ("t_operationtag", "*"): Defaults({}, True),
     # nafv4.qea has no attribute tags to prove the shape against.
     ("t_attributetag", "*"): Defaults({}, False),
 }

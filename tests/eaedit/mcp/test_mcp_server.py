@@ -764,3 +764,17 @@ def test_commit_reply_when_the_idl_step_fails(qea_copy, nafv4_path, tmp_path, mo
     assert "- Kept (Class)" in text
     assert "The model was committed; the report's IDL diffs could not be generated: generator broke" in text
     assert ws.session is None
+
+
+def test_sequence_operation_ops_are_offered(qea_copy, nafv4_path, tmp_path):
+    ws = _workspace(qea_copy, nafv4_path, tmp_path)
+    ((_, listing), (_, bind), (_, create)) = _run(
+        ws,
+        [
+            ("operations", {}),
+            ("operations", {"name": "set_message_operation"}),
+            ("operations", {"name": "create_message"}),
+        ],
+    )
+    assert "set_message_operation(" in listing and "set_message_arguments(" in listing
+    assert "operation_guid" in bind and "operation" in create

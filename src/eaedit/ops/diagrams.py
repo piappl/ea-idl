@@ -6,7 +6,8 @@ import re
 from collections.abc import Sequence
 from typing import Literal
 
-from eacore.embedded import duid, link_ends
+from eacore.backends import XmiBackend
+from eacore.embedded import duid, is_guid, link_ends
 from eacore.records import Record, Ref
 from eaedit.defaults import (
     DIAGRAM_PROPERTIES,
@@ -760,14 +761,20 @@ def create_message(
     name: str = "",
     order: int | None = None,
     guid: str | None = None,
+    operation: str | None = None,
 ) -> str:
     """A ``kind`` message (``sync``, ``async`` or ``reply``) from lifeline ``source`` to lifeline ``target`` (the
     same one: a self message) on Sequence diagram ``diagram``, written as EA's GUI writes it. ``order``: its number,
-    the later messages moving down one (as ``show_message``); default last."""
+    the later messages moving down one (as ``show_message``); default last. ``operation`` (a GUID, or a name among
+    the target classifier's operations and its parents'): the message is bound to it, as by
+    ``set_message_operation``, and named after it (``name`` must then be empty)."""
     if kind not in _MESSAGE_KINDS:
         raise InvalidOperationError(f"kind must be one of {', '.join(_MESSAGE_KINDS)}, not {kind!r}")
+    if operation is not None and name:
+        raise InvalidOperationError("pass name or operation, not both: a bound message is named after its operation")
     call, returns = _MESSAGE_KINDS[kind]
     start, end = (session.working.resolve(session.find(e, kinds=("element",))) for e in (source, target))
+    bound = _operation_for(session, end, operation) if operation is not None else None
     values = {
         "attr_connector_type": "Sequence",
         **_NEW_MESSAGE,
@@ -779,11 +786,213 @@ def create_message(
         "attr_pdata4": returns,
     }
     # only the columns the model has: an XMI export has no edge columns (its review then refuses the message)
+    if bound is not None:
+        values["attr_stateflags"] = _BOUND_STATEFLAGS
     columns = set(session.columns("t_connector"))
     record = new_record(session, "t_connector", {k: v for k, v in values.items() if k in columns}, "Sequence")
     session.put(record)
+    if bound is not None:
+        _bind(session, record, bound)
     # show_message checks the diagram and the ends and numbers it; a refusal rolls the row back with the operation.
     return show_message(session, diagram, guid_of(record), order=order)
+
+
+#: StateFlags of a message EA's GUI made bound to an operation (its unbound ones: ``Activation=0;``).
+_BOUND_STATEFLAGS = "Activation=0;ExtendActivationUp=0;"
+#: The connector tag binding a message to an operation, and the operation tag EA adds when first binding one.
+_OPERATION_TAG = "operation_guid"
+_OPERATION_SELF_TAG = "ea_guid"
+
+
+def refuse_in_xmi(session, what: str) -> None:
+    """``what`` cannot be written to an XMI export (its reader does not read the rows): refused before anything
+    is staged."""
+    if isinstance(session.backend, XmiBackend):
+        raise InvalidOperationError(
+            f"{what} is not offered in an XMI export: edit it in the repository (.qea) or in EA"
+        )
+
+
+def lifeline_classifier(session, element: Record) -> Record | None:
+    """The classifier a lifeline stands for: the element itself when it is a class (a class placed as a lifeline),
+    else its ``Classifier``, else (a Part) the GUID in ``PDATA1``, as the renderer reads it; None for none."""
+    if element.values.get("attr_object_type") == "Class":
+        return element
+    ref = element.values.get("attr_classifier")
+    found = session.working.resolve(ref) if isinstance(ref, Ref) and ref.table == "t_object" else None
+    pdata1 = element.values.get("attr_pdata1")
+    if found is None and element.values.get("attr_object_type") == "Part" and isinstance(pdata1, str):
+        found = session.working.get("t_object", pdata1) if pdata1.startswith("{") else None
+    return found
+
+
+def _lineage(session, classifier: Record) -> list[Record]:
+    """``classifier`` and the classes it generalizes, nearest first (each once)."""
+    parents: dict[Ref, list[Ref]] = {}
+    for c in session.working.records("t_connector"):
+        if c.values.get("attr_connector_type") == "Generalization":
+            start, end = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
+            if isinstance(start, Ref) and isinstance(end, Ref):
+                parents.setdefault(start, []).append(end)
+    order, seen, queue = [], set(), [Ref("t_object", classifier.key)]
+    while queue:
+        ref = queue.pop(0)
+        record = session.working.resolve(ref) if ref not in seen else None
+        seen.add(ref)
+        if record is None:
+            continue
+        order.append(record)
+        queue.extend(parents.get(ref, []))
+    return order
+
+
+def _operations_of(session, classifier: Record) -> list[tuple[Record, Record]]:
+    """(operation, owner) of ``classifier`` and its parents, the nearest first, each owner's by position."""
+    by_owner: dict[Ref, list[Record]] = {}
+    for op in session.working.records("t_operation"):
+        by_owner.setdefault(op.values.get("attr_object_id"), []).append(op)
+    found = []
+    for owner in _lineage(session, classifier):
+        ops = by_owner.get(Ref("t_object", owner.key), [])
+        found += [(op, owner) for op in sorted(ops, key=lambda o: (o.values.get("attr_pos") or 0, str(o.key)))]
+    return found
+
+
+def message_operations(session, message: str) -> list[tuple[str, str, str | None]]:
+    """What message ``message`` can be bound to: (GUID, ``name()``, owner's name) of each operation of its target
+    lifeline's classifier and of the classes it generalizes; empty when the target has no classifier."""
+    record = session.working.resolve(session.find(message, kinds=("connector",)))
+    end = record.values.get("attr_end_object_id")
+    target = session.working.resolve(end) if isinstance(end, Ref) else None
+    classifier = lifeline_classifier(session, target) if target is not None else None
+    if classifier is None:
+        return []
+    return [
+        (guid_of(op), f"{op.values.get('attr_name')}()", owner.values.get("attr_name"))
+        for op, owner in _operations_of(session, classifier)
+    ]
+
+
+def _operation_for(session, target: Record, operation: str) -> Record:
+    """The operation ``operation`` (GUID or name) of lifeline ``target``'s classifier or its parents."""
+    refuse_in_xmi(session, "binding a message to an operation")
+    who = target.values.get("attr_name") or guid_of(target)
+    classifier = lifeline_classifier(session, target)
+    if classifier is None:
+        raise InvalidOperationError(
+            f"the target lifeline {who!r} has no classifier: set one (set_classifier) to bind an operation"
+        )
+    offered = _operations_of(session, classifier)
+    cls = classifier.values.get("attr_name")
+    if is_guid(operation):
+        matches = [op for op, _ in offered if (guid_of(op) or "").upper() == operation.upper()]
+        if not matches:
+            raise InvalidOperationError(
+                f"{operation} is not an operation of {cls!r} (the target lifeline's classifier) or of its parents"
+            )
+    else:
+        matches = [op for op, _ in offered if op.values.get("attr_name") == operation]
+        if not matches:
+            raise InvalidOperationError(f"{cls!r} (the target lifeline's classifier) has no operation {operation!r}")
+        if len(matches) > 1:
+            guids = ", ".join(guid_of(op) for op in matches)
+            raise InvalidOperationError(f"{operation!r} names {len(matches)} operations: name one by GUID ({guids})")
+    return matches[0]
+
+
+def _bind(session, message: Record, op: Record) -> None:
+    """Bind ``message`` to ``op`` as EA's GUI does: named ``op()``, the connector tag ``operation_guid`` naming it
+    (updated when there), and the operation's own ``ea_guid`` tag when it has none."""
+    op_guid = guid_of(op)
+    current = session.working.get("t_connector", message.key) or message
+    session.put(
+        Record(
+            "t_connector", message.key, {**current.values, "attr_name": f"{op.values.get('attr_name')}()"}, current.rid
+        )
+    )
+    me = Ref("t_connector", message.key)
+    tag = next(
+        (
+            t
+            for t in session.working.records("t_connectortag")
+            if t.values.get("attr_elementid") == me and t.values.get("attr_property") == _OPERATION_TAG
+        ),
+        None,
+    )
+    if tag is None:
+        values = {"attr_elementid": me, "attr_property": _OPERATION_TAG, "attr_value": op_guid}
+        session.put(new_record(session, "t_connectortag", values))
+    elif tag.values.get("attr_value") != op_guid:
+        session.put(Record("t_connectortag", tag.key, {**tag.values, "attr_value": op_guid}, tag.rid))
+    owner = Ref("t_operation", op.key)
+    if not any(
+        t.values.get("attr_elementid") == owner and t.values.get("attr_property") == _OPERATION_SELF_TAG
+        for t in session.working.records("t_operationtag")
+    ):
+        values = {"attr_elementid": owner, "attr_property": _OPERATION_SELF_TAG, "attr_value": op_guid}
+        session.put(new_record(session, "t_operationtag", values))
+
+
+def _sequence_message(session, message: str) -> Record:
+    record = session.working.resolve(session.find(message, kinds=("connector",)))
+    if record.values.get("attr_connector_type") != "Sequence":
+        raise InvalidOperationError(f"{message!r} is not a Sequence message")
+    return record
+
+
+@operation("set_message_operation")
+def set_message_operation(session, message: str, operation: str) -> str:
+    """Bind sequence message ``message`` to ``operation`` (a GUID, or a name among its target lifeline's
+    classifier's operations and its parents'), as EA's GUI binds one: named ``operation()``, a connector tag
+    ``operation_guid``, and the operation's ``ea_guid`` tag when it has none. Binding again rebinds; unbinding is
+    not offered (not observed in EA)."""
+    record = _sequence_message(session, message)
+    end = record.values.get("attr_end_object_id")
+    target = session.working.resolve(end) if isinstance(end, Ref) else None
+    if target is None:
+        raise InvalidOperationError("the message has no target lifeline")
+    _bind(session, record, _operation_for(session, target, operation))
+    return guid_of(record)
+
+
+def _set_key(text: str | None, key: str, value: str | None, after: str | None = None) -> str | None:
+    """``text`` (``k=v;`` pairs) with ``key`` set to ``value`` in place, or appended (after ``after``'s pair when
+    given); ``value`` empty removes it. None when nothing is left."""
+    pairs = [p for p in (text or "").split(";") if p]
+    keys = [p.partition("=")[0] for p in pairs]
+    if key in keys:
+        index = keys.index(key)
+        if value:
+            pairs[index] = f"{key}={value}"
+        else:
+            del pairs[index]
+    elif value:
+        index = keys.index(after) + 1 if after in keys else len(pairs)
+        pairs.insert(index, f"{key}={value}")
+    return "".join(f"{p};" for p in pairs) or None
+
+
+@operation("set_message_arguments")
+def set_message_arguments(session, message: str, arguments: str | None = None, assign_to: str | None = None) -> str:
+    """The arguments (``StyleEx`` ``paramvalues=``) and the assign-to (``PDATA2`` ``retatt=``) of a message bound to
+    an operation, as EA's GUI writes them; None leaves one as it is, "" clears it."""
+    record = _sequence_message(session, message)
+    me = Ref("t_connector", record.key)
+    if not any(
+        t.values.get("attr_elementid") == me and t.values.get("attr_property") == _OPERATION_TAG
+        for t in session.working.records("t_connectortag")
+    ):
+        raise InvalidOperationError(
+            "the message is not bound to an operation: arguments and assign-to are offered on a bound message only"
+        )
+    refuse_in_xmi(session, "a message's arguments")
+    values = dict(record.values)
+    if arguments is not None:
+        values["attr_styleex"] = _set_key(values.get("attr_styleex"), "paramvalues", arguments)
+    if assign_to is not None:
+        values["attr_pdata2"] = _set_key(values.get("attr_pdata2"), "retatt", assign_to, after="retval")
+    session.put(Record("t_connector", record.key, values, record.rid))
+    return guid_of(record)
 
 
 @operation("set_message_order")

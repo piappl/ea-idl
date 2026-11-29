@@ -15,6 +15,8 @@ _PROBE = "EA connector probe (API-made rows)"
 _PROBE5 = "nafv4-probe5-before.qea REQ-1 (API-made row)"
 #: The lifeline EA's GUI made in a sequence probe; its row is pinned in tests/ui/test_ui_sequence.py.
 _SEQUENCE_PROBE = "EA sequence probe (GUI-made lifeline)"
+#: Rows EA's GUI made in sequence probe part 2; pinned in tests/eaedit/test_eaedit_sequence_operations.py.
+_SEQUENCE_PROBE_2 = "EA sequence probe part 2 (GUI-made rows)"
 
 #: Verified kinds whose type value nafv4.qea does not contain: name -> why they are verified anyway.
 VERIFIED_ELSEWHERE: dict[str, str] = {
@@ -57,7 +59,11 @@ DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
         "Delegate",
         "StateFlow",
     )
-} | {("t_object", "Requirement"): _PROBE5, ("t_object", "Sequence"): _SEQUENCE_PROBE}
+} | {
+    ("t_object", "Requirement"): _PROBE5,
+    ("t_object", "Sequence"): _SEQUENCE_PROBE,
+    ("t_operationtag", "*"): _SEQUENCE_PROBE_2,
+}
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.
 PROJECT_SETTINGS = {"attr_gentype"}
