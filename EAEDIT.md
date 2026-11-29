@@ -285,7 +285,8 @@ byte for byte.
 | Connectors | `show_connector`, `hide_connector` |
 | Creating on a diagram | `create_and_place(diagram, package, name=None, type=None, stereotypes=(), rect=None, at=None, label=None)` |
 | Notes | `add_note(diagram, text, rect=None, at=None)`, `set_note_text`, `link_note(note, target)` |
-| Sequence messages | `create_message(diagram, source, target, kind="sync", name="", order=None)`, `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)` |
+| Sequence messages | `create_message(diagram, source, target, kind="sync", name="", order=None, operation=None)`, `show_message(diagram, connector, order=None, offset=None)`, `set_message_order(diagram, connectors)`, `set_message_operation(message, operation)`, `set_message_arguments(message, arguments=None, assign_to=None)` |
+| Sequence lifelines and fragments | `place_lifeline(diagram, element, at=None)`, `create_instance_lifeline(diagram, classifier, package=None, name=None, at=None)`, `add_operand(fragment, guard="")`, `update_operand(fragment, operand, guard)`, `delete_operand(fragment, operand)` |
 | Layout | `layout(diagram, spec)`; `plan_layout(session, diagram, spec)` computes the same positions without staging |
 
 - `type` is a UML type (`Class`, `Sequence`, ...) or an MDG view by name. The P2, P6, L7 and P7 views, and plain
@@ -331,8 +332,42 @@ byte for byte.
   `PDATA5` offsets, `DiagramID` and `SeqNo`, no link row, and the geometry columns (`PtStartX`, ...) left 0 (a cache
   EA redraws and rewrites on save). `kind` is `sync`, `async` or `reply`. The ends are checked as for
   `show_message`; `order` (1..n+1) puts it there and moves the later messages down one, default last (n+1, counted
-  over every message the diagram numbers). Binding a message to an operation is not offered (EA offered none on an
-  unclassified lifeline).
+  over every message the diagram numbers). With `operation` the message is bound to it, as below, and gets EA's
+  `StateFlags` for a bound message (`Activation=0;ExtendActivationUp=0;`); `name` must then be empty.
+- A message is bound to an operation as EA's GUI binds one: `Name` is the operation's name and `()`, a connector tag
+  `operation_guid` holds the operation's GUID, and the operation gets a tag `ea_guid` naming itself the first time
+  any message is bound to it. `set_message_operation(message, operation)` binds (or rebinds) an existing message
+  (its `StateFlags` stay). `operation` is the operation's GUID or its name; it must belong to the classifier of the
+  message's target lifeline or to a class that classifier generalizes (an overloaded name is refused: give the GUID).
+  The target's classifier is the lifeline's `Classifier` (a Part: else the GUID in `PDATA1`), or the element itself
+  when a class is placed as a lifeline; a target without one is refused with a message saying to set one
+  (`set_classifier`, which takes a `Sequence` lifeline as EA's GUI does: `Classifier` and `Classifier_guid`).
+  `set_message_arguments(message, arguments=None, assign_to=None)` writes the arguments (`StyleEx`
+  `paramvalues=42;`) and the assign-to (`PDATA2` `retval=void;retatt=r;`) of a bound message; None leaves one, ""
+  removes it (an emptied `StyleEx` is NULL). Not offered (not observed in EA): unbinding a message, and arguments
+  on an unbound one. EA's label size cache in `PDATA5` (`LMT=CX=..`) is not written, as for any message eaedit makes.
+  A message named with its brackets (`doIt()`) is drawn with its arguments inside them (`doIt(42)`), on the canvas
+  and in the server SVG; the assign-to is not drawn.
+- A class becomes a lifeline in two ways, as EA's GUI pastes a class dropped on a sequence diagram:
+  `create_instance_lifeline(diagram, classifier, package=None, name=None, at=None)` makes an `Object` element
+  classified by it (unnamed unless `name`; in the diagram's package unless `package`; EA's defaults, `GenType`
+  Java) with a diagram object whose style is the DUID alone, and `place_lifeline(diagram, element, at=None)` shows
+  the class itself (style `NSL=0;BCol=-1;...;pitch=0;`, no `HideIcon`). Both are laid out as a new lifeline (below)
+  and go in front of the diagram's other objects (`Sequence` 1, every other one back one, as EA does). Only a class is
+  taken (EA was observed with a class only); both are sequence-diagram-only. A lifeline's head names its classifier
+  (`: Alpha` for an unnamed instance), on the canvas and in the server SVG.
+- A combined fragment's operands are a `t_xref` row `Partitions` holding `@PAR;Name=<guard>;Size=<px>;GUID=..;@ENDPAR;`
+  per operand, the bottom one first. `add_operand(fragment, guard="")` adds one at the bottom, 40 px high, with its
+  guard as typed (no brackets added), and the fragment grows 40 px on every diagram showing it; the first operand of a
+  fragment without any makes the row (with an `unverified-default` warning). `update_operand(fragment, operand,
+  guard)` changes that operand's guard only. `delete_operand(fragment, operand)` removes it and gives its height to
+  the operand above it, so the fragment keeps its height; the topmost gives its height to the one below and the only
+  one deletes the row (both unobserved: `unverified-default`). `operand` is the operand's GUID. A guard cannot hold
+  `;`. Resizing operands (EA's divider drag) is not offered: EA then re-lays out the whole diagram (the other
+  fragments, the messages' offsets and the lifelines), which one sample does not pin down.
+- None of the operations above (binding, arguments, class lifelines, operands) is offered on an XMI export: they are
+  refused before anything is staged (its reader does not read operand rows or operation tags, and its elements have
+  no classifier columns).
 - A lifeline is an element of EA type `Sequence` (`create_element` or `create_and_place` with `type="Sequence"`, or
   `Lifeline`), written as EA's GUI wrote one (its `t_object` row is EA's defaults with `GenType` `<none>`; its
   diagram object's style is the DUID alone). Placed on a sequence diagram without `rect`, a `Sequence` element is 90
@@ -837,10 +872,16 @@ uv run eaedit serve model.qea         # prints http://127.0.0.1:8765/?token=...
     40 px below the one before it, the first of all 40 px below the lifelines' heads, and the lifelines are drawn
     down to 40 px below the last message (nothing is written; EA lays them out and extends the lifelines when it
     saves). The canvas and the server SVG draw them the same way; the notice above shows only when they differ.
-  - The toolbox creates lifelines and messages (see Toolbox and Connect below). Not offered on a sequence diagram
-    yet: a message bound to an operation, a class (or any existing element) dropped from the tree as a lifeline (the
-    browser refuses it; EA's GUI left no row to copy), and editing a combined fragment's operands. eaedit's own
-    `place` still puts any element on a sequence diagram (the SVG import and agents use it). There is no room to make
+  - The toolbox creates lifelines and messages (see Toolbox and Connect below). A class dragged from the tree onto a
+    sequence diagram opens a menu: "As instance" (`create_instance_lifeline`) or "As link" (`place_lifeline`), one
+    operation each; the choices come from the view (`drops`). Any other element dropped there is refused, as is the
+    browser's own `place` of it (only a class was observed in EA). eaedit's own `place` still puts any element on a
+    sequence diagram (the SVG import and agents use it). The properties pane of a message offers its target
+    classifier's operations (Operation), and once bound its Arguments and Assign to; a lifeline (EA's Lifeline or an
+    instance) offers a Classifier from the model's classes; a combined fragment lists its Operands top to bottom
+    (edit a guard, ✕ to delete, a guard typed in the last row adds one at the bottom). The canvas draws a fragment's
+    operands as the server SVG does: dashed dividers and the guards in brackets. Not offered: resizing operands,
+    unbinding a message, arguments on an unbound message. There is no room to make
     above or left of a sequence diagram (`shift_diagram` refuses it, because the messages' positions are on the
     connectors): a shape moved past its corner is refused.
 - Attributes show a link marker: filled (●) is linked, hollow (○) is unlinked, blank is a primitive type, red is an

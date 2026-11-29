@@ -167,9 +167,14 @@ Session:
   as EA's GUI writes it; a reply is `PDATA4='1'`, as EA marks a return. `create_and_place` with `type="Sequence"`
   makes a lifeline: 90 wide, from the diagram's top margin down to the other lifelines' bottom, right of the rightmost
   lifeline or note unless `at` gives its left. The diagram's messages stay numbered 1..n when one is created, shown,
-  reordered or deleted, and when a lifeline is deleted with its messages. Not offered yet: a message bound to an
-  operation and editing a fragment's operands; an existing class shown as a lifeline is not EA-observed (`place`
-  still puts one there, and the browser refuses it). See
+  reordered or deleted, and when a lifeline is deleted with its messages. `create_message(operation=...)` and
+  `set_message_operation` (`message`, `operation`: GUID or name) bind a message to an operation of its target
+  lifeline's classifier (or a class it generalizes) as EA's GUI does; `set_message_arguments` (`message`,
+  `arguments`, `assign_to`) sets a bound message's arguments and assign-to; `set_classifier` classifies a lifeline.
+  `create_instance_lifeline` (`diagram`, `classifier`, `package`, `name`, `at`) and `place_lifeline` (`diagram`,
+  `element`, `at`) make a class a lifeline as an instance or as itself. `add_operand` (`fragment`, `guard`),
+  `update_operand` and `delete_operand` (`fragment`, `operand` GUID) edit a combined fragment's operands. Not
+  offered: unbinding, arguments on an unbound message, resizing operands, and any of these on an XMI export. See
   [EAEDIT.md](./EAEDIT.md#operations).
 - Several edits as one: `edit(op="batch", args={"ops": [{"op": ..., "args": {...}}, ...]})` runs them in order as
   one operation (one undo, one revert; if one fails, none stays) and replies `ok` with each one's result (the GUIDs
