@@ -612,9 +612,10 @@ class NativeDiagramExtractor:
             except ValueError:
                 stereotypes = []
 
-            if object_type == "Part":
+            if object_type in ("Part", "Object", "Sequence"):
+                # a Part's classifier may be named by GUID in PDATA1; an instance or lifeline uses Classifier only
                 classifier_id = getattr(t_obj, "attr_classifier", 0) or 0
-                classifier_guid = getattr(t_obj, "attr_pdata1", None)
+                classifier_guid = getattr(t_obj, "attr_pdata1", None) if object_type == "Part" else None
                 if classifier_id:
                     classifier = (
                         self.session.query(TObject.attr_name).filter(TObject.attr_object_id == classifier_id).first()

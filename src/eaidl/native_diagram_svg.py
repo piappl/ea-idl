@@ -857,8 +857,12 @@ def fragment_label(ntype: int, stereotype: Optional[str], name: Optional[str]) -
 
 def message_label(name: Optional[str], param_values: Optional[str], ea_detail_nodes: bool = True) -> str:
     """The text above a sequence message: its name with its arguments, ``name(args)`` (EA detail: always the
-    brackets)."""
+    brackets; a name ending in ``()`` takes the arguments inside its own brackets)."""
     label = name or ""
+    if label.endswith("()"):
+        # a name EA wrote with its brackets (a message bound to an operation, ``doIt()``): EA draws the arguments
+        # inside them
+        return label[:-2] + f"({param_values or ''})"
     if label and (param_values or ea_detail_nodes):
         label += f"({param_values or ''})"
     return label

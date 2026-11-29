@@ -49,16 +49,19 @@ def _compare_with_oracle(s):
         for guid in _guids(s, table, skip_twins=True):
             # The read oracle predates the edit-support members; their own scan oracle checks them. The IDL kind
             # members read only the item's own stereotypes (test_ui_catalogue). ``diagrams`` and ``path`` are checked
-            # against the placements and the tree itself (test_ui_read).
+            # against the placements and the tree itself (test_ui_read). The sequence members (operations, classifiers,
+            # operands) are checked in test_ui_sequence_operations.
             edit = {"refs", "used_by", "related", "kind_options", "idl_kind", "literal_rows", "diagrams", "path"}
+            edit |= {"operation_options", "classifier_options", "operands"}
             mine = read.details(s, guid).model_dump()
             assert {k: v for k, v in mine.items() if k not in edit} == oracle.details(s, guid).model_dump(
                 exclude=edit
             ), guid
             assert {k: mine[k] for k in ("refs", "used_by", "related")} == ui_edit_refs_oracle.edit_refs(s, guid), guid
             assert mine["literal_rows"] == ui_edit_refs_oracle.literal_rows(s, guid), guid
-    # The oracle does not follow a sequence diagram's messages, its notice, whether room can be made on it and its
-    # lifelines' and fragments' head texts and fills (test_ui_sequence checks them).
+    # The oracle does not follow a sequence diagram's messages, its notice, whether room can be made on it, its drop
+    # choices and its lifelines' and fragments' head texts, fills and operands (test_ui_sequence and
+    # test_ui_sequence_operations check them).
     for guid in _guids(s, "t_diagram"):
         newer = {}
         if read.diagram(s, guid).type == "Sequence":
@@ -66,7 +69,8 @@ def _compare_with_oracle(s):
                 "messages": True,
                 "notice": True,
                 "can_make_room": True,
-                "objects": {"__all__": {"display_name", "fill"}},
+                "drops": True,
+                "objects": {"__all__": {"display_name", "fill", "operands"}},
             }
         assert read.diagram(s, guid).model_dump(exclude=newer) == oracle.diagram(s, guid).model_dump(
             exclude=newer

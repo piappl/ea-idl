@@ -288,6 +288,25 @@
         "title": "ChangeTarget",
         "type": "object"
       },
+      "Choice": {
+        "description": "One option of a select the properties pane offers: what to send, and what to show.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "Choice",
+        "type": "object"
+      },
       "Comment": {
         "description": "A comment on a change or an item. It never goes into the model: it is kept in a file of its own.",
         "properties": {
@@ -556,6 +575,14 @@
             ],
             "title": "Change"
           },
+          "classifier_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "title": "Classifier Options",
+            "type": "array"
+          },
           "connectors": {
             "default": [],
             "items": {
@@ -679,6 +706,28 @@
               }
             ],
             "title": "Notes"
+          },
+          "operands": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Operand"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operands"
+          },
+          "operation_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "title": "Operation Options",
+            "type": "array"
           },
           "package": {
             "anyOf": [
@@ -1106,6 +1155,14 @@
             "title": "Off Diagram",
             "type": "integer"
           },
+          "operands": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Operand"
+            },
+            "title": "Operands",
+            "type": "array"
+          },
           "parent_name": {
             "anyOf": [
               {
@@ -1179,6 +1236,14 @@
             "default": true,
             "title": "Can Make Room",
             "type": "boolean"
+          },
+          "drops": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DropChoice"
+            },
+            "title": "Drops",
+            "type": "array"
           },
           "editable": {
             "title": "Editable",
@@ -1305,6 +1370,44 @@
           }
         },
         "title": "DiagramViewSettings",
+        "type": "object"
+      },
+      "DropChoice": {
+        "description": "What an element dragged from the tree onto the diagram can become: the op to run, with the dragged element's\nGUID as ``element_arg`` and the drop point as ``at`` added by the client.",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "element_arg": {
+            "title": "Element Arg",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "op",
+          "args",
+          "element_arg",
+          "types"
+        ],
+        "title": "DropChoice",
         "type": "object"
       },
       "End": {
@@ -1856,6 +1959,30 @@
           "op"
         ],
         "title": "OpRequest",
+        "type": "object"
+      },
+      "Operand": {
+        "description": "One operand of a combined fragment, as EA stores it: its GUID, guard (as typed) and height in px.",
+        "properties": {
+          "guard": {
+            "title": "Guard",
+            "type": "string"
+          },
+          "guid": {
+            "title": "Guid",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "guid",
+          "guard",
+          "size"
+        ],
+        "title": "Operand",
         "type": "object"
       },
       "PlanItemOut": {

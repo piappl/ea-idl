@@ -90,6 +90,21 @@ class KindOption(BaseModel):
     stereotype: str
 
 
+class Choice(BaseModel):
+    """One option of a select the properties pane offers: what to send, and what to show."""
+
+    value: str
+    label: str
+
+
+class Operand(BaseModel):
+    """One operand of a combined fragment, as EA stores it: its GUID, guard (as typed) and height in px."""
+
+    guid: str
+    guard: str
+    size: int
+
+
 class Details(BaseModel):
     guid: str
     kind: str
@@ -132,6 +147,15 @@ class Details(BaseModel):
     #: The element's current IDL kind stereotype, as ``stereotypes`` lists it (the ``old`` of a replace); the
     #: option for it carries this same name. (``kind`` is taken: it says what the item is.)
     idl_kind: str | None = None
+    #: A sequence message: the operations it can be bound to (``set_message_operation``), those of its target
+    #: lifeline's classifier and of the classes it generalizes; empty otherwise. The bound one is ``refs.operation``,
+    #: its arguments and assign-to ``fields.arguments`` / ``fields.assign_to``.
+    operation_options: list[Choice] = []
+    #: A lifeline element (EA type ``Sequence``, or an ``Object`` instance): the classes it can be classified by
+    #: (``set_classifier``); empty otherwise. The current one is ``refs.classifier``.
+    classifier_options: list[Choice] = []
+    #: A combined fragment: its operands top to bottom (empty when it has none); None for anything else.
+    operands: list[Operand] | None = None
 
 
 class Row(BaseModel):
@@ -199,6 +223,21 @@ class DiagramObject(BaseModel):
     #: The placed element's change mark.
     change: ChangeMark | None = None
     icon: Icon = "other"
+    #: A combined fragment's operands top to bottom, as the server renderer draws them (empty for other shapes).
+    operands: list[Operand] = []
+
+
+class DropChoice(BaseModel):
+    """What an element dragged from the tree onto the diagram can become: the op to run, with the dragged element's
+    GUID as ``element_arg`` and the drop point as ``at`` added by the client."""
+
+    label: str
+    op: str
+    args: dict[str, Any]
+    #: The argument the dragged element's GUID goes in.
+    element_arg: str
+    #: The element types (the tree's ``type``) it applies to; the client offers it only for those.
+    types: list[str]
 
 
 class DiagramEntry(BaseModel):
@@ -285,6 +324,9 @@ class DiagramView(BaseModel):
     #: defaults apply; a sequence diagram's stored message positions no longer fit its order or lifelines, so the
     #: Server SVG shows them elsewhere); None normally.
     notice: str | None = None
+    #: What a dragged element of a listed type becomes when dropped (a choice the canvas offers): on a sequence
+    #: diagram, a class as an instance or as itself. Other drops ``place`` the element.
+    drops: list[DropChoice] = []
 
 
 class SessionInfo(BaseModel):

@@ -314,6 +314,7 @@ _TAG_OWNER = {
     "t_objectproperties": "attr_object_id",
     "t_attributetag": "attr_elementid",
     "t_connectortag": "attr_elementid",
+    "t_operationtag": "attr_elementid",
 }
 _WHAT = {"t_object": "element", "t_attribute": "attribute", "t_connector": "connector", "t_package": "package",
          "t_diagram": "diagram"}  # fmt: skip

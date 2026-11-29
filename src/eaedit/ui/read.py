@@ -30,11 +30,18 @@ from eaedit.diagrams.render import (
 )
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
 from eacore.embedded import duid, parse_kv
-from eaedit.ops.diagrams import can_shift, shown_element
+from eaedit.ops.diagrams import (
+    can_shift,
+    fragment_operands,
+    lifeline_classifier,
+    message_operations,
+    shown_element,
+)
 from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
     AttributeRow,
+    Choice,
     Compartment,
     ConnectorRef,
     Details,
@@ -42,11 +49,13 @@ from eaedit.ui.schemas import (
     DiagramLine,
     DiagramObject,
     DiagramView,
+    DropChoice,
     End,
     Icon,
     ItemRef,
     KindOption,
     LiteralRow,
+    Operand,
     Row,
     SequenceMessage,
     Shape,
@@ -344,7 +353,48 @@ def details(session, guid: str, idl_layer: bool = False) -> Details:
     _add_edit_refs(session, record, result)
     if result.kind == "element":
         _add_kinds(session, result, idl_layer)
+    _add_sequence(session, record, result)
     return result
+
+
+#: Lifeline elements the properties pane offers a classifier for: EA's Lifeline (type ``Sequence``) and an instance.
+_CLASSIFIED_LIFELINES = ("Sequence", "Object")
+
+
+def _add_sequence(session, record: Record, result: Details) -> None:
+    """What the properties pane edits on a sequence diagram: a message's operation, a lifeline's classifier, a
+    fragment's operands."""
+    values = record.values
+    if record.table == "t_connector" and values.get("attr_connector_type") == "Sequence":
+        options = message_operations(session, guid_of(record))
+        first = options[0][2] if options else None
+        result.operation_options = [
+            Choice(value=guid, label=label if owner == first else f"{owner}::{label}") for guid, label, owner in options
+        ]
+        me = Ref("t_connector", record.key)
+        tag = next(
+            (
+                t
+                for t in session.working.records("t_connectortag")
+                if t.values.get("attr_elementid") == me and t.values.get("attr_property") == "operation_guid"
+            ),
+            None,
+        )
+        if tag is not None and tag.values.get("attr_value"):
+            result.refs["operation"] = tag.values["attr_value"]
+            result.fields["arguments"] = parse_kv(values.get("attr_styleex") or "").get("paramvalues", "")
+            result.fields["assign_to"] = parse_kv(values.get("attr_pdata2") or "").get("retatt", "")
+    elif record.table == "t_object" and values.get("attr_object_type") in _CLASSIFIED_LIFELINES:
+        classes = [r for r in session.working.records("t_object") if r.values.get("attr_object_type") == "Class"]
+        named = sorted((qualified_name(session.working, _ref(c)), guid_of(c)) for c in classes)
+        result.classifier_options = [Choice(value=guid, label=name) for name, guid in named if guid]
+        classifier = lifeline_classifier(session, record)
+        if classifier is not None:
+            result.refs["classifier"] = guid_of(classifier)
+    elif record.table == "t_object" and values.get("attr_object_type") == "InteractionFragment":
+        result.operands = [
+            Operand(guid=g, guard=guard, size=size) for g, guard, size in fragment_operands(session, guid_of(record))
+        ]
 
 
 def kind_stereotype(session, name: str, fallback: str | None = None) -> str:
@@ -864,6 +914,11 @@ def _diagram_object(
         display_name=shown,
         change=marks_for(session).get(guid_of(element)),
         icon=icon_of(session, element),
+        operands=[
+            Operand(guid=g, guard=guard, size=size) for g, guard, size in fragment_operands(session, guid_of(element))
+        ]
+        if shape == "fragment"
+        else [],
         **base,
     )
 
@@ -894,14 +949,15 @@ def _mid_labels(
 
 
 def _classifier_name(session, element: Record) -> str | None:
-    """A Part's classifier, as the renderer names it in its lifeline head (``Classifier``, else the GUID in
-    ``PDATA1``); None for other kinds."""
-    if element.values.get("attr_object_type") != "Part":
+    """A Part's, instance's or lifeline's classifier, as the renderer names it in its lifeline head
+    (``Classifier``, else for a Part the GUID in ``PDATA1``); None for other kinds."""
+    kind = element.values.get("attr_object_type")
+    if kind not in ("Part", "Object", "Sequence"):
         return None
     ref = element.values.get("attr_classifier")
     classifier = session.working.resolve(ref) if isinstance(ref, Ref) else None
     pdata1 = element.values.get("attr_pdata1")
-    if classifier is None and isinstance(pdata1, str) and pdata1.startswith("{"):
+    if classifier is None and kind == "Part" and isinstance(pdata1, str) and pdata1.startswith("{"):
         classifier = session.working.get("t_object", pdata1)
     return classifier.values.get("attr_name") if classifier is not None else None
 
@@ -1110,7 +1166,20 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         notice=notice,
         editable=_editable(record),
         can_make_room=can_shift(record),
+        drops=_drops(record) if kind == "Sequence" and _editable(record) else [],
     )
+
+
+def _drops(record: Record) -> list[DropChoice]:
+    """A sequence diagram's drop choices: a class as an instance of it, or as itself (EA's paste as instance / as
+    link)."""
+    args = {"diagram": guid_of(record)}
+    return [
+        DropChoice(
+            label="As instance", op="create_instance_lifeline", args=args, element_arg="classifier", types=["Class"]
+        ),
+        DropChoice(label="As link", op="place_lifeline", args=args, element_arg="element", types=["Class"]),
+    ]
 
 
 def sorted_rows(index, record: Record) -> list[Record]:

@@ -32,6 +32,9 @@ const details = (extra: Partial<Details>): Details => ({
   idl_kind: null,
   diagrams: [],
   path: [],
+  operation_options: [],
+  classifier_options: [],
+  operands: null,
   ...extra,
 });
 

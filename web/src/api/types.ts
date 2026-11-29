@@ -622,6 +622,16 @@ export interface components {
             session_id: string;
         };
         /**
+         * Choice
+         * @description One option of a select the properties pane offers: what to send, and what to show.
+         */
+        Choice: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /**
          * Comment
          * @description A comment on a change or an item. It never goes into the model: it is kept in a file of its own.
          */
@@ -712,6 +722,11 @@ export interface components {
             /** Change */
             change?: ("new" | "modified") | null;
             /**
+             * Classifier Options
+             * @default []
+             */
+            classifier_options: components["schemas"]["Choice"][];
+            /**
              * Connectors
              * @default []
              */
@@ -758,6 +773,13 @@ export interface components {
             name: string | null;
             /** Notes */
             notes: string | null;
+            /** Operands */
+            operands?: components["schemas"]["Operand"][] | null;
+            /**
+             * Operation Options
+             * @default []
+             */
+            operation_options: components["schemas"]["Choice"][];
             /** Package */
             package: string | null;
             /**
@@ -896,6 +918,11 @@ export interface components {
              * @default 0
              */
             off_diagram: number;
+            /**
+             * Operands
+             * @default []
+             */
+            operands: components["schemas"]["Operand"][];
             /** Parent Name */
             parent_name?: string | null;
             /** Rect */
@@ -923,6 +950,11 @@ export interface components {
              * @default true
              */
             can_make_room: boolean;
+            /**
+             * Drops
+             * @default []
+             */
+            drops: components["schemas"]["DropChoice"][];
             /** Editable */
             editable: boolean;
             /** Guid */
@@ -969,6 +1001,25 @@ export interface components {
              * @default []
              */
             separate: string[];
+        };
+        /**
+         * DropChoice
+         * @description What an element dragged from the tree onto the diagram can become: the op to run, with the dragged element's
+         *     GUID as ``element_arg`` and the drop point as ``at`` added by the client.
+         */
+        DropChoice: {
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Element Arg */
+            element_arg: string;
+            /** Label */
+            label: string;
+            /** Op */
+            op: string;
+            /** Types */
+            types: string[];
         };
         /**
          * End
@@ -1182,6 +1233,18 @@ export interface components {
             };
             /** Op */
             op: string;
+        };
+        /**
+         * Operand
+         * @description One operand of a combined fragment, as EA stores it: its GUID, guard (as typed) and height in px.
+         */
+        Operand: {
+            /** Guard */
+            guard: string;
+            /** Guid */
+            guid: string;
+            /** Size */
+            size: number;
         };
         /**
          * PlanItemOut

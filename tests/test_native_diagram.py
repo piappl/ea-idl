@@ -3727,3 +3727,14 @@ class TestRendererGaps:
         _, svg = _render_copy(db, "p2", ea_detail_nodes=True)
         # EA wraps the label inside the narrow Part box
         assert f"Asset1 / {class_name}" in " ".join(_texts(svg))
+
+
+def test_message_label_with_bracketed_name():
+    """A message EA named with its brackets (bound to an operation, ``doIt()``) shows its arguments inside them."""
+    from eaidl.native_diagram_svg import message_label
+
+    assert message_label("doIt()", "42") == "doIt(42)"
+    assert message_label("doIt()", None) == "doIt()"
+    assert message_label("doIt()", None, ea_detail_nodes=False) == "doIt()"
+    assert message_label("Message1", "Argument1") == "Message1(Argument1)"
+    assert message_label("call", None) == "call()"
