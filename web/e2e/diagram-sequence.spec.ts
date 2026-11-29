@@ -391,24 +391,94 @@ test("a released message stays where it was dropped while the server answers; th
   await expect(page.locator(".dg-notice")).toContainText("Server SVG");
 });
 
-test("an element dropped from the tree onto a sequence diagram is refused", async ({
-  page,
-  request,
-}) => {
-  await openP6(page);
+/** Drag the class Store from the tree onto empty canvas at the top right of p6 (the toolbox is at the top left). */
+async function dropStore(page: Page) {
   await expand(page, "core");
   await expand(page, "data");
   const store = page
     .getByRole("treeitem")
     .filter({ has: page.locator(".label", { hasText: /^Store$/ }) })
     .first();
-  // onto empty canvas at the top right (the toolbox is at the top left)
   const pane = page.locator(".dg-canvas .react-flow__pane");
   const box = await pane.boundingBox();
   if (!box) throw new Error("pane not visible");
   await store.dragTo(pane, { targetPosition: { x: box.width - 40, y: 30 } });
-  await expect(page.locator(".bar.bottom .notice")).toContainText(
-    "placing elements on a sequence diagram waits for EA's ground truth (use the Lifeline tool",
+}
+
+test("a class dropped onto a sequence diagram becomes an instance or itself as a lifeline; undo", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  await dropStore(page);
+  const menu = page.getByRole("menu", { name: "Drop as" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["As instance", "As link", "Cancel"]);
+  await menu.getByRole("menuitem", { name: "As instance" }).click();
+  await expect(page.locator(".dg-lifeline")).toHaveCount(3);
+  expect(await changes(request)).toEqual(["create_instance_lifeline"]);
+  // the instance of Store is named after its classifier, 90 wide from the top margin
+  await expect(page.locator(".dg-lifeline", { hasText: ": Store" })).toBeVisible();
+  const added = (await view(request)).objects.find(
+    (o) => ![ASSET1, ASSET2, FRAGMENT].includes(o.element),
   );
+  expect(added && [added.rect[1], added.rect[2] - added.rect[0]]).toEqual([50, 90]);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".dg-lifeline")).toHaveCount(2);
   expect(await changes(request)).toEqual([]);
+  // as itself
+  await dropStore(page);
+  await menu.getByRole("menuitem", { name: "As link" }).click();
+  await expect(page.locator(".dg-lifeline .dg-name", { hasText: /^Store$/ })).toBeVisible();
+  expect(await changes(request)).toEqual(["place_lifeline"]);
+  // Cancel runs nothing
+  await page.keyboard.press("Control+z");
+  await dropStore(page);
+  await menu.getByRole("menuitem", { name: "Cancel" }).click();
+  await expect(menu).toHaveCount(0);
+  expect(await changes(request)).toEqual([]);
+});
+
+test("a fragment's operands are added, renamed and deleted from its properties", async ({
+  page,
+  request,
+}) => {
+  await openP6(page);
+  await page.locator(".dg-fragment-tab").click();
+  const props = page.locator(".props");
+  await expect(props.getByText("Operands")).toBeVisible();
+  await props.getByLabel("New operand guard").fill("x > 2");
+  await props.getByLabel("New operand guard").press("Enter");
+  await expect(page.locator(".dg-operand-guard")).toHaveText(["[x > 2]"]);
+  await props.getByLabel("New operand guard").fill("else");
+  await props.getByLabel("New operand guard").press("Enter");
+  // the second one goes at the bottom, below a dashed divider
+  await expect(page.locator(".dg-operand-guard")).toHaveText(["[x > 2]", "[else]"]);
+  await expect(page.locator(".dg-operand-divider")).toHaveCount(1);
+  await props.getByLabel("Guard of operand 1").fill("ready");
+  await props.getByLabel("Guard of operand 1").press("Enter");
+  await expect(page.locator(".dg-operand-guard")).toHaveText(["[ready]", "[else]"]);
+  await props.getByLabel("Delete operand 2").click();
+  await expect(page.locator(".dg-operand-guard")).toHaveText(["[ready]"]);
+  expect(await changes(request)).toEqual([
+    "add_operand",
+    "add_operand",
+    "update_operand",
+    "delete_operand",
+  ]);
+});
+
+test("a lifeline is given a classifier from its properties", async ({ page, request }) => {
+  await openP6(page);
+  await dropStore(page);
+  await page
+    .getByRole("menu", { name: "Drop as" })
+    .getByRole("menuitem", { name: "As instance" })
+    .click();
+  await expect(page.locator(".dg-lifeline", { hasText: ": Store" })).toBeVisible();
+  // the new instance is selected: its Classifier is Store; clearing it leaves an unnamed instance
+  const classifier = page.locator(".props").getByLabel("Classifier");
+  await expect(classifier.locator("option:checked")).toHaveText(/Store$/);
+  await classifier.selectOption({ label: "— (none)" });
+  await expect.poll(() => changes(request)).toEqual(["create_instance_lifeline", "set_classifier"]);
+  await expect(page.locator(".dg-lifeline", { hasText: ": Store" })).toHaveCount(0);
 });

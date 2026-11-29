@@ -5,6 +5,7 @@ import {
   Field,
   FieldError,
   NotesBox,
+  SelectField,
   StereotypeChips,
   sameCard,
   Tags,
@@ -97,6 +98,60 @@ export function ConnectorEnd({ d, end }: { d: Details; end: "source" | "target" 
   );
 }
 
+/**
+ * A sequence message's operation (eaedit `set_message_operation`): those of its target lifeline's classifier, from
+ * the server; once bound, its arguments and assign-to (`set_message_arguments`). Unbinding is not offered.
+ */
+export function MessageOperation({ d, run }: { d: Details; run: Run }) {
+  const bound = d.refs.operation ?? "";
+  const options = d.operation_options ?? [];
+  if (!bound && options.length === 0)
+    return (
+      <Field label="Operation">
+        <span className="muted">the target lifeline has no classifier with operations</span>
+      </Field>
+    );
+  const choices = [
+    ...(bound ? [] : [{ value: "", label: "— (not bound)" }]),
+    ...options.map((o) => ({ value: o.value, label: o.label })),
+  ];
+  const args = (field: "arguments" | "assign_to") => (value: string) =>
+    run("set_message_arguments", { message: d.guid, [field]: value });
+  return (
+    <>
+      <Field label="Operation">
+        <SelectField
+          label="Operation"
+          value={bound}
+          options={choices}
+          save={async (next) => {
+            if (next && next !== bound)
+              await run("set_message_operation", { message: d.guid, operation: next });
+          }}
+        />
+      </Field>
+      {bound && (
+        <>
+          <Field label="Arguments">
+            <TextField
+              label="Arguments"
+              value={text(d.fields.arguments)}
+              save={args("arguments")}
+            />
+          </Field>
+          <Field label="Assign to">
+            <TextField
+              label="Assign to"
+              value={text(d.fields.assign_to)}
+              save={args("assign_to")}
+            />
+          </Field>
+        </>
+      )}
+    </>
+  );
+}
+
 export function Connector({ d, sel }: { d: Details; sel: Selection }) {
   const run = useOp(focusOf(d));
   const f = d.fields;
@@ -124,6 +179,7 @@ export function Connector({ d, sel }: { d: Details; sel: Selection }) {
         <ConnectorEnd d={d} end="target" />
       </Field>
       <ShownOn d={d} />
+      {d.type === "Sequence" && <MessageOperation d={d} run={run} />}
       <Field label="Target role">
         <TextField label="Target role" value={text(f.target_role)} save={update("target_role")} />
       </Field>

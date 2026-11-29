@@ -704,6 +704,17 @@ body {
   stroke: var(--dg-node-line);
 }
 
+/* a combined fragment's operands, as the renderer draws them: dashed dividers, guards in brackets at 10 px */
+.dg-operand-divider {
+  stroke: var(--dg-node-line);
+  stroke-dasharray: 3 3;
+}
+
+.dg-operand-guard {
+  font-size: 10px;
+  fill: currentColor;
+}
+
 .dg-fragment-tab {
   position: absolute;
   top: 0;

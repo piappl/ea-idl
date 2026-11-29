@@ -5,6 +5,8 @@ type XY = { x: number; y: number };
 
 /** What a drag from the model tree carries: the element's GUID. */
 export const ELEMENT_DRAG = "application/x-eaedit-element";
+/** ... and its EA type (the tree's `type`), for the drop choices the diagram offers for it. */
+export const ELEMENT_TYPE_DRAG = "application/x-eaedit-element-type";
 
 /**
  * The toolbox tool in use: none, picked (waiting for a click on the canvas; a connector tool: on its source), or a

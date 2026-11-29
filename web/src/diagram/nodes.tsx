@@ -17,7 +17,7 @@ import {
   stereotypeLabel,
 } from "./labels";
 import { plainNote } from "./note";
-import { LIFELINE_HEAD } from "./sequence";
+import { drawOperands, LIFELINE_HEAD } from "./sequence";
 
 export type { DiagramObject };
 
@@ -439,6 +439,18 @@ export function FragmentNode({ id, data, selected }: NodeProps<ObjectNode>) {
       <svg className="dg-fragment-frame" aria-hidden="true">
         <rect className="dg-fragment-hit" x="0" y="0" width="100%" height="100%" />
         <rect className="dg-fragment-edge" x="0.5" y="0.5" width="100%" height="100%" />
+        {drawOperands(obj.operands ?? []).map((o) => (
+          <g key={o.guid} className="dg-operand">
+            {o.divider && (
+              <line className="dg-operand-divider" x1="0" x2="100%" y1={o.top} y2={o.top} />
+            )}
+            {o.label && (
+              <text className="dg-operand-guard" x="5" y={o.textY}>
+                {o.label}
+              </text>
+            )}
+          </g>
+        ))}
       </svg>
       <div className="dg-fragment-tab">
         <RenameableName id={id} obj={obj} className="dg-name dg-fragment-name" />

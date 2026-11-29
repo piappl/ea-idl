@@ -1,4 +1,4 @@
-import type { DiagramView } from "../api/client";
+import type { DiagramView, DropChoice, Operand } from "../api/client";
 import type { Rect } from "./edit";
 
 export type SequenceMessage = DiagramView["messages"][number];
@@ -82,4 +82,39 @@ export function droppedOrder(
     ...others.slice(at).map((m) => m.guid),
   ];
   return next.every((g, i) => g === ordered[i].guid) ? null : next;
+}
+
+/** The drop choices the diagram offers for an element of EA type `type` dragged from the tree (none: a plain place). */
+export function dropChoices(drops: readonly DropChoice[], type: string): DropChoice[] {
+  return type ? drops.filter((d) => d.types.includes(type)) : [];
+}
+
+/** The op a drop choice runs for the dragged element `element` dropped at `at`. */
+export function dropOp(choice: DropChoice, element: string, at: [number, number]) {
+  return { op: choice.op, args: { ...choice.args, [choice.element_arg]: element, at } };
+}
+
+/** An operand as the server renderer draws it in its fragment: a dashed divider at `top` (none for the first) and
+ * its guard in brackets, 33 px down for the first (below the tab), else 15 px below its divider. */
+export type DrawnOperand = {
+  guid: string;
+  top: number;
+  divider: boolean;
+  textY: number;
+  label: string | null;
+};
+
+export function drawOperands(operands: readonly Operand[]): DrawnOperand[] {
+  let top = 0;
+  return operands.map((o, i) => {
+    const drawn = {
+      guid: o.guid,
+      top,
+      divider: i > 0,
+      textY: i === 0 ? 33 : top + 15,
+      label: o.guard && o.guard !== "<anonymous>" ? `[${o.guard}]` : null,
+    };
+    top += o.size;
+    return drawn;
+  });
 }

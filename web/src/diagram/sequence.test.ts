@@ -1,6 +1,14 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Rect } from "./edit";
-import { drawMessages, droppedOrder, messagePath, type SequenceMessage } from "./sequence";
+import {
+  drawMessages,
+  drawOperands,
+  dropChoices,
+  dropOp,
+  droppedOrder,
+  messagePath,
+  type SequenceMessage,
+} from "./sequence";
 
 const msg = (guid: string, order: number, y: number, source = "A", target = "B") =>
   ({
@@ -55,4 +63,46 @@ test("a self message is a small loop to the right", () => {
     "M 136,100 L 176,100 L 176,115 L 136,115",
   );
   expect(messagePath({ x1: 136, x2: 398, y: 100, self: false })).toBe("M 136,100 L 398,100");
+});
+
+describe("drop choices and operands", () => {
+  const drops = [
+    {
+      label: "As instance",
+      op: "create_instance_lifeline",
+      args: { diagram: "{D}" },
+      element_arg: "classifier",
+      types: ["Class"],
+    },
+    {
+      label: "As link",
+      op: "place_lifeline",
+      args: { diagram: "{D}" },
+      element_arg: "element",
+      types: ["Class"],
+    },
+  ];
+  test("offers the server's choices for the dragged element's type only", () => {
+    expect(dropChoices(drops, "Class").map((d) => d.label)).toEqual(["As instance", "As link"]);
+    expect(dropChoices(drops, "Part")).toEqual([]);
+    expect(dropChoices(drops, "")).toEqual([]);
+  });
+  test("puts the dragged element and the drop point in the op", () => {
+    expect(dropOp(drops[0], "{C}", [10, 20])).toEqual({
+      op: "create_instance_lifeline",
+      args: { diagram: "{D}", classifier: "{C}", at: [10, 20] },
+    });
+  });
+  test("lays operands out as the renderer does", () => {
+    const drawn = drawOperands([
+      { guid: "a", guard: "x > 0", size: 75 },
+      { guid: "b", guard: "", size: 70 },
+      { guid: "c", guard: "else", size: 40 },
+    ]);
+    expect(drawn.map((o) => [o.top, o.divider, o.textY, o.label])).toEqual([
+      [0, false, 33, "[x > 0]"],
+      [75, true, 90, null],
+      [145, true, 160, "[else]"],
+    ]);
+  });
 });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Details } from "../../api/client";
 import { deleteChoices } from "./Attribute";
 import { untouched } from "./AttributeGrid";
-import { ConnectorEnd } from "./Connector";
+import { ConnectorEnd, MessageOperation } from "./Connector";
 import { kindChange } from "./Element";
 import { Connectors, ShownOn } from "./shared";
 
@@ -190,5 +190,37 @@ describe("shown on", () => {
     expect(on.replace(/<[^>]+>/g, "")).toContain("identifier, message");
     expect(on.match(/<button/g)).toHaveLength(2);
     expect(renderToStaticMarkup(<ShownOn d={details({})} />)).toContain("on no diagram");
+  });
+});
+
+describe("message operation", () => {
+  const run = async () => ({});
+  it("offers the server's operations, with an unbound choice while unbound", () => {
+    const d = details({
+      kind: "connector",
+      type: "Sequence",
+      operation_options: [{ value: "{OP}", label: "compute()" }],
+    });
+    const html = renderToStaticMarkup(<MessageOperation d={d} run={run} />);
+    expect(html).toContain("— (not bound)");
+    expect(html).toContain("compute()");
+    expect(html).not.toContain("Arguments");
+  });
+  it("shows arguments and assign-to once bound", () => {
+    const d = details({
+      kind: "connector",
+      type: "Sequence",
+      refs: { operation: "{OP}" },
+      fields: { arguments: "42", assign_to: "r" },
+      operation_options: [{ value: "{OP}", label: "compute()" }],
+    });
+    const html = renderToStaticMarkup(<MessageOperation d={d} run={run} />);
+    expect(html).not.toContain("not bound");
+    expect(html).toContain("Arguments");
+    expect(html).toContain('value="42"');
+  });
+  it("says why there is nothing to bind", () => {
+    const d = details({ kind: "connector", type: "Sequence" });
+    expect(renderToStaticMarkup(<MessageOperation d={d} run={run} />)).toContain("no classifier");
   });
 });

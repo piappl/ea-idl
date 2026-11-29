@@ -15,6 +15,7 @@ import {
 } from "react";
 import {
   type DiagramView,
+  type DropChoice,
   diagramSvgPath,
   errorMessage,
   getDiagram,
@@ -30,6 +31,7 @@ import {
   clickWithTool,
   createOp,
   ELEMENT_DRAG,
+  ELEMENT_TYPE_DRAG,
   type Hit,
   handleOp,
   IDLE,
@@ -63,7 +65,7 @@ import {
 } from "./edit";
 import { type MessageEdit, SequenceMessages } from "./messages";
 import { type CanvasEdit, CanvasEditContext, nodeType, nodeTypes, type ObjectNode } from "./nodes";
-import { drawMessages, droppedOrder } from "./sequence";
+import { drawMessages, dropChoices, dropOp, droppedOrder } from "./sequence";
 import { Hint, Toolbox } from "./Toolbox";
 import { useViewSettings } from "./viewSettings";
 
@@ -209,6 +211,15 @@ type Menu = {
   hide: boolean;
 };
 
+/** An element dropped from the tree that the diagram offers choices for: where, what, and the choices. */
+type DropMenu = {
+  x: number;
+  y: number;
+  element: string;
+  at: [number, number];
+  choices: DropChoice[];
+};
+
 /** A sequence message being dragged up or down: where it was pressed and where the pointer is (diagram y). */
 type MessageDrag = { guid: string; from: number; y: number; at: number };
 
@@ -251,6 +262,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
   const [placed, setPlaced] = useState<Record<string, XY>>({});
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [dropMenu, setDropMenu] = useState<DropMenu | null>(null);
   const [confirming, setConfirming] = useState<(PlannedOp & { message: string }) | null>(null);
 
   const moved = useMemo(
@@ -455,6 +467,15 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       return;
     }
     const at = placeAt(toDiagram(e.clientX, e.clientY));
+    // a class on a sequence diagram: as an instance or as itself (the server says which drops offer a choice)
+    const choices = dropChoices(view.drops ?? [], e.dataTransfer.getData(ELEMENT_TYPE_DRAG));
+    const box = wrap.current?.getBoundingClientRect();
+    if (choices.length > 0 && box) {
+      const x = Math.max(0, Math.min(e.clientX - box.left, box.width - MENU_W));
+      const y = Math.max(0, Math.min(e.clientY - box.top, box.height - MENU_H));
+      setDropMenu({ x, y, element: guid, at, choices });
+      return;
+    }
     void (async () => {
       const { op, shift } = withRoom(
         view.guid,
@@ -466,6 +487,20 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
       followShift(shift);
       select({ guid, kind: "element", diagram: view.guid });
     })();
+  };
+
+  /** A drop choice picked: its one op, then the new lifeline's element selected. */
+  const dropAs = async (d: DropMenu, choice: DropChoice) => {
+    setDropMenu(null);
+    const made = await runOne(dropOp(choice, d.element, d.at));
+    if (!made) return;
+    await refresh();
+    // as an instance: a new element (its GUID); as itself: the dropped element (the op answers the placement)
+    select({
+      guid: choice.element_arg === "element" ? d.element : made,
+      kind: "element",
+      diagram: view.guid,
+    });
   };
 
   // Esc while dragging puts the shape back; the rest of that drag (and its release) does nothing
@@ -762,6 +797,7 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           if (!typing(e.target) && !(e.target as HTMLElement).closest(".dg-menu, .confirm")) {
             wrap.current?.focus({ preventScroll: true });
             setMenu(null);
+            setDropMenu(null);
           }
         }}
         onDragOver={(e) => {
@@ -890,6 +926,28 @@ function Canvas({ view, model }: { view: DiagramView; model: string }) {
           <svg className="dg-link-line" aria-hidden="true">
             <line x1={link.x0} y1={link.y0} x2={link.x} y2={link.y} />
           </svg>
+        )}
+        {dropMenu && (
+          <div
+            className="dg-menu dg-drop-menu"
+            role="menu"
+            aria-label="Drop as"
+            style={{ left: dropMenu.x, top: dropMenu.y }}
+          >
+            {dropMenu.choices.map((c) => (
+              <button
+                key={c.op}
+                type="button"
+                role="menuitem"
+                onClick={() => void dropAs(dropMenu, c)}
+              >
+                {c.label}
+              </button>
+            ))}
+            <button type="button" role="menuitem" onClick={() => setDropMenu(null)}>
+              Cancel
+            </button>
+          </div>
         )}
         {menu && (
           <div className="dg-menu" role="menu" style={{ left: menu.x, top: menu.y }}>

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, getDiagram, getItem, getTree, type TreeNode } from "../api/client";
-import { ELEMENT_DRAG } from "../diagram/connect";
+import { ELEMENT_DRAG, ELEMENT_TYPE_DRAG } from "../diagram/connect";
 import { useUi } from "../state";
 import { KindIcon } from "./KindIcon";
 import { LinkMarker } from "./LinkMarker";
@@ -92,6 +92,7 @@ function Row({
         onDragStart={(e) => {
           if (!author || node.kind !== "element") return;
           e.dataTransfer.setData(ELEMENT_DRAG, node.guid);
+          e.dataTransfer.setData(ELEMENT_TYPE_DRAG, node.type ?? "");
           e.dataTransfer.setData("text/plain", node.name ?? node.guid);
           e.dataTransfer.effectAllowed = "copy";
         }}

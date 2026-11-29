@@ -11,6 +11,7 @@ import {
   Tags,
   TextField,
   useAction,
+  useAuthor,
   useOp,
 } from "../fields";
 import { KindIcon } from "../KindIcon";
@@ -107,6 +108,91 @@ function ShowOnDiagram({ view, element }: { view: DiagramView; element: string }
   );
 }
 
+/** A lifeline's classifier (eaedit `set_classifier`): the classes the server offers, or none. */
+function ClassifierSelect({
+  d,
+  run,
+}: {
+  d: Details;
+  run: (op: string, a: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const current = d.refs.classifier ?? "";
+  const options = [
+    { value: "", label: "— (none)" },
+    ...(d.classifier_options ?? []).map((o) => ({ value: o.value, label: o.label })),
+  ];
+  return (
+    <SelectField
+      label="Classifier"
+      value={current}
+      options={options}
+      save={async (next) => {
+        if (next !== current)
+          await run("set_classifier", { target: d.guid, classifier: next || null });
+      }}
+    />
+  );
+}
+
+/**
+ * A combined fragment's operands top to bottom: each guard editable (`update_operand`) and deletable
+ * (`delete_operand`: its height goes to the one above); a guard typed in the last row adds an operand at the bottom
+ * (`add_operand`, 40 px, the fragment grows). Dragging the dividers is not offered.
+ */
+function Operands({
+  d,
+  run,
+}: {
+  d: Details;
+  run: (op: string, a: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const author = useAuthor();
+  const action = useAction();
+  const operands = d.operands ?? [];
+  return (
+    <>
+      <Section title="Operands" />
+      <div className="operands">
+        {operands.length === 0 && <span className="muted">none</span>}
+        {operands.map((o, i) => (
+          <div key={o.guid} className="operand">
+            <TextField
+              label={`Guard of operand ${i + 1}`}
+              value={o.guard}
+              placeholder="(no guard)"
+              save={(guard) => run("update_operand", { fragment: d.guid, operand: o.guid, guard })}
+            />
+            {author && (
+              <button
+                type="button"
+                className="link"
+                aria-label={`Delete operand ${i + 1}`}
+                onClick={() =>
+                  void action.run(() =>
+                    run("delete_operand", { fragment: d.guid, operand: o.guid }),
+                  )
+                }
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        ))}
+        {author && (
+          <TextField
+            key={operands.length}
+            label="New operand guard"
+            value=""
+            placeholder="+ guard of a new operand, Enter"
+            save={(guard) => run("add_operand", { fragment: d.guid, guard })}
+          />
+        )}
+        <FieldError error={action.error} />
+      </div>
+    </>
+  );
+}
+
 export function Element({ d }: { d: Details }) {
   const run = useOp(focusOf(d));
   const idl = d.kind_options.length > 0;
@@ -136,6 +222,12 @@ export function Element({ d }: { d: Details }) {
         </ItemLink>
       </Field>
       <ShownOn d={d} />
+      {(d.classifier_options ?? []).length > 0 && (
+        <Field label="Classifier">
+          <ClassifierSelect d={d} run={run} />
+        </Field>
+      )}
+      {d.operands != null && <Operands d={d} run={run} />}
       <Field label="Alias">
         <TextField label="Alias" value={text(d.fields.alias)} save={update("alias")} />
       </Field>
