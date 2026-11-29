@@ -151,6 +151,9 @@ class Details(BaseModel):
     #: lifeline's classifier and of the classes it generalizes; empty otherwise. The bound one is ``refs.operation``,
     #: its arguments and assign-to ``fields.arguments`` / ``fields.assign_to``.
     operation_options: list[Choice] = []
+    #: A sequence message (not on an XMI export, which offers no binding): ``unbound``, ``bound``, or ``missing``
+    #: (bound to an operation that is gone or no longer its target's classifier's: rebind it; its arguments wait).
+    operation_state: Literal["unbound", "bound", "missing"] | None = None
     #: A lifeline element (EA type ``Sequence``, or an ``Object`` instance): the classes it can be classified by
     #: (``set_classifier``); empty otherwise. The current one is ``refs.classifier``.
     classifier_options: list[Choice] = []

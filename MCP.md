@@ -174,7 +174,9 @@ Session:
   `create_instance_lifeline` (`diagram`, `classifier`, `package`, `name`, `at`) and `place_lifeline` (`diagram`,
   `element`, `at`) make a class a lifeline as an instance or as itself. `add_operand` (`fragment`, `guard`),
   `update_operand` and `delete_operand` (`fragment`, `operand` GUID) edit a combined fragment's operands. Not
-  offered: unbinding, arguments on an unbound message, resizing operands, and any of these on an XMI export. See
+  offered: unbinding, arguments on an unbound message, resizing operands, and any of these on an XMI export. An
+  operation name is looked up nearest class first and logged as its GUID; an edit that takes a bound message's
+  operation away warns `binding-lost` and keeps the message's rows. See
   [EAEDIT.md](./EAEDIT.md#operations).
 - Several edits as one: `edit(op="batch", args={"ops": [{"op": ..., "args": {...}}, ...]})` runs them in order as
   one operation (one undo, one revert; if one fails, none stays) and replies `ok` with each one's result (the GUIDs

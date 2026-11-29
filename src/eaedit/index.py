@@ -54,6 +54,8 @@ class ReadIndex:
     tags_by_owner: dict[Ref, list[Record]] = field(default_factory=dict)
     #: The stereotype list row (``t_xref``) of an object, by ``(client guid, xref type)``; the first one wins.
     stereotype_xrefs: dict[tuple[str, str], Record] = field(default_factory=dict)
+    #: A combined fragment's operands row (``t_xref`` ``Partitions``), by the fragment's GUID in upper case.
+    partitions: dict[str, Record] = field(default_factory=dict)
     #: Attributes by their type text, and by the element their Classifier names (``Details.used_by``).
     attributes_by_type_name: dict[str, list[Record]] = field(default_factory=dict)
     attributes_by_classifier: dict[Ref, list[Record]] = field(default_factory=dict)
@@ -148,6 +150,8 @@ class ReadIndex:
             v = x.values
             if v.get("attr_name") == "Stereotypes":
                 ix.stereotype_xrefs.setdefault((v.get("attr_client"), v.get("attr_type")), x)
+            elif v.get("attr_name") == "Partitions":
+                ix.partitions.setdefault(str(v.get("attr_client") or "").upper(), x)
         return ix
 
     def stereotype_xref(self, guid: str | None, table: str = "t_object") -> Record | None:

@@ -52,7 +52,7 @@ def _compare_with_oracle(s):
             # against the placements and the tree itself (test_ui_read). The sequence members (operations, classifiers,
             # operands) are checked in test_ui_sequence_operations.
             edit = {"refs", "used_by", "related", "kind_options", "idl_kind", "literal_rows", "diagrams", "path"}
-            edit |= {"operation_options", "classifier_options", "operands"}
+            edit |= {"operation_options", "operation_state", "classifier_options", "operands"}
             mine = read.details(s, guid).model_dump()
             assert {k: v for k, v in mine.items() if k not in edit} == oracle.details(s, guid).model_dump(
                 exclude=edit

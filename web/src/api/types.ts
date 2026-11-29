@@ -780,6 +780,8 @@ export interface components {
              * @default []
              */
             operation_options: components["schemas"]["Choice"][];
+            /** Operation State */
+            operation_state?: ("unbound" | "bound" | "missing") | null;
             /** Package */
             package: string | null;
             /**

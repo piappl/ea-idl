@@ -29,14 +29,14 @@ from eaedit.diagrams.render import (
     shows_inherited,
 )
 from eacore.catalogue import UNKNOWN_PROFILE, AmbiguousStereotype
+from eacore.backends import XmiBackend
 from eacore.embedded import duid, parse_kv
 from eaedit.ops.diagrams import (
     can_shift,
-    fragment_operands,
-    lifeline_classifier,
-    message_operations,
+    operands_of,
     shown_element,
 )
+from eaedit.ops.bindings import binding_holds, bound_guid, lifeline_classifier, message_operations
 from eaedit.ui.changes import marks_for
 from eaedit.ui.index import index_for, int_column as _int
 from eaedit.ui.schemas import (
@@ -363,7 +363,9 @@ _CLASSIFIED_LIFELINES = ("Sequence", "Object")
 
 def _add_sequence(session, record: Record, result: Details) -> None:
     """What the properties pane edits on a sequence diagram: a message's operation, a lifeline's classifier, a
-    fragment's operands."""
+    fragment's operands. None of it on an XMI export (the operations refuse it there)."""
+    if _xmi(session):
+        return
     values = record.values
     if record.table == "t_connector" and values.get("attr_connector_type") == "Sequence":
         options = message_operations(session, guid_of(record))
@@ -371,19 +373,20 @@ def _add_sequence(session, record: Record, result: Details) -> None:
         result.operation_options = [
             Choice(value=guid, label=label if owner == first else f"{owner}::{label}") for guid, label, owner in options
         ]
-        me = Ref("t_connector", record.key)
-        tag = next(
-            (
-                t
-                for t in session.working.records("t_connectortag")
-                if t.values.get("attr_elementid") == me and t.values.get("attr_property") == "operation_guid"
-            ),
-            None,
-        )
-        if tag is not None and tag.values.get("attr_value"):
-            result.refs["operation"] = tag.values["attr_value"]
-            result.fields["arguments"] = parse_kv(values.get("attr_styleex") or "").get("paramvalues", "")
-            result.fields["assign_to"] = parse_kv(values.get("attr_pdata2") or "").get("retatt", "")
+        bound = bound_guid(session, record)
+        if bound is None:
+            result.operation_state = "unbound"
+            return
+        result.refs["operation"] = bound
+        result.fields["arguments"] = parse_kv(values.get("attr_styleex") or "").get("paramvalues", "")
+        result.fields["assign_to"] = parse_kv(values.get("attr_pdata2") or "").get("retatt", "")
+        if binding_holds(session, record):
+            result.operation_state = "bound"
+        else:
+            # bound to an operation that is gone or no longer its target's: kept as a choice, so it shows
+            result.operation_state = "missing"
+            label = f"{values.get('attr_name') or bound} (missing)"
+            result.operation_options = [Choice(value=bound, label=label), *result.operation_options]
     elif record.table == "t_object" and values.get("attr_object_type") in _CLASSIFIED_LIFELINES:
         classes = [r for r in session.working.records("t_object") if r.values.get("attr_object_type") == "Class"]
         named = sorted((qualified_name(session.working, _ref(c)), guid_of(c)) for c in classes)
@@ -392,9 +395,16 @@ def _add_sequence(session, record: Record, result: Details) -> None:
         if classifier is not None:
             result.refs["classifier"] = guid_of(classifier)
     elif record.table == "t_object" and values.get("attr_object_type") == "InteractionFragment":
-        result.operands = [
-            Operand(guid=g, guard=guard, size=size) for g, guard, size in fragment_operands(session, guid_of(record))
-        ]
+        result.operands = _operands(session, record)
+
+
+def _xmi(session) -> bool:
+    return isinstance(session.backend, XmiBackend)
+
+
+def _operands(session, fragment: Record) -> list[Operand]:
+    xref = index_for(session).partitions.get((guid_of(fragment) or "").upper())
+    return [Operand(guid=g, guard=guard, size=size) for g, guard, size in operands_of(xref)]
 
 
 def kind_stereotype(session, name: str, fallback: str | None = None) -> str:
@@ -914,11 +924,7 @@ def _diagram_object(
         display_name=shown,
         change=marks_for(session).get(guid_of(element)),
         icon=icon_of(session, element),
-        operands=[
-            Operand(guid=g, guard=guard, size=size) for g, guard, size in fragment_operands(session, guid_of(element))
-        ]
-        if shape == "fragment"
-        else [],
+        operands=_operands(session, element) if shape == "fragment" else [],
         **base,
     )
 
@@ -1166,7 +1172,7 @@ def diagram(session, guid: str, notes_on_shapes: bool = False) -> DiagramView:
         notice=notice,
         editable=_editable(record),
         can_make_room=can_shift(record),
-        drops=_drops(record) if kind == "Sequence" and _editable(record) else [],
+        drops=_drops(record) if kind == "Sequence" and _editable(record) and not _xmi(session) else [],
     )
 
 

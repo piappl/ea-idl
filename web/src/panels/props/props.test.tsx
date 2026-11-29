@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Details } from "../../api/client";
 import { deleteChoices } from "./Attribute";
 import { untouched } from "./AttributeGrid";
-import { ConnectorEnd, MessageOperation } from "./Connector";
+import { ConnectorEnd, MessageOperation, noSemicolon } from "./Connector";
 import { kindChange } from "./Element";
 import { Connectors, ShownOn } from "./shared";
 
@@ -33,6 +33,7 @@ const details = (extra: Partial<Details>): Details => ({
   diagrams: [],
   path: [],
   operation_options: [],
+  operation_state: null,
   classifier_options: [],
   operands: null,
   ...extra,
@@ -199,6 +200,7 @@ describe("message operation", () => {
     const d = details({
       kind: "connector",
       type: "Sequence",
+      operation_state: "unbound",
       operation_options: [{ value: "{OP}", label: "compute()" }],
     });
     const html = renderToStaticMarkup(<MessageOperation d={d} run={run} />);
@@ -211,6 +213,7 @@ describe("message operation", () => {
       kind: "connector",
       type: "Sequence",
       refs: { operation: "{OP}" },
+      operation_state: "bound",
       fields: { arguments: "42", assign_to: "r" },
       operation_options: [{ value: "{OP}", label: "compute()" }],
     });
@@ -220,7 +223,32 @@ describe("message operation", () => {
     expect(html).toContain('value="42"');
   });
   it("says why there is nothing to bind", () => {
-    const d = details({ kind: "connector", type: "Sequence" });
+    const d = details({ kind: "connector", type: "Sequence", operation_state: "unbound" });
     expect(renderToStaticMarkup(<MessageOperation d={d} run={run} />)).toContain("no classifier");
+  });
+  it("shows nothing where binding is not offered (an XMI export)", () => {
+    const d = details({ kind: "connector", type: "Sequence" });
+    expect(renderToStaticMarkup(<MessageOperation d={d} run={run} />)).toBe("");
+  });
+  it("says a missing operation is missing, keeps it shown and locks the arguments", () => {
+    const d = details({
+      kind: "connector",
+      type: "Sequence",
+      name: "doIt()",
+      refs: { operation: "{GONE}" },
+      operation_state: "missing",
+      fields: { arguments: "42", assign_to: "" },
+      operation_options: [{ value: "{OP}", label: "compute()" }],
+    });
+    const html = renderToStaticMarkup(<MessageOperation d={d} run={run} />);
+    expect(html).toContain("bound to a missing operation");
+    expect(html).toContain("doIt() (not offered)");
+    expect(html).toMatch(
+      /aria-label="Arguments"[^>]*readOnly|readOnly[^>]*aria-label="Arguments"/i,
+    );
+  });
+  it("refuses ';' in an argument", () => {
+    expect(noSemicolon("a;b")).toBe("cannot hold ';'");
+    expect(noSemicolon("a, b")).toBeNull();
   });
 });

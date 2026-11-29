@@ -98,14 +98,21 @@ export function ConnectorEnd({ d, end }: { d: Details; end: "source" | "target" 
   );
 }
 
+/** Why a message argument field refuses `text`: EA separates the message's fields with ';'. */
+export const noSemicolon = (t: string) => (t.includes(";") ? "cannot hold ';'" : null);
+
 /**
  * A sequence message's operation (eaedit `set_message_operation`): those of its target lifeline's classifier, from
- * the server; once bound, its arguments and assign-to (`set_message_arguments`). Unbinding is not offered.
+ * the server; once bound, its arguments and assign-to (`set_message_arguments`). Unbinding is not offered. Bound to
+ * an operation that is gone (or no longer its target's), it says so and its arguments wait until it is bound again.
+ * Nothing on an XMI export (`operation_state` null): binding is not offered there.
  */
 export function MessageOperation({ d, run }: { d: Details; run: Run }) {
+  const state = d.operation_state;
+  if (!state) return null;
   const bound = d.refs.operation ?? "";
-  const options = d.operation_options ?? [];
-  if (!bound && options.length === 0)
+  const options = (d.operation_options ?? []).map((o) => ({ value: o.value, label: o.label }));
+  if (state === "unbound" && options.length === 0)
     return (
       <Field label="Operation">
         <span className="muted">the target lifeline has no classifier with operations</span>
@@ -113,8 +120,13 @@ export function MessageOperation({ d, run }: { d: Details; run: Run }) {
     );
   const choices = [
     ...(bound ? [] : [{ value: "", label: "— (not bound)" }]),
-    ...options.map((o) => ({ value: o.value, label: o.label })),
+    // the bound one is always a choice, so the select shows it (and picking another one fires a change)
+    ...(bound && !options.some((o) => o.value === bound)
+      ? [{ value: bound, label: `${d.name ?? bound} (not offered)` }]
+      : []),
+    ...options,
   ];
+  const missing = state === "missing";
   const args = (field: "arguments" | "assign_to") => (value: string) =>
     run("set_message_arguments", { message: d.guid, [field]: value });
   return (
@@ -130,12 +142,15 @@ export function MessageOperation({ d, run }: { d: Details; run: Run }) {
           }}
         />
       </Field>
+      {missing && <FieldError error="bound to a missing operation: pick one to bind it again" />}
       {bound && (
         <>
           <Field label="Arguments">
             <TextField
               label="Arguments"
               value={text(d.fields.arguments)}
+              validate={noSemicolon}
+              readOnly={missing}
               save={args("arguments")}
             />
           </Field>
@@ -143,6 +158,8 @@ export function MessageOperation({ d, run }: { d: Details; run: Run }) {
             <TextField
               label="Assign to"
               value={text(d.fields.assign_to)}
+              validate={noSemicolon}
+              readOnly={missing}
               save={args("assign_to")}
             />
           </Field>

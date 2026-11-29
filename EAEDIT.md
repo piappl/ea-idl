@@ -338,14 +338,26 @@ byte for byte.
   `operation_guid` holds the operation's GUID, and the operation gets a tag `ea_guid` naming itself the first time
   any message is bound to it. `set_message_operation(message, operation)` binds (or rebinds) an existing message
   (its `StateFlags` stay). `operation` is the operation's GUID or its name; it must belong to the classifier of the
-  message's target lifeline or to a class that classifier generalizes (an overloaded name is refused: give the GUID).
+  message's target lifeline or to a class that classifier generalizes. A name is looked up nearest class first (an
+  override in the classifier shadows its parent's operation; a parent's is still bound by GUID), and two operations
+  of that name on the nearest class are refused (give the GUID). Both log the operation's GUID, so a replay binds
+  the same operation on any base. Under policy `connected` the operation's `ea_guid` tag is a follow-on of a binding
+  inside the focus, as a crossing connector is (its class may be outside); policy `package` refuses it. EA was
+  recorded binding a void operation without parameters only: an operation with a return value or parameters is
+  bound the same way (`PDATA2` stays `retval=void;`) with an `unverified-default` warning.
   The target's classifier is the lifeline's `Classifier` (a Part: else the GUID in `PDATA1`), or the element itself
   when a class is placed as a lifeline; a target without one is refused with a message saying to set one
   (`set_classifier`, which takes a `Sequence` lifeline as EA's GUI does: `Classifier` and `Classifier_guid`).
   `set_message_arguments(message, arguments=None, assign_to=None)` writes the arguments (`StyleEx`
   `paramvalues=42;`) and the assign-to (`PDATA2` `retval=void;retatt=r;`) of a bound message; None leaves one, ""
-  removes it (an emptied `StyleEx` is NULL). Not offered (not observed in EA): unbinding a message, and arguments
-  on an unbound one. EA's label size cache in `PDATA5` (`LMT=CX=..`) is not written, as for any message eaedit makes.
+  removes it (an emptied `StyleEx` is NULL); neither may hold `;`, and an assign-to on a message without `retval=`
+  (an API-made one) is written `retval=void;retatt=r;` as EA wrote it. Not offered (not observed in EA): unbinding a
+  message, and arguments on an unbound one.
+- When an edit takes a bound message's operation away (deleting the operation's class or a package holding it,
+  deleting a generalization it came through, `set_classifier` on the target lifeline, `reconnect` or
+  `delete_connector`), the message keeps its `Name` and `operation_guid` tag as they are and the edit warns
+  `binding-lost` naming the message: what EA does then is not recorded. Its arguments are refused until it is bound
+  again; the properties pane says "bound to a missing operation" and keeps it shown in the Operation choice. EA's label size cache in `PDATA5` (`LMT=CX=..`) is not written, as for any message eaedit makes.
   A message named with its brackets (`doIt()`) is drawn with its arguments inside them (`doIt(42)`), on the canvas
   and in the server SVG; the assign-to is not drawn.
 - A class becomes a lifeline in two ways, as EA's GUI pastes a class dropped on a sequence diagram:
@@ -363,11 +375,12 @@ byte for byte.
   guard)` changes that operand's guard only. `delete_operand(fragment, operand)` removes it and gives its height to
   the operand above it, so the fragment keeps its height; the topmost gives its height to the one below and the only
   one deletes the row (both unobserved: `unverified-default`). `operand` is the operand's GUID. A guard cannot hold
-  `;`. Resizing operands (EA's divider drag) is not offered: EA then re-lays out the whole diagram (the other
+  `;`, and a given operand GUID must be unused. Resizing operands (EA's divider drag) is not offered: EA then re-lays out the whole diagram (the other
   fragments, the messages' offsets and the lifelines), which one sample does not pin down.
 - None of the operations above (binding, arguments, class lifelines, operands) is offered on an XMI export: they are
   refused before anything is staged (its reader does not read operand rows or operation tags, and its elements have
-  no classifier columns).
+  no classifier columns); the browser does not offer them there (no drop menu, no Operation, Classifier or Operands
+  fields).
 - A lifeline is an element of EA type `Sequence` (`create_element` or `create_and_place` with `type="Sequence"`, or
   `Lifeline`), written as EA's GUI wrote one (its `t_object` row is EA's defaults with `GenType` `<none>`; its
   diagram object's style is the DUID alone). Placed on a sequence diagram without `rect`, a `Sequence` element is 90
@@ -513,6 +526,7 @@ be done. Warnings appear in `OpResult.warnings`, `session.warnings` (until `comm
 | `readonly-kept` | Import left a read-only diagram object as it is. |
 | `type-kept` | Import did not change an existing diagram's type. |
 | `type-followed` | A rename set the type text of the attributes (and, from follow-on level 3, operations and parameters) typed by the renamed element. |
+| `binding-lost` | The edit took a bound sequence message's operation away (deleted, or no longer its target's classifier's); the message's rows are kept. |
 | `type-not-followed` | A rename left an operation or parameter type of an XMI export, which is not writable there; it still names the old name. |
 | `link-followed` | An attribute edit was carried to its linked association (retargeted, role renamed, multiplicity set). |
 | `link-deleted` | An attribute edit deleted its linked association, which could no longer follow it. |

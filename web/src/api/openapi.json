@@ -729,6 +729,22 @@
             "title": "Operation Options",
             "type": "array"
           },
+          "operation_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unbound",
+                  "bound",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation State"
+          },
           "package": {
             "anyOf": [
               {

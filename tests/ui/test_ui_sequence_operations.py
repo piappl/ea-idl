@@ -149,3 +149,25 @@ def test_server_svg_draws_the_same_texts(s):
     s.add_operand(FRAGMENT, "x > 2")
     svg = render_working(s, [P6])[P6].svg
     assert ">compute(42)<" in svg and ": Alpha" in svg and "[x &gt; 2]" in svg
+
+
+def test_a_lost_binding_reads_as_missing(s):
+    s.set_classifier(ASSET2, ALPHA)
+    s.set_message_operation(MSG1, COMPUTE)
+    d = details(s, MSG1)
+    assert d.operation_state == "bound"
+    s.set_classifier(ASSET2, None)
+    d = details(s, MSG1)
+    assert d.operation_state == "missing" and d.refs["operation"] == COMPUTE
+    # the bound value stays a choice, so the select shows it and picking another one rebinds
+    assert [(o.value, o.label) for o in d.operation_options] == [(COMPUTE, "compute() (missing)")]
+    assert details(s, "{CC7B66A2-F6F1-4738-93D3-5AD79EFF2C39}").operation_state == "unbound"
+
+
+def test_xmi_exports_offer_no_sequence_edits(tmp_path):
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    x = Session.open(path, focus=[], policy="off")
+    assert diagram(x, P6).drops == []
+    assert details(x, FRAGMENT).operands is None
+    assert details(x, MSG1).operation_state is None
