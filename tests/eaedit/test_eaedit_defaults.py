@@ -64,6 +64,7 @@ DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("t_object", "Sequence"): _SEQUENCE_PROBE,
     ("t_operationtag", "*"): _SEQUENCE_PROBE_2,
     ("t_object", "Object"): _SEQUENCE_PROBE_2,
+    ("t_xref", "Partitions"): _SEQUENCE_PROBE_2,
 }
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.

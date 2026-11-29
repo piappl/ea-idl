@@ -381,6 +381,10 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
     ("t_xref", "Stereotypes"): Defaults(
         {"attr_visibility": "Public", "attr_partition": "0", "attr_supplier": "<none>"}, True
     ),
+    # A combined fragment's operands (EA's GUI, sequence probe part 2): the Description is built by the operation.
+    ("t_xref", "Partitions"): Defaults(
+        {"attr_visibility": "Public", "attr_partition": "0", "attr_supplier": "<none>"}, True
+    ),
     # CustomProperties rows differ by owner (diagram settings, a Part's isReference); callers give every column.
     ("t_xref", "CustomProperties"): Defaults({"attr_visibility": "Public", "attr_partition": "0"}, True),
     # Verified empty by design: EA-made tag rows have no constant columns beyond the owner ref, name and value.

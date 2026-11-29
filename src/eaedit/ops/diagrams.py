@@ -1126,3 +1126,162 @@ def create_instance_lifeline(
     session.put(element)
     _put_lifeline(session, record, element, OBJECT_STYLES["Sequence"], at)
     return guid
+
+
+# --- combined fragment operands ---
+
+#: The ``t_xref`` row holding a fragment's operands, bottom first: ``@PAR;Name=<guard>;Size=<px>;GUID=<guid>;@ENDPAR;``.
+_PARTITIONS = "Partitions"
+_OPERAND = re.compile(r"@PAR;(.*?)@ENDPAR;", re.DOTALL)
+#: The height of an operand EA's GUI adds (the fragment grows by it).
+_NEW_OPERAND = 40
+
+
+def _fragment(session, identifier: str) -> Record:
+    refuse_in_xmi(session, "editing a combined fragment's operands")
+    element = _element(session, identifier)
+    if element.values.get("attr_object_type") != "InteractionFragment":
+        raise InvalidOperationError(f"{element.values.get('attr_name')!r} is not a combined fragment")
+    return element
+
+
+def _partitions(session, fragment: Record) -> Record | None:
+    guid = (guid_of(fragment) or "").upper()
+    for xref in session.working.records("t_xref"):
+        if xref.values.get("attr_name") == _PARTITIONS and str(xref.values.get("attr_client") or "").upper() == guid:
+            return xref
+    return None
+
+
+def _operands(xref: Record | None) -> list[list[tuple[str, str]]]:
+    """The operands as stored (bottom first), each its ``(key, value)`` pairs in their order."""
+    if xref is None:
+        return []
+    return [
+        [(k, v) for k, _, v in (pair.partition("=") for pair in body.split(";") if pair)]
+        for body in _OPERAND.findall(xref.values.get("attr_description") or "")
+    ]
+
+
+def _encode(operands: list[list[tuple[str, str]]]) -> str:
+    return "".join("@PAR;" + "".join(f"{k}={v};" for k, v in pairs) + "@ENDPAR;" for pairs in operands)
+
+
+def _value(pairs: list[tuple[str, str]], key: str) -> str:
+    return next((v for k, v in pairs if k == key), "")
+
+
+def _with(pairs: list[tuple[str, str]], key: str, value: str) -> list[tuple[str, str]]:
+    return [(k, value if k == key else v) for k, v in pairs]
+
+
+def _size(pairs: list[tuple[str, str]]) -> int:
+    text = _value(pairs, "Size")
+    return int(text) if text.lstrip("-").isdigit() else 0
+
+
+def fragment_operands(session, fragment: str) -> list[tuple[str, str, int]]:
+    """Fragment ``fragment``'s operands top to bottom: (GUID, guard, height)."""
+    element = session.working.resolve(session.find(fragment, kinds=("element",)))
+    stored = _operands(_partitions(session, element))
+    return [(_value(p, "GUID"), _value(p, "Name"), _size(p)) for p in reversed(stored)]
+
+
+def _guard(guard: str) -> str:
+    if ";" in guard:
+        raise InvalidOperationError("a guard cannot hold ';' (EA separates an operand's fields with it)")
+    return guard
+
+
+def _save_operands(session, fragment: Record, xref: Record | None, operands: list[list[tuple[str, str]]]) -> None:
+    if not operands:
+        if xref is not None:
+            session.drop("t_xref", xref.key)
+        return
+    if xref is None:
+        values = {
+            "attr_name": _PARTITIONS,
+            "attr_type": "element property",
+            "attr_description": _encode(operands),
+            "attr_client": guid_of(fragment),
+        }
+        session.put(new_record(session, "t_xref", values, _PARTITIONS))
+    else:
+        session.put(Record("t_xref", xref.key, {**xref.values, "attr_description": _encode(operands)}, xref.rid))
+
+
+def _index(operands: list[list[tuple[str, str]]], operand: str) -> int:
+    for i, pairs in enumerate(operands):
+        if _value(pairs, "GUID").upper() == operand.upper():
+            return i
+    raise InvalidOperationError(f"the fragment has no operand {operand}")
+
+
+@operation("add_operand")
+def add_operand(session, fragment: str, guard: str = "", guid: str | None = None) -> str:
+    """A new operand at the bottom of combined fragment ``fragment``, guarded by ``guard`` as typed (no brackets
+    added), as EA's GUI adds one: 40 px high, and the fragment grows 40 px on every diagram showing it. Returns the
+    operand's GUID."""
+    element = _fragment(session, fragment)
+    _guard(guard)
+    if guid is not None and not is_guid(guid):
+        raise InvalidOperationError(f"{guid!r} is not a GUID")
+    xref = _partitions(session, element)
+    operands = _operands(xref)
+    if not operands:
+        session.warn(
+            "unverified-default", "the first operand of a fragment without any is not observed in EA", guid_of(element)
+        )
+    new = guid or session.new_guid()
+    if guid is not None:
+        session.created(guid)
+    operands.insert(0, [("Name", guard), ("Size", str(_NEW_OPERAND)), ("GUID", new)])
+    _save_operands(session, element, xref, operands)
+    ref = Ref("t_object", element.key)
+    for obj in session.working.records("t_diagramobjects"):
+        if obj.values.get("attr_object_id") == ref:
+            left, top, right, bottom = from_ea(obj.values)
+            values = {**obj.values, **to_ea((left, top, right, bottom + _NEW_OPERAND))}
+            session.put(Record("t_diagramobjects", obj.key, values, obj.rid))
+    return new
+
+
+@operation("update_operand")
+def update_operand(session, fragment: str, operand: str, guard: str) -> str:
+    """Operand ``operand`` (its GUID) of combined fragment ``fragment`` guarded by ``guard`` as typed; nothing else
+    changes (EA's GUI). Returns the operand's GUID."""
+    element = _fragment(session, fragment)
+    xref = _partitions(session, element)
+    operands = _operands(xref)
+    i = _index(operands, operand)
+    operands[i] = _with(operands[i], "Name", _guard(guard))
+    _save_operands(session, element, xref, operands)
+    return _value(operands[i], "GUID")
+
+
+@operation("delete_operand")
+def delete_operand(session, fragment: str, operand: str) -> str:
+    """Operand ``operand`` (its GUID) taken off combined fragment ``fragment`` as EA's GUI takes one off: its height
+    goes to the operand above it, so the fragment keeps its height. Returns the fragment's GUID."""
+    element = _fragment(session, fragment)
+    xref = _partitions(session, element)
+    operands = _operands(xref)
+    i = _index(operands, operand)
+    gone = operands.pop(i)
+    if i < len(operands):  # stored bottom first: the next one is drawn above it
+        operands[i] = _with(operands[i], "Size", str(_size(operands[i]) + _size(gone)))
+    elif operands:
+        session.warn(
+            "unverified-default",
+            "deleting the topmost operand is not observed in EA: its height goes to the one below",
+            guid_of(element),
+        )
+        operands[i - 1] = _with(operands[i - 1], "Size", str(_size(operands[i - 1]) + _size(gone)))
+    else:
+        session.warn(
+            "unverified-default",
+            "deleting a fragment's only operand is not observed in EA: its Partitions row is deleted",
+            guid_of(element),
+        )
+    _save_operands(session, element, xref, operands)
+    return guid_of(element)
