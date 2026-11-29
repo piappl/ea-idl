@@ -128,6 +128,22 @@ class Scope:
             return any(o in inside for o in owners)
         return all(o in inside for o in owners)
 
+    def _bound_follow_on(self, table: str, record: Record | None, after: RecordSet, lookup, by_guid, inside) -> bool:
+        """Under ``connected``: an operation's own ``ea_guid`` tag (EA adds it when a message is first bound to the
+        operation) is a follow-on of a binding in the focus, as a crossing connector is: allowed when a message
+        inside binds that operation (its ``operation_guid`` tag)."""
+        if self.policy != "connected" or table != "t_operationtag" or record is None:
+            return False
+        value = record.values.get("attr_value")
+        if record.values.get("attr_property") != "ea_guid" or not value:
+            return False
+        for tag in after.records("t_connectortag"):
+            if tag.values.get("attr_property") == "operation_guid" and tag.values.get("attr_value") == value:
+                owners, via = self.owners("t_connectortag", tag, lookup, by_guid)
+                if self._allowed(owners, via, inside):
+                    return True
+        return False
+
     def violations(
         self,
         changes: ChangeSet,
@@ -198,7 +214,9 @@ class Scope:
                 parent = _parent_key(record)
                 if parent is not None:
                     owners = owners | {parent}
-            if not self._allowed(owners, via, inside):
+            if not self._allowed(owners, via, inside) and not (
+                verb == "insert" and self._bound_follow_on(table, record, after, lookup, by_guid, inside)
+            ):
                 if outside is not None:
                     outside.update(o for o in owners if o not in inside)
                 problems.append(f"{verb} {table} {key_str(key)} {side}owned by {names(owners)} is outside the focus")

@@ -14,6 +14,7 @@ from eacore.tablemap import EmbeddedGuidRule, GuidRefRule
 from eaedit.defaults import apply_fields, kind_for, new_record, timestamp, unset_value
 from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.ops import operation
+from eaedit.ops.bindings import warns_lost
 from eaedit.ops.common import (
     apply_stereotype,
     find_tags,
@@ -434,6 +435,7 @@ def clear_references(session, rows: dict[tuple[str, Key], Record]) -> None:
 
 
 @operation("delete_element")
+@warns_lost
 def delete_element(session, el: str) -> str:
     record = _element(session, el)
     cascade_delete_element(session, Ref("t_object", record.key))

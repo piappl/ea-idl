@@ -6,7 +6,6 @@ import re
 from collections.abc import Sequence
 from typing import Literal
 
-from eacore.backends import XmiBackend
 from eacore.embedded import duid, is_guid, link_ends
 from eacore.records import Record, Ref
 from eaedit.defaults import (
@@ -24,6 +23,14 @@ from eaedit.diagrams.geometry import Rect, check_rect, from_ea, to_ea
 from eaedit.diagrams.views import resolve_view
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
+from eaedit.ops.bindings import (
+    bind,
+    binding_holds,
+    bound_guid,
+    operation_for,
+    refuse_in_xmi,
+    target_of,
+)
 from eaedit.ops.common import primary_guid
 from eaedit.ops.elements import add_stereotype, cascade_delete, create_element
 from eaedit.resolve import guid_of
@@ -775,7 +782,9 @@ def create_message(
         raise InvalidOperationError("pass name or operation, not both: a bound message is named after its operation")
     call, returns = _MESSAGE_KINDS[kind]
     start, end = (session.working.resolve(session.find(e, kinds=("element",))) for e in (source, target))
-    bound = _operation_for(session, end, operation) if operation is not None else None
+    bound = operation_for(session, end, operation) if operation is not None else None
+    if bound is not None:
+        session.resolved("operation", guid_of(bound))  # logged: replay binds the same one on any base
     values = {
         "attr_connector_type": "Sequence",
         **_NEW_MESSAGE,
@@ -793,145 +802,13 @@ def create_message(
     record = new_record(session, "t_connector", {k: v for k, v in values.items() if k in columns}, "Sequence")
     session.put(record)
     if bound is not None:
-        _bind(session, record, bound)
+        bind(session, record, bound)
     # show_message checks the diagram and the ends and numbers it; a refusal rolls the row back with the operation.
     return show_message(session, diagram, guid_of(record), order=order)
 
 
 #: StateFlags of a message EA's GUI made bound to an operation (its unbound ones: ``Activation=0;``).
 _BOUND_STATEFLAGS = "Activation=0;ExtendActivationUp=0;"
-#: The connector tag binding a message to an operation, and the operation tag EA adds when first binding one.
-_OPERATION_TAG = "operation_guid"
-_OPERATION_SELF_TAG = "ea_guid"
-
-
-def refuse_in_xmi(session, what: str) -> None:
-    """``what`` cannot be written to an XMI export (its reader does not read the rows): refused before anything
-    is staged."""
-    if isinstance(session.backend, XmiBackend):
-        raise InvalidOperationError(
-            f"{what} is not offered in an XMI export: edit it in the repository (.qea) or in EA"
-        )
-
-
-def lifeline_classifier(session, element: Record) -> Record | None:
-    """The classifier a lifeline stands for: the element itself when it is a class (a class placed as a lifeline),
-    else its ``Classifier``, else (a Part) the GUID in ``PDATA1``, as the renderer reads it; None for none."""
-    if element.values.get("attr_object_type") == "Class":
-        return element
-    ref = element.values.get("attr_classifier")
-    found = session.working.resolve(ref) if isinstance(ref, Ref) and ref.table == "t_object" else None
-    pdata1 = element.values.get("attr_pdata1")
-    if found is None and element.values.get("attr_object_type") == "Part" and isinstance(pdata1, str):
-        found = session.working.get("t_object", pdata1) if pdata1.startswith("{") else None
-    return found
-
-
-def _lineage(session, classifier: Record) -> list[Record]:
-    """``classifier`` and the classes it generalizes, nearest first (each once)."""
-    parents: dict[Ref, list[Ref]] = {}
-    for c in session.working.records("t_connector"):
-        if c.values.get("attr_connector_type") == "Generalization":
-            start, end = c.values.get("attr_start_object_id"), c.values.get("attr_end_object_id")
-            if isinstance(start, Ref) and isinstance(end, Ref):
-                parents.setdefault(start, []).append(end)
-    order, seen, queue = [], set(), [Ref("t_object", classifier.key)]
-    while queue:
-        ref = queue.pop(0)
-        record = session.working.resolve(ref) if ref not in seen else None
-        seen.add(ref)
-        if record is None:
-            continue
-        order.append(record)
-        queue.extend(parents.get(ref, []))
-    return order
-
-
-def _operations_of(session, classifier: Record) -> list[tuple[Record, Record]]:
-    """(operation, owner) of ``classifier`` and its parents, the nearest first, each owner's by position."""
-    by_owner: dict[Ref, list[Record]] = {}
-    for op in session.working.records("t_operation"):
-        by_owner.setdefault(op.values.get("attr_object_id"), []).append(op)
-    found = []
-    for owner in _lineage(session, classifier):
-        ops = by_owner.get(Ref("t_object", owner.key), [])
-        found += [(op, owner) for op in sorted(ops, key=lambda o: (o.values.get("attr_pos") or 0, str(o.key)))]
-    return found
-
-
-def message_operations(session, message: str) -> list[tuple[str, str, str | None]]:
-    """What message ``message`` can be bound to: (GUID, ``name()``, owner's name) of each operation of its target
-    lifeline's classifier and of the classes it generalizes; empty when the target has no classifier."""
-    record = session.working.resolve(session.find(message, kinds=("connector",)))
-    end = record.values.get("attr_end_object_id")
-    target = session.working.resolve(end) if isinstance(end, Ref) else None
-    classifier = lifeline_classifier(session, target) if target is not None else None
-    if classifier is None:
-        return []
-    return [
-        (guid_of(op), f"{op.values.get('attr_name')}()", owner.values.get("attr_name"))
-        for op, owner in _operations_of(session, classifier)
-    ]
-
-
-def _operation_for(session, target: Record, operation: str) -> Record:
-    """The operation ``operation`` (GUID or name) of lifeline ``target``'s classifier or its parents."""
-    refuse_in_xmi(session, "binding a message to an operation")
-    who = target.values.get("attr_name") or guid_of(target)
-    classifier = lifeline_classifier(session, target)
-    if classifier is None:
-        raise InvalidOperationError(
-            f"the target lifeline {who!r} has no classifier: set one (set_classifier) to bind an operation"
-        )
-    offered = _operations_of(session, classifier)
-    cls = classifier.values.get("attr_name")
-    if is_guid(operation):
-        matches = [op for op, _ in offered if (guid_of(op) or "").upper() == operation.upper()]
-        if not matches:
-            raise InvalidOperationError(
-                f"{operation} is not an operation of {cls!r} (the target lifeline's classifier) or of its parents"
-            )
-    else:
-        matches = [op for op, _ in offered if op.values.get("attr_name") == operation]
-        if not matches:
-            raise InvalidOperationError(f"{cls!r} (the target lifeline's classifier) has no operation {operation!r}")
-        if len(matches) > 1:
-            guids = ", ".join(guid_of(op) for op in matches)
-            raise InvalidOperationError(f"{operation!r} names {len(matches)} operations: name one by GUID ({guids})")
-    return matches[0]
-
-
-def _bind(session, message: Record, op: Record) -> None:
-    """Bind ``message`` to ``op`` as EA's GUI does: named ``op()``, the connector tag ``operation_guid`` naming it
-    (updated when there), and the operation's own ``ea_guid`` tag when it has none."""
-    op_guid = guid_of(op)
-    current = session.working.get("t_connector", message.key) or message
-    session.put(
-        Record(
-            "t_connector", message.key, {**current.values, "attr_name": f"{op.values.get('attr_name')}()"}, current.rid
-        )
-    )
-    me = Ref("t_connector", message.key)
-    tag = next(
-        (
-            t
-            for t in session.working.records("t_connectortag")
-            if t.values.get("attr_elementid") == me and t.values.get("attr_property") == _OPERATION_TAG
-        ),
-        None,
-    )
-    if tag is None:
-        values = {"attr_elementid": me, "attr_property": _OPERATION_TAG, "attr_value": op_guid}
-        session.put(new_record(session, "t_connectortag", values))
-    elif tag.values.get("attr_value") != op_guid:
-        session.put(Record("t_connectortag", tag.key, {**tag.values, "attr_value": op_guid}, tag.rid))
-    owner = Ref("t_operation", op.key)
-    if not any(
-        t.values.get("attr_elementid") == owner and t.values.get("attr_property") == _OPERATION_SELF_TAG
-        for t in session.working.records("t_operationtag")
-    ):
-        values = {"attr_elementid": owner, "attr_property": _OPERATION_SELF_TAG, "attr_value": op_guid}
-        session.put(new_record(session, "t_operationtag", values))
 
 
 def _sequence_message(session, message: str) -> Record:
@@ -944,15 +821,16 @@ def _sequence_message(session, message: str) -> Record:
 @operation("set_message_operation")
 def set_message_operation(session, message: str, operation: str) -> str:
     """Bind sequence message ``message`` to ``operation`` (a GUID, or a name among its target lifeline's
-    classifier's operations and its parents'), as EA's GUI binds one: named ``operation()``, a connector tag
-    ``operation_guid``, and the operation's ``ea_guid`` tag when it has none. Binding again rebinds; unbinding is
-    not offered (not observed in EA)."""
+    classifier's operations and its parents', the nearest class first; logged as the GUID), as EA's GUI binds one:
+    named ``operation()``, a connector tag ``operation_guid``, and the operation's ``ea_guid`` tag when it has none.
+    Binding again rebinds; unbinding is not offered (not observed in EA)."""
     record = _sequence_message(session, message)
-    end = record.values.get("attr_end_object_id")
-    target = session.working.resolve(end) if isinstance(end, Ref) else None
+    target = target_of(session, record)
     if target is None:
         raise InvalidOperationError("the message has no target lifeline")
-    _bind(session, record, _operation_for(session, target, operation))
+    op = operation_for(session, target, operation)
+    session.resolved("operation", guid_of(op))
+    bind(session, record, op)
     return guid_of(record)
 
 
@@ -973,25 +851,36 @@ def _set_key(text: str | None, key: str, value: str | None, after: str | None = 
     return "".join(f"{p};" for p in pairs) or None
 
 
+def _no_semicolon(what: str, value: str | None) -> None:
+    if value and ";" in value:
+        raise InvalidOperationError(f"{what} cannot hold ';' (EA separates the message's fields with it)")
+
+
 @operation("set_message_arguments")
 def set_message_arguments(session, message: str, arguments: str | None = None, assign_to: str | None = None) -> str:
-    """The arguments (``StyleEx`` ``paramvalues=``) and the assign-to (``PDATA2`` ``retatt=``) of a message bound to
-    an operation, as EA's GUI writes them; None leaves one as it is, "" clears it."""
+    """The arguments (``StyleEx`` ``paramvalues=``) and the assign-to (``PDATA2`` ``retatt=``, after
+    ``retval=void;`` as EA writes it) of a message bound to an operation, as EA's GUI writes them; None leaves one as
+    it is, "" clears it. Neither may hold ';'. Refused while the bound operation is missing (bind it again)."""
     record = _sequence_message(session, message)
-    me = Ref("t_connector", record.key)
-    if not any(
-        t.values.get("attr_elementid") == me and t.values.get("attr_property") == _OPERATION_TAG
-        for t in session.working.records("t_connectortag")
-    ):
+    if bound_guid(session, record) is None:
         raise InvalidOperationError(
             "the message is not bound to an operation: arguments and assign-to are offered on a bound message only"
         )
     refuse_in_xmi(session, "a message's arguments")
+    if not binding_holds(session, record):
+        raise InvalidOperationError(
+            "the message's operation is missing (gone, or not its target's classifier's any more): bind it again first"
+        )
+    _no_semicolon("arguments", arguments)
+    _no_semicolon("assign-to", assign_to)
     values = dict(record.values)
     if arguments is not None:
         values["attr_styleex"] = _set_key(values.get("attr_styleex"), "paramvalues", arguments)
     if assign_to is not None:
-        values["attr_pdata2"] = _set_key(values.get("attr_pdata2"), "retatt", assign_to, after="retval")
+        pdata2 = values.get("attr_pdata2")
+        if assign_to and "retval=" not in (pdata2 or ""):
+            pdata2 = _set_key(pdata2, "retval", "void")  # EA's form: retval=void;retatt=r;
+        values["attr_pdata2"] = _set_key(pdata2, "retatt", assign_to, after="retval")
     session.put(Record("t_connector", record.key, values, record.rid))
     return guid_of(record)
 
@@ -1183,8 +1072,12 @@ def _size(pairs: list[tuple[str, str]]) -> int:
 def fragment_operands(session, fragment: str) -> list[tuple[str, str, int]]:
     """Fragment ``fragment``'s operands top to bottom: (GUID, guard, height)."""
     element = session.working.resolve(session.find(fragment, kinds=("element",)))
-    stored = _operands(_partitions(session, element))
-    return [(_value(p, "GUID"), _value(p, "Name"), _size(p)) for p in reversed(stored)]
+    return operands_of(_partitions(session, element))
+
+
+def operands_of(xref: Record | None) -> list[tuple[str, str, int]]:
+    """The operands a ``Partitions`` row holds, top to bottom: (GUID, guard, height)."""
+    return [(_value(p, "GUID"), _value(p, "Name"), _size(p)) for p in reversed(_operands(xref))]
 
 
 def _guard(guard: str) -> str:
@@ -1217,6 +1110,17 @@ def _index(operands: list[list[tuple[str, str]]], operand: str) -> int:
     raise InvalidOperationError(f"the fragment has no operand {operand}")
 
 
+def _operand_guid_used(session, guid: str) -> bool:
+    """Whether any fragment's operand has GUID ``guid`` (operands are not records: their GUIDs are in t_xref)."""
+    wanted = guid.upper()
+    return any(
+        _value(pairs, "GUID").upper() == wanted
+        for xref in session.working.records("t_xref")
+        if xref.values.get("attr_name") == _PARTITIONS
+        for pairs in _operands(xref)
+    )
+
+
 @operation("add_operand")
 def add_operand(session, fragment: str, guard: str = "", guid: str | None = None) -> str:
     """A new operand at the bottom of combined fragment ``fragment``, guarded by ``guard`` as typed (no brackets
@@ -1226,6 +1130,8 @@ def add_operand(session, fragment: str, guard: str = "", guid: str | None = None
     _guard(guard)
     if guid is not None and not is_guid(guid):
         raise InvalidOperationError(f"{guid!r} is not a GUID")
+    if guid is not None and (session.working.by_guid(guid) or _operand_guid_used(session, guid)):
+        raise InvalidOperationError(f"GUID {guid} is already used")
     xref = _partitions(session, element)
     operands = _operands(xref)
     if not operands:

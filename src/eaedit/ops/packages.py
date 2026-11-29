@@ -6,6 +6,7 @@ from eacore.records import Key, Record, Ref
 from eaedit.defaults import FIELDS, apply_fields, new_record, timestamp
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
+from eaedit.ops.bindings import warns_lost
 from eaedit.ops.common import apply_stereotype, package_twin, primary_guid
 from eaedit.ops.elements import cascade_delete
 
@@ -105,6 +106,7 @@ def move_package(session, pkg: str, new_parent: str) -> str:
 
 
 @operation("delete_package")
+@warns_lost
 def delete_package(session, pkg: str, recursive: bool = False) -> str:
     package = _package(session, pkg)
     if not isinstance(package.values.get("attr_parent_id"), Ref):

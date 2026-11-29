@@ -21,12 +21,19 @@ MSG2 = "{CC7B66A2-F6F1-4738-93D3-5AD79EFF2C39}"  # Asset2 -> Asset1
 ALPHA = "{E56D4E40-2434-4220-9F64-EB3D947560B1}"
 ZETA = "{2DD717E3-F3B0-46dd-BED5-79FA3C8F30D2}"
 MID = "{06207E99-C2A1-4789-B474-745918A41194}"
-COMPUTE = "{9CDDE8AC-8F54-4563-920E-DB709038AB1F}"
+COMPUTE = "{9CDDE8AC-8F54-4563-920E-DB709038AB1F}"  # int compute(double x, string label): not as recorded
+#: Operations the fixture adds (nafv4-probe.qea has only compute): a void, parameterless doIt on Alpha, as in EA's
+#: recording; a compute on Mid overriding Alpha's; two overloads named run on Zeta.
+DOIT = "{A0000000-0000-4000-8000-000000000001}"
+MID_COMPUTE = "{A0000000-0000-4000-8000-000000000002}"
+RUN_1 = "{A0000000-0000-4000-8000-000000000003}"
+RUN_2 = "{A0000000-0000-4000-8000-000000000004}"
+P2_PACKAGE = "{1EC0B224-2C43-464f-A209-99F2FA2E0971}"  # Asset1 and Asset2
 
 #: EA's GUI row for a message bound to operation doIt() (connector 72 of the probe), beyond the identity, ends,
 #: diagram, number and geometry cache; PDATA5's label cache (LMT=CX=23:...) is not written by eaedit (a font metric).
 EA_BOUND_ROW = {
-    "Name": "compute()",  # EA: 'doIt()', the operation's name and brackets
+    "Name": "doIt()",  # the operation's name and brackets
     "Direction": "Source -> Destination",
     "Connector_Type": "Sequence",
     "SourceAccess": "Public",
@@ -67,6 +74,19 @@ EA_BOUND_ROW = {
 def path(tmp_path) -> Path:
     dest = tmp_path / "probe.qea"
     shutil.copyfile(DATA / "nafv4-probe.qea", dest)
+    with sqlite3.connect(dest) as db:
+        ids = dict(db.execute("SELECT Name, Object_ID FROM t_object WHERE Name IN ('Alpha', 'Mid', 'Zeta')"))
+        for op_id, owner, name, type_, pos, guid in (
+            (2, "Alpha", "doIt", "void", 1, DOIT),
+            (3, "Mid", "compute", "int", 0, MID_COMPUTE),
+            (4, "Zeta", "run", "void", 0, RUN_1),
+            (5, "Zeta", "run", "void", 1, RUN_2),
+        ):
+            db.execute(
+                "INSERT INTO t_operation (OperationID, Object_ID, Name, Scope, Type, Pos, ea_guid)"
+                " VALUES (?, ?, ?, 'Public', ?, ?, ?)",
+                (op_id, ids[owner], name, type_, pos, guid),
+            )
     return dest
 
 
@@ -93,21 +113,21 @@ def _tags(session, table, owner_key):
 
 def test_bound_create_message_writes_ea_gui_rows(path):
     session = _classified(path)
-    result = session.create_message(P6, ASSET1, ASSET2, operation=COMPUTE)
+    result = session.create_message(P6, ASSET1, ASSET2, operation=DOIT)
     assert result.warnings == []
     session.commit()
     with sqlite3.connect(path) as db:
         db.row_factory = sqlite3.Row
         row = dict(db.execute("SELECT * FROM t_connector WHERE ea_guid = ?", (result.guid,)).fetchone())
         tags = [dict(t) for t in db.execute("SELECT * FROM t_connectortag WHERE ElementID = ?", (row["Connector_ID"],))]
-        op_id = db.execute("SELECT OperationID FROM t_operation WHERE ea_guid = ?", (COMPUTE,)).fetchone()[0]
+        op_id = db.execute("SELECT OperationID FROM t_operation WHERE ea_guid = ?", (DOIT,)).fetchone()[0]
         op_tags = [dict(t) for t in db.execute("SELECT * FROM t_operationtag WHERE ElementID = ?", (op_id,))]
     assert {c: row[c] for c in EA_BOUND_ROW} == EA_BOUND_ROW
     assert row["PDATA5"] == "SX=0;SY=0;EX=0;EY=0;$LLB=;LLT=;LMT=;LMB=;LRT=;LRB=;IRHS=;ILHS=;"
     # EA: Property operation_guid, VALUE the operation's ea_guid, no notes
-    assert [(t["Property"], t["VALUE"], t["NOTES"]) for t in tags] == [("operation_guid", COMPUTE, None)]
+    assert [(t["Property"], t["VALUE"], t["NOTES"]) for t in tags] == [("operation_guid", DOIT, None)]
     # EA: the operation gets an ea_guid tag naming itself, the first time it is bound
-    assert [(t["Property"], t["VALUE"], t["NOTES"]) for t in op_tags] == [("ea_guid", COMPUTE, None)]
+    assert [(t["Property"], t["VALUE"], t["NOTES"]) for t in op_tags] == [("ea_guid", DOIT, None)]
 
 
 def test_second_binding_adds_no_operation_tag_and_rebinding_updates_the_tag(path):
@@ -185,13 +205,17 @@ def test_undo_removes_the_message_and_tags(path):
 
 
 def test_message_operations_lists_the_target_classifier_and_parents(path):
-    from eaedit.ops.diagrams import message_operations
+    from eaedit.ops.bindings import message_operations
 
     session = _open(path)
     session.connect(MID, ALPHA, type="Generalization")
     session.set_classifier(ASSET2, MID)
     plain = session.create_message(P6, ASSET1, ASSET2).guid
-    assert message_operations(session, plain) == [(COMPUTE, "compute()", "Alpha")]
+    # Mid's own compute first; Alpha's compute is shadowed by it, so only doIt comes from Alpha
+    assert message_operations(session, plain) == [
+        (MID_COMPUTE, "compute()", "Mid"),
+        (DOIT, "doIt()", "Alpha"),
+    ]
     assert message_operations(session, MSG2) == []  # to Asset1, which has no classifier
 
 
@@ -349,3 +373,124 @@ def test_set_classifier_on_a_lifeline(path):
     assert result.warnings == []  # EA's GUI classifies a Sequence lifeline (Ctrl+L)
     row = session.working.resolve(session.find(lifeline, kinds=("element",)))
     assert row.values["attr_classifier"].key == ALPHA and row.values["attr_classifier_guid"] == ALPHA
+
+
+# --- review follow-ups ---
+
+
+def test_semicolons_are_refused_in_arguments_and_assign_to(path):
+    session = _classified(path)
+    guid = session.create_message(P6, ASSET1, ASSET2, operation=DOIT).guid
+    for args in ({"arguments": "a;b=2"}, {"assign_to": "x;y"}):
+        with pytest.raises(InvalidOperationError, match="';'"):
+            session.set_message_arguments(guid, **args)
+    row = _conn(session, guid)
+    assert row.values["attr_styleex"] is None and row.values["attr_pdata2"] == "retval=void;"
+
+
+def test_binding_under_the_browsers_connected_policy(path):
+    """The browser focuses the diagram's packages under ``connected``: the class owning the operation is outside,
+    yet its ea_guid tag is a follow-on of the in-scope binding, as a crossing connector is."""
+    session = Session.open(path, focus=[P6_PACKAGE, P2_PACKAGE], policy="connected", author="t")
+    session.set_classifier(ASSET2, ALPHA)
+    first = session.create_message(P6, ASSET1, ASSET2, operation=DOIT)
+    second = session.create_message(P6, ASSET1, ASSET2, operation=DOIT)
+    assert first.warnings == second.warnings == []
+    assert len(_tags(session, "t_operationtag", DOIT)) == 1
+    plain = session.create_message(P6, ASSET1, ASSET2).guid
+    session.set_message_operation(plain, COMPUTE)  # also a first binding: its tag is allowed the same way
+    assert len(_tags(session, "t_operationtag", COMPUTE)) == 1
+
+
+def test_binding_under_package_policy_refuses_the_outside_tag(path):
+    from eaedit.errors import ScopeError
+
+    session = Session.open(path, focus=[P6_PACKAGE, P2_PACKAGE], policy="package", author="t")
+    session.set_classifier(ASSET2, ALPHA)
+    with pytest.raises(ScopeError, match="t_operationtag"):
+        session.create_message(P6, ASSET1, ASSET2, operation=DOIT)
+
+
+def test_logged_operation_is_the_resolved_guid(path):
+    session = _classified(path)
+    session.create_message(P6, ASSET1, ASSET2, operation="doIt")
+    assert session.log[-1].args["operation"] == DOIT
+    plain = session.create_message(P6, ASSET1, ASSET2).guid
+    session.set_message_operation(plain, "compute")
+    assert session.log[-1].args["operation"] == COMPUTE
+
+
+def test_nearest_owner_wins_and_overloads_are_refused(path):
+    session = _open(path)
+    session.connect(MID, ALPHA, type="Generalization")
+    session.set_classifier(ASSET2, MID)
+    guid = session.create_message(P6, ASSET1, ASSET2, operation="compute").guid
+    assert [t.values["attr_value"] for t in _tags(session, "t_connectortag", guid)] == [MID_COMPUTE]
+    # the parent's own, by GUID, still binds
+    session.set_message_operation(guid, COMPUTE)
+    assert [t.values["attr_value"] for t in _tags(session, "t_connectortag", guid)] == [COMPUTE]
+    session.set_classifier(ASSET2, ZETA)
+    with pytest.raises(InvalidOperationError, match="'run' names 2 operations"):
+        session.create_message(P6, ASSET1, ASSET2, operation="run")
+    assert session.create_message(P6, ASSET1, ASSET2, operation=RUN_2).warnings == []
+
+
+def test_operations_unlike_the_recording_warn(path):
+    session = _classified(path)
+    result = session.create_message(P6, ASSET1, ASSET2, operation=COMPUTE)  # int, with parameters
+    assert [w.code for w in result.warnings] == ["unverified-default"]
+    assert _conn(session, result.guid).values["attr_pdata2"] == "retval=void;"  # as observed, unchanged
+    plain = session.create_message(P6, ASSET1, ASSET2).guid
+    assert [w.code for w in session.set_message_operation(plain, COMPUTE).warnings] == ["unverified-default"]
+
+
+def test_assign_to_on_a_message_without_pdata2_writes_the_observed_form(path):
+    session = _classified(path)
+    api = session.connect(ASSET1, ASSET2, type="Message").guid  # an API-made message: PDATA2 NULL
+    session.show_message(P6, api)
+    assert _conn(session, api).values["attr_pdata2"] is None
+    session.set_message_operation(api, DOIT)
+    session.set_message_arguments(api, assign_to="r")
+    assert _conn(session, api).values["attr_pdata2"] == "retval=void;retatt=r;"
+
+
+def _lost(result):
+    return [w for w in result.warnings if w.code == "binding-lost"]
+
+
+def test_losing_the_bound_operation_warns_and_keeps_the_rows(path):
+    session = _classified(path)
+    guid = session.create_message(P6, ASSET1, ASSET2, operation=DOIT).guid
+    # another classifier: doIt is no longer offered
+    (warning,) = _lost(session.set_classifier(ASSET2, ZETA))
+    assert warning.target == guid and "doIt()" in warning.message
+    assert _conn(session, guid).values["attr_name"] == "doIt()"
+    assert [t.values["attr_value"] for t in _tags(session, "t_connectortag", guid)] == [DOIT]
+    with pytest.raises(InvalidOperationError, match="bind it again"):
+        session.set_message_arguments(guid, arguments="1")
+    assert _lost(session.set_classifier(ASSET2, ALPHA)) == []  # offered again: nothing lost
+    # the class deleted with its operations
+    (warning,) = _lost(session.delete_element(ALPHA))
+    assert warning.target == guid
+    assert _conn(session, guid).values["attr_name"] == "doIt()"
+    assert [t.values["attr_value"] for t in _tags(session, "t_connectortag", guid)] == [DOIT]
+    # unrelated edits do not warn again
+    assert _lost(session.update_element(ZETA, notes="x")) == []
+
+
+def test_removing_the_generalization_warns(path):
+    session = _open(path)
+    general = session.connect(MID, ALPHA, type="Generalization").guid
+    session.set_classifier(ASSET2, MID)
+    guid = session.create_message(P6, ASSET1, ASSET2, operation=DOIT).guid
+    (warning,) = _lost(session.delete_connector(general))
+    assert warning.target == guid
+
+
+def test_add_operand_refuses_a_used_guid(path):
+    fragment = "{1D767722-FAF4-4264-A66D-A8AED18CC004}"
+    session = _open(path)
+    first = session.add_operand(fragment, "a").guid
+    for used in (first, ALPHA):
+        with pytest.raises(InvalidOperationError, match="already used"):
+            session.add_operand(fragment, "b", guid=used)

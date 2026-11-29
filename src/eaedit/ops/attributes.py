@@ -6,6 +6,7 @@ from eacore.records import Record, Ref
 from eaedit.defaults import apply_fields, new_record, unset_value
 from eaedit.errors import InvalidOperationError, NotFoundError
 from eaedit.ops import operation
+from eaedit.ops.bindings import warns_lost
 from eaedit.ops.common import apply_stereotype, primary_guid
 from eaedit.ops.connectors import delete_connector, reconnect, update_connector
 from eaedit.ops.elements import attribute_details, clear_references
@@ -174,6 +175,7 @@ def delete_attribute(session, attr: str, keep_association: bool = False) -> str:
 
 
 @operation("set_classifier")
+@warns_lost
 def set_classifier(session, target: str, classifier: str | None) -> str:
     record = session.working.resolve(session.find(target, kinds=("element", "attribute")))
     if record.table == "t_attribute":

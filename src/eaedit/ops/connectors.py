@@ -11,6 +11,7 @@ from eacore.embedded import Stereotype
 from eaedit.defaults import UNSUPPORTED_CONNECTORS, apply_fields, kind_for, new_record, unusual_ends
 from eaedit.errors import InvalidOperationError
 from eaedit.ops import operation
+from eaedit.ops.bindings import warns_lost
 from eaedit.ops.common import (
     apply_stereotype,
     package_twin,
@@ -235,6 +236,7 @@ def _shown(session, diagram: Ref, element: Key) -> Record | None:
 
 
 @operation("reconnect")
+@warns_lost
 def reconnect(session, conn: str, source: str | None = None, target: str | None = None) -> str:
     if source is None and target is None:
         raise InvalidOperationError("reconnect needs source= or target=")
@@ -278,6 +280,7 @@ def reconnect(session, conn: str, source: str | None = None, target: str | None 
 
 
 @operation("delete_connector")
+@warns_lost
 def delete_connector(session, conn: str) -> str:
     record = _connector(session, conn)
     guid, ref = guid_of(record), Ref("t_connector", record.key)
