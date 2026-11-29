@@ -145,9 +145,9 @@ def _post_op(client, op, **args):
 
 
 def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
-    """No EA ground truth for showing an existing element as a lifeline: the browser's place (a tree drop) is
-    refused on a sequence diagram, alone or in a batch, and so is creating anything but a lifeline or a note there;
-    eaedit's own place is unchanged (the SVG import and agents use it)."""
+    """EA's ground truth for a dropped element covers a class only, as an instance or as itself (their own ops): the
+    browser's place (a tree drop) is refused on a sequence diagram, alone or in a batch, and so is creating anything
+    but a lifeline or a note there; eaedit's own place is unchanged (the SVG import and agents use it)."""
     r = client.post(f"{API}/session", json={"focus": [], "policy": "off"})
     assert r.status_code == 200, r.text
     store = "{5C0D4783-4C92-4259-913B-A97DD9F3C93C}"
@@ -158,7 +158,7 @@ def test_the_browser_cannot_place_an_element_on_a_sequence_diagram(client):
     ):
         r = _post_op(client, op, **args)
         assert r.status_code == 400, (op, r.text)
-        assert "placing elements on a sequence diagram waits for EA's ground truth" in r.json()["detail"], op
+        assert "only a class can be dropped on a sequence diagram" in r.json()["detail"], op
     assert client.get(f"{API}/changes").json() == []
     # a note still goes on it, and the Lifeline tool makes a lifeline
     r = _post_op(client, "add_note", diagram=D_P6, text="hello", at=[600, 200])

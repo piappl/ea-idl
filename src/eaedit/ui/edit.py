@@ -275,11 +275,13 @@ def _checked(session, body: OpRequest) -> dict:
     return _typed(session, body.op, body.args)
 
 
-#: Why the browser may not put an existing element on a sequence diagram: it would be a lifeline for it, and EA's
-#: ground truth for one is not in (dropping a class left no row). A new lifeline comes from the Lifeline tool
-#: (``create_and_place`` of type ``Sequence``). eaedit's own ``place`` is unchanged (the SVG import and agents use it).
+#: Why the browser may not ``place`` an existing element on a sequence diagram: it would be a lifeline for it, and
+#: EA's ground truth covers only a class, dropped as an instance (``create_instance_lifeline``) or as itself
+#: (``place_lifeline``), which the drop offers. A new lifeline comes from the Lifeline tool (``create_and_place`` of
+#: type ``Sequence``). eaedit's own ``place`` is unchanged (the SVG import and agents use it).
 SEQUENCE_PLACE = (
-    "placing elements on a sequence diagram waits for EA's ground truth (use the Lifeline tool for a new lifeline)"
+    "only a class can be dropped on a sequence diagram (as an instance or as itself); use the Lifeline tool for a"
+    " new lifeline"
 )
 #: What the browser's ``create_and_place`` may make on a sequence diagram: a note, or a lifeline.
 _SEQUENCE_CREATE = frozenset({"Note", "Sequence", "Lifeline"})

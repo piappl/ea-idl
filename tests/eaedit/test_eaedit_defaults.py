@@ -39,7 +39,7 @@ VERIFIED_ELSEWHERE: dict[str, str] = {
         "Aggregation",
         "Composition",
     )
-} | {"Requirement": _PROBE5, "Lifeline": _SEQUENCE_PROBE, "Sequence": _SEQUENCE_PROBE}
+} | {"Requirement": _PROBE5, "Lifeline": _SEQUENCE_PROBE, "Sequence": _SEQUENCE_PROBE, "Object": _SEQUENCE_PROBE_2}
 
 #: Verified connector defaults whose type nafv4.qea does not contain: their probe values are pinned in
 #: test_eaedit_connectors.py instead.
@@ -63,6 +63,7 @@ DEFAULTS_VERIFIED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("t_object", "Requirement"): _PROBE5,
     ("t_object", "Sequence"): _SEQUENCE_PROBE,
     ("t_operationtag", "*"): _SEQUENCE_PROBE_2,
+    ("t_object", "Object"): _SEQUENCE_PROBE_2,
 }
 
 #: Varies per project (code generation language), so EA-made rows are no evidence against a default.

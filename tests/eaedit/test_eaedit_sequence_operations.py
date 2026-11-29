@@ -1,5 +1,6 @@
 """Sequence messages bound to operations, as EA 16's GUI writes them (values copied from its rows as literals)."""
 
+import re
 import shutil
 import sqlite3
 from datetime import datetime
@@ -192,3 +193,159 @@ def test_message_operations_lists_the_target_classifier_and_parents(path):
     plain = session.create_message(P6, ASSET1, ASSET2).guid
     assert message_operations(session, plain) == [(COMPUTE, "compute()", "Alpha")]
     assert message_operations(session, MSG2) == []  # to Asset1, which has no classifier
+
+
+# --- classes as lifelines (EA's "paste as instance / as link" when a class is dropped on a sequence diagram) ---
+
+L7 = "{0BA44FD3-F22C-4f9a-AC35-3BDB736B3C80}"  # a class diagram
+P6_PACKAGE = "{2C45CBAF-87B9-46b2-B01C-8A04E5964CD4}"
+#: EA's GUI row for a class dropped as an instance (object 93 of the probe), beyond identity, author, dates, package
+#: and the classifier's ids.
+EA_INSTANCE_ROW = {
+    "Object_Type": "Object",
+    "Diagram_ID": 0,
+    "Name": None,
+    "Alias": None,
+    "Version": "1.0",
+    "Note": None,
+    "Stereotype": None,
+    "NType": 0,
+    "Complexity": "1",
+    "Effort": 0,
+    "Style": None,
+    "Backcolor": -1,
+    "BorderStyle": 0,
+    "BorderWidth": -1,
+    "Fontcolor": -1,
+    "Bordercolor": -1,
+    "Status": "Proposed",
+    "Abstract": "0",
+    "Tagged": 0,
+    "PDATA1": None,
+    "PDATA2": None,
+    "PDATA3": None,
+    "PDATA4": None,
+    "PDATA5": None,
+    "Concurrency": None,
+    "Visibility": None,
+    "Persistence": None,
+    "Cardinality": None,
+    "GenType": "Java",
+    "GenFile": None,
+    "Header1": None,
+    "Header2": None,
+    "Phase": "1.0",
+    "Scope": "Public",
+    "GenOption": None,
+    "GenLinks": None,
+    "ParentID": 0,
+    "RunState": None,
+    "TPos": None,
+    "IsRoot": 0,
+    "IsLeaf": 0,
+    "IsSpec": 0,
+    "IsActive": 0,
+    "StateFlags": None,
+    "PackageFlags": None,
+    "Multiplicity": None,
+    "StyleEx": None,
+    "ActionFlags": None,
+    "EventFlags": None,
+}
+NOT_COMPARED_OBJECT = {
+    "Object_ID", "ea_guid", "Author", "CreatedDate", "ModifiedDate", "Package_ID", "Classifier", "Classifier_guid"
+}  # fmt: skip
+#: EA's diagram object style for a class placed as a lifeline (after the DUID).
+EA_LINK_STYLE = "NSL=0;BCol=-1;BFol=-1;LCol=-1;LWth=-1;fontsz=0;bold=0;black=0;italic=0;ul=0;charset=0;pitch=0;"
+
+
+def _p6_objects(path):
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        p6 = db.execute("SELECT Diagram_ID FROM t_diagram WHERE ea_guid = ?", (P6,)).fetchone()[0]
+        rows = db.execute("SELECT o.ea_guid AS guid, d.* FROM t_diagramobjects d JOIN t_object o USING (Object_ID)"
+                          " WHERE d.Diagram_ID = ?", (p6,))  # fmt: skip
+        return {r["guid"]: dict(r) for r in rows}
+
+
+def _new_object_rows(path, before):
+    after = _p6_objects(path)
+    (new,) = set(after) - set(before)
+    # EA: the new object is in front (Sequence 1) and every other one moves back one
+    assert {g: after[g]["Sequence"] for g in before} == {g: r["Sequence"] + 1 for g, r in before.items()}
+    return new, after[new]
+
+
+def test_create_instance_lifeline_writes_ea_gui_rows(path):
+    before = _p6_objects(path)
+    session = _open(path)
+    result = session.create_instance_lifeline(P6, ALPHA)
+    assert result.warnings == []
+    session.commit()
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        row = dict(db.execute("SELECT * FROM t_object WHERE ea_guid = ?", (result.guid,)).fetchone())
+        alpha_id = db.execute("SELECT Object_ID FROM t_object WHERE ea_guid = ?", (ALPHA,)).fetchone()[0]
+        package = db.execute("SELECT Package_ID FROM t_package WHERE ea_guid = ?", (P6_PACKAGE,)).fetchone()[0]
+    assert set(row) == set(EA_INSTANCE_ROW) | NOT_COMPARED_OBJECT
+    assert {c: row[c] for c in EA_INSTANCE_ROW} == EA_INSTANCE_ROW
+    assert (row["Classifier"], row["Classifier_guid"], row["Package_ID"]) == (alpha_id, ALPHA, package)
+    guid, obj = _new_object_rows(path, before)
+    assert guid == result.guid
+    # laid out as a lifeline: 90 wide, at the top margin, down to the others' bottom, right of the rightmost
+    assert (obj["RectTop"], obj["RectBottom"], obj["RectRight"] - obj["RectLeft"]) == (-50, -405, 90)
+    assert obj["RectLeft"] == 646 + 30  # right of the rightmost lifeline or note (a note ends at 646)
+    assert obj["Sequence"] == 1 and re.fullmatch(r"DUID=[0-9A-F]{8};", obj["ObjectStyle"])
+
+
+def test_place_lifeline_writes_ea_gui_row(path):
+    before = _p6_objects(path)
+    session = _open(path)
+    duid = session.place_lifeline(P6, ALPHA, at=[250, 300]).guid
+    session.commit()
+    guid, obj = _new_object_rows(path, before)
+    assert guid == ALPHA
+    assert obj["ObjectStyle"] == f"DUID={duid};{EA_LINK_STYLE}"
+    # at gives the left only: every lifeline starts at the margin
+    assert (obj["RectLeft"], obj["RectTop"], obj["RectRight"], obj["RectBottom"]) == (250, -50, 340, -405)
+    assert obj["Sequence"] == 1
+
+
+def test_class_lifeline_refusals_and_undo(path):
+    session = _open(path)
+    with pytest.raises(InvalidOperationError, match="Sequence diagrams only"):
+        session.place_lifeline(L7, ALPHA)
+    with pytest.raises(InvalidOperationError, match="Sequence diagrams only"):
+        session.create_instance_lifeline(L7, ALPHA)
+    with pytest.raises(InvalidOperationError, match="only a class"):
+        session.place_lifeline(P6, ASSET1)
+    with pytest.raises(InvalidOperationError, match="only a class"):
+        session.create_instance_lifeline(P6, ASSET1)
+    assert session.log == []
+    objects = {r.key: r.values["attr_sequence"] for r in session.working.records("t_diagramobjects")}
+    count = len(list(session.working.records("t_object")))
+    session.create_instance_lifeline(P6, ALPHA)
+    session.place_lifeline(P6, ALPHA)
+    session.undo()
+    session.undo()
+    assert {r.key: r.values["attr_sequence"] for r in session.working.records("t_diagramobjects")} == objects
+    assert len(list(session.working.records("t_object"))) == count
+
+
+def test_instance_lifeline_takes_a_message_bound_to_its_classifier(path):
+    session = _open(path)
+    instance = session.create_instance_lifeline(P6, ALPHA).guid
+    guid = session.create_message(P6, ASSET1, instance, operation=COMPUTE).guid
+    assert _conn(session, guid).values["attr_name"] == "compute()"
+    session.place_lifeline(P6, ALPHA)  # the class itself: its own operations
+    guid = session.create_message(P6, ASSET1, ALPHA, operation="compute").guid
+    assert _conn(session, guid).values["attr_name"] == "compute()"
+
+
+def test_set_classifier_on_a_lifeline(path):
+    session = _open(path)
+    lifeline = session.create_and_place(P6, P6_PACKAGE, name="Life", type="Sequence").guid
+    result = session.set_classifier(lifeline, ALPHA)
+    assert result.warnings == []  # EA's GUI classifies a Sequence lifeline (Ctrl+L)
+    row = session.working.resolve(session.find(lifeline, kinds=("element",)))
+    assert row.values["attr_classifier"].key == ALPHA and row.values["attr_classifier_guid"] == ALPHA

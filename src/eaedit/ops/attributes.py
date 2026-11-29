@@ -12,8 +12,9 @@ from eaedit.ops.elements import attribute_details, clear_references
 from eaedit.ops.query import linked_association, type_target
 from eaedit.resolve import guid_of
 
-#: Element types EA lets you classify; any other t_object type is accepted with a warning.
-_CLASSIFIABLE = ("Part", "Object", "Port")
+#: Element types EA lets you classify (a Sequence lifeline: EA's GUI, Ctrl+L); any other type is accepted with a
+#: warning.
+_CLASSIFIABLE = ("Part", "Object", "Port", "Sequence")
 
 
 def _attribute(session, identifier: str) -> Record:

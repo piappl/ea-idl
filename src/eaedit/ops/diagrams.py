@@ -18,6 +18,7 @@ from eaedit.defaults import (
     new_record,
     new_row,
     timestamp,
+    unset_value,
 )
 from eaedit.diagrams.geometry import Rect, check_rect, from_ea, to_ea
 from eaedit.diagrams.views import resolve_view
@@ -1015,3 +1016,113 @@ def set_message_order(session, diagram: str, connectors: list[str]) -> str:
         if message.values.get("attr_seqno") != number:
             session.put(Record("t_connector", message.key, {**message.values, "attr_seqno": number}, message.rid))
     return guid_of(record)
+
+
+# --- classes as lifelines: EA's "paste as instance / as link" when a class is dropped on a sequence diagram ---
+
+#: A class placed on a sequence diagram as a lifeline (EA's "as link"): its ObjectStyle after the DUID (EA's GUI row).
+_LINK_LIFELINE_STYLE = "NSL=0;BCol=-1;BFol=-1;LCol=-1;LWth=-1;fontsz=0;bold=0;black=0;italic=0;ul=0;charset=0;pitch=0;"
+#: What EA's GUI was seen to drop on a sequence diagram as an instance or a link.
+_LIFELINE_SOURCES = ("Class",)
+
+
+def _sequence_diagram(session, diagram: str) -> Record:
+    # an XMI export's elements have no classifier columns, and a sequence diagram's rows are not observed there
+    refuse_in_xmi(session, "a lifeline from a class")
+    record = _diagram(session, diagram)
+    if record.values.get("attr_diagram_type") != "Sequence":
+        raise InvalidOperationError("lifelines from a class are placed on Sequence diagrams only")
+    return record
+
+
+def _lifeline_source(session, identifier: str) -> Record:
+    element = _element(session, identifier)
+    if element.values.get("attr_object_type") not in _LIFELINE_SOURCES:
+        kind = element.values.get("attr_object_type")
+        raise InvalidOperationError(
+            f"{element.values.get('attr_name')!r} is a {kind}: only a class is placed as a lifeline or an instance"
+            " (as EA was observed doing)"
+        )
+    return element
+
+
+def _put_lifeline(session, record: Record, element: Record, style: str, at: Sequence[int] | None) -> str:
+    """Show ``element`` on sequence diagram ``record`` as a lifeline (90 wide, the top margin to the lifelines'
+    bottom; ``at`` its left, else right of the rightmost, logged as ``at``), in front of every other object as EA
+    puts a dropped one (Sequence 1, the others back one). Returns the DUID."""
+    this = Ref("t_diagram", record.key)
+    rect = _lifeline_rect(session, record, at)
+    if at is None:
+        session.resolved("at", [rect[0], rect[1]])
+    objects = diagram_objects(session, this)
+    ref = Ref("t_object", element.key)
+    if any(o.values.get("attr_object_id") == ref for o in objects):
+        session.warn(
+            "already-on-diagram", f"{element.values.get('attr_name')!r} is already on the diagram", guid_of(element)
+        )
+    for obj in objects:
+        values = {**obj.values, "attr_sequence": (obj.values.get("attr_sequence") or 0) + 1}
+        session.put(Record("t_diagramobjects", obj.key, values, obj.rid))
+    new_duid = _new_duid(session, {duid(o.values.get("attr_objectstyle")) for o in objects})
+    row = new_row(
+        session,
+        "t_diagramobjects",
+        {
+            "attr_diagram_id": this,
+            "attr_object_id": ref,
+            **to_ea(rect),
+            "attr_sequence": 1,
+            "attr_objectstyle": f"DUID={new_duid};{style}",
+        },
+    )
+    session.put(row)
+    return new_duid
+
+
+@operation("place_lifeline")
+def place_lifeline(session, diagram: str, element: str, at: Sequence[int] | None = None) -> str:
+    """Class ``element`` itself shown as a lifeline on Sequence diagram ``diagram`` (EA's "paste as link"), as EA's
+    GUI writes it: 90 wide, from the diagram's top margin down to the other lifelines' bottom, ``at`` its left (its
+    top is not used; default right of the rightmost lifeline), in front of the other objects. Returns the DUID."""
+    record = _sequence_diagram(session, diagram)
+    return _put_lifeline(session, record, _lifeline_source(session, element), _LINK_LIFELINE_STYLE, at)
+
+
+@operation("create_instance_lifeline")
+def create_instance_lifeline(
+    session,
+    diagram: str,
+    classifier: str,
+    package: str | None = None,
+    name: str | None = None,
+    at: Sequence[int] | None = None,
+    guid: str | None = None,
+) -> str:
+    """A new instance of class ``classifier`` (an ``Object`` element, unnamed unless ``name`` is given, in
+    ``package``: default the diagram's) shown as a lifeline on Sequence diagram ``diagram`` (EA's "paste as
+    instance"), as EA's GUI writes both rows; placed as ``place_lifeline`` places one. Returns its GUID."""
+    record = _sequence_diagram(session, diagram)
+    cls = _lifeline_source(session, classifier)
+    package_ref = (
+        session.find(package, kinds=("package",)) if package is not None else record.values.get("attr_package_id")
+    )
+    if not isinstance(package_ref, Ref):
+        raise InvalidOperationError("the diagram has no package: pass package=")
+    guid = primary_guid(session, guid)
+    now = timestamp(session.now())
+    values = {
+        "attr_object_type": "Object",
+        "attr_ea_guid": guid,
+        "attr_name": name or None,
+        "attr_package_id": package_ref,
+        "attr_author": session.author,
+        "attr_createddate": now,
+        "attr_modifieddate": now,
+        "attr_parentid": unset_value("t_object", "attr_parentid", {})[0],
+        "attr_classifier": Ref("t_object", cls.key),
+        "attr_classifier_guid": guid_of(cls),
+    }
+    element = new_record(session, "t_object", values, "Object")
+    session.put(element)
+    _put_lifeline(session, record, element, OBJECT_STYLES["Sequence"], at)
+    return guid

@@ -1107,3 +1107,16 @@ def test_sequence_operation_binding_is_refused_on_xmi(tmp_path):
     with pytest.raises(InvalidOperationError, match="not bound to an operation"):
         session.set_message_arguments(message, arguments="1")
     assert session.log == []
+
+
+def test_class_lifelines_are_refused_on_xmi(tmp_path):
+    """An XMI export's elements have no classifier columns: a lifeline from a class is refused up front."""
+    path = tmp_path / "model.xmi"
+    shutil.copyfile(DATA / "nafv4-model.xmi", path)
+    session = _open(path)
+    p6 = "{EB2441A2-EE65-42fe-A5FD-350317D3216F}"
+    cls = next(r for r in session.working.records("t_object") if r.values.get("attr_object_type") == "Class")
+    for op in (session.place_lifeline, session.create_instance_lifeline):
+        with pytest.raises(InvalidOperationError, match="not offered in an XMI export"):
+            op(p6, guid_of(cls))
+    assert session.log == []

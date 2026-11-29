@@ -56,7 +56,8 @@ EA_KINDS: dict[str, Kind] = {
     "Part": _element("Part", True),
     "Note": _element("Note", True),
     "InteractionFragment": _element("InteractionFragment", True),
-    "Object": _element("Object"),
+    # A class dropped on a sequence diagram as an instance (EA's GUI, sequence probe part 2).
+    "Object": _element("Object", True),
     "Port": _element("Port"),
     "Interface": _element("Interface"),
     "Enumeration": _element("Enumeration"),
@@ -328,6 +329,8 @@ DEFAULTS: dict[tuple[str, str], Defaults] = {
         },
         True,
     ),
+    # An instance of a class, as EA's GUI makes one when a class is dropped on a sequence diagram "as instance".
+    ("t_object", "Object"): Defaults({**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1}, True),
     # A lifeline as EA's GUI and API make one on a sequence diagram: no code generation language, as for a Note.
     ("t_object", "Sequence"): Defaults(
         {**_OBJECT, "attr_ntype": 0, "attr_parentid": 0, "attr_borderwidth": -1, "attr_gentype": "<none>"}, True
